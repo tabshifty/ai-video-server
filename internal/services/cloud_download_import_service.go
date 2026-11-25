@@ -68,7 +68,6 @@ type cloudImportEnqueuer interface {
 	EnqueueCloudIngest(importID int64, attempt int, input models.CloudDownloadImportInput) error
 	EnqueueTranscode(videoID, inputPath, outputDir, targetFormat string, force bool) error
 	EnqueueScrapeMovie(videoID, filePath, filename string) error
-	EnqueueScrapeTV(videoID, filePath, filename string) error
 	EnqueueScrapeAV(videoID, filePath, filename string) error
 }
 
@@ -624,8 +623,6 @@ func (s *CloudDownloadImportService) enqueueImportedVideo(videoID uuid.UUID, inp
 		return s.enqueuer.EnqueueTranscode(videoID.String(), inputPath, filepath.Join(s.storageRoot, "videos"), "mp4", false)
 	case "movie":
 		return s.enqueuer.EnqueueScrapeMovie(videoID.String(), inputPath, filename)
-	case "episode":
-		return s.enqueuer.EnqueueScrapeTV(videoID.String(), inputPath, filename)
 	case "av":
 		return s.enqueuer.EnqueueScrapeAV(videoID.String(), inputPath, filename)
 	default:
@@ -814,10 +811,10 @@ func normalizeCloudImportInput(input models.CloudDownloadImportInput, sourcePath
 
 func normalizeCloudImportVideoType(raw string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "short", "movie", "episode", "av":
+	case "short", "movie", "av":
 		return strings.ToLower(strings.TrimSpace(raw)), nil
 	default:
-		return "", fmt.Errorf("%w: 视频 type 只能是 short/movie/episode/av", models.ErrCloudImportInvalidInput)
+		return "", fmt.Errorf("%w: 视频 type 只能是 short/movie/av", models.ErrCloudImportInvalidInput)
 	}
 }
 

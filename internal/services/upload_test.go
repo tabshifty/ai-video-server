@@ -15,7 +15,6 @@ func TestPredictedUploadStatus(t *testing.T) {
 	}{
 		{videoType: "short", want: "uploaded"},
 		{videoType: "movie", want: "scraping"},
-		{videoType: "episode", want: "scraping"},
 		{videoType: "av", want: "scraping"},
 	}
 

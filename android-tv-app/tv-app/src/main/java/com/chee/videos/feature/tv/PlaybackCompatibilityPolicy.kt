@@ -189,25 +189,6 @@ private fun resolveUnifiedExoPlayerRoute(
     )
 }
 
-internal fun isTvEpisodePlayableForPlayback(episode: TvEpisodeUiModel): Boolean =
-    episode.playable &&
-        episode.videoId.isNotBlank() &&
-        isPlaybackCompatibilityCandidate(episode.metadata)
-
-internal fun resolveTvPlaybackSourceProfile(
-    metadata: Map<String, Any?>?,
-): String? {
-    return when (val compatibility = parsePlaybackCompatibility(metadata)) {
-        is PlaybackCompatibilityPayload.Ok -> {
-            if (compatibility.sourceDolbyVision && !compatibility.outputDolbyVision && !compatibility.sourcePlaybackPath.isNullOrBlank()) {
-                "dv_source"
-            } else {
-                null
-            }
-        }
-        else -> null
-    }
-}
 
 private fun blockPlaybackCompatibilityIncomplete(): TvPlaybackCompatibilityDecision =
     TvPlaybackCompatibilityDecision(

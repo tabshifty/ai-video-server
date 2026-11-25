@@ -2572,7 +2572,6 @@ onUnmounted(() => {
             <el-select v-model="selectedFile.video_type" style="width: 100%">
               <el-option label="短视频" value="short" />
               <el-option label="电影" value="movie" />
-              <el-option label="剧集分集" value="episode" />
               <el-option label="AV" value="av" />
             </el-select>
           </el-form-item>
@@ -2945,8 +2944,7 @@ onUnmounted(() => {
                 <el-select v-model="batchEditForm.video_type" :disabled="!batchEditForm.video_type_enabled" style="width: 100%">
                   <el-option label="短视频" value="short" />
                   <el-option label="电影" value="movie" />
-                  <el-option label="剧集分集" value="episode" />
-                  <el-option label="AV" value="av" />
+                      <el-option label="AV" value="av" />
                 </el-select>
               </el-form-item>
               <el-form-item>
@@ -3101,8 +3099,7 @@ onUnmounted(() => {
                 <el-select v-model="archiveGroupForm.video_type" style="width: 100%">
                   <el-option label="短视频" value="short" />
                   <el-option label="电影" value="movie" />
-                  <el-option label="剧集分集" value="episode" />
-                  <el-option label="AV" value="av" />
+                      <el-option label="AV" value="av" />
                 </el-select>
               </el-form-item>
               <el-form-item label="默认视频合集">

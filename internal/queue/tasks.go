@@ -25,7 +25,6 @@ const (
 	// TypeVideoTranscode is the task type for transcoding uploads.
 	TypeVideoTranscode = "video:transcode"
 	TypeScrapeMovie    = "video:scrape:movie"
-	TypeScrapeTV       = "video:scrape:tv"
 	TypeScrapeAV       = "video:scrape:av"
 	TypeScrapeRetag    = "video:scrape:retag"
 	TypeOrphanFileScan = "system:orphan-files:scan"
@@ -139,7 +138,6 @@ func (p *Processor) SetArchiveExtractService(svc ArchiveExtractService) {
 func (p *Processor) Register(mux *asynq.ServeMux) {
 	mux.HandleFunc(TypeVideoTranscode, p.HandleTranscode)
 	mux.HandleFunc(TypeScrapeMovie, p.HandleScrapeMovie)
-	mux.HandleFunc(TypeScrapeTV, p.HandleScrapeTV)
 	mux.HandleFunc(TypeScrapeAV, p.HandleScrapeAV)
 	mux.HandleFunc(TypeScrapeRetag, p.HandleScrapeRetag)
 	mux.HandleFunc(TypeOrphanFileScan, p.HandleOrphanFileScan)

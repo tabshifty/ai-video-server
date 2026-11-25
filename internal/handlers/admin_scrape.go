@@ -27,21 +27,19 @@ import (
 // @Router /admin/scrape/preview [post]
 func (a *API) AdminScrapePreview(c *gin.Context) {
 	var req struct {
-		VideoID       string `json:"video_id"`
-		Title         string `json:"title"`
-		Year          int    `json:"year"`
-		Type          string `json:"type"` // movie | tv | av
-		SeasonNumber  int    `json:"season_number"`
-		EpisodeNumber int    `json:"episode_number"`
-		BypassCache   bool   `json:"bypass_cache"`
+		VideoID     string `json:"video_id"`
+		Title       string `json:"title"`
+		Year        int    `json:"year"`
+		Type        string `json:"type"` // movie | av
+		BypassCache bool   `json:"bypass_cache"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		bad(c, "invalid payload")
 		return
 	}
 	req.Type = strings.ToLower(strings.TrimSpace(req.Type))
-	if req.Type != "" && req.Type != "movie" && req.Type != "tv" && req.Type != "av" {
-		bad(c, "type must be movie, tv or av")
+	if req.Type != "" && req.Type != "movie" && req.Type != "av" {
+		bad(c, "type must be movie or av")
 		return
 	}
 
@@ -57,9 +55,7 @@ func (a *API) AdminScrapePreview(c *gin.Context) {
 			return
 		}
 		derivedType := "movie"
-		if video.Type == "episode" {
-			derivedType = "tv"
-		} else if video.Type == "av" {
+		if video.Type == "av" {
 			derivedType = "av"
 		}
 		if req.Type == "" || req.Type != derivedType {
@@ -70,21 +66,13 @@ func (a *API) AdminScrapePreview(c *gin.Context) {
 		}
 		if strings.TrimSpace(req.Title) == "" && strings.TrimSpace(video.OriginalPath) != "" {
 			name := filepath.Base(video.OriginalPath)
-			if title, year, season, episode, parsed := utils.ParseFilename(name); parsed {
+			if title, year, _, _, parsed := utils.ParseFilename(name); parsed {
 				req.Title = title
 				if req.Year == 0 {
 					req.Year = year
 				}
-				if req.SeasonNumber <= 0 {
-					req.SeasonNumber = season
-				}
-				if req.EpisodeNumber <= 0 {
-					req.EpisodeNumber = episode
-				}
 			}
 		}
-
-		req.Title, req.SeasonNumber, req.EpisodeNumber = normalizeTVPreviewRequest(req.Type, req.Title, req.SeasonNumber, req.EpisodeNumber)
 
 		shouldUseExistingMetadata := req.Type != "av" && !(req.Type == "movie" && req.BypassCache)
 		if shouldUseExistingMetadata && len(video.Metadata) > 0 {
@@ -97,14 +85,14 @@ func (a *API) AdminScrapePreview(c *gin.Context) {
 				ok(c, gin.H{
 					"from_cache": true,
 					"video_id":   video.ID,
-					"candidates": []map[string]any{withTVPreviewContext(map[string]any{
+					"candidates": []map[string]any{{
 						"tmdb_id":      *video.TMDBID,
 						"title":        video.Title,
 						"overview":     video.Description,
 						"poster_path":  video.ThumbnailPath,
 						"metadata":     raw,
 						"release_date": raw["release_date"],
-					}, req.Type, req.Title, req.SeasonNumber, req.EpisodeNumber)},
+					}},
 				})
 				return
 			}
@@ -112,7 +100,6 @@ func (a *API) AdminScrapePreview(c *gin.Context) {
 	}
 
 previewSearch:
-	req.Title, req.SeasonNumber, req.EpisodeNumber = normalizeTVPreviewRequest(req.Type, req.Title, req.SeasonNumber, req.EpisodeNumber)
 	if strings.TrimSpace(req.Title) == "" {
 		bad(c, "title is required when preview cache is unavailable")
 		return
@@ -125,9 +112,7 @@ previewSearch:
 		candidates []map[string]any
 		err        error
 	)
-	if req.Type == "tv" {
-		candidates, err = a.scrapeSvc.PreviewTV(c.Request.Context(), req.Title, req.Year)
-	} else if req.Type == "av" {
+	if req.Type == "av" {
 		candidates, err = a.scrapeSvc.PreviewAV(c.Request.Context(), req.Title)
 	} else {
 		candidates, err = a.scrapeSvc.PreviewMovieWithOptions(
@@ -140,9 +125,6 @@ previewSearch:
 	if err != nil {
 		response.Error(c, 3, err.Error())
 		return
-	}
-	for _, candidate := range candidates {
-		withTVPreviewContext(candidate, req.Type, req.Title, req.SeasonNumber, req.EpisodeNumber)
 	}
 	ok(c, gin.H{"candidates": candidates})
 }
@@ -333,17 +315,15 @@ func (a *API) AdminAVScrapeConfirm(c *gin.Context) {
 // @Router /admin/scrape/confirm [put]
 func (a *API) AdminScrapeConfirm(c *gin.Context) {
 	var req struct {
-		VideoID       string         `json:"video_id"`
-		TMDBID        int            `json:"tmdb_id"`
-		ExternalID    string         `json:"external_id"`
-		Title         string         `json:"title"`
-		Overview      string         `json:"overview"`
-		PosterURL     string         `json:"poster_url"`
-		BackdropURL   string         `json:"backdrop_url"`
-		ReleaseDate   string         `json:"release_date"`
-		Metadata      map[string]any `json:"metadata"`
-		SeasonNumber  int            `json:"season_number"`
-		EpisodeNumber int            `json:"episode_number"`
+		VideoID     string         `json:"video_id"`
+		TMDBID      int            `json:"tmdb_id"`
+		ExternalID  string         `json:"external_id"`
+		Title       string         `json:"title"`
+		Overview    string         `json:"overview"`
+		PosterURL   string         `json:"poster_url"`
+		BackdropURL string         `json:"backdrop_url"`
+		ReleaseDate string         `json:"release_date"`
+		Metadata    map[string]any `json:"metadata"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		bad(c, "invalid payload")
@@ -370,27 +350,20 @@ func (a *API) AdminScrapeConfirm(c *gin.Context) {
 	}
 
 	input := services.ConfirmScrapeInput{
-		VideoID:       videoID,
-		TMDBID:        req.TMDBID,
-		ExternalID:    req.ExternalID,
-		Title:         req.Title,
-		Overview:      req.Overview,
-		PosterURL:     req.PosterURL,
-		BackdropURL:   req.BackdropURL,
-		ReleaseDate:   req.ReleaseDate,
-		Metadata:      req.Metadata,
-		SeasonNumber:  req.SeasonNumber,
-		EpisodeNumber: req.EpisodeNumber,
+		VideoID:     videoID,
+		TMDBID:      req.TMDBID,
+		ExternalID:  req.ExternalID,
+		Title:       req.Title,
+		Overview:    req.Overview,
+		PosterURL:   req.PosterURL,
+		BackdropURL: req.BackdropURL,
+		ReleaseDate: req.ReleaseDate,
+		Metadata:    req.Metadata,
 	}
 
 	switch video.Type {
 	case "movie":
 		if err := a.scrapeSvc.ConfirmMovie(c.Request.Context(), input); err != nil {
-			response.Error(c, 3, err.Error())
-			return
-		}
-	case "episode":
-		if err := a.scrapeSvc.ConfirmEpisode(c.Request.Context(), input); err != nil {
 			response.Error(c, 3, err.Error())
 			return
 		}
@@ -401,7 +374,7 @@ func (a *API) AdminScrapeConfirm(c *gin.Context) {
 			return
 		}
 	default:
-		response.Error(c, 4, "only movie, episode or av supports scrape confirm")
+		response.Error(c, 4, "only movie or av supports scrape confirm")
 		return
 	}
 	// shouldEnqueueAdminScrapeConfirmTranscode intentionally reads the pre-confirm
@@ -524,40 +497,6 @@ func avSiteCategoryFromAdminVideo(video models.Video) string {
 		}
 		return ""
 	}
-}
-
-func normalizeTVPreviewRequest(typ, title string, seasonNumber, episodeNumber int) (string, int, int) {
-	if typ != "tv" {
-		return strings.TrimSpace(title), seasonNumber, episodeNumber
-	}
-
-	parsedTitle, parsedSeason, parsedEpisode, ok := utils.ParseSeriesEpisode(title)
-	if !ok {
-		return strings.TrimSpace(title), seasonNumber, episodeNumber
-	}
-	if seasonNumber <= 0 {
-		seasonNumber = parsedSeason
-	}
-	if episodeNumber <= 0 {
-		episodeNumber = parsedEpisode
-	}
-	return strings.TrimSpace(parsedTitle), seasonNumber, episodeNumber
-}
-
-func withTVPreviewContext(candidate map[string]any, typ, parsedTitle string, seasonNumber, episodeNumber int) map[string]any {
-	if typ != "tv" || candidate == nil {
-		return candidate
-	}
-	if strings.TrimSpace(parsedTitle) != "" {
-		candidate["parsed_title"] = strings.TrimSpace(parsedTitle)
-	}
-	if seasonNumber > 0 {
-		candidate["parsed_season_number"] = seasonNumber
-	}
-	if episodeNumber > 0 {
-		candidate["parsed_episode_number"] = episodeNumber
-	}
-	return candidate
 }
 
 func stringFromAny(v any) string {

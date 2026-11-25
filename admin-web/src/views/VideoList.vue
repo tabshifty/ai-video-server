@@ -44,7 +44,6 @@ import {
   createVideoBuiltInViews,
   avMatchSourceLabel,
   extractAVScrapePendingState,
-  extractTvPendingDiagnostics,
   getManualVideoStatusOptions,
   getManualVideoStatusValue,
   getVideoStatusMeta,
@@ -58,8 +57,7 @@ import {
   shouldShowVideoThumbnail,
   shouldShowStuckScrapeAction,
   buildStuckScrapeRoute,
-  subtitleUploadAccept,
-  tvPendingStageLabel
+  subtitleUploadAccept
 } from './videoList.helpers'
 import {
   createRemoteSuggestionLoader,
@@ -191,7 +189,6 @@ const {
 })
 const retagTypeOptions = [
   { value: 'movie', label: '电影' },
-  { value: 'episode', label: '剧集分集' },
   { value: 'av', label: 'AV' }
 ]
 const manualStatusOptions = getManualVideoStatusOptions()
@@ -316,8 +313,6 @@ function serializeDetailState() {
     image_collection_id: detail.value.image_collection_id || '',
     status: detail.value.status || '',
     target_type: detail.value.target_type || '',
-    season_number: detail.value.season_number || 0,
-    episode_number: detail.value.episode_number || 0,
     subtitles: subtitleItems.value.map((item) => `${item.id || ''}:${item.language_code || ''}:${item.label || ''}:${item.is_default ? '1' : '0'}`).sort()
   })
 }
@@ -415,7 +410,6 @@ function typeLabel(type) {
   const map = {
     short: '短视频',
     movie: '电影',
-    episode: '剧集分集',
     av: 'AV'
   }
   return map[type] || type || '-'
@@ -460,7 +454,7 @@ function normalizeVideoStatus(status) {
 
 function supportsSubtitleManage(type = detail.value?.type) {
   const normalized = normalizeVideoType(type)
-  return normalized === 'movie' || normalized === 'episode' || normalized === 'av'
+  return normalized === 'movie' || normalized === 'av'
 }
 
 function isRetaggingShortVideo(video = detail.value) {
@@ -468,7 +462,7 @@ function isRetaggingShortVideo(video = detail.value) {
     return false
   }
   const targetType = normalizeVideoType(video.target_type)
-  return targetType === 'movie' || targetType === 'episode' || targetType === 'av'
+  return targetType === 'movie' || targetType === 'av'
 }
 
 function splitActorSelection(values) {
@@ -574,41 +568,8 @@ function statusEditHint(status) {
   return '处理中状态不支持手动修改'
 }
 
-function tvPendingDiagnostics(video = detail.value) {
-  return extractTvPendingDiagnostics(video?.metadata)
-}
-
 function avScrapePendingState(video = detail.value) {
   return extractAVScrapePendingState(video?.metadata)
-}
-
-function openTvPendingScrapeConfirm() {
-  if (!detail.value?.id) {
-    return
-  }
-  const diagnostics = tvPendingDiagnostics()
-  detailVisible.value = false
-  router.push({
-    path: '/scrape',
-    query: {
-      video_id: detail.value.id,
-      type: 'tv',
-      title: diagnostics.parsedTitle || detail.value.title || '',
-      season_number: diagnostics.parsedSeasonNumber || undefined,
-      episode_number: diagnostics.parsedEpisodeNumber || undefined
-    }
-  })
-}
-
-function openTvSeriesManage() {
-  const diagnostics = tvPendingDiagnostics()
-  detailVisible.value = false
-  router.push({
-    path: '/tv-series',
-    query: {
-      q: diagnostics.parsedTitle || detail.value?.title || ''
-    }
-  })
 }
 
 function openAVManualScrape() {
@@ -657,7 +618,7 @@ function openStuckScrape() {
   if (!detail.value?.id) {
     return
   }
-  const route = buildStuckScrapeRoute(detail.value, tvPendingDiagnostics())
+  const route = buildStuckScrapeRoute(detail.value)
   if (!route) {
     return
   }
@@ -887,8 +848,6 @@ async function showDetail(row) {
   detail.value.image_collection_id = detail.value.image_collection?.id || ''
   detail.value.target_type = ''
   detail.value.auto_scrape = true
-  detail.value.season_number = 1
-  detail.value.episode_number = 1
   mergeActorOptions(detail.value.actors || [])
   mergeCollectionOptions(detail.value.collections || [])
   if (detail.value.image_collection) {
@@ -1308,21 +1267,11 @@ async function saveDetail() {
   if (detail.value.type === 'short') {
     payload.collection_ids = normalizeCollectionSelection(detail.value.collection_ids)
     const targetType = normalizeVideoType(detail.value.target_type)
-    if (targetType === 'movie' || targetType === 'episode' || targetType === 'av') {
+    if (targetType === 'movie' || targetType === 'av') {
       payload.type = targetType
       payload.auto_scrape = detail.value.auto_scrape !== false
       payload.collection_ids = []
       enqueueAutoScrape = payload.auto_scrape === true
-      if (targetType === 'episode') {
-        const seasonNumber = Number(detail.value.season_number)
-        const episodeNumber = Number(detail.value.episode_number)
-        if (!Number.isInteger(seasonNumber) || seasonNumber <= 0 || !Number.isInteger(episodeNumber) || episodeNumber <= 0) {
-          ElMessage.warning('切换为剧集分集时，请填写季号和集号（正整数）')
-          return
-        }
-        payload.season_number = seasonNumber
-        payload.episode_number = episodeNumber
-      }
     }
   }
   const manualStatusValue = getManualVideoStatusValue(detail.value.status)
@@ -1815,51 +1764,6 @@ onBeforeUnmount(() => {
         <el-tabs v-model="detailTab" class="detail-tabs">
         <el-tab-pane label="基本信息" name="basic">
         <SectionCard dense>
-          <el-form-item v-if="detail.type === 'episode' && detail.status === 'tv_pending'" label="待处理">
-          <div class="tv-pending-panel">
-            <el-alert
-              type="warning"
-              :closable="false"
-              title="该剧集未自动并入电视剧树，当前处于待确认/待绑定状态。"
-            />
-            <div class="tv-pending-actions">
-              <el-button type="primary" plain @click="openTvPendingScrapeConfirm">去刮削确认</el-button>
-              <el-button plain @click="openTvSeriesManage">去电视剧管理</el-button>
-            </div>
-            <el-descriptions :column="1" border size="small">
-              <el-descriptions-item label="失败阶段">
-                {{ tvPendingStageLabel(tvPendingDiagnostics().stage) }}
-              </el-descriptions-item>
-              <el-descriptions-item label="解析剧名">
-                {{ tvPendingDiagnostics().parsedTitle || '-' }}
-              </el-descriptions-item>
-              <el-descriptions-item label="解析季集">
-                {{
-                  tvPendingDiagnostics().parsedSeasonNumber > 0 && tvPendingDiagnostics().parsedEpisodeNumber > 0
-                    ? `S${String(tvPendingDiagnostics().parsedSeasonNumber).padStart(2, '0')}E${String(tvPendingDiagnostics().parsedEpisodeNumber).padStart(2, '0')}`
-                    : '-'
-                }}
-              </el-descriptions-item>
-              <el-descriptions-item label="候选数量">
-                {{ tvPendingDiagnostics().candidateCount || '-' }}
-              </el-descriptions-item>
-              <el-descriptions-item label="错误信息">
-                {{ tvPendingDiagnostics().error || '-' }}
-              </el-descriptions-item>
-            </el-descriptions>
-            <div v-if="tvPendingDiagnostics().candidatePreview.length > 0" class="tv-pending-candidates">
-              <div class="tv-pending-candidates__title">候选摘要</div>
-              <div
-                v-for="candidate in tvPendingDiagnostics().candidatePreview"
-                :key="`${candidate.tmdb_id || candidate.title}-${candidate.release_date || ''}`"
-                class="tv-pending-candidate"
-              >
-                <span>{{ candidate.title || '-' }}</span>
-                <span class="tv-pending-candidate__meta">TMDB {{ candidate.tmdb_id || '-' }} / {{ candidate.release_date || '-' }}</span>
-              </div>
-            </div>
-          </div>
-        </el-form-item>
         <el-form-item v-if="detail.type === 'av' && detail.status === 'av_scrape_pending'" label="待确认">
           <div class="tv-pending-panel">
             <el-alert
@@ -2005,14 +1909,6 @@ onBeforeUnmount(() => {
             <el-option label="保持短视频" value="" />
             <el-option v-for="item in retagTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
-        </el-form-item>
-        <el-form-item v-if="detail.type === 'short' && detail.status !== 'pending_delete' && normalizeVideoType(detail.target_type) === 'episode'" label="季/集">
-          <div class="episode-fields">
-            <el-input-number v-model="detail.season_number" :min="1" :step="1" controls-position="right" />
-            <span class="episode-divider">季</span>
-            <el-input-number v-model="detail.episode_number" :min="1" :step="1" controls-position="right" />
-            <span class="episode-divider">集</span>
-          </div>
         </el-form-item>
         <el-form-item v-if="detail.status !== 'pending_delete' && isRetaggingShortVideo(detail)" label="自动刮削">
           <el-alert
@@ -2254,7 +2150,6 @@ onBeforeUnmount(() => {
           <el-select v-model="filterDraft.type" placeholder="类型" clearable style="width: 100%">
             <el-option label="短视频" value="short" />
             <el-option label="电影" value="movie" />
-            <el-option label="剧集分集" value="episode" />
             <el-option label="AV" value="av" />
           </el-select>
         </el-form-item>
@@ -2262,7 +2157,6 @@ onBeforeUnmount(() => {
           <el-select v-model="filterDraft.status" placeholder="状态" clearable style="width: 100%">
             <el-option label="已上传" value="uploaded" />
             <el-option label="刮削中" value="scraping" />
-            <el-option label="待绑定" value="tv_pending" />
             <el-option label="欧美 AV 待确认" value="av_scrape_pending" />
             <el-option label="处理中" value="processing" />
             <el-option label="可播放" value="ready" />
@@ -2543,17 +2437,6 @@ onBeforeUnmount(() => {
   font-size: var(--text-caption);
 }
 
-.episode-fields {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.episode-divider {
-  color: var(--text-muted);
-  font-size: var(--text-small);
-}
-
 .play-actions {
   display: flex;
   align-items: center;
@@ -2627,16 +2510,6 @@ onBeforeUnmount(() => {
   }
 
   .quick-search {
-    width: 100%;
-  }
-
-  .episode-fields {
-    display: grid;
-    width: 100%;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .episode-fields :deep(.el-input-number) {
     width: 100%;
   }
 

@@ -275,7 +275,7 @@ describe('115 云下载导入状态', () => {
 
   it('活动状态集合与视频类型集合保持契约', () => {
     expect(ACTIVE_IMPORT_STATUSES).toEqual(['queued', 'hashing', 'copying', 'creating'])
-    expect(VIDEO_IMPORT_TYPES).toEqual(['short', 'movie', 'episode', 'av'])
+    expect(VIDEO_IMPORT_TYPES).toEqual(['short', 'movie', 'av'])
   })
 })
 

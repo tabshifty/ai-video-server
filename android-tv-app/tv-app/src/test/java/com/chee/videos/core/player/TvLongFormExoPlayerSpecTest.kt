@@ -10,9 +10,8 @@ class TvLongFormExoPlayerSpecTest {
     @Test
     fun tvLongFormScreensUseUnifiedMedia3PlayerInsteadOfLibVlc() {
         val longForm = Path.of("src/main/java/com/chee/videos/feature/tv/TvLongFormPlayerScreen.kt").readText()
-        val series = Path.of("src/main/java/com/chee/videos/feature/tv/TvSeriesPlayerScreen.kt").readText()
 
-        listOf(longForm, series).forEach { source ->
+        listOf(longForm).forEach { source ->
             assertTrue(source.contains("TvLongFormMedia3Player("))
             assertTrue(source.contains("TvLongFormPlaybackChrome("))
             assertFalse(source.contains("org.videolan.libvlc"))
@@ -82,28 +81,23 @@ class TvLongFormExoPlayerSpecTest {
     fun tvLongFormPlayerUsesBlackBackingInsteadOfBackdropBehindSurfacePlayer() {
         val player = Path.of("src/main/java/com/chee/videos/feature/tv/TvLongFormMedia3Player.kt").readText()
         val longForm = Path.of("src/main/java/com/chee/videos/feature/tv/TvLongFormPlayerScreen.kt").readText()
-        val series = Path.of("src/main/java/com/chee/videos/feature/tv/TvSeriesPlayerScreen.kt").readText()
 
         assertTrue(player.contains("playerModifier.background(Color.Black)"))
         assertTrue(longForm.contains("outputSurface = playbackRoute.outputSurface"))
-        assertTrue(series.contains("outputSurface = playbackRoute.outputSurface"))
         assertFalse(player.contains("exitBackdropUrl"))
         assertFalse(player.contains("exitBackdropContentDescription"))
         assertFalse(player.contains("AsyncImage("))
         assertFalse(player.contains("AppChrome.PageGradient"))
         assertFalse(longForm.contains("exitBackdropUrl"))
-        assertFalse(series.contains("exitBackdropUrl"))
         assertFalse(longForm.contains("TextureView"))
-        assertFalse(series.contains("TextureView"))
     }
 
     @Test
     fun tvLongFormScreensNoLongerUseDvDedicatedMedia3Naming() {
         val longForm = Path.of("src/main/java/com/chee/videos/feature/tv/TvLongFormPlayerScreen.kt").readText()
-        val series = Path.of("src/main/java/com/chee/videos/feature/tv/TvSeriesPlayerScreen.kt").readText()
         val media3 = Path.of("src/main/java/com/chee/videos/feature/tv/TvLongFormMedia3Player.kt").readText()
 
-        listOf(longForm, series).forEach { source ->
+        listOf(longForm).forEach { source ->
             assertTrue(source.contains("TvLongFormMedia3Player("))
             assertFalse(source.contains("TvDolbyVisionMedia3Player("))
             assertFalse(source.contains("MEDIA3_DOLBY_VISION"))

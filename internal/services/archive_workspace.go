@@ -623,12 +623,10 @@ func (s *ArchiveImportService) finishWorkspaceVideo(ctx context.Context, fileID 
 	switch video.Status {
 	case "uploaded":
 		return s.enqueuer.EnqueueTranscode(video.ID.String(), video.OriginalPath, s.storageRoot+"/videos", "mp4", false)
-	case "scraping", "tv_pending", "av_scrape_pending":
+	case "scraping", "av_scrape_pending":
 		switch video.Type {
 		case "movie":
 			return s.enqueuer.EnqueueScrapeMovie(video.ID.String(), video.OriginalPath, file.RelativePath)
-		case "episode":
-			return s.enqueuer.EnqueueScrapeTV(video.ID.String(), video.OriginalPath, file.RelativePath)
 		case "av":
 			return s.enqueuer.EnqueueScrapeAV(video.ID.String(), video.OriginalPath, file.RelativePath)
 		}

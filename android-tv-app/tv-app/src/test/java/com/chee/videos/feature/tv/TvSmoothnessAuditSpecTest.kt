@@ -15,22 +15,6 @@ class TvSmoothnessAuditSpecTest {
 
     @Test
     fun lazyListKeysAreCollisionHardened() {
-        val catalog = Path.of("src/main/java/com/chee/videos/feature/tv/TvCatalogScreen.kt").readText()
-        assertTrue(
-            "目录 section 键禁止只用可重名的 section.title，必须带 index 兜底",
-            !catalog.contains("key = { _, section -> section.title }"),
-        )
-        assertTrue(
-            catalog.contains("key = { index, section -> \"section-\$index-\${section.title}\" }"),
-        )
-
-        val seriesDetail = Path.of("src/main/java/com/chee/videos/feature/tv/TvSeriesDetailScreen.kt").readText()
-        assertTrue(
-            "剧集详情演员键禁止 id.ifBlank { name }（空 id 同名演员会重复 key 崩溃）",
-            !seriesDetail.contains("key = { it.id.ifBlank { it.name } }"),
-        )
-        assertTrue(seriesDetail.contains("cast-\$index-"))
-
         val longFormDetail = Path.of("src/main/java/com/chee/videos/feature/tv/TvLongFormDetailScreen.kt").readText()
         assertTrue(
             "长视频详情演员行必须带 key",

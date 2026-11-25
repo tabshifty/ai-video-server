@@ -8,7 +8,6 @@ import {
   canManuallyEditVideoStatus,
   createVideoBuiltInViews,
   formatVideoDuration,
-  extractTvPendingDiagnostics,
   getManualVideoStatusOptions,
   getManualVideoStatusValue,
   getVideoStatusMeta,
@@ -106,10 +105,6 @@ describe('videoList helpers', () => {
   })
 
   it('includes non-ready workflow status labels and tag types', () => {
-    expect(getVideoStatusMeta('tv_pending')).toEqual({
-      label: '待绑定',
-      tagType: 'warning'
-    })
     expect(getVideoStatusMeta('av_scrape_pending')).toEqual({
       label: '欧美 AV 待确认',
       tagType: 'warning'
@@ -124,7 +119,6 @@ describe('videoList helpers', () => {
     expect(getManualVideoStatusOptions()).toEqual([
       { value: 'uploaded', label: '已上传' },
       { value: 'scraping', label: '刮削中' },
-      { value: 'tv_pending', label: '待绑定' },
       { value: 'av_scrape_pending', label: '欧美 AV 待确认' },
       { value: 'ready', label: '可播放' },
       { value: 'failed', label: '失败' }
@@ -147,28 +141,6 @@ describe('videoList helpers', () => {
     expect(canPreviewVideoStatus('ready')).toBe(true)
     expect(canPreviewVideoStatus('pending_delete')).toBe(true)
     expect(canPreviewVideoStatus('processing')).toBe(false)
-  })
-
-  it('extracts tv pending diagnostics from metadata', () => {
-    const diagnostics = extractTvPendingDiagnostics({
-      scrape_error: 'ambiguous tv candidate',
-      scrape_stage: 'candidate_ambiguous',
-      parsed_title: '三体',
-      parsed_season_number: 1,
-      parsed_episode_number: 2,
-      candidate_count: 2,
-      candidate_preview: [{ tmdb_id: 1, title: '三体' }]
-    })
-
-    expect(diagnostics).toEqual({
-      error: 'ambiguous tv candidate',
-      stage: 'candidate_ambiguous',
-      parsedTitle: '三体',
-      parsedSeasonNumber: 1,
-      parsedEpisodeNumber: 2,
-      candidateCount: 2,
-      candidatePreview: [{ tmdb_id: 1, title: '三体' }]
-    })
   })
 
   it('tears down the preview player and releases the media source', () => {
@@ -295,10 +267,9 @@ describe('videoList helpers', () => {
     })
   })
 
-  it('shows the stuck-scrape action only for scraping movie/av/episode', () => {
+  it('shows the stuck-scrape action only for scraping movie/av', () => {
     expect(shouldShowStuckScrapeAction('scraping', 'av')).toBe(true)
     expect(shouldShowStuckScrapeAction('scraping', 'movie')).toBe(true)
-    expect(shouldShowStuckScrapeAction('scraping', 'episode')).toBe(true)
 
     expect(shouldShowStuckScrapeAction('uploaded', 'av')).toBe(false)
     expect(shouldShowStuckScrapeAction('ready', 'av')).toBe(false)
@@ -330,35 +301,6 @@ describe('videoList helpers', () => {
       type: 'movie',
       title: '盗梦空间'
     }))
-
-    expect(buildStuckScrapeRoute({
-      id: 'ep-1',
-      type: 'episode',
-      title: '三体 S01E02'
-    })).toEqual({
-      path: '/scrape',
-      query: {
-        video_id: 'ep-1',
-        type: 'tv',
-        title: '三体 S01E02'
-      }
-    })
-  })
-
-  it('builds a stuck-scrape episode route with parsed season/episode when available', () => {
-    expect(buildStuckScrapeRoute(
-      { id: 'ep-1', type: 'episode', title: '三体' },
-      { parsedTitle: '三体', parsedSeasonNumber: 1, parsedEpisodeNumber: 2 }
-    )).toEqual({
-      path: '/scrape',
-      query: {
-        video_id: 'ep-1',
-        type: 'tv',
-        title: '三体',
-        season_number: 1,
-        episode_number: 2
-      }
-    })
   })
 
   it('returns null for unknown stuck-scrape video types', () => {

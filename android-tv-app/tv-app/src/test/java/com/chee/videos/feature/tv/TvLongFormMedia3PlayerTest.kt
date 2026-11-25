@@ -47,11 +47,7 @@ class TvLongFormMedia3PlayerTest {
         val single = java.nio.file.Path.of(
             "src/main/java/com/chee/videos/feature/tv/TvLongFormPlayerScreen.kt",
         ).toFile().readText()
-        val series = java.nio.file.Path.of(
-            "src/main/java/com/chee/videos/feature/tv/TvSeriesPlayerScreen.kt",
-        ).toFile().readText()
-
-        listOf(single, series).forEach { source ->
+        listOf(single).forEach { source ->
             val endedHandler = source.substringAfter("onEnded = { eventIdentity ->").substringBefore("onSnapshotChanged")
             assertTrue(endedHandler.contains("eventIdentity == currentPlaybackIdentity"))
         }
@@ -65,38 +61,6 @@ class TvLongFormMedia3PlayerTest {
 
         assertTrue(source.contains(".setSeekBackIncrementMs(seekIncrementMs)"))
         assertTrue(source.contains(".setSeekForwardIncrementMs(seekIncrementMs)"))
-    }
-
-    @Test
-    fun seriesMedia3RouteAutoStartsWhenNewSourceIsReady() {
-        assertTrue(
-            shouldAutoStartTvLongFormMedia3Playback(
-                currentSourceUrl = "https://example.test/source?profile=dv_source",
-                isMedia3Route = true,
-                autoStartedSourceUrl = "",
-            ),
-        )
-        assertFalse(
-            shouldAutoStartTvLongFormMedia3Playback(
-                currentSourceUrl = "https://example.test/source?profile=dv_source",
-                isMedia3Route = true,
-                autoStartedSourceUrl = "https://example.test/source?profile=dv_source",
-            ),
-        )
-        assertFalse(
-            shouldAutoStartTvLongFormMedia3Playback(
-                currentSourceUrl = "",
-                isMedia3Route = true,
-                autoStartedSourceUrl = "",
-            ),
-        )
-        assertFalse(
-            shouldAutoStartTvLongFormMedia3Playback(
-                currentSourceUrl = "https://example.test/source?profile=dv_source",
-                isMedia3Route = false,
-                autoStartedSourceUrl = "",
-            ),
-        )
     }
 
     @Test

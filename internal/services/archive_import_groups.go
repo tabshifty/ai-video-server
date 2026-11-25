@@ -1025,7 +1025,7 @@ func isArchiveImportFrozenStatus(status string) bool {
 
 func isArchiveImportVideoType(videoType string) bool {
 	switch strings.ToLower(strings.TrimSpace(videoType)) {
-	case "short", "movie", "episode", "av":
+	case "short", "movie", "av":
 		return true
 	default:
 		return false

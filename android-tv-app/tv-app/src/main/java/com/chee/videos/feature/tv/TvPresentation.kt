@@ -9,7 +9,6 @@ import java.util.Locale
 
 internal enum class TvFeaturedContentSource {
     CONTINUE_WATCHING,
-    SECTION,
     SHELF,
 }
 
@@ -24,8 +23,6 @@ internal data class TvFeaturedContentUiModel(
     val posterUrl: String? = null,
     val backdropUrl: String? = null,
     val progressPercent: Int = 0,
-    val seasonNumber: Int = 0,
-    val episodeNumber: Int = 0,
     val videoId: String? = null,
 )
 
@@ -55,17 +52,11 @@ internal data class TvCatalogWallSpec(
 )
 
 internal fun resolveTvContinueWatchingPlaybackTargetId(item: TvContinueWatchingUiModel): String {
-    return if (item.type == "tv") {
-        item.seriesId
-    } else {
-        item.videoId?.trim()?.takeIf { it.isNotBlank() } ?: item.seriesId
-    }
+    return item.videoId?.trim()?.takeIf { it.isNotBlank() } ?: item.title
 }
 
 internal fun resolveTvFeaturedContent(
     continueWatching: TvContinueWatchingUiModel?,
-    sections: List<TvCatalogSectionUiModel>,
-    tvSeries: List<TvHomeShelfItemUiModel>,
     movies: List<TvHomeShelfItemUiModel>,
     av: List<TvHomeShelfItemUiModel>,
 ): TvFeaturedContentUiModel? {
@@ -77,40 +68,18 @@ internal fun resolveTvFeaturedContent(
             eyebrow = when (item.type) {
                 "movie" -> "继续看电影"
                 "av" -> "继续看18+"
-                else -> "继续追剧"
+                else -> "继续观看"
             },
-            title = item.seriesTitle,
-            subtitle = when (item.type) {
-                "movie" -> item.episodeTitle.ifBlank { "继续播放" }
-                "av" -> item.episodeTitle.ifBlank { "继续播放" }
-                else -> "S${item.seasonNumber} · E${item.episodeNumber}  ${item.episodeTitle}".trim()
-            },
+            title = item.title,
+            subtitle = "继续播放",
             description = "已观看 ${item.progressPercent.coerceIn(0, 100)}%",
             posterUrl = item.posterUrl,
             backdropUrl = item.backdropUrl ?: item.posterUrl,
             progressPercent = item.progressPercent,
-            seasonNumber = item.seasonNumber,
-            episodeNumber = item.episodeNumber,
             videoId = item.videoId,
         )
     }
-    sections.firstNotNullOfOrNull { section ->
-        section.items.firstOrNull()?.let { series ->
-            TvFeaturedContentUiModel(
-                source = TvFeaturedContentSource.SECTION,
-                targetId = series.id,
-                targetType = "tv",
-                eyebrow = section.title.ifBlank { "电视剧推荐" },
-                title = series.title,
-                subtitle = series.subtitle,
-                description = series.description,
-                posterUrl = series.posterUrl,
-                backdropUrl = series.backdropUrl ?: series.posterUrl,
-            )
-        }
-    }?.let { return it }
     listOf(
-        "电视剧精选" to tvSeries.firstOrNull(),
         "电影精选" to movies.firstOrNull(),
         "18+精选" to av.firstOrNull(),
     ).firstOrNull { it.second != null }?.let { (eyebrow, item) ->
@@ -126,6 +95,7 @@ internal fun resolveTvFeaturedContent(
             posterUrl = item.posterUrl,
             backdropUrl = item.backdropUrl ?: item.posterUrl,
             progressPercent = item.progressPercent,
+            videoId = item.videoId,
         )
     }
     return null
@@ -173,19 +143,11 @@ private data class TvLongFormBackdropCandidate(
 internal fun resolveTvCatalogWallSpec(kind: String, fallbackTitle: String = ""): TvCatalogWallSpec {
     val normalizedKind = kind.trim().lowercase()
     val title = fallbackTitle.trim().takeIf { it.isNotBlank() } ?: when (normalizedKind) {
-        "recent" -> "最近更新"
-        "binge" -> "高能连播"
-        "classic" -> "经典补档"
-        "tv" -> "电视剧"
         "movie" -> "电影"
         "av" -> "18+"
         else -> "海报墙"
     }
     val subtitle = when (normalizedKind) {
-        "recent" -> "按最近播出时间排序"
-        "binge" -> "优先展示可直接播放的剧集"
-        "classic" -> "从较早首播的系列开始补看"
-        "tv" -> "全部电视剧"
         "movie" -> "全部电影"
         "av" -> "全部18+"
         else -> "滚动到底部自动加载下一页"
@@ -207,22 +169,19 @@ internal fun tvCatalogWallItemToUiModel(item: TvCatalogWallItemDto): TvCatalogWa
         posterUrl = item.posterUrl,
         backdropUrl = item.backdropUrl,
         videoId = item.videoId,
-        seasonNumber = item.seasonNumber,
-        episodeNumber = item.episodeNumber,
         progressPercent = item.progressPercent,
     )
 }
 
 private fun normalizeTvWallItemType(raw: String): String {
     return when (raw.trim().lowercase()) {
-        "episode" -> "tv"
-        else -> raw.trim().lowercase()
+        "av" -> "av"
+        else -> "movie"
     }
 }
 
 private fun tvCatalogWallTypeLabel(type: String): String {
     return when (type) {
-        "tv" -> "电视剧"
         "movie" -> "电影"
         "av" -> "18+"
         else -> type.ifBlank { "长视频" }
@@ -414,7 +373,6 @@ private fun appendTvPlaybackProfileQuery(rawUrl: String, preferredPlaybackProfil
 }
 
 private fun tvTypeLabel(type: String): String = when (type) {
-    "tv" -> "电视剧"
     "movie" -> "电影"
     else -> type.ifBlank { "长视频" }
 }

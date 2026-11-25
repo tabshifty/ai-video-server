@@ -6,7 +6,6 @@ import Dashboard from '../views/Dashboard.vue'
 import VideoList from '../views/VideoList.vue'
 import PendingDeleteShorts from '../views/PendingDeleteShorts.vue'
 import VideoUpload from '../views/VideoUpload.vue'
-import TvSeriesManage from '../views/TvSeriesManage.vue'
 import TvAppManage from '../views/TvAppManage.vue'
 import IPTVManage from '../views/IPTVManage.vue'
 import TelegramManage from '../views/TelegramManage.vue'
@@ -37,7 +36,6 @@ const routes = [
   { path: '/dashboard', component: Dashboard },
   { path: '/videos', component: VideoList },
   { path: '/short-pending-delete', component: PendingDeleteShorts },
-  { path: '/tv-series', component: TvSeriesManage },
   { path: '/tv-app', component: TvAppManage },
   { path: '/iptv', component: IPTVManage },
   { path: '/telegram', component: TelegramManage },

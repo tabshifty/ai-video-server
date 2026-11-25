@@ -69,7 +69,6 @@ import com.chee.videos.core.ui.TvInlineLoadingState
 import com.chee.videos.core.ui.TvPageLoadingState
 import com.chee.videos.core.ui.tryRequestFocus
 import com.chee.videos.core.ui.tvFocusableScaleOnly
-import com.chee.videos.core.ui.tvSharedSeriesPoster
 import com.chee.videos.core.ui.tvStaggerEntry
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -108,7 +107,6 @@ internal object TvPosterWallFocusLayoutSpec {
 fun TvPosterWallScreen(
     baseUrl: String,
     onBack: () -> Unit,
-    onOpenSeries: (String) -> Unit,
     onOpenLongForm: (String, String) -> Unit,
     viewModel: TvPosterWallViewModel = hiltViewModel(),
 ) {
@@ -232,13 +230,7 @@ fun TvPosterWallScreen(
                             modifier = focusModifier
                                 .onFocusChanged { if (it.hasFocus) lastFocusedItemId = item.id }
                                 .tvStaggerEntry(index = index),
-                            onClick = {
-                                if (item.type == "tv") {
-                                    onOpenSeries(item.id)
-                                } else {
-                                    onOpenLongForm(item.id, item.type)
-                                }
-                            },
+                            onClick = { onOpenLongForm(item.id, item.type) },
                         )
                     }
                     if (uiState.loadingMore) {
@@ -452,25 +444,18 @@ private fun TvPosterWallCard(
                 .background(TvPosterWallPlaceholderBrush),
             contentAlignment = Alignment.Center,
         ) {
-            // shared-element 只绑在海报图片节点上（与详情页 TvSeriesDetailBackdrop 的纯背景图节点对应），
-            // scrim/标题作为兄弟覆盖层，不进入 shared-element 子树，避免过渡时把标题一起「飞」进详情页。
-            val sharedModifier = if (item.type == "tv") {
-                Modifier.tvSharedSeriesPoster(item.id)
-            } else {
-                Modifier
-            }
             if (!cardContent.showPosterPlaceholder) {
                 AsyncImage(
                     model = cardContent.posterUrl,
                     contentDescription = "${cardContent.title} 海报",
-                    modifier = Modifier.fillMaxSize().then(sharedModifier),
+                    modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
                 )
             } else {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxSize().then(sharedModifier),
+                    modifier = Modifier.fillMaxSize(),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Tv,
@@ -488,7 +473,7 @@ private fun TvPosterWallCard(
             }
             // 底部渐变遮罩 + 标题压在遮罩之上，消除独立标题色块的「胶布感」。
             // 占位卡（无海报）的「暂无海报」图标+标签由外层 Box 的 contentAlignment=Center 居中，
-            // 标题压在底部遮罩上，两者空间分离、不堆叠；占位卡同样保留标题，避免无海报时无法识别剧集。
+            // 标题压在底部遮罩上，两者空间分离、不堆叠；占位卡同样保留标题，避免无海报时无法识别条目。
             Box(
                 modifier = Modifier
                     .fillMaxWidth()

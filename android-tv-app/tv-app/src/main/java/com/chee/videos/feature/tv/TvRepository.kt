@@ -4,7 +4,6 @@ import com.chee.videos.core.model.TvHomePayload
 import com.chee.videos.core.model.TvCatalogWallPayload
 import com.chee.videos.core.model.TvRemoteSessionDto
 import com.chee.videos.core.model.TvSearchPayload
-import com.chee.videos.core.model.TvSeriesDetailDto
 import com.chee.videos.core.model.TvTrackPreference
 import com.chee.videos.core.model.FeedVideoDto
 import com.chee.videos.core.repository.VideoRepository
@@ -28,7 +27,6 @@ interface TvRepository {
     suspend fun tvRemoteNext(sessionId: String): Result<TvRemoteSessionDto>
     suspend fun tvRemoteAutoNext(sessionId: String): Result<TvRemoteSessionDto>
     suspend fun endTvRemoteSession(sessionId: String, endedReason: String = "tv_back"): Result<Unit>
-    suspend fun fetchSeriesDetail(seriesId: String): Result<TvSeriesDetailDto>
     suspend fun readActiveBaseUrl(): String?
     suspend fun buildSourceUrl(videoId: String, profile: String? = null): String
     suspend fun reportHistory(videoId: String, watchSeconds: Int, completed: Boolean)
@@ -38,8 +36,6 @@ interface TvRepository {
     suspend fun saveTvAudioPreference(preference: TvTrackPreference?)
     suspend fun readTvSeekStepSeconds(): Int
     suspend fun saveTvSeekStepSeconds(seconds: Int)
-    suspend fun readTvSeriesAutoplayEnabled(): Boolean?
-    suspend fun saveTvSeriesAutoplayEnabled(enabled: Boolean)
 }
 
 @Singleton
@@ -82,9 +78,6 @@ class NetworkTvRepository @Inject constructor(
     override suspend fun endTvRemoteSession(sessionId: String, endedReason: String): Result<Unit> =
         videoRepository.endTvRemoteSession(sessionId, endedReason)
 
-    override suspend fun fetchSeriesDetail(seriesId: String): Result<TvSeriesDetailDto> =
-        videoRepository.fetchTvSeriesDetail(seriesId)
-
     override suspend fun readActiveBaseUrl(): String? =
         videoRepository.readActiveBaseUrl()
 
@@ -116,10 +109,4 @@ class NetworkTvRepository @Inject constructor(
         videoRepository.saveTvSeekStepSeconds(seconds)
     }
 
-    override suspend fun readTvSeriesAutoplayEnabled(): Boolean? =
-        videoRepository.readTvSeriesAutoplayEnabled()
-
-    override suspend fun saveTvSeriesAutoplayEnabled(enabled: Boolean) {
-        videoRepository.saveTvSeriesAutoplayEnabled(enabled)
-    }
 }

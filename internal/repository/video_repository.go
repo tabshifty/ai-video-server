@@ -1189,58 +1189,6 @@ WHERE id = $1`, jobID, status, errMsg)
 	return nil
 }
 
-func (r *VideoRepository) UpsertSeries(ctx context.Context, tmdbID int, title, overview, poster, backdrop string, firstAirDate *time.Time, seasons, episodes int) (int64, error) {
-	var id int64
-	err := r.pool.QueryRow(ctx, `
-INSERT INTO series(tmdb_id, title, overview, poster_path, backdrop_path, first_air_date, number_of_seasons, number_of_episodes)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-ON CONFLICT(tmdb_id)
-DO UPDATE SET title=EXCLUDED.title, overview=EXCLUDED.overview, poster_path=EXCLUDED.poster_path,
-              backdrop_path=EXCLUDED.backdrop_path, first_air_date=EXCLUDED.first_air_date,
-              number_of_seasons=EXCLUDED.number_of_seasons, number_of_episodes=EXCLUDED.number_of_episodes
-RETURNING id`, tmdbID, title, overview, poster, backdrop, firstAirDate, seasons, episodes).Scan(&id)
-	if err != nil {
-		return 0, fmt.Errorf("upsert series: %w", err)
-	}
-	return id, nil
-}
-
-func (r *VideoRepository) UpsertSeason(ctx context.Context, seriesID int64, seasonNumber int, name, overview, poster string, airDate *time.Time) (int64, error) {
-	var id int64
-	err := r.pool.QueryRow(ctx, `
-INSERT INTO seasons(series_id, season_number, name, overview, poster_path, air_date)
-VALUES ($1,$2,$3,$4,$5,$6)
-ON CONFLICT(series_id, season_number)
-DO UPDATE SET name=EXCLUDED.name, overview=EXCLUDED.overview, poster_path=EXCLUDED.poster_path, air_date=EXCLUDED.air_date
-RETURNING id`, seriesID, seasonNumber, name, overview, poster, airDate).Scan(&id)
-	if err != nil {
-		return 0, fmt.Errorf("upsert season: %w", err)
-	}
-	return id, nil
-}
-
-func (r *VideoRepository) UpsertEpisode(ctx context.Context, seasonID int64, episodeNumber int, title, overview, still string, runtime int, airDate *time.Time, videoID uuid.UUID, bindVideo bool) error {
-	var bindVideoID *uuid.UUID
-	if bindVideo && videoID != uuid.Nil {
-		bindVideoID = &videoID
-	}
-	_, err := r.pool.Exec(ctx, `
-INSERT INTO episodes(season_id, episode_number, title, overview, still_path, runtime, air_date, video_id)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-ON CONFLICT(season_id, episode_number)
-DO UPDATE SET title=EXCLUDED.title, overview=EXCLUDED.overview, still_path=EXCLUDED.still_path,
-              runtime=EXCLUDED.runtime, air_date=EXCLUDED.air_date,
-              video_id=CASE
-                WHEN $9::boolean THEN EXCLUDED.video_id
-                ELSE episodes.video_id
-              END
-`, seasonID, episodeNumber, title, overview, still, runtime, airDate, bindVideoID, bindVideo)
-	if err != nil {
-		return fmt.Errorf("upsert episode: %w", err)
-	}
-	return nil
-}
-
 func IsNotFound(err error) bool {
 	return errors.Is(err, pgx.ErrNoRows)
 }

@@ -2,7 +2,7 @@
 // 这里只处理元数据、表单归一化和状态判定，不发起请求，便于单独测试。
 
 export const ACTIVE_IMPORT_STATUSES = ['queued', 'hashing', 'copying', 'creating']
-export const VIDEO_IMPORT_TYPES = ['short', 'movie', 'episode', 'av']
+export const VIDEO_IMPORT_TYPES = ['short', 'movie', 'av']
 
 const ACTIVE_IMPORT_STATUS_SET = new Set(ACTIVE_IMPORT_STATUSES)
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i

@@ -26,7 +26,6 @@ import (
 type taskEnqueuer interface {
 	EnqueueTranscode(queue.TranscodePayload) error
 	EnqueueScrapeMovie(queue.ScrapePayload) error
-	EnqueueScrapeTV(queue.ScrapePayload) error
 	EnqueueScrapeAV(queue.ScrapePayload) error
 	EnqueueScrapeRetag(queue.RetagScrapePayload) error
 	EnqueueOrphanFileScan() error
@@ -192,11 +191,7 @@ func (a *API) Register(r *gin.Engine) {
 		v1.GET("/tv/search", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.TVSearch)
 		v1.GET("/tv/screensaver/images", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.TVScreensaverImages)
 		v1.GET("/tv/catalog", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.TVCatalogWall)
-		v1.GET("/tv/series/:id", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.TVSeriesDetail)
 		v1.GET("/tv/iptv/channels", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.TVIPTVChannels)
-		v1.GET("/tv/series/:id/poster", a.TVSeriesPoster)
-		v1.GET("/tv/series/:id/backdrop", a.TVSeriesBackdrop)
-		v1.GET("/tv/series/:id/seasons/:season/episodes/:episode/still", a.TVEpisodeStill)
 		v1.GET("/image-collections", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.AppImageCollections)
 		v1.GET("/image-collections/:id", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.AppImageCollectionDetail)
 		v1.GET("/short/collections", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.AppShortCollections)
@@ -280,17 +275,6 @@ func (a *API) Register(r *gin.Engine) {
 			admin.POST("/videos/:id/thumbnail/capture", a.AdminCaptureVideoThumbnail)
 			admin.PUT("/videos/:id", a.AdminUpdateVideo)
 			admin.DELETE("/videos/:id", a.AdminDeleteVideo)
-			admin.GET("/tv/series", a.AdminTVSeries)
-			admin.GET("/tv/series/:id", a.AdminTVSeriesDetail)
-			admin.POST("/tv/series", a.AdminCreateTVSeries)
-			admin.PUT("/tv/series/:id", a.AdminUpdateTVSeries)
-			admin.DELETE("/tv/series/:id", a.AdminDeleteTVSeries)
-			admin.POST("/tv/series/:id/seasons", a.AdminCreateTVSeason)
-			admin.PUT("/tv/seasons/:id", a.AdminUpdateTVSeason)
-			admin.DELETE("/tv/seasons/:id", a.AdminDeleteTVSeason)
-			admin.POST("/tv/seasons/:id/episodes", a.AdminCreateTVEpisode)
-			admin.PUT("/tv/episodes/:id", a.AdminUpdateTVEpisode)
-			admin.DELETE("/tv/episodes/:id", a.AdminDeleteTVEpisode)
 			admin.POST("/videos/:id/retranscode", a.AdminRetranscodeVideo)
 			admin.GET("/videos/:id/rotation", a.AdminVideoRotation)
 			admin.POST("/videos/:id/rotation/preview", a.AdminPreviewVideoRotation)

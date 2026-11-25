@@ -32,25 +32,21 @@ type UploadAttachRequest struct {
 }
 
 type AdminScrapePreviewRequest struct {
-	VideoID       string `json:"video_id" example:"8fbe33de-0189-4972-a7c5-b77c9e75b859"`
-	Title         string `json:"title" example:"庆余年第一季第一集"`
-	Year          int    `json:"year" example:"2019"`
-	Type          string `json:"type" example:"tv"`
-	SeasonNumber  int    `json:"season_number" example:"1"`
-	EpisodeNumber int    `json:"episode_number" example:"1"`
+	VideoID string `json:"video_id" example:"8fbe33de-0189-4972-a7c5-b77c9e75b859"`
+	Title   string `json:"title" example:"庆余年第一季第一集"`
+	Year    int    `json:"year" example:"2019"`
+	Type    string `json:"type" example:"movie"`
 }
 
 type AdminScrapeConfirmRequest struct {
-	VideoID       string                 `json:"video_id" example:"8fbe33de-0189-4972-a7c5-b77c9e75b859"`
-	TMDBID        int                    `json:"tmdb_id" example:"27205"`
-	ExternalID    string                 `json:"external_id" example:"xYz123"`
-	Title         string                 `json:"title" example:"盗梦空间"`
-	Overview      string                 `json:"overview" example:"自定义简介"`
-	PosterURL     string                 `json:"poster_url" example:"https://image.tmdb.org/t/p/original/xxx.jpg"`
-	ReleaseDate   string                 `json:"release_date" example:"2010-07-16"`
-	Metadata      map[string]interface{} `json:"metadata"`
-	SeasonNumber  int                    `json:"season_number" example:"1"`
-	EpisodeNumber int                    `json:"episode_number" example:"2"`
+	VideoID     string                 `json:"video_id" example:"8fbe33de-0189-4972-a7c5-b77c9e75b859"`
+	TMDBID      int                    `json:"tmdb_id" example:"27205"`
+	ExternalID  string                 `json:"external_id" example:"xYz123"`
+	Title       string                 `json:"title" example:"盗梦空间"`
+	Overview    string                 `json:"overview" example:"自定义简介"`
+	PosterURL   string                 `json:"poster_url" example:"https://image.tmdb.org/t/p/original/xxx.jpg"`
+	ReleaseDate string                 `json:"release_date" example:"2010-07-16"`
+	Metadata    map[string]interface{} `json:"metadata"`
 }
 
 type AdminActorScrapePreviewRequest struct {

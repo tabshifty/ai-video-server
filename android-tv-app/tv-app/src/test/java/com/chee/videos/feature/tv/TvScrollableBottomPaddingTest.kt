@@ -21,11 +21,7 @@ class TvScrollableBottomPaddingTest {
     @Test
     fun `immersive tv player page does not reuse scroll bottom safe padding`() {
         assertSourceNotContains(
-            path = "src/main/java/com/chee/videos/feature/tv/TvSeriesPlayerScreen.kt",
-            pattern = "TvLayoutSpec.scrollBottomSafePaddingDp",
-        )
-        assertSourceNotContains(
-            path = "src/main/java/com/chee/videos/feature/tv/TvSeriesDetailScreen.kt",
+            path = "src/main/java/com/chee/videos/feature/tv/TvLongFormPlayerScreen.kt",
             pattern = "TvLayoutSpec.scrollBottomSafePaddingDp",
         )
     }

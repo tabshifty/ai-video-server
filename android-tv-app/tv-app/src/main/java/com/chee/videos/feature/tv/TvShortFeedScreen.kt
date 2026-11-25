@@ -136,7 +136,7 @@ fun TvShortFeedScreen(
     var chromeHideJob by remember { mutableStateOf<Job?>(null) }
     var playbackRetryNonce by remember { mutableIntStateOf(0) }
     var playbackAttemptSequence by remember { mutableLongStateOf(0L) }
-    // 双按返回确认：与长视频/电视剧播放器同款状态机（复用 resolveTvPlayerBackAction）。
+    // 双按返回确认：与长视频播放器同款状态机（复用 resolveTvPlayerBackAction）。
     var backPromptAtMillis by remember { mutableStateOf<Long?>(null) }
     var showBackConfirmPrompt by remember { mutableStateOf(false) }
 

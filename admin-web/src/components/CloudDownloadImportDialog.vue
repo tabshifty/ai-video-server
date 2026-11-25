@@ -41,7 +41,6 @@ const emit = defineEmits(['update:modelValue', 'submitted', 'closed', 'dirty', '
 const videoTypeOptions = [
   { value: 'short', label: '短视频' },
   { value: 'movie', label: '电影' },
-  { value: 'episode', label: '剧集分集' },
   { value: 'av', label: 'AV' }
 ]
 const avSiteCategoryOptions = [

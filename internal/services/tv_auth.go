@@ -28,12 +28,8 @@ type tvAuthRepository interface {
 	ApproveTVAuthSession(ctx context.Context, sessionID uuid.UUID, user models.User, tokens models.AuthTokens, approvedAt time.Time) error
 	DenyTVAuthSession(ctx context.Context, sessionID uuid.UUID) error
 	GetUserByID(ctx context.Context, userID uuid.UUID) (models.User, error)
-	ListActiveTVSeriesSummaries(ctx context.Context, limit, offset int) ([]models.TvSeriesSummaryDto, int, error)
-	ListTVSeriesSummariesOrdered(ctx context.Context, orderClause string, limit, offset int) ([]models.TvSeriesSummaryDto, int, error)
-	SearchTVSeriesSummaries(ctx context.Context, q string, limit, offset int) ([]models.TvSeriesSummaryDto, int, error)
 	SearchVideos(ctx context.Context, q, typ string, collectionID *uuid.UUID, limit, offset int) ([]models.VideoListItem, int, error)
 	SearchVideosOrdered(ctx context.Context, q, typ string, orderClause string, collectionID *uuid.UUID, limit, offset int) ([]models.VideoListItem, int, error)
-	GetTVContinueWatching(ctx context.Context, userID uuid.UUID) (*models.TvContinueWatchingDto, error)
 	ContinueWatching(ctx context.Context, userID uuid.UUID, limit, offset int) ([]models.HistoryItem, int, error)
 }
 
@@ -52,19 +48,6 @@ func normalizeTVCatalogWallSort(sortBy, sortOrder string) tvCatalogWallSort {
 		order = "desc"
 	}
 	return tvCatalogWallSort{By: by, Order: order}
-}
-
-func tvCatalogWallSeriesOrderClause(sort tvCatalogWallSort) string {
-	if sort.By == "release" {
-		if sort.Order == "asc" {
-			return "s.first_air_date ASC NULLS LAST, s.title ASC"
-		}
-		return "s.first_air_date DESC NULLS LAST, s.title ASC"
-	}
-	if sort.Order == "asc" {
-		return "MAX(v.created_at) ASC NULLS LAST, s.title ASC"
-	}
-	return "MAX(v.created_at) DESC NULLS LAST, s.title ASC"
 }
 
 func tvCatalogWallVideoOrderClause(sort tvCatalogWallSort) string {
@@ -187,28 +170,12 @@ func (s *AppService) DenyTVAuthSession(ctx context.Context, sessionID uuid.UUID)
 	return s.repo.DenyTVAuthSession(ctx, sessionID)
 }
 
-func buildTVHomeVideoFromSeries(dto models.TvSeriesSummaryDto) models.TvHomeVideoDto {
-	return models.TvHomeVideoDto{
-		ID:          fmt.Sprintf("%d", dto.ID),
-		Type:        "tv",
-		Title:       dto.Title,
-		Overview:    dto.Overview,
-		PosterURL:   dto.PosterURL,
-		BackdropURL: dto.BackdropURL,
-	}
-}
-
 func buildTVHomeVideoFromListItem(item models.VideoListItem) models.TvHomeVideoDto {
-	overview := ""
-	if len(item.Metadata) > 0 {
-		overview = ""
-	}
 	videoType := normalizeTVSearchType(item.Type)
 	return models.TvHomeVideoDto{
 		ID:          item.ID.String(),
 		Type:        videoType,
 		Title:       item.Title,
-		Overview:    overview,
 		PosterURL:   item.ThumbnailPath,
 		BackdropURL: resolveTVHomeVideoBackdropURL(item, videoType),
 		VideoID:     item.ID.String(),
@@ -275,21 +242,6 @@ func firstNonBlankString(values ...string) string {
 	return ""
 }
 
-func buildTVCatalogWallSeriesItems(items []models.TvSeriesSummaryDto) []models.TvCatalogWallItemDto {
-	out := make([]models.TvCatalogWallItemDto, 0, len(items))
-	for _, item := range items {
-		out = append(out, models.TvCatalogWallItemDto{
-			ID:          fmt.Sprintf("%d", item.ID),
-			Type:        "tv",
-			Title:       item.Title,
-			Overview:    item.Overview,
-			PosterURL:   item.PosterURL,
-			BackdropURL: item.BackdropURL,
-		})
-	}
-	return out
-}
-
 func buildTVCatalogWallVideoItems(items []models.VideoListItem, videoType string) []models.TvCatalogWallItemDto {
 	out := make([]models.TvCatalogWallItemDto, 0, len(items))
 	for _, item := range items {
@@ -301,7 +253,6 @@ func buildTVCatalogWallVideoItems(items []models.VideoListItem, videoType string
 			ID:          item.ID.String(),
 			Type:        normalizedType,
 			Title:       item.Title,
-			Overview:    "",
 			PosterURL:   item.ThumbnailPath,
 			BackdropURL: item.ThumbnailPath,
 		})
@@ -325,8 +276,6 @@ func buildTVCatalogWallPayload(
 
 func normalizeTVSearchType(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "episode":
-		return "tv"
 	case "movie":
 		return "movie"
 	case "av":
@@ -336,25 +285,25 @@ func normalizeTVSearchType(raw string) string {
 	}
 }
 
+func normalizeTVHomeKind(kind string) string {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "movie":
+		return "movie"
+	case "av":
+		return "av"
+	default:
+		return "movie"
+	}
+}
+
 func buildTVSearchPayload(
 	page int,
 	pageSize int,
-	series []models.TvSeriesSummaryDto,
 	movies []models.VideoListItem,
 	avs []models.VideoListItem,
 	total int,
 ) models.TvSearchPayload {
-	items := make([]models.TvSearchResultDto, 0, len(series)+len(movies)+len(avs))
-	for _, item := range series {
-		items = append(items, models.TvSearchResultDto{
-			ID:          fmt.Sprintf("%d", item.ID),
-			Type:        "tv",
-			Title:       item.Title,
-			Overview:    item.Overview,
-			PosterURL:   item.PosterURL,
-			BackdropURL: item.BackdropURL,
-		})
-	}
+	items := make([]models.TvSearchResultDto, 0, len(movies)+len(avs))
 	for _, item := range movies {
 		items = append(items, models.TvSearchResultDto{
 			ID:          item.ID.String(),
@@ -402,10 +351,6 @@ func (s *AppService) TVSearch(ctx context.Context, q string, page, pageSize int)
 		return models.TvSearchPayload{Items: []models.TvSearchResultDto{}, Page: page, PageSize: pageSize}, nil
 	}
 
-	series, totalSeries, err := s.repo.SearchTVSeriesSummaries(ctx, query, pageSize, (page-1)*pageSize)
-	if err != nil {
-		return models.TvSearchPayload{}, err
-	}
 	movies, totalMovies, err := s.repo.SearchVideos(ctx, query, "movie", nil, pageSize, (page-1)*pageSize)
 	if err != nil {
 		return models.TvSearchPayload{}, err
@@ -414,49 +359,34 @@ func (s *AppService) TVSearch(ctx context.Context, q string, page, pageSize int)
 	if err != nil {
 		return models.TvSearchPayload{}, err
 	}
-	return buildTVSearchPayload(page, pageSize, series, movies, avs, totalSeries+totalMovies+totalAV), nil
+	return buildTVSearchPayload(page, pageSize, movies, avs, totalMovies+totalAV), nil
 }
 
-func (s *AppService) buildTVHomeContinueWatching(ctx context.Context, userID uuid.UUID) (*models.TvContinueWatchingDto, error) {
-	continueWatching, err := s.repo.GetTVContinueWatching(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	if continueWatching != nil {
-		continueWatching.Type = "tv"
-		return continueWatching, nil
-	}
-
+func (s *AppService) buildTVHomeContinueWatching(ctx context.Context, userID uuid.UUID, kind string) (*models.TvContinueWatchingDto, error) {
 	items, _, err := s.repo.ContinueWatching(ctx, userID, 10, 0)
 	if err != nil {
 		return nil, err
 	}
 	for _, item := range items {
-		switch normalizeTVSearchType(item.Type) {
-		case "movie", "av":
-			return &models.TvContinueWatchingDto{
-				Type:            normalizeTVSearchType(item.Type),
-				SeriesTitle:     item.Title,
-				VideoID:         item.VideoID.String(),
-				PosterURL:       item.ThumbnailPath,
-				BackdropURL:     item.ThumbnailPath,
-				WatchSeconds:    item.WatchSeconds,
-				DurationSeconds: item.Duration,
-				ProgressPercent: int(item.Progress * 100),
-			}, nil
+		itemType := normalizeTVSearchType(item.Type)
+		if itemType != kind {
+			continue
 		}
+		return &models.TvContinueWatchingDto{
+			Type:            itemType,
+			Title:           item.Title,
+			VideoID:         item.VideoID.String(),
+			PosterURL:       item.ThumbnailPath,
+			BackdropURL:     item.ThumbnailPath,
+			WatchSeconds:    item.WatchSeconds,
+			DurationSeconds: item.Duration,
+			ProgressPercent: int(item.Progress * 100),
+		}, nil
 	}
 	return nil, nil
 }
 
 func (s *AppService) TVHome(ctx context.Context, userID uuid.UUID, q string, page, pageSize int, kindOpt ...string) (models.TvHomePayload, error) {
-	if strings.TrimSpace(q) != "" {
-		legacy, err := s.tvHomeLegacy(ctx, userID, q, page, pageSize)
-		if err != nil {
-			return models.TvHomePayload{}, err
-		}
-		return legacy, nil
-	}
 	if page < 1 {
 		page = 1
 	}
@@ -466,51 +396,11 @@ func (s *AppService) TVHome(ctx context.Context, userID uuid.UUID, q string, pag
 	if pageSize > 100 {
 		pageSize = 100
 	}
-	kind := "tv"
+	kind := "movie"
 	if len(kindOpt) > 0 {
 		kind = normalizeTVHomeKind(kindOpt[0])
 	}
-	if len(kindOpt) > 0 && strings.TrimSpace(kindOpt[0]) != "" {
-		return s.tvHomeTyped(ctx, userID, kind, page, pageSize)
-	}
-
-	series, _, err := s.repo.ListActiveTVSeriesSummaries(ctx, min(pageSize, 12), 0)
-	if err != nil {
-		return models.TvHomePayload{}, err
-	}
-	movies, _, err := s.repo.SearchVideos(ctx, "", "movie", nil, min(pageSize, 12), 0)
-	if err != nil {
-		return models.TvHomePayload{}, err
-	}
-	avs, _, err := s.repo.SearchVideos(ctx, "", "av", nil, min(pageSize, 12), 0)
-	if err != nil {
-		return models.TvHomePayload{}, err
-	}
-	continueWatching, err := s.buildTVHomeContinueWatching(ctx, userID)
-	if err != nil {
-		return models.TvHomePayload{}, err
-	}
-
-	payload := models.TvHomePayload{
-		ContinueWatching: continueWatching,
-		Sections:         buildTVSections(series, time.Now()),
-		SearchResults:    []models.TvSeriesSummaryDto{},
-		TvSeries:         make([]models.TvHomeVideoDto, 0, len(series)),
-		Movies:           make([]models.TvHomeVideoDto, 0, len(movies)),
-		AV:               make([]models.TvHomeVideoDto, 0, len(avs)),
-		Page:             page,
-		PageSize:         pageSize,
-	}
-	for _, item := range series {
-		payload.TvSeries = append(payload.TvSeries, buildTVHomeVideoFromSeries(item))
-	}
-	for _, item := range movies {
-		payload.Movies = append(payload.Movies, buildTVHomeVideoFromListItem(item))
-	}
-	for _, item := range avs {
-		payload.AV = append(payload.AV, buildTVHomeVideoFromListItem(item))
-	}
-	return payload, nil
+	return s.tvHomeTyped(ctx, userID, kind, page, pageSize)
 }
 
 func (s *AppService) tvHomeTyped(
@@ -521,42 +411,49 @@ func (s *AppService) tvHomeTyped(
 	pageSize int,
 ) (models.TvHomePayload, error) {
 	limit := min(pageSize, 12)
-	switch normalizeTVHomeKind(kind) {
-	case "tv":
-		series, _, err := s.repo.ListActiveTVSeriesSummaries(ctx, limit, 0)
-		if err != nil {
-			return models.TvHomePayload{}, err
-		}
-		continueWatching, err := s.buildTVHomeContinueWatching(ctx, userID)
-		if err != nil {
-			return models.TvHomePayload{}, err
-		}
-		if continueWatching != nil && continueWatching.Type != "tv" {
-			continueWatching = nil
-		}
-		updates := make([]models.TvHomeVideoDto, 0, len(series))
-		for _, item := range series {
-			updates = append(updates, buildTVHomeVideoFromSeries(item))
-		}
-		return buildTypedTVHomePayload("tv", continueWatching, updates, page, pageSize), nil
-	case "movie", "av":
-		normalizedKind := normalizeTVHomeKind(kind)
-		updates, _, err := s.repo.SearchVideos(ctx, "", normalizedKind, nil, limit, 0)
-		if err != nil {
-			return models.TvHomePayload{}, err
-		}
-		history, _, err := s.repo.ContinueWatching(ctx, userID, limit, 0)
-		if err != nil {
-			return models.TvHomePayload{}, err
-		}
-		updateDtos := make([]models.TvHomeVideoDto, 0, len(updates))
-		for _, item := range updates {
-			updateDtos = append(updateDtos, buildTVHomeVideoFromListItem(item))
-		}
-		return buildTypedTVHomePayload(normalizedKind, nil, updateDtos, page, pageSize, history...), nil
-	default:
-		return models.TvHomePayload{}, fmt.Errorf("unsupported tv home kind: %s", kind)
+	normalizedKind := normalizeTVHomeKind(kind)
+	updates, _, err := s.repo.SearchVideos(ctx, "", normalizedKind, nil, limit, 0)
+	if err != nil {
+		return models.TvHomePayload{}, err
 	}
+	updateDtos := make([]models.TvHomeVideoDto, 0, len(updates))
+	for _, item := range updates {
+		updateDtos = append(updateDtos, buildTVHomeVideoFromListItem(item))
+	}
+	continueWatching, err := s.buildTVHomeContinueWatching(ctx, userID, normalizedKind)
+	if err != nil {
+		return models.TvHomePayload{}, err
+	}
+	recentWatching := []models.TvHomeVideoDto{}
+	if continueWatching != nil {
+		recentWatching = append(recentWatching, models.TvHomeVideoDto{
+			ID:              continueWatching.VideoID,
+			Type:            continueWatching.Type,
+			Title:           continueWatching.Title,
+			PosterURL:       continueWatching.PosterURL,
+			BackdropURL:     continueWatching.BackdropURL,
+			VideoID:         continueWatching.VideoID,
+			ProgressPercent: continueWatching.ProgressPercent,
+		})
+	}
+	payload := models.TvHomePayload{
+		Kind:             normalizedKind,
+		ContinueWatching: continueWatching,
+		RecentWatching:   recentWatching,
+		RecentUpdates:    updateDtos,
+		Page:             page,
+		PageSize:         pageSize,
+	}
+	if len(updateDtos) > 0 && payload.Featured == nil {
+		featured := updateDtos[0]
+		payload.Featured = &featured
+	}
+	if normalizedKind == "movie" {
+		payload.Movies = updateDtos
+	} else {
+		payload.AV = updateDtos
+	}
+	return payload, nil
 }
 
 func (s *AppService) TVCatalogWall(
@@ -578,52 +475,15 @@ func (s *AppService) TVCatalogWall(
 	}
 	offset := (page - 1) * pageSize
 	sort := normalizeTVCatalogWallSort(sortBy, sortOrder)
-	switch strings.TrimSpace(strings.ToLower(kind)) {
-	case "recent", "tv":
-		items, total, err := s.repo.ListTVSeriesSummariesOrdered(ctx, tvCatalogWallSeriesOrderClause(sort), pageSize, offset)
-		if err != nil {
-			return models.PageResult[models.TvCatalogWallItemDto]{}, err
-		}
-		return buildTVCatalogWallPayload(page, pageSize, total, buildTVCatalogWallSeriesItems(items)), nil
-	case "binge":
-		items, total, err := s.repo.ListBingeTVSeriesSummaries(ctx, pageSize, offset)
-		if err != nil {
-			return models.PageResult[models.TvCatalogWallItemDto]{}, err
-		}
-		return buildTVCatalogWallPayload(page, pageSize, total, buildTVCatalogWallSeriesItems(items)), nil
-	case "classic":
-		items, total, err := s.repo.ListClassicTVSeriesSummaries(ctx, pageSize, offset)
-		if err != nil {
-			return models.PageResult[models.TvCatalogWallItemDto]{}, err
-		}
-		return buildTVCatalogWallPayload(page, pageSize, total, buildTVCatalogWallSeriesItems(items)), nil
-	case "movie", "av":
-		items, total, err := s.repo.SearchVideosOrdered(ctx, "", kind, tvCatalogWallVideoOrderClause(sort), nil, pageSize, offset)
-		if err != nil {
-			return models.PageResult[models.TvCatalogWallItemDto]{}, err
-		}
-		return buildTVCatalogWallPayload(page, pageSize, total, buildTVCatalogWallVideoItems(items, kind)), nil
-	default:
+	normalizedKind := normalizeTVSearchType(kind)
+	if normalizedKind != "movie" && normalizedKind != "av" {
 		return models.PageResult[models.TvCatalogWallItemDto]{}, fmt.Errorf("unsupported tv wall kind: %s", kind)
 	}
-}
-
-func (s *AppService) tvHomeLegacy(ctx context.Context, userID uuid.UUID, q string, page, pageSize int) (models.TvHomePayload, error) {
-	if page < 1 {
-		page = 1
-	}
-	if pageSize <= 0 {
-		pageSize = 20
-	}
-	if pageSize > 100 {
-		pageSize = 100
-	}
-	offset := (page - 1) * pageSize
-	items, _, err := s.repo.SearchTVSeriesSummaries(ctx, q, pageSize, offset)
+	items, total, err := s.repo.SearchVideosOrdered(ctx, "", normalizedKind, tvCatalogWallVideoOrderClause(sort), nil, pageSize, offset)
 	if err != nil {
-		return models.TvHomePayload{}, err
+		return models.PageResult[models.TvCatalogWallItemDto]{}, err
 	}
-	return buildTVHomePayload(q, nil, items, page, pageSize), nil
+	return buildTVCatalogWallPayload(page, pageSize, total, buildTVCatalogWallVideoItems(items, normalizedKind)), nil
 }
 
 func min(a, b int) int {

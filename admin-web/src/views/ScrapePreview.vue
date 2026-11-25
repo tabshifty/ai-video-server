@@ -12,11 +12,10 @@ import { scrapeConfirm, scrapePreview } from '../api/admin'
 import {
   buildScrapeConfirmPayload,
   buildScrapePreviewPayload,
-  resolveTVPreviewState,
   toPositiveInt
 } from './scrapePreview.helpers'
 
-const form = reactive({ video_id: '', title: '', year: null, type: 'movie', season_number: null, episode_number: null })
+const form = reactive({ video_id: '', title: '', year: null, type: 'movie' })
 const edit = reactive({
   video_id: '',
   tmdb_id: 0,
@@ -56,25 +55,17 @@ onMounted(() => {
   const title = typeof route.query.title === 'string' ? route.query.title.trim() : ''
   const type = typeof route.query.type === 'string' ? route.query.type.trim() : ''
   const year = toPositiveInt(route.query.year)
-  const seasonNumber = toPositiveInt(route.query.season_number)
-  const episodeNumber = toPositiveInt(route.query.episode_number)
   if (videoID) {
     form.video_id = videoID
   }
   if (title) {
     form.title = title
   }
-  if (type === 'tv' || type === 'movie') {
+  if (type === 'movie') {
     form.type = type
   }
   if (year > 0) {
     form.year = year
-  }
-  if (seasonNumber > 0) {
-    form.season_number = seasonNumber
-  }
-  if (episodeNumber > 0) {
-    form.episode_number = episodeNumber
   }
 })
 
@@ -91,9 +82,6 @@ function extractErrorMessage(error, fallback) {
 }
 
 function mediaTypeLabel(type) {
-  if (type === 'tv') {
-    return '剧集'
-  }
   if (type === 'movie') {
     return '电影'
   }
@@ -184,34 +172,18 @@ function resolvePoster(urlOrPath) {
 
 function syncEditFromCandidate(item) {
   const mediaType = item?.media_type_hint
-  if (mediaType === 'movie' || mediaType === 'tv' || mediaType === 'av') {
+  if (mediaType === 'movie' || mediaType === 'av') {
     form.type = mediaType
-  }
-  if (mediaType === 'tv') {
-    const parsedState = resolveTVPreviewState(item, form)
-    if (parsedState.title) {
-      form.title = parsedState.title
-    }
-    form.season_number = parsedState.season_number
-    form.episode_number = parsedState.episode_number
   }
   const tmdbID = Number(item?.tmdb_id || 0)
   edit.video_id = item.video_id || form.video_id
   edit.tmdb_id = Number.isFinite(tmdbID) && tmdbID > 0 ? Math.trunc(tmdbID) : 0
   edit.external_id = item.external_id || ''
-  if (mediaType === 'tv') {
-    edit.title = ''
-    edit.overview = ''
-    edit.poster_url = ''
-    edit.backdrop_url = ''
-    edit.release_date = ''
-  } else {
-    edit.title = item.title || ''
-    edit.overview = item.overview || ''
-    edit.poster_url = item.poster_url || item.poster_path || ''
-    edit.backdrop_url = item.backdrop_url || item.backdrop_path || ''
-    edit.release_date = item.release_date || ''
-  }
+  edit.title = item.title || ''
+  edit.overview = item.overview || ''
+  edit.poster_url = item.poster_url || item.poster_path || ''
+  edit.backdrop_url = item.backdrop_url || item.backdrop_path || ''
+  edit.release_date = item.release_date || ''
   edit.metadata = item.metadata || {}
 }
 
@@ -252,19 +224,6 @@ async function doSave() {
       ElMessage.warning('请先查询并选择一个 AV 候选结果')
       return
     }
-  } else if (form.type === 'tv') {
-    const seasonNumber = toPositiveInt(form.season_number)
-    const episodeNumber = toPositiveInt(form.episode_number)
-    const tmdbID = Number(edit.tmdb_id)
-    if (!Number.isFinite(tmdbID) || tmdbID <= 0) {
-      ElMessage.warning('请先查询并选择一个剧集候选结果')
-      return
-    }
-    if (seasonNumber <= 0 || episodeNumber <= 0) {
-      ElMessage.warning('剧集刮削必须填写季数和集数')
-      return
-    }
-    edit.tmdb_id = Math.trunc(tmdbID)
   } else {
     const tmdbID = Number(edit.tmdb_id)
     if (!Number.isFinite(tmdbID) || tmdbID <= 0) {
@@ -311,28 +270,7 @@ async function doSave() {
             <el-form-item label="类型">
               <el-select v-model="form.type" :disabled="previewLoading || saveLoading">
                 <el-option label="电影" value="movie" />
-                <el-option label="剧集" value="tv" />
               </el-select>
-            </el-form-item>
-            <el-form-item v-if="form.type === 'tv'" label="季/集">
-              <div class="tv-episode-fields">
-                <el-input-number
-                  v-model="form.season_number"
-                  :min="1"
-                  :step="1"
-                  controls-position="right"
-                  :disabled="previewLoading || saveLoading"
-                />
-                <span class="tv-episode-divider">季</span>
-                <el-input-number
-                  v-model="form.episode_number"
-                  :min="1"
-                  :step="1"
-                  controls-position="right"
-                  :disabled="previewLoading || saveLoading"
-                />
-                <span class="tv-episode-divider">集</span>
-              </div>
             </el-form-item>
           </el-form>
         </template>
@@ -340,7 +278,7 @@ async function doSave() {
 
       <SectionCard>
         <template #title>候选列表</template>
-        <template #description>输入视频信息后检索候选，支持电影与剧集两种类型。</template>
+        <template #description>输入视频信息后检索候选，支持电影与 AV 两种类型。</template>
         <div v-loading="previewLoading" class="candidate-list-shell">
           <EmptyState
             v-if="!candidates.length"
@@ -402,13 +340,6 @@ async function doSave() {
 
           <p class="detail-overview">{{ toText(selectedCandidate.overview) }}</p>
 
-          <div v-if="candidateMediaType(selectedCandidate) === 'tv' && form.season_number && form.episode_number" class="episode-box">
-            <div class="episode-title">目标分集</div>
-            <div class="episode-content">
-              第 {{ toNumberText(form.season_number) }} 季 · 第 {{ toNumberText(form.episode_number) }} 集
-            </div>
-          </div>
-
           <el-descriptions border :column="2" size="small" class="detail-table">
             <el-descriptions-item v-if="candidateMediaType(selectedCandidate) === 'av'" label="番号">
               {{ toText(selectedCandidate.av_code) }}
@@ -420,21 +351,11 @@ async function doSave() {
             </el-descriptions-item>
             <el-descriptions-item label="状态">{{ toText(selectedMetadata.status) }}</el-descriptions-item>
             <el-descriptions-item label="节目类型">{{ toText(selectedMetadata.type) }}</el-descriptions-item>
-            <el-descriptions-item label="季数">{{ toNumberText(selectedMetadata.number_of_seasons) }}</el-descriptions-item>
-            <el-descriptions-item label="总集数">{{ toNumberText(selectedMetadata.number_of_episodes) }}</el-descriptions-item>
             <el-descriptions-item label="语言">{{ joinArray(selectedMetadata.languages) }}</el-descriptions-item>
             <el-descriptions-item label="原产国">{{ joinArray(selectedMetadata.origin_country) }}</el-descriptions-item>
             <el-descriptions-item label="平台">{{ joinObjectField(selectedMetadata.networks, 'name') }}</el-descriptions-item>
             <el-descriptions-item label="制作公司">{{ joinObjectField(selectedMetadata.production_companies, 'name') }}</el-descriptions-item>
           </el-descriptions>
-
-          <div v-if="selectedMetadata.last_episode_to_air" class="episode-box">
-            <div class="episode-title">最近播出集</div>
-            <div class="episode-content">
-              {{ toText(selectedMetadata.last_episode_to_air.name) }}
-              （第 {{ toNumberText(selectedMetadata.last_episode_to_air.episode_number) }} 集，{{ toText(selectedMetadata.last_episode_to_air.air_date) }}）
-            </div>
-          </div>
 
           <el-collapse>
             <el-collapse-item title="查看原始 metadata JSON" name="metadata-json">
@@ -462,13 +383,6 @@ async function doSave() {
           <el-form-item v-else label="AVID">
             <el-input v-model="edit.external_id" :disabled="saveLoading" />
           </el-form-item>
-          <el-alert
-            v-if="form.type === 'tv'"
-            type="info"
-            :closable="false"
-            title="电视剧确认会按上方季/集绑定具体分集；标题、简介、海报和日期留空时将自动使用目标分集元数据。"
-            style="margin-bottom: 16px"
-          />
           <el-form-item label="标题"><el-input v-model="edit.title" :disabled="saveLoading" /></el-form-item>
           <el-form-item label="简介"><el-input v-model="edit.overview" type="textarea" :rows="3" :disabled="saveLoading" /></el-form-item>
           <el-form-item label="海报URL"><el-input v-model="edit.poster_url" :disabled="saveLoading" /></el-form-item>
@@ -498,7 +412,7 @@ async function doSave() {
 
 .scrape-filter-form {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--space-2);
   width: 100%;
 }
@@ -536,26 +450,9 @@ async function doSave() {
   width: 8rem;
 }
 
-.scrape-filter-form :deep(.tv-episode-fields) {
-  width: 13rem;
-}
-
 /* 数字输入在表单里保持左对齐，与文本输入一致 */
 .scrape-preview-page :deep(.el-input-number .el-input__inner) {
   text-align: left;
-}
-
-.tv-episode-fields {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
-}
-
-.tv-episode-divider {
-  color: var(--text-muted);
-  font-size: 13px;
 }
 
 .candidate-list-shell {
@@ -659,23 +556,6 @@ async function doSave() {
 
 .detail-table {
   margin-top: 4px;
-}
-
-.episode-box {
-  border: 1px dashed var(--line-soft);
-  border-radius: var(--radius-md);
-  padding: var(--space-3);
-  background: var(--bg-surface-strong);
-}
-
-.episode-title {
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.episode-content {
-  margin-top: 6px;
-  color: var(--text-secondary);
 }
 
 .json-box {

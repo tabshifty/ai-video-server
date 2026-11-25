@@ -16,7 +16,7 @@ class TvPosterWallViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val repository: TvRepository,
 ) : ViewModel() {
-    private val wallKind = decodeTvRouteArg(savedStateHandle[TvCatalogWallKindArg]).ifBlank { "tv" }
+    private val wallKind = decodeTvRouteArg(savedStateHandle[TvCatalogWallKindArg]).ifBlank { "movie" }
     private val wallTitle = decodeTvRouteArg(savedStateHandle[TvCatalogWallTitleArg])
     private val wallSpec = resolveTvCatalogWallSpec(wallKind, wallTitle)
     private var requestVersion = 0

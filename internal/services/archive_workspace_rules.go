@@ -303,7 +303,7 @@ func validateWorkspaceConfig(c ArchiveWorkspaceConfig) error {
 	if c.TitleMode != nil && *c.TitleMode != "uniform" && *c.TitleMode != "filename" {
 		return fmt.Errorf("标题模式无效")
 	}
-	if c.VideoType != nil && *c.VideoType != "short" && *c.VideoType != "movie" && *c.VideoType != "episode" && *c.VideoType != "av" {
+	if c.VideoType != nil && *c.VideoType != "short" && *c.VideoType != "movie" && *c.VideoType != "av" {
 		return fmt.Errorf("视频类型无效")
 	}
 	if c.Title != nil && utf8.RuneCountInString(*c.Title) > 200 {

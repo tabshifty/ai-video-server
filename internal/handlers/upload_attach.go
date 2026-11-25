@@ -44,8 +44,8 @@ func (a *API) UploadAttach(c *gin.Context) {
 		return
 	}
 	typ := strings.ToLower(strings.TrimSpace(req.Type))
-	if typ != "short" && typ != "movie" && typ != "episode" && typ != "av" {
-		bad(c, "type must be one of: short, movie, episode, av")
+	if typ != "short" && typ != "movie" && typ != "av" {
+		bad(c, "type must be one of: short, movie, av")
 		return
 	}
 	hash := strings.ToLower(strings.TrimSpace(req.Hash))

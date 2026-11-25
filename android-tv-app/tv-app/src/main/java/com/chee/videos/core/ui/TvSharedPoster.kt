@@ -14,18 +14,3 @@ val LocalTvSharedTransitionScope: ProvidableCompositionLocal<SharedTransitionSco
 
 val LocalTvAnimatedContentScope: ProvidableCompositionLocal<AnimatedContentScope?> =
     compositionLocalOf { null }
-
-private const val TvSeriesPosterSharedKeyPrefix = "tv-series-poster-"
-
-@OptIn(ExperimentalSharedTransitionApi::class)
-@Composable
-fun Modifier.tvSharedSeriesPoster(seriesId: String): Modifier {
-    val sharedScope = LocalTvSharedTransitionScope.current ?: return this
-    val animatedScope = LocalTvAnimatedContentScope.current ?: return this
-    return with(sharedScope) {
-        this@tvSharedSeriesPoster.sharedElement(
-            state = rememberSharedContentState(key = "$TvSeriesPosterSharedKeyPrefix$seriesId"),
-            animatedVisibilityScope = animatedScope,
-        )
-    }
-}

@@ -150,8 +150,6 @@ internal object TvCatalogFocusLayoutSpec {
 
 @Composable
 fun TvCatalogScreen(
-    onOpenSeries: (String) -> Unit,
-    onOpenContinueWatching: (String, Int, Int) -> Unit,
     onOpenLongForm: (String, String) -> Unit,
     onPlayLongForm: (String, String) -> Unit,
     onOpenCatalogWall: (String, String) -> Unit = { _, _ -> },
@@ -176,8 +174,6 @@ fun TvCatalogScreen(
     val menuFocusRequester = menuFocusRequesters.getValue(uiState.selectedMenu)
     val featuredFocusRequester = remember { FocusRequester() }
     val continueFocusRequester = remember { FocusRequester() }
-    val firstSectionItemFocusRequester = remember { FocusRequester() }
-    val tvSeriesFocusRequester = remember { FocusRequester() }
     val movieFocusRequester = remember { FocusRequester() }
     val avFocusRequester = remember { FocusRequester() }
     val settingsFocusRequester = remember { FocusRequester() }
@@ -186,15 +182,11 @@ fun TvCatalogScreen(
     // key 均为 data class / List，remember 按 equals 比较，引用未变即命中缓存。
     val featuredContent = remember(
         uiState.continueWatching,
-        uiState.sections,
-        uiState.tvSeries,
         uiState.movies,
         uiState.av,
     ) {
         resolveTvFeaturedContent(
             continueWatching = uiState.continueWatching,
-            sections = uiState.sections,
-            tvSeries = uiState.tvSeries,
             movies = uiState.movies,
             av = uiState.av,
         )
@@ -202,16 +194,12 @@ fun TvCatalogScreen(
     val initialFocusTarget = remember(
         featuredContent,
         uiState.continueWatching,
-        uiState.sections,
-        uiState.tvSeries.size,
         uiState.movies.size,
         uiState.av.size,
     ) {
         resolveTvCatalogInitialFocusTarget(
             hasFeaturedContent = featuredContent != null,
             hasContinueWatching = uiState.continueWatching != null,
-            sectionItemCounts = uiState.sections.map { it.items.size },
-            tvSeriesCount = uiState.tvSeries.size,
             movieCount = uiState.movies.size,
             avCount = uiState.av.size,
         )
@@ -234,8 +222,6 @@ fun TvCatalogScreen(
             else -> when (initialFocusTarget) {
                 TvCatalogInitialFocusTarget.FEATURED -> featuredFocusRequester
                 TvCatalogInitialFocusTarget.CONTINUE_WATCHING -> continueFocusRequester
-                TvCatalogInitialFocusTarget.FIRST_SECTION_ITEM -> firstSectionItemFocusRequester
-                TvCatalogInitialFocusTarget.TV_SERIES_ITEM -> tvSeriesFocusRequester
                 TvCatalogInitialFocusTarget.MOVIE_ITEM -> movieFocusRequester
                 TvCatalogInitialFocusTarget.AV_ITEM -> avFocusRequester
                 else -> return false
@@ -259,8 +245,6 @@ fun TvCatalogScreen(
         when (initialFocusTarget) {
             TvCatalogInitialFocusTarget.FEATURED -> featuredFocusRequester.tryRequestFocus()
             TvCatalogInitialFocusTarget.CONTINUE_WATCHING -> continueFocusRequester.tryRequestFocus()
-            TvCatalogInitialFocusTarget.FIRST_SECTION_ITEM -> firstSectionItemFocusRequester.tryRequestFocus()
-            TvCatalogInitialFocusTarget.TV_SERIES_ITEM -> tvSeriesFocusRequester.tryRequestFocus()
             TvCatalogInitialFocusTarget.MOVIE_ITEM -> movieFocusRequester.tryRequestFocus()
             TvCatalogInitialFocusTarget.AV_ITEM -> avFocusRequester.tryRequestFocus()
             TvCatalogInitialFocusTarget.SEARCH -> searchFocusRequester.tryRequestFocus()
@@ -294,8 +278,6 @@ fun TvCatalogScreen(
                 onRepair = onRepair,
                 onLogout = onLogout,
                 onSwitchServer = onSwitchServer,
-                seriesAutoplayEnabled = uiState.seriesAutoplayEnabled,
-                onSetSeriesAutoplayEnabled = viewModel::setSeriesAutoplayEnabled,
                 firstActionFocusRequester = settingsFocusRequester,
                 modifier = Modifier
                     .fillMaxSize()
@@ -354,9 +336,7 @@ fun TvCatalogScreen(
                         TvSearchResultCard(
                             baseUrl = uiState.baseUrl,
                             item = item,
-                            onClick = {
-                                if (item.type == "tv") onOpenSeries(item.id) else onOpenLongForm(item.id, item.type)
-                            },
+                            onClick = { onOpenLongForm(item.id, item.type) },
                         )
                     }
                 }
@@ -381,27 +361,16 @@ fun TvCatalogScreen(
                         data = featured,
                         primaryModifier = Modifier.focusRequester(featuredFocusRequester),
                         onPrimaryAction = {
-                            when {
-                                featured.targetType == "tv" && featured.source == TvFeaturedContentSource.CONTINUE_WATCHING -> onOpenContinueWatching(
-                                    featured.targetId,
-                                    featured.seasonNumber.coerceAtLeast(1),
-                                    featured.episodeNumber.coerceAtLeast(1),
-                                )
-
-                                featured.targetType == "tv" -> onOpenSeries(featured.targetId)
-
-                                else -> onPlayLongForm(
-                                    featured.videoId?.trim()?.takeIf { it.isNotBlank() } ?: featured.targetId,
-                                    featured.targetType,
-                                )
-                            }
+                            onPlayLongForm(
+                                featured.videoId?.trim()?.takeIf { it.isNotBlank() } ?: featured.targetId,
+                                featured.targetType,
+                            )
                         },
                         onSecondaryAction = {
-                            if (featured.targetType == "tv") {
-                                onOpenSeries(featured.targetId)
-                            } else {
-                                onOpenLongForm(featured.targetId, featured.targetType)
-                            }
+                            onOpenLongForm(
+                                featured.videoId?.trim()?.takeIf { it.isNotBlank() } ?: featured.targetId,
+                                featured.targetType,
+                            )
                         },
                     )
                 }
@@ -424,50 +393,11 @@ fun TvCatalogScreen(
                             .focusRequester(continueFocusRequester)
                             .tvFocusableScaleOnly(),
                         onClick = {
-                            if (continueWatching.type == "tv") {
-                                onOpenContinueWatching(
-                                    continueWatching.seriesId,
-                                    continueWatching.seasonNumber,
-                                    continueWatching.episodeNumber,
-                                )
-                            } else {
-                                onPlayLongForm(
-                                    resolveTvContinueWatchingPlaybackTargetId(continueWatching),
-                                    continueWatching.type,
-                                )
-                            }
+                            onPlayLongForm(
+                                resolveTvContinueWatchingPlaybackTargetId(continueWatching),
+                                continueWatching.type,
+                            )
                         },
-                    )
-                }
-            }
-            itemsIndexed(
-                uiState.sections,
-                // section.title 由服务端透传、可能重名：带 index 兜底保证 key 唯一，
-                // 一次加载内 sections 不重排，index 稳定、滚动状态语义不变。
-                key = { index, section -> "section-$index-${section.title}" },
-                contentType = { _, _ -> "section" },
-            ) { sectionIndex, section ->
-                TvCatalogSection(
-                    baseUrl = uiState.baseUrl,
-                    section = section,
-                    onOpenSeries = onOpenSeries,
-                    firstItemFocusRequester = firstSectionItemFocusRequester,
-                    requestInitialFocus = initialFocusTarget == TvCatalogInitialFocusTarget.FIRST_SECTION_ITEM &&
-                        sectionIndex == uiState.sections.indexOfFirst { it.items.isNotEmpty() },
-                    onOpenCatalogWall = onOpenCatalogWall,
-                )
-            }
-            if (uiState.tvSeries.isNotEmpty()) {
-                item(key = "tv-series-shelf", contentType = "shelf") {
-                    TvHomeShelf(
-                        title = "电视剧",
-                        wallKind = "tv",
-                        baseUrl = uiState.baseUrl,
-                        items = uiState.tvSeries,
-                        firstItemFocusRequester = tvSeriesFocusRequester,
-                        requestInitialFocus = initialFocusTarget == TvCatalogInitialFocusTarget.TV_SERIES_ITEM,
-                        onOpenCatalogWall = onOpenCatalogWall,
-                        onClick = { item -> onOpenSeries(item.id) },
                     )
                 }
             }
@@ -530,7 +460,7 @@ private fun TvCatalogSearchBar(
             focusManager.moveFocus(FocusDirection.Down)
         }),
         placeholder = {
-            Text("搜索电视剧、电影或18+", color = AppChrome.TextMuted)
+            Text("搜索电影或18+", color = AppChrome.TextMuted)
         },
         leadingIcon = {
             Icon(Icons.Filled.Search, contentDescription = null, tint = AppChrome.TextMuted)
@@ -667,8 +597,6 @@ private fun TvHomeSideMenuButton(
 internal fun TvHomeSettingsPanel(
     tvSeekStepSeconds: Int,
     onSelectTvSeekStepSeconds: (Int) -> Unit,
-    seriesAutoplayEnabled: Boolean,
-    onSetSeriesAutoplayEnabled: (Boolean) -> Unit,
     onRepair: () -> Unit,
     onLogout: () -> Unit,
     onSwitchServer: () -> Unit,
@@ -730,63 +658,7 @@ internal fun TvHomeSettingsPanel(
                 selectedSeconds = tvSeekStepSeconds,
                 onSelectSeconds = onSelectTvSeekStepSeconds,
             )
-            TvSeriesAutoplaySettingRow(
-                enabled = seriesAutoplayEnabled,
-                onSetEnabled = onSetSeriesAutoplayEnabled,
-            )
             TvScreensaverSettingsSection()
-        }
-    }
-}
-
-@Composable
-private fun TvSeriesAutoplaySettingRow(
-    enabled: Boolean,
-    onSetEnabled: (Boolean) -> Unit,
-) {
-    Surface(
-        color = AppChrome.SurfaceElevated,
-        shape = AppChrome.SurfaceShape,
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 68.dp)
-            .tvSettingsFocus(shape = AppChrome.SurfaceShape, focusedScale = 1.02f)
-            .toggleable(value = enabled, role = Role.Switch, onValueChange = onSetEnabled),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 18.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = "自动连播下一集",
-                    color = AppChrome.TextPrimary,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "仅电视剧播放页生效",
-                    color = AppChrome.TextMuted,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Box(
-                modifier = Modifier.width(64.dp),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                Switch(
-                    checked = enabled,
-                    onCheckedChange = null,
-                )
-            }
         }
     }
 }
@@ -937,7 +809,6 @@ private fun TvHomeAllEntry(
 
 private fun tvHomeMenuIcon(item: TvHomeMenuItem): ImageVector {
     return when (item) {
-        TvHomeMenuItem.Series -> Icons.Filled.Tv
         TvHomeMenuItem.Movie -> Icons.Filled.LocalMovies
         TvHomeMenuItem.Adult -> Icons.Filled.Warning
         TvHomeMenuItem.Shorts -> Icons.Filled.PlayArrow
@@ -1228,7 +1099,7 @@ private fun TvContinueWatchingBanner(
             if (!artworkUrl.isNullOrBlank()) {
                 AsyncImage(
                     model = artworkUrl,
-                    contentDescription = data.seriesTitle,
+                    contentDescription = data.title,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
                 )
@@ -1254,16 +1125,15 @@ private fun TvContinueWatchingBanner(
             ) {
                 Text(
                     text = when (data.type) {
-                        "movie" -> "继续看电影"
                         "av" -> "继续看18+"
-                        else -> "继续追剧"
+                        else -> "继续看电影"
                     },
                     color = AppChrome.AccentWarm,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = data.seriesTitle,
+                    text = data.title,
                     color = AppChrome.TextPrimary,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
@@ -1271,11 +1141,7 @@ private fun TvContinueWatchingBanner(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = when (data.type) {
-                        "movie" -> data.episodeTitle.ifBlank { "继续播放" }
-                        "av" -> data.episodeTitle.ifBlank { "继续播放" }
-                        else -> "S${data.seasonNumber} · E${data.episodeNumber}  ${data.episodeTitle}"
-                    },
+                    text = "继续播放",
                     color = AppChrome.TextSecondary,
                     style = MaterialTheme.typography.bodyMedium,
                     maxLines = 1,
@@ -1306,113 +1172,6 @@ private fun TvContinueWatchingBanner(
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TvCatalogSection(
-    baseUrl: String,
-    section: TvCatalogSectionUiModel,
-    onOpenSeries: (String) -> Unit,
-    firstItemFocusRequester: FocusRequester,
-    requestInitialFocus: Boolean,
-    onOpenCatalogWall: (String, String) -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = section.title,
-            color = AppChrome.TextPrimary,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Text(
-            text = section.subtitle,
-            color = AppChrome.TextMuted,
-            style = MaterialTheme.typography.bodySmall,
-        )
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(TvCatalogFocusLayoutSpec.shelfItemSpacingDp.dp),
-            contentPadding = PaddingValues(
-                start = TvCatalogFocusLayoutSpec.shelfHorizontalPaddingDp.dp,
-                end = TvCatalogFocusLayoutSpec.shelfHorizontalPaddingDp.dp,
-                top = TvCatalogFocusLayoutSpec.shelfVerticalPaddingDp.dp,
-                bottom = TvCatalogFocusLayoutSpec.shelfVerticalPaddingDp.dp,
-            ),
-        ) {
-            items(section.items.take(TvCatalogShelfPreviewLimit), key = { item -> item.id }) { series ->
-                TvSeriesPosterCard(
-                    baseUrl = baseUrl,
-                    series = series,
-                    modifier = if (requestInitialFocus && section.items.firstOrNull()?.id == series.id) {
-                        Modifier.focusRequester(firstItemFocusRequester)
-                    } else {
-                        Modifier
-                    },
-                    onClick = { onOpenSeries(series.id) },
-                )
-            }
-            if (section.items.isNotEmpty()) {
-                // 每个 section 是独立 LazyRow，key 作用域不跨 section；
-                // 用双下划线前缀避免与内容项的 item.id 意外撞键。
-                item(key = "__more__") {
-                    TvPosterMoreCard(
-                        label = "查看更多",
-                        onClick = { onOpenCatalogWall(resolveTvSectionWallKind(section.title), section.title) },
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TvSeriesPosterCard(
-    baseUrl: String,
-    series: TvSeriesUiModel,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Surface(
-        color = AppChrome.SurfaceElevated,
-        shape = AppChrome.SurfaceShape,
-        modifier = modifier
-            .padding(tvCatalogPosterFocusSafeSpace)
-            .size(width = 146.dp, height = 310.dp)
-            .tvFocusableScaleOnly(focusedScale = TvFocusSafeSpec.posterFocusedScale)
-            .clickable(onClick = onClick),
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            TvPosterArtwork(
-                title = series.title,
-                baseUrl = baseUrl,
-                posterUrl = series.posterUrl,
-                posterSeed = series.posterSeed,
-                width = 146.dp,
-                iconSize = 34.dp,
-            )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = series.title,
-                    color = AppChrome.TextPrimary,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = series.updateText,
-                    color = AppChrome.TextMuted,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
         }
     }
@@ -1646,16 +1405,7 @@ private fun resolveTvArtworkUrl(baseUrl: String, rawUrl: String?): String? {
 
 private const val TvCatalogShelfPreviewLimit = 8
 
-private fun resolveTvSectionWallKind(sectionTitle: String): String {
-    return when (sectionTitle.trim()) {
-        "高能连播" -> "binge"
-        "经典补档" -> "classic"
-        else -> "recent"
-    }
-}
-
 private fun tvTypeLabel(type: String): String = when (type) {
-    "tv" -> "电视剧"
     "movie" -> "电影"
     "av" -> "18+"
     else -> type.ifBlank { "长视频" }
@@ -1664,8 +1414,6 @@ private fun tvTypeLabel(type: String): String = when (type) {
 internal enum class TvCatalogInitialFocusTarget {
     FEATURED,
     CONTINUE_WATCHING,
-    FIRST_SECTION_ITEM,
-    TV_SERIES_ITEM,
     MOVIE_ITEM,
     AV_ITEM,
     SEARCH,
@@ -1675,8 +1423,6 @@ internal enum class TvCatalogInitialFocusTarget {
 internal fun resolveTvCatalogInitialFocusTarget(
     hasFeaturedContent: Boolean,
     hasContinueWatching: Boolean,
-    sectionItemCounts: List<Int>,
-    tvSeriesCount: Int,
     movieCount: Int,
     avCount: Int,
 ): TvCatalogInitialFocusTarget {
@@ -1685,12 +1431,6 @@ internal fun resolveTvCatalogInitialFocusTarget(
     }
     if (hasContinueWatching) {
         return TvCatalogInitialFocusTarget.CONTINUE_WATCHING
-    }
-    if (sectionItemCounts.any { it > 0 }) {
-        return TvCatalogInitialFocusTarget.FIRST_SECTION_ITEM
-    }
-    if (tvSeriesCount > 0) {
-        return TvCatalogInitialFocusTarget.TV_SERIES_ITEM
     }
     if (movieCount > 0) {
         return TvCatalogInitialFocusTarget.MOVIE_ITEM

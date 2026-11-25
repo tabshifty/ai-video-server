@@ -3,7 +3,6 @@ package queue
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -32,18 +31,12 @@ type ScrapePayload struct {
 
 // RetagScrapePayload is used when admins change a short video to movie/episode/av and need async auto-scrape.
 type RetagScrapePayload struct {
-	VideoID       string `json:"video_id"`
-	TargetType    string `json:"target_type"` // movie | episode | av
-	SeasonNumber  int    `json:"season_number,omitempty"`
-	EpisodeNumber int    `json:"episode_number,omitempty"`
+	VideoID    string `json:"video_id"`
+	TargetType string `json:"target_type"` // movie | av
 }
 
 func (e *Enqueuer) EnqueueScrapeMovie(payloadIn ScrapePayload) error {
 	return e.enqueueScrapeTask(TypeScrapeMovie, payloadIn)
-}
-
-func (e *Enqueuer) EnqueueScrapeTV(payloadIn ScrapePayload) error {
-	return e.enqueueScrapeTask(TypeScrapeTV, payloadIn)
 }
 
 func (e *Enqueuer) EnqueueScrapeAV(payloadIn ScrapePayload) error {
@@ -86,10 +79,6 @@ func (p *Processor) HandleScrapeMovie(ctx context.Context, task *asynq.Task) err
 	return p.handleScrape(ctx, task, "movie")
 }
 
-func (p *Processor) HandleScrapeTV(ctx context.Context, task *asynq.Task) error {
-	return p.handleScrape(ctx, task, "episode")
-}
-
 func (p *Processor) HandleScrapeAV(ctx context.Context, task *asynq.Task) error {
 	return p.handleScrape(ctx, task, "av")
 }
@@ -107,7 +96,7 @@ func (p *Processor) HandleScrapeRetag(ctx context.Context, task *asynq.Task) err
 		return fmt.Errorf("invalid video id: %w", err)
 	}
 	targetType := strings.ToLower(strings.TrimSpace(payload.TargetType))
-	if targetType != "movie" && targetType != "episode" && targetType != "av" {
+	if targetType != "movie" && targetType != "av" {
 		return fmt.Errorf("invalid target_type: %s", payload.TargetType)
 	}
 	video, err := p.repo.GetVideoByID(ctx, videoID)
@@ -131,12 +120,6 @@ func (p *Processor) HandleScrapeRetag(ctx context.Context, task *asynq.Task) err
 	switch targetType {
 	case "movie":
 		scrapeErr = p.autoScrapeMovie(ctx, videoID, searchTitle)
-	case "episode":
-		if payload.SeasonNumber <= 0 || payload.EpisodeNumber <= 0 {
-			scrapeErr = fmt.Errorf("season_number and episode_number are required for episode retag scrape")
-			break
-		}
-		scrapeErr = p.autoScrapeEpisode(ctx, videoID, searchTitle, payload.SeasonNumber, payload.EpisodeNumber)
 	case "av":
 		scrapeErr = p.autoScrapeAV(ctx, videoID, searchTitle, video.OriginalPath)
 	}
@@ -149,9 +132,6 @@ func (p *Processor) HandleScrapeRetag(ctx context.Context, task *asynq.Task) err
 		_ = p.repo.MergeVideoMetadata(ctx, videoID, decision.metadata)
 		_ = p.repo.UpdateVideoStatus(ctx, videoID, decision.status)
 		p.logger.Error("retag scrape failed", "video_id", videoID, "target_type", targetType, "status", decision.status, "error", scrapeErr)
-		if targetType == "episode" {
-			return nil
-		}
 		return scrapeErr
 	}
 	if targetType != "av" {
@@ -194,8 +174,6 @@ func (p *Processor) handleScrape(ctx context.Context, task *asynq.Task, expected
 		_, scrapeErr = p.scrape.ScrapeMovieUpload(ctx, videoID, payload.FilePath, payload.Filename)
 	} else if expectedType == "av" {
 		_, scrapeErr = p.scrape.ScrapeAVUpload(ctx, videoID, payload.FilePath, payload.Filename)
-	} else {
-		_, scrapeErr = p.scrape.ScrapeEpisodeUpload(ctx, videoID, payload.FilePath, payload.Filename)
 	}
 	if scrapeErr != nil {
 		if westernAVUpload {
@@ -252,32 +230,6 @@ func (p *Processor) autoScrapeMovie(ctx context.Context, videoID uuid.UUID, titl
 		return fmt.Errorf("invalid movie tmdb_id from first candidate")
 	}
 	return p.scrape.ConfirmMovie(ctx, input)
-}
-
-func (p *Processor) autoScrapeEpisode(ctx context.Context, videoID uuid.UUID, title string, seasonNumber, episodeNumber int) error {
-	candidates, err := p.scrape.PreviewTV(ctx, title, 0)
-	if err != nil {
-		return err
-	}
-	if len(candidates) == 0 {
-		return fmt.Errorf("no tv candidate for %q", title)
-	}
-	first := candidates[0]
-	input := services.ConfirmScrapeInput{
-		VideoID:       videoID,
-		TMDBID:        anyInt(first["tmdb_id"]),
-		Title:         anyString(first["title"]),
-		Overview:      anyString(first["overview"]),
-		PosterURL:     firstNonEmpty(anyString(first["poster_url"]), anyString(first["poster_path"])),
-		ReleaseDate:   anyString(first["release_date"]),
-		Metadata:      anyMap(first["metadata"]),
-		SeasonNumber:  seasonNumber,
-		EpisodeNumber: episodeNumber,
-	}
-	if input.TMDBID <= 0 {
-		return fmt.Errorf("invalid tv tmdb_id from first candidate")
-	}
-	return p.scrape.ConfirmEpisode(ctx, input)
 }
 
 func (p *Processor) autoScrapeAV(ctx context.Context, videoID uuid.UUID, title, filePath string) error {
@@ -413,20 +365,12 @@ func firstNonEmpty(values ...string) string {
 }
 
 func buildScrapeFailureDecision(expectedType string, err error) scrapeFailureDecision {
-	if expectedType != "episode" {
-		return scrapeFailureDecision{
-			status:           "uploaded",
-			enqueueTranscode: true,
-			metadata: map[string]any{
-				"scrape_error": err.Error(),
-			},
-		}
-	}
-
 	return scrapeFailureDecision{
-		status:           "tv_pending",
-		enqueueTranscode: false,
-		metadata:         buildEpisodePendingMetadata(err),
+		status:           "uploaded",
+		enqueueTranscode: true,
+		metadata: map[string]any{
+			"scrape_error": err.Error(),
+		},
 	}
 }
 
@@ -447,37 +391,4 @@ func buildWesternAVScrapeFailureDecision(err error) scrapeFailureDecision {
 			},
 		},
 	}
-}
-
-func buildEpisodePendingMetadata(err error) map[string]any {
-	metadata := map[string]any{
-		"scrape_error": err.Error(),
-	}
-	var pendingErr *services.EpisodeAutoScrapeError
-	if !errors.As(err, &pendingErr) {
-		metadata["scrape_stage"] = services.EpisodeAutoScrapeStageAPIError
-		return metadata
-	}
-
-	stage := strings.TrimSpace(pendingErr.Stage)
-	if stage == "" {
-		stage = services.EpisodeAutoScrapeStageAPIError
-	}
-	metadata["scrape_stage"] = stage
-	if strings.TrimSpace(pendingErr.ParsedTitle) != "" {
-		metadata["parsed_title"] = pendingErr.ParsedTitle
-	}
-	if pendingErr.ParsedSeasonNumber > 0 {
-		metadata["parsed_season_number"] = pendingErr.ParsedSeasonNumber
-	}
-	if pendingErr.ParsedEpisodeNumber > 0 {
-		metadata["parsed_episode_number"] = pendingErr.ParsedEpisodeNumber
-	}
-	if pendingErr.CandidateCount > 0 {
-		metadata["candidate_count"] = pendingErr.CandidateCount
-	}
-	if len(pendingErr.CandidatePreview) > 0 {
-		metadata["candidate_preview"] = pendingErr.CandidatePreview
-	}
-	return metadata
 }

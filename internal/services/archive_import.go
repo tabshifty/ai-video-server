@@ -94,7 +94,6 @@ type ArchiveImportFileUpdateInput struct {
 type archiveImportEnqueuer interface {
 	EnqueueTranscode(videoID, inputPath, outputDir, targetFormat string, force bool) error
 	EnqueueScrapeMovie(videoID, filePath, filename string) error
-	EnqueueScrapeTV(videoID, filePath, filename string) error
 	EnqueueScrapeAV(videoID, filePath, filename string) error
 	EnqueueArchiveExtract(batchID uuid.UUID, password string) error
 }
@@ -921,8 +920,6 @@ func (s *ArchiveImportService) processArchiveFile(ctx context.Context, fileID uu
 				switch videoType {
 				case "movie":
 					enqueueErr = s.enqueuer.EnqueueScrapeMovie(result.VideoID.String(), result.InputPath, filepath.Base(file.RelativePath))
-				case "episode":
-					enqueueErr = s.enqueuer.EnqueueScrapeTV(result.VideoID.String(), result.InputPath, filepath.Base(file.RelativePath))
 				case "av":
 					enqueueErr = s.enqueuer.EnqueueScrapeAV(result.VideoID.String(), result.InputPath, filepath.Base(file.RelativePath))
 				}

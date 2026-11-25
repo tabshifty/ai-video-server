@@ -88,7 +88,7 @@ func NewUploadService(repo *repository.VideoRepository, uploadDir, storageRoot s
 }
 
 func (s *UploadService) PreviewUploadedFile(ctx context.Context, in LocalUploadInput) (UploadPreview, error) {
-	if in.Type != "short" && in.Type != "movie" && in.Type != "episode" && in.Type != "av" {
+	if in.Type != "short" && in.Type != "movie" && in.Type != "av" {
 		return UploadPreview{}, ErrInvalidType
 	}
 	info, err := os.Stat(in.FilePath)
@@ -127,7 +127,7 @@ func (s *UploadService) SaveUploadedFile(ctx context.Context, in LocalUploadInpu
 }
 
 func (s *UploadService) saveLocalFile(ctx context.Context, in LocalUploadInput, maxVideoSize int64, refreshExistingOriginalPath bool) (UploadResult, error) {
-	if in.Type != "short" && in.Type != "movie" && in.Type != "episode" && in.Type != "av" {
+	if in.Type != "short" && in.Type != "movie" && in.Type != "av" {
 		return UploadResult{}, ErrInvalidType
 	}
 	info, err := os.Stat(in.FilePath)
@@ -329,7 +329,7 @@ func (s *UploadService) SaveUpload(ctx context.Context, userID uuid.UUID, fileHe
 	if fileHeader == nil {
 		return UploadResult{}, ErrInvalidUpload
 	}
-	if typ != "short" && typ != "movie" && typ != "episode" && typ != "av" {
+	if typ != "short" && typ != "movie" && typ != "av" {
 		return UploadResult{}, ErrInvalidType
 	}
 	if maxVideoSize > 0 && fileHeader.Size > maxVideoSize {
@@ -401,7 +401,7 @@ func (s *UploadService) SaveUpload(ctx context.Context, userID uuid.UUID, fileHe
 
 func predictedUploadStatus(videoType string) string {
 	switch strings.TrimSpace(videoType) {
-	case "movie", "episode", "av":
+	case "movie", "av":
 		return "scraping"
 	default:
 		return "uploaded"

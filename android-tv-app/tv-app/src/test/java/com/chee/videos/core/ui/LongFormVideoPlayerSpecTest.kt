@@ -18,12 +18,6 @@ class LongFormVideoPlayerSpecTest {
         ).toFile().readText()
     }
 
-    private val seriesPlayerScreenSource: String by lazy {
-        java.nio.file.Path.of(
-            "src/main/java/com/chee/videos/feature/tv/TvSeriesPlayerScreen.kt",
-        ).toFile().readText()
-    }
-
     @Test
     fun `player references PlayerFocusGuardInput aggregate`() {
         assertTrue(
@@ -74,7 +68,7 @@ class LongFormVideoPlayerSpecTest {
 
     @Test
     fun `tv long form screens use the shared chrome and lightweight resume notice`() {
-        listOf(longFormPlayerScreenSource, seriesPlayerScreenSource).forEach { source ->
+        listOf(longFormPlayerScreenSource).forEach { source ->
             assertTrue(source.contains("TvLongFormPlaybackChrome("))
             assertTrue(source.contains("resumeNoticeText ="))
             assertTrue(source.contains("blockingUiVisible ="))

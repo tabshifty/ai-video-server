@@ -184,7 +184,7 @@ func (a *API) AdminDeleteVideoSubtitle(c *gin.Context) {
 
 func subtitleSupportedVideoType(videoType string) bool {
 	switch strings.TrimSpace(strings.ToLower(videoType)) {
-	case "movie", "episode", "av":
+	case "movie", "av":
 		return true
 	default:
 		return false

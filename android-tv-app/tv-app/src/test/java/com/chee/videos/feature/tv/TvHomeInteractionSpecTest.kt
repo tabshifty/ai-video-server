@@ -48,6 +48,5 @@ class TvHomeInteractionSpecTest {
         assertTrue(source.contains("event.key == Key.DirectionRight"))
         assertTrue(source.contains("onEnterContent = ::enterContent"))
         assertTrue(source.contains("if (!uiState.loading && !enterContent()) focusManager.moveFocus(FocusDirection.Right)"))
-        assertTrue(source.contains("sectionIndex == uiState.sections.indexOfFirst { it.items.isNotEmpty() }"))
     }
 }

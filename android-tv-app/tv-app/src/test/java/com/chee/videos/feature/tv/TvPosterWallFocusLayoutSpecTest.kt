@@ -72,32 +72,6 @@ class TvPosterWallFocusLayoutSpecTest {
     }
 
     @Test
-    fun `poster wall shared element binds to poster image only`() {
-        val sourcePath = Path.of("src/main/java/com/chee/videos/feature/tv/TvPosterWallScreen.kt")
-        val source = sourcePath.toFile().readText()
-        val cardSource = source.substringAfter("private fun TvPosterWallCard(")
-
-        // tvSharedSeriesPoster 必须只绑在海报图片/占位节点上，不能挂在含 scrim+标题的外层 Box 上，
-        // 否则 shared-element 过渡会把标题和遮罩一起「飞」进详情页（详情页端是纯背景图节点）。
-        assertTrue(
-            "海报墙 shared-element 应绑在海报图片节点上",
-            cardSource.contains(".tvSharedSeriesPoster(item.id)"),
-        )
-        // 外层 9:16 Box 的修饰符链是 aspectRatio → clip → background，这段链上不应出现 tvSharedSeriesPoster。
-        val outerBoxChain = cardSource.substringAfter(".aspectRatio(9f / 16f)")
-            .substringBefore(".background(TvPosterWallPlaceholderBrush)")
-        assertTrue(
-            "海报墙 9:16 外层 Box 修饰符链不应携带 tvSharedSeriesPoster（否则过渡会捕获 scrim+标题）",
-            !outerBoxChain.contains("tvSharedSeriesPoster"),
-        )
-        // shared-element 应是 fillMaxSize 的图片/占位节点上调用，而非外层 Box。
-        assertTrue(
-            "海报墙 shared-element 应跟在 fillMaxSize 之后（绑在图片/占位节点上，非外层 Box）",
-            cardSource.contains("Modifier.fillMaxSize().then(sharedModifier)"),
-        )
-    }
-
-    @Test
     fun `poster wall grid targets six columns on dense tv displays`() {
         val sourcePath = Path.of("src/main/java/com/chee/videos/feature/tv/TvPosterWallScreen.kt")
         val source = sourcePath.toFile().readText()

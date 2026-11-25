@@ -29,19 +29,18 @@ var ErrPendingDeleteRequiresReady = errors.New("pending delete requires ready sh
 var ErrPendingDeleteNotPending = errors.New("short video is not pending delete")
 var ErrAdminPendingDeleteStatusEdit = errors.New("pending delete status cannot be edited manually")
 
-func (r *VideoRepository) CountVideosByType(ctx context.Context) (shorts, movies, episodes, avs int64, err error) {
+func (r *VideoRepository) CountVideosByType(ctx context.Context) (shorts, movies, avs int64, err error) {
 	err = r.pool.QueryRow(ctx, `
 SELECT
   COUNT(*) FILTER (WHERE type='short') AS shorts,
   COUNT(*) FILTER (WHERE type='movie') AS movies,
-  COUNT(*) FILTER (WHERE type='episode') AS episodes,
   COUNT(*) FILTER (WHERE type='av') AS avs
 FROM videos
-`).Scan(&shorts, &movies, &episodes, &avs)
+`).Scan(&shorts, &movies, &avs)
 	if err != nil {
-		return 0, 0, 0, 0, fmt.Errorf("count videos by type: %w", err)
+		return 0, 0, 0, fmt.Errorf("count videos by type: %w", err)
 	}
-	return shorts, movies, episodes, avs, nil
+	return shorts, movies, avs, nil
 }
 
 func (r *VideoRepository) CountUsers(ctx context.Context) (int64, error) {

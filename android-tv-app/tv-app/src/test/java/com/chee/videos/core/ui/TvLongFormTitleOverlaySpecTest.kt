@@ -62,21 +62,6 @@ class TvLongFormTitleOverlaySpecTest {
     }
 
     @Test
-    fun tvSeriesCallSitePassesSeriesAndEpisodeMetadata() {
-        val source = readSource("src/main/java/com/chee/videos/feature/tv/TvSeriesPlayerScreen.kt")
-        val call = source.substringAfter("TvLongFormPlaybackChrome(").substringBefore("TvAutoplayPromptCard(")
-
-        assertTrue(source.contains("val titleOverlayData = remember("))
-        assertTrue(source.contains("seriesTitle = series.title"))
-        assertTrue(source.contains("seasonNumber = uiState.activeSeasonNumber"))
-        assertTrue(source.contains("episodeNumber = uiState.activeEpisodeNumber"))
-        assertTrue(source.contains("episodeTitle = currentEpisode?.title"))
-        assertTrue(source.contains("title = mediaSessionTitle"))
-        assertTrue(call.contains("title = titleOverlayData.primary"))
-        assertTrue(call.contains("secondaryTitle = titleOverlayData.secondary"))
-    }
-
-    @Test
     fun rootBoxBindsFocusRequesterBeforeFocusable() {
         val source = readSource("src/main/java/com/chee/videos/core/ui/LongFormVideoPlayer.kt")
         val rootBoxModifierChain = source

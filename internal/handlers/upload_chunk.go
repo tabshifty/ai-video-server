@@ -52,8 +52,8 @@ func (a *API) UploadInit(c *gin.Context) {
 		return
 	}
 	req.Type = strings.ToLower(strings.TrimSpace(req.Type))
-	if req.Type != "short" && req.Type != "movie" && req.Type != "episode" && req.Type != "av" {
-		bad(c, "type must be one of: short, movie, episode, av")
+	if req.Type != "short" && req.Type != "movie" && req.Type != "av" {
+		bad(c, "type must be one of: short, movie, av")
 		return
 	}
 	if role != "admin" && req.Type != "short" {
@@ -280,7 +280,7 @@ func (a *API) UploadComplete(c *gin.Context) {
 			return
 		}
 	}
-	if session.Type == "movie" || session.Type == "episode" || session.Type == "av" {
+	if session.Type == "movie" || session.Type == "av" {
 		payload := queue.ScrapePayload{
 			VideoID:  result.VideoID.String(),
 			FilePath: result.InputPath,
@@ -289,11 +289,6 @@ func (a *API) UploadComplete(c *gin.Context) {
 		}
 		if session.Type == "movie" {
 			if err := a.enqueuer.EnqueueScrapeMovie(payload); err != nil {
-				response.Error(c, 2006, err.Error())
-				return
-			}
-		} else if session.Type == "episode" {
-			if err := a.enqueuer.EnqueueScrapeTV(payload); err != nil {
 				response.Error(c, 2006, err.Error())
 				return
 			}
@@ -307,7 +302,7 @@ func (a *API) UploadComplete(c *gin.Context) {
 	_ = a.chunkUpload.Abort(req.SessionID)
 
 	respStatus := result.Status
-	if session.Type == "movie" || session.Type == "episode" || session.Type == "av" {
+	if session.Type == "movie" || session.Type == "av" {
 		respStatus = "scraping"
 	}
 	c.JSON(http.StatusAccepted, gin.H{

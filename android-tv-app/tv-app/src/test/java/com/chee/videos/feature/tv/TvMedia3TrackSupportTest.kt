@@ -65,7 +65,6 @@ class TvMedia3TrackSupportTest {
     fun media3TrackPanelsAreOwnedBySharedLongFormChrome() {
         val chrome = Path.of("src/main/java/com/chee/videos/feature/tv/TvLongFormPlaybackChrome.kt").toFile().readText()
         val single = Path.of("src/main/java/com/chee/videos/feature/tv/TvLongFormPlayerScreen.kt").toFile().readText()
-        val series = Path.of("src/main/java/com/chee/videos/feature/tv/TvSeriesPlayerScreen.kt").toFile().readText()
 
         assertTrue(chrome.contains("TvLongFormInteractionMode.SubtitlePanel"))
         assertTrue(chrome.contains("TvLongFormInteractionMode.AudioPanel"))
@@ -73,9 +72,7 @@ class TvMedia3TrackSupportTest {
         assertTrue(chrome.contains("\"自动选择\""))
         assertTrue(chrome.contains("\"关闭字幕\""))
         assertTrue(single.contains("TvLongFormPlaybackChrome("))
-        assertTrue(series.contains("TvLongFormPlaybackChrome("))
         assertFalse(single.contains("TvMedia3TrackPickerLayer("))
-        assertFalse(series.contains("TvMedia3TrackPickerLayer("))
     }
 
     @Test
@@ -91,11 +88,10 @@ class TvMedia3TrackSupportTest {
     @Test
     fun dolbyVisionExitToDetailDoesNotUseBlackCoverOrDelay() {
         val single = Path.of("src/main/java/com/chee/videos/feature/tv/TvLongFormPlayerScreen.kt").toFile().readText()
-        val series = Path.of("src/main/java/com/chee/videos/feature/tv/TvSeriesPlayerScreen.kt").toFile().readText()
         val cover = Path.of("src/main/java/com/chee/videos/feature/tv/TvDolbyVisionExitToDetailCover.kt").toFile()
 
         assertFalse("DV 返回详情不应再保留 App 层黑色遮罩组件", cover.exists())
-        listOf(single, series).forEach { source ->
+        listOf(single).forEach { source ->
             assertTrue(source.contains("onExitPlayback = onBack"))
             assertFalse(source.contains("pendingDvExitToDetail"))
             assertFalse(source.contains("TvDolbyVisionExitToDetailCover"))

@@ -30,7 +30,7 @@ import (
 )
 
 func (a *API) AdminStats(c *gin.Context) {
-	shorts, movies, episodes, avs, err := a.repo.CountVideosByType(c.Request.Context())
+	shorts, movies, avs, err := a.repo.CountVideosByType(c.Request.Context())
 	if err != nil {
 		response.Error(c, 1001, err.Error())
 		return
@@ -67,10 +67,9 @@ func (a *API) AdminStats(c *gin.Context) {
 	}
 
 	ok(c, models.AdminStats{
-		TotalVideos:       shorts + movies + episodes + avs,
+		TotalVideos:       shorts + movies + avs,
 		ShortVideos:       shorts,
 		MovieVideos:       movies,
-		EpisodeVideos:     episodes,
 		AVVideos:          avs,
 		TotalUsers:        totalUsers,
 		TodayUploads:      todayUploads,
@@ -315,8 +314,6 @@ func (a *API) AdminUpdateVideo(c *gin.Context) {
 		Tags              []string       `json:"tags"`
 		Type              string         `json:"type"`
 		AutoScrape        *bool          `json:"auto_scrape"`
-		SeasonNumber      int            `json:"season_number"`
-		EpisodeNumber     int            `json:"episode_number"`
 		ActorIDs          *[]string      `json:"actor_ids"`
 		ActorNames        *[]string      `json:"actor_names"`
 		CollectionIDs     *[]string      `json:"collection_ids"`
@@ -362,10 +359,6 @@ func (a *API) AdminUpdateVideo(c *gin.Context) {
 	autoScrape := typeChanged
 	if req.AutoScrape != nil {
 		autoScrape = typeChanged && *req.AutoScrape
-	}
-	if typeChanged && targetType == "episode" && (req.SeasonNumber <= 0 || req.EpisodeNumber <= 0) {
-		bad(c, "切换为剧集分集时，season_number 和 episode_number 必须大于 0")
-		return
 	}
 
 	updateActors := req.ActorIDs != nil || req.ActorNames != nil
@@ -436,10 +429,8 @@ func (a *API) AdminUpdateVideo(c *gin.Context) {
 			return
 		}
 		payload := queue.RetagScrapePayload{
-			VideoID:       videoID.String(),
-			TargetType:    targetType,
-			SeasonNumber:  req.SeasonNumber,
-			EpisodeNumber: req.EpisodeNumber,
+			VideoID:    videoID.String(),
+			TargetType: targetType,
 		}
 		if err := a.enqueuer.EnqueueScrapeRetag(payload); err != nil {
 			_ = a.repo.AdminUpdateVideoStatus(c.Request.Context(), videoID, "uploaded")
@@ -1286,10 +1277,10 @@ func parseUUIDStrings(raw []string) ([]uuid.UUID, error) {
 
 func validateAdminVideoTypeMigration(currentType, targetType string) (bool, string) {
 	if currentType != "short" {
-		return false, "仅支持将短视频改为电影/剧集分集/AV"
+		return false, "仅支持将短视频改为电影/AV"
 	}
-	if targetType != "movie" && targetType != "episode" && targetType != "av" {
-		return false, "type 仅支持 movie、episode、av"
+	if targetType != "movie" && targetType != "av" {
+		return false, "type 仅支持 movie、av"
 	}
 	return true, ""
 }

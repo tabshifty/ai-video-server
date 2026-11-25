@@ -21,7 +21,6 @@ const VIEW_HEX_AUDIT_TARGETS = [
   '../components/UploadProgress.vue',
   '../views/ScrapePreview.vue',
   '../views/AVManualScrape.vue',
-  '../views/TvSeriesManage.vue',
   '../views/ImageCollectionManage.vue',
   '../views/VideoList.vue',
   '../views/ImageManage.vue',

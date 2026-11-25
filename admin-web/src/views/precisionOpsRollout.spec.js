@@ -14,7 +14,6 @@ import SystemSettings from './SystemSettings.vue'
 import TaskMonitor from './TaskMonitor.vue'
 import Toolbox from './Toolbox.vue'
 import TvAppManage from './TvAppManage.vue'
-import TvSeriesManage from './TvSeriesManage.vue'
 import UserManage from './UserManage.vue'
 import VideoList from './VideoList.vue'
 import VideoUpload from './VideoUpload.vue'
@@ -37,7 +36,6 @@ const migratedViews = [
   { file: 'VideoUpload.vue', component: 'VideoUpload', density: 'form', compiled: VideoUpload },
   { file: 'ScrapePreview.vue', component: 'ScrapePreview', density: 'form', compiled: ScrapePreview },
   { file: 'AVManualScrape.vue', component: 'AVManualScrape', density: 'form', compiled: AVManualScrape },
-  { file: 'TvSeriesManage.vue', component: 'TvSeriesManage', density: 'form', compiled: TvSeriesManage },
   { file: 'SystemSettings.vue', component: 'SystemSettings', density: 'form', compiled: SystemSettings },
   { file: 'Toolbox.vue', component: 'Toolbox', density: 'form', compiled: Toolbox }
 ]
@@ -63,7 +61,7 @@ const shellViews = [
   'AVManualScrape.vue', 'ActorManage.vue', 'CloudDownloadList.vue', 'CollectionManage.vue', 'Dashboard.vue',
   'ForumPostList.vue', 'IPTVManage.vue', 'ImageCollectionManage.vue', 'ImageManage.vue', 'PendingDeleteShorts.vue',
   'ScrapePreview.vue', 'SystemSettings.vue', 'TaskMonitor.vue', 'TelegramManage.vue', 'Toolbox.vue',
-  'TvAppManage.vue', 'TvSeriesManage.vue', 'UserManage.vue', 'VideoList.vue', 'VideoUpload.vue'
+  'TvAppManage.vue', 'UserManage.vue', 'VideoList.vue', 'VideoUpload.vue'
 ]
 const standalonePageViews = [
   'ArchiveImportWorkspace.vue', 'CloudArchiveImport.vue',
@@ -176,11 +174,11 @@ function exactRoutePattern(component, withCompatibilityMeta) {
 }
 
 describe('Precision Ops 第一阶段 rollout', () => {
-  it('assigns all 30 Vue views to exactly one boundary', () => {
+  it('assigns all 29 Vue views to exactly one boundary', () => {
     const actual = readdirSync(new URL('.', import.meta.url)).filter((name) => name.endsWith('.vue')).sort()
     const assigned = [...shellViews, ...standalonePageViews, ...componentViews].sort()
     expect(actual).toEqual(assigned)
-    expect(assigned).toHaveLength(30)
+    expect(assigned).toHaveLength(29)
   })
 
   it('fully removes the ordinary-page compatibility meta', () => {
@@ -188,10 +186,10 @@ describe('Precision Ops 第一阶段 rollout', () => {
     expect(router).not.toContain('hideShellPageHeader')
   })
 
-  it('固定 18 个已迁移页面与 0 个兼容页面，且集合互不重叠', () => {
+  it('固定 17 个已迁移页面与 0 个兼容页面，且集合互不重叠', () => {
     const migratedFiles = migratedViews.map(({ file }) => file)
 
-    expect(migratedViews).toHaveLength(18)
+    expect(migratedViews).toHaveLength(17)
     expect(pendingShellViews).toHaveLength(0)
     expect(new Set(migratedFiles).size).toBe(migratedFiles.length)
     expect(new Set(pendingShellViews).size).toBe(pendingShellViews.length)
@@ -213,139 +211,6 @@ describe('Precision Ops 第一阶段 rollout', () => {
 
   it('不存在仍依赖 PageHeader 兼容 meta 的待迁移 shell 页面', () => {
     expect(pendingShellViews).toEqual([])
-  })
-
-  it('电视剧管理把唯一主动作合并到页头并保持紧凑列表与原编辑命令', () => {
-    const source = readView('TvSeriesManage.vue')
-    const template = extractTemplate(source)
-    const style = extractStyle(source)
-    const headerActions = headerActionsBlock(template)
-    const toolbar = toolbarBlock(template)
-    const models = [
-      'detail.title',
-      'detail.overview',
-      'detail.poster_url',
-      'detail.backdrop_url',
-      'detail.first_air_date',
-      'detail.active',
-      'season.season_number',
-      'season.title',
-      'season.air_date',
-      'season.overview',
-      'season.poster_url',
-      'episode.episode_number',
-      'episode.title',
-      'episode.overview',
-      'episode.runtime',
-      'episode.air_date',
-      'episode.still_url',
-      'episode.video_id'
-    ]
-
-    expect.soft(template).toContain('class="page-shell page-shell--medium tv-manage-shell" data-density="form"')
-    expect.soft(template).not.toContain('<PageHeader')
-    expect(headerActions).toContain(':icon="Plus" @click="openCreateSeries">新建系列</el-button>')
-    expect(headerActions).toContain(':icon="Search" @click="query.page = 1; loadList()">筛选</el-button>')
-    expect(template.match(/@click="openCreateSeries">新建系列<\/el-button>/g)).toHaveLength(1)
-    expect(template.match(/>筛选<\/el-button>/g)).toHaveLength(1)
-    expect(toolbar).toContain('v-model="query.q"')
-    expect(toolbar).toContain('v-model="query.active"')
-    expect(toolbar).toContain('v-model="query.has_playable"')
-    expect(toolbar).toContain('>重置</el-button>')
-    expect(toolbar).not.toContain('新建系列')
-    expect(toolbar).not.toContain('>筛选</el-button>')
-    expect(template).toMatch(/<SectionCard class="tv-series-list-card" data-density="compact">/)
-    expect(template.match(/<SectionCard\b/g)).toHaveLength(2)
-    expect(template).toContain('<section class="editor-section" aria-labelledby="series-basics-title">')
-    expect(template).toContain('<section class="editor-section" aria-labelledby="season-episode-title">')
-    expect(template).toMatch(/<fieldset\b[^>]*class="field-group season-field-group"/)
-    expect(template).toMatch(/<fieldset\b[^>]*class="field-group episode-field-group"/)
-    expect(template).toContain('<legend class="field-group__legend">')
-    models.forEach((model) => expect(template, model).toContain(`v-model="${model}"`))
-    for (const handler of ['saveSeries', 'removeSeries', 'addSeason', 'saveSeason(season)', 'addEpisode(season)', 'removeSeason(season)', 'saveEpisode(season, episode)', 'removeEpisode(season, episode)']) {
-      expect(template, handler).toContain(`@click="${handler}"`)
-    }
-    expect(style).toMatch(/\.field-group\s*\{[^}]*border:\s*0;[^}]*box-shadow:\s*none;/s)
-    expect(style).toMatch(/\.field-group__legend\s*\{[^}]*border-bottom:\s*1px solid var\(--line-soft\);/s)
-    expect.soft(style).toMatch(/\.tv-manage-shell :deep\(\.el-switch\)\s*\{[^}]*min-height:\s*var\(--control-height\);/s)
-    expect.soft(style).toMatch(/@media \(max-width: 63\.9375rem\)\s*\{[\s\S]*?\.tv-manage-shell :deep\(\.el-switch\)\s*\{[^}]*min-height:\s*44px;/s)
-  })
-
-  it('电视剧系列项使用原生按钮保留选择动作与准确选中语义', () => {
-    const template = extractTemplate(readView('TvSeriesManage.vue'))
-    const seriesItem = template.match(/<(?:button|div)\s+v-for="item in list"[\s\S]*?@click="selectSeries\(item\.id\)"[\s\S]*?>/)?.[0] || ''
-
-    expect.soft(seriesItem).toMatch(/^<button\b/)
-    expect.soft(seriesItem).toContain('type="button"')
-    expect.soft(seriesItem).toContain(':aria-pressed="String(item.id) === selectedSeriesId"')
-    expect.soft(seriesItem).toContain('@click="selectSeries(item.id)"')
-  })
-
-  it('电视剧筛选控件提供与用途对应的中文可访问名称', () => {
-    const toolbar = toolbarBlock(extractTemplate(readView('TvSeriesManage.vue')))
-    const titleFilter = toolbar.match(/<el-input\b[^>]*v-model="query\.q"[^>]*\/>/)?.[0] || ''
-    const activeFilter = toolbar.match(/<el-select\b[^>]*v-model="query\.active"[^>]*>/)?.[0] || ''
-    const playableFilter = toolbar.match(/<el-select\b[^>]*v-model="query\.has_playable"[^>]*>/)?.[0] || ''
-
-    expect.soft(titleFilter).toContain('aria-label="系列标题筛选"')
-    expect.soft(activeFilter).toContain('aria-label="启用状态筛选"')
-    expect.soft(playableFilter).toContain('aria-label="可播分集筛选"')
-  })
-
-  it('电视剧系列按钮重置原生外观并提供可见键盘焦点', () => {
-    const style = extractStyle(readView('TvSeriesManage.vue'))
-    const buttonRule = style.match(/\.series-card\s*\{[^}]*\}/s)?.[0] || ''
-    const focusRule = style.match(/\.series-card:focus-visible\s*\{[^}]*\}/s)?.[0] || ''
-
-    expect.soft(buttonRule).toContain('width: 100%;')
-    expect.soft(buttonRule).toContain('font: inherit;')
-    expect.soft(buttonRule).toContain('text-align: left;')
-    expect.soft(focusRule).toContain('outline: 2px solid var(--line-focus);')
-    expect.soft(focusRule).toContain('outline-offset: -2px;')
-  })
-
-  it('电视剧系列标题与绑定视频文本在自身容器内安全换行', () => {
-    const style = extractStyle(readView('TvSeriesManage.vue'))
-    const titleRule = style.match(/\.series-card__title\s*\{[^}]*\}/s)?.[0] || ''
-    const bindingRule = style.match(/\.episode-binding-tip\s*\{[^}]*\}/s)?.[0] || ''
-
-    for (const rule of [titleRule, bindingRule]) {
-      expect.soft(rule).toContain('min-width: 0;')
-      expect.soft(rule).toContain('overflow-wrap: anywhere;')
-    }
-  })
-
-  it('电视剧列表卡把独立滚动区与分页完整约束在卡片边界内', () => {
-    const style = extractStyle(readView('TvSeriesManage.vue'))
-    const listCardRule = style.match(/\.tv-series-list-card\s*\{[^}]*\}/s)?.[0] || ''
-    const listCardBodyRule = style.match(/\.tv-series-list-card\s+:deep\(\.section-card__body\)\s*\{[^}]*\}/s)?.[0] || ''
-    const listShellRule = style.match(/\.series-list-shell\s*\{[^}]*\}/s)?.[0] || ''
-    const pagerRule = style.match(/\.pager-wrap\s*\{[^}]*\}/s)?.[0] || ''
-
-    expect.soft(listCardRule).toContain('grid-template-rows: auto minmax(0, 1fr);')
-    expect.soft(listCardRule).toContain('max-height: calc(100vh - 12rem);')
-    expect.soft(listCardRule).toContain('overflow: hidden;')
-    expect.soft(listCardBodyRule).toContain('display: grid;')
-    expect.soft(listCardBodyRule).toContain('grid-template-rows: minmax(0, 1fr) auto;')
-    expect.soft(listCardBodyRule).toContain('min-height: 0;')
-    expect.soft(listShellRule).toContain('min-height: 0;')
-    expect.soft(listShellRule).toContain('max-height: none;')
-    expect.soft(pagerRule).toContain('min-width: 0;')
-    expect.soft(pagerRule).toContain('max-width: 100%;')
-  })
-
-  it('电视剧页最窄顶栏动作收为保留中文名称的 44px 图标按钮', () => {
-    const template = extractTemplate(readView('TvSeriesManage.vue'))
-    const style = extractStyle(readView('TvSeriesManage.vue'))
-    const headerActions = headerActionsBlock(template)
-    const mobileStart = style.indexOf('@media (max-width: 30rem)')
-    const mobileStyle = mobileStart >= 0 ? style.slice(mobileStart) : ''
-
-    expect.soft(headerActions).toMatch(/class="tv-series-header-action"[^>]*aria-label="新建系列"[^>]*title="新建系列"[^>]*:icon="Plus"[^>]*@click="openCreateSeries"/)
-    expect.soft(headerActions).toMatch(/class="tv-series-header-action"[^>]*aria-label="筛选电视剧"[^>]*title="筛选电视剧"[^>]*:icon="Search"[^>]*@click="query\.page = 1; loadList\(\)"/)
-    expect.soft(mobileStart).toBeGreaterThanOrEqual(0)
-    expect.soft(mobileStyle).toMatch(/\.tv-series-header-action\s*\{[^}]*width:\s*44px;[^}]*min-width:\s*44px;[^}]*padding:\s*0;[^}]*font-size:\s*0;/s)
-    expect.soft(mobileStyle).toMatch(/\.tv-series-header-action\s+:deep\(\.el-icon\)\s*\{[^}]*margin-right:\s*0;[^}]*font-size:\s*var\(--el-font-size-base\);/s)
   })
 
   it('系统设置使用无阴影表单区块并在清理与日志区分别保留可恢复错误', () => {
@@ -408,15 +273,15 @@ describe('Precision Ops 第一阶段 rollout', () => {
     }
   })
 
-  it('通用刮削保留完整筛选字段并按 5/2/1 栅格响应', () => {
+  it('通用刮削保留完整筛选字段并按 4/2/1 栅格响应', () => {
     const source = readView('ScrapePreview.vue')
     const template = extractTemplate(source)
     const style = extractStyle(source)
 
-    for (const model of ['video_id', 'title', 'year', 'type', 'season_number', 'episode_number']) {
+    for (const model of ['video_id', 'title', 'year', 'type']) {
       expect(template).toContain(`v-model="form.${model}"`)
     }
-    expect(style).toMatch(/\.scrape-filter-form\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*repeat\(5,\s*minmax\(0,\s*1fr\)\);/s)
+    expect(style).toMatch(/\.scrape-filter-form\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\);/s)
     expect(style).toMatch(/@media \(max-width: 1024px\)[\s\S]*?\.scrape-filter-form\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/)
     expect(style).toMatch(/@media \(max-width: 768px\)[\s\S]*?\.scrape-filter-form\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/)
     expect(style).not.toContain('var(--text-on-inverse,')
@@ -443,8 +308,7 @@ describe('Precision Ops 第一阶段 rollout', () => {
   it('可交互候选和系列卡保留边框阴影反馈且不发生 hover 位移', () => {
     const cases = [
       ['AVManualScrape.vue', '.candidate-item'],
-      ['ScrapePreview.vue', '.candidate-item'],
-      ['TvSeriesManage.vue', '.series-card']
+      ['ScrapePreview.vue', '.candidate-item']
     ]
 
     cases.forEach(([file, selector]) => {

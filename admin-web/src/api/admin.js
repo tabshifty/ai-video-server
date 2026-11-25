@@ -36,26 +36,6 @@ export const batchDeleteAdminVideos = (payload) =>
     timeout: 0
   })
 export const retranscodeVideo = (id) => request.post(`/admin/videos/${id}/retranscode`)
-export const getAdminTvSeries = (params) => request.get('/admin/tv/series', { params })
-export const getAdminTvSeriesDetail = (id) => request.get(`/admin/tv/series/${id}`)
-export const createAdminTvSeries = (payload) => request.post('/admin/tv/series', payload)
-export const updateAdminTvSeries = (id, payload) => request.put(`/admin/tv/series/${id}`, payload)
-export const deleteAdminTvSeries = (id) =>
-  request.delete(`/admin/tv/series/${id}`, {
-    timeout: 0
-  })
-export const createAdminTvSeason = (seriesId, payload) => request.post(`/admin/tv/series/${seriesId}/seasons`, payload)
-export const updateAdminTvSeason = (id, payload) => request.put(`/admin/tv/seasons/${id}`, payload)
-export const deleteAdminTvSeason = (id) =>
-  request.delete(`/admin/tv/seasons/${id}`, {
-    timeout: 0
-  })
-export const createAdminTvEpisode = (seasonId, payload) => request.post(`/admin/tv/seasons/${seasonId}/episodes`, payload)
-export const updateAdminTvEpisode = (id, payload) => request.put(`/admin/tv/episodes/${id}`, payload)
-export const deleteAdminTvEpisode = (id) =>
-  request.delete(`/admin/tv/episodes/${id}`, {
-    timeout: 0
-  })
 export const getAdminIPTVPlaylist = () => request.get('/admin/iptv/playlist')
 export const uploadAdminIPTVPlaylist = (formData) =>
   request.post('/admin/iptv/playlist/upload', formData, {

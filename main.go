@@ -118,18 +118,6 @@ func (a archiveImportQueueAdapter) EnqueueScrapeMovie(videoID, filePath, filenam
 	})
 }
 
-func (a archiveImportQueueAdapter) EnqueueScrapeTV(videoID, filePath, filename string) error {
-	if a.enqueuer == nil {
-		return fmt.Errorf("queue enqueuer unavailable")
-	}
-	return a.enqueuer.EnqueueScrapeTV(queue.ScrapePayload{
-		VideoID:  videoID,
-		FilePath: filePath,
-		Filename: filename,
-		Type:     "episode",
-	})
-}
-
 func (a archiveImportQueueAdapter) EnqueueArchiveWorkspace(id uuid.UUID) error {
 	if a.enqueuer == nil {
 		return fmt.Errorf("queue enqueuer unavailable")

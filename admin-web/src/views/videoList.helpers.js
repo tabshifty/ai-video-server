@@ -3,7 +3,6 @@ export function getVideoStatusMeta(status) {
   const map = {
     uploaded: { label: '已上传', tagType: 'info' },
     scraping: { label: '刮削中', tagType: 'info' },
-    tv_pending: { label: '待绑定', tagType: 'warning' },
     av_scrape_pending: { label: '欧美 AV 待确认', tagType: 'warning' },
     processing: { label: '处理中', tagType: 'info' },
     ready: { label: '可播放', tagType: 'success' },
@@ -53,7 +52,7 @@ export function createVideoBuiltInViews(defaultColumns) {
 
 export const subtitleUploadAccept = '.srt,.vtt,.ass,.ssa'
 
-const manualVideoStatusValues = ['uploaded', 'scraping', 'tv_pending', 'av_scrape_pending', 'ready', 'failed']
+const manualVideoStatusValues = ['uploaded', 'scraping', 'av_scrape_pending', 'ready', 'failed']
 
 export function getManualVideoStatusOptions() {
   return manualVideoStatusValues.map((status) => ({
@@ -111,38 +110,23 @@ export function buildMovieManualScrapeRoute(video) {
 
 // shouldShowStuckScrapeAction：详情顶部「去刮削」逃生按钮的显隐条件。
 // 仅当视频卡在 scraping（上传后自动刮削未推进：worker 被 kill / 写库失败 /
-// 欧美 AV 报错），且类型属于可手动刮削的 movie/av/episode 时显示。short 等类型不刮削，不显示。
+// 欧美 AV 报错），且类型属于可手动刮削的 movie/av 时显示。short 等类型不刮削，不显示。
 export function shouldShowStuckScrapeAction(status, type) {
   if (normalizeVideoStatus(status) !== 'scraping') {
     return false
   }
   const normalizedType = String(type || '').trim().toLowerCase()
-  return normalizedType === 'av' || normalizedType === 'movie' || normalizedType === 'episode'
+  return normalizedType === 'av' || normalizedType === 'movie'
 }
 
 // buildStuckScrapeRoute：卡在 scraping 时「去刮削」按钮跳转的目标路由，按类型复用现有手动刮削入口。
-// episode 传入 diagnostics（extractTvPendingDiagnostics 的返回）时带解析到的季集，否则只带标题。
-export function buildStuckScrapeRoute(video, diagnostics) {
+export function buildStuckScrapeRoute(video) {
   const normalizedType = String(video?.type || '').trim().toLowerCase()
   if (normalizedType === 'av') {
     return buildAVManualScrapeRoute(video)
   }
   if (normalizedType === 'movie') {
     return buildMovieManualScrapeRoute(video)
-  }
-  if (normalizedType === 'episode') {
-    const query = {
-      video_id: toText(video?.id),
-      type: 'tv',
-      title: (diagnostics && toText(diagnostics.parsedTitle)) || toText(video?.title)
-    }
-    if (diagnostics && toPositiveInt(diagnostics.parsedSeasonNumber) > 0) {
-      query.season_number = toPositiveInt(diagnostics.parsedSeasonNumber)
-    }
-    if (diagnostics && toPositiveInt(diagnostics.parsedEpisodeNumber) > 0) {
-      query.episode_number = toPositiveInt(diagnostics.parsedEpisodeNumber)
-    }
-    return { path: '/scrape', query }
   }
   return null
 }
@@ -162,19 +146,6 @@ export function getVideoThumbnailPlaceholder(video) {
   return shouldShowVideoThumbnail(video) ? '暂无封面' : '未就绪'
 }
 
-export function extractTvPendingDiagnostics(metadata) {
-  const source = metadata && typeof metadata === 'object' ? metadata : {}
-  return {
-    error: toText(source.scrape_error),
-    stage: toText(source.scrape_stage),
-    parsedTitle: toText(source.parsed_title),
-    parsedSeasonNumber: toPositiveInt(source.parsed_season_number),
-    parsedEpisodeNumber: toPositiveInt(source.parsed_episode_number),
-    candidateCount: toPositiveInt(source.candidate_count),
-    candidatePreview: Array.isArray(source.candidate_preview) ? source.candidate_preview : []
-  }
-}
-
 export function extractAVScrapePendingState(metadata) {
   const source = metadata && typeof metadata === 'object' ? metadata : {}
   return {
@@ -192,18 +163,6 @@ export function avMatchSourceLabel(value) {
     'keyword:scenes': '场景关键字',
     'keyword:movies': '影片关键字',
     manual_retry: '手动重搜'
-  }
-  return map[normalized] || (normalized || '-')
-}
-
-export function tvPendingStageLabel(stage) {
-  const normalized = String(stage || '').trim().toLowerCase()
-  const map = {
-    parse_failed: '文件名解析失败',
-    candidate_ambiguous: '候选结果不唯一',
-    candidate_not_found: '未找到可靠候选',
-    tmdb_missing_episode: 'TMDB 缺少目标季集',
-    api_error: '远端接口失败'
   }
   return map[normalized] || (normalized || '-')
 }

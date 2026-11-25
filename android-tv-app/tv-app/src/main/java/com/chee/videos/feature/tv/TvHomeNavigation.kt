@@ -6,7 +6,6 @@ enum class TvHomeMenuItem(
     val label: String,
     val homeKind: String,
 ) {
-    Series("电视剧", "tv"),
     Movie("电影", "movie"),
     Adult("18+", "av"),
     Shorts("短视频", ""),
@@ -15,11 +14,11 @@ enum class TvHomeMenuItem(
     ;
 
     val isContentKind: Boolean
-        get() = this == Series || this == Movie || this == Adult
+        get() = this == Movie || this == Adult
 
     companion object {
-        fun defaults(): List<TvHomeMenuItem> = listOf(Series, Movie, Adult, Shorts, Search, Settings)
-        fun defaultSelected(): TvHomeMenuItem = Series
+        fun defaults(): List<TvHomeMenuItem> = listOf(Movie, Adult, Shorts, Search, Settings)
+        fun defaultSelected(): TvHomeMenuItem = Movie
     }
 }
 
@@ -93,9 +92,8 @@ fun buildTvTypedHomeSections(
             TvTypedHomeSectionUiModel(
                 role = "all",
                 title = when (normalizedKind) {
-                    "movie" -> "全部电影"
                     "av" -> "全部18+"
-                    else -> "全部电视剧"
+                    else -> "全部电影"
                 },
                 items = emptyList(),
             ),
@@ -105,8 +103,7 @@ fun buildTvTypedHomeSections(
 
 fun normalizeTvHomeKind(kind: String): String {
     return when (kind.trim().lowercase()) {
-        "movie" -> "movie"
         "av" -> "av"
-        else -> "tv"
+        else -> "movie"
     }
 }

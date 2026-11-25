@@ -15,7 +15,6 @@ import com.chee.videos.core.model.TvHomePayload
 import com.chee.videos.core.model.TvCatalogWallPayload
 import com.chee.videos.core.model.TvRemoteSessionDto
 import com.chee.videos.core.model.TvSearchPayload
-import com.chee.videos.core.model.TvSeriesDetailDto
 import com.chee.videos.core.model.TvTrackPreference
 import com.chee.videos.core.model.TvScreensaverImage
 import kotlinx.coroutines.currentCoroutineContext
@@ -155,14 +154,7 @@ class VideoRepository @Inject constructor(
         }
     }
 
-    suspend fun fetchTvSeriesDetail(seriesId: String): Result<TvSeriesDetailDto> {
-        return callWithAuth { baseUrl, bearer ->
-            api.tvSeriesDetail(
-                url = UrlBuilder.tvSeriesDetail(baseUrl, seriesId),
-                authorization = bearer,
-            )
-        }
-    }
+
 
     suspend fun fetchTvSearch(
         query: String,
@@ -399,13 +391,6 @@ class VideoRepository @Inject constructor(
 
     suspend fun saveTvSeekStepSeconds(seconds: Int) {
         store.saveTvSeekStepSeconds(seconds)
-    }
-
-    suspend fun readTvSeriesAutoplayEnabled(): Boolean? =
-        store.readTvSeriesAutoplayEnabled()
-
-    suspend fun saveTvSeriesAutoplayEnabled(enabled: Boolean) {
-        store.saveTvSeriesAutoplayEnabled(enabled)
     }
 
     fun preferredLongFormPlaybackProfile(): PlaybackProfile =

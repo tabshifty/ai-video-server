@@ -11,43 +11,6 @@ class TvRoutesTest {
     }
 
     @Test
-    fun buildTvSeriesRoute_returnsExpectedRoute() {
-        assertEquals("tv/series/demo", buildTvSeriesRoute("demo"))
-    }
-
-    @Test
-    fun buildTvSeriesRoute_encodesReservedCharactersInSeriesId() {
-        assertEquals(
-            "tv/series/series%2Falpha%3Fpart%3D1",
-            buildTvSeriesRoute("series/alpha?part=1"),
-        )
-    }
-
-    @Test
-    fun buildTvPlayerRoute_clampsInvalidSeasonAndEpisode() {
-        assertEquals(
-            "tv/player/demo?season=1&episode=1&startFromBeginning=false",
-            buildTvPlayerRoute("demo", season = 0, episode = -5),
-        )
-    }
-
-    @Test
-    fun buildTvPlayerRoute_encodesReservedCharactersInSeriesId() {
-        assertEquals(
-            "tv/player/series%2Falpha%231?season=2&episode=5&startFromBeginning=false",
-            buildTvPlayerRoute("series/alpha#1", season = 2, episode = 5),
-        )
-    }
-
-    @Test
-    fun buildTvPlayerRoute_carriesExplicitSeriesStartFromBeginningIntent() {
-        assertEquals(
-            "tv/player/demo?season=2&episode=5&startFromBeginning=true",
-            buildTvPlayerRoute("demo", season = 2, episode = 5, startFromBeginning = true),
-        )
-    }
-
-    @Test
     fun buildTvLongFormDetailRoute_includesVideoType() {
         assertEquals(
             "tv/detail/movie-1?videoType=movie",

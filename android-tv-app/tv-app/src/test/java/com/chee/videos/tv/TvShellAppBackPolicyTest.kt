@@ -3,9 +3,7 @@ package com.chee.videos.tv
 import com.chee.videos.feature.tv.TvCatalogWallRoutePattern
 import com.chee.videos.feature.tv.TvLongFormDetailRoutePattern
 import com.chee.videos.feature.tv.TvLongFormPlayerRoutePattern
-import com.chee.videos.feature.tv.TvPlayerRoutePattern
 import com.chee.videos.feature.tv.TvRemotePlaybackRoutePattern
-import com.chee.videos.feature.tv.TvSeriesRoutePattern
 import com.chee.videos.feature.tv.TvShortFeedRoute
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,21 +26,17 @@ class TvShellAppBackPolicyTest {
     fun handlesPosterWallAndDetailRoutesWithShellBack() {
         assertTrue(shouldHandleTvShellBack(TvCatalogWallRoutePattern))
         assertTrue(shouldHandleTvShellBack(TvLongFormDetailRoutePattern))
-        assertTrue(shouldHandleTvShellBack(TvSeriesRoutePattern))
 
         assertTrue(shouldHandleTvShellBack("tv/wall/recent?title=最近更新"))
         assertTrue(shouldHandleTvShellBack("tv/detail/movie-1?videoType=movie"))
-        assertTrue(shouldHandleTvShellBack("tv/series/series-1"))
     }
 
     @Test
     fun doesNotHandleHomeOrPlayerRoutesWithShellBack() {
         assertFalse(shouldHandleTvShellBack("tv-home"))
-        assertFalse(shouldHandleTvShellBack(TvPlayerRoutePattern))
         assertFalse(shouldHandleTvShellBack(TvLongFormPlayerRoutePattern))
         assertFalse(shouldHandleTvShellBack(TvRemotePlaybackRoutePattern))
         assertFalse(shouldHandleTvShellBack(TvShortFeedRoute))
-        assertFalse(shouldHandleTvShellBack("tv/player/series-1?season=1&episode=2"))
         assertFalse(shouldHandleTvShellBack("tv/long-form-player/movie-1?videoType=movie"))
         assertFalse(shouldHandleTvShellBack("tv/remote-shorts/session-1"))
         assertFalse(shouldHandleTvShellBack(null))
@@ -54,8 +48,6 @@ class TvShellAppBackPolicyTest {
 
         assertFalse(shouldHandleTvRootExitConfirm(TvCatalogWallRoutePattern))
         assertFalse(shouldHandleTvRootExitConfirm(TvLongFormDetailRoutePattern))
-        assertFalse(shouldHandleTvRootExitConfirm(TvSeriesRoutePattern))
-        assertFalse(shouldHandleTvRootExitConfirm(TvPlayerRoutePattern))
         assertFalse(shouldHandleTvRootExitConfirm(TvLongFormPlayerRoutePattern))
         assertFalse(shouldHandleTvRootExitConfirm(TvRemotePlaybackRoutePattern))
         assertFalse(shouldHandleTvRootExitConfirm(TvShortFeedRoute))

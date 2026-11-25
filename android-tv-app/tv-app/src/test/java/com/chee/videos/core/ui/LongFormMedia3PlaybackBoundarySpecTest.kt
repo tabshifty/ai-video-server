@@ -11,17 +11,13 @@ class LongFormMedia3PlaybackBoundarySpecTest {
         Path.of("src/main/java/com/chee/videos/feature/tv/TvLongFormPlayerScreen.kt").toFile().readText()
     }
 
-    private val seriesScreen: String by lazy {
-        Path.of("src/main/java/com/chee/videos/feature/tv/TvSeriesPlayerScreen.kt").toFile().readText()
-    }
-
     private val subtitleSupport: String by lazy {
         Path.of("src/main/java/com/chee/videos/core/ui/LongFormSubtitleSupport.kt").toFile().readText()
     }
 
     @Test
     fun tvLongFormScreensDoNotKeepVlcPlayingGateOrSubtitleSlaveState() {
-        listOf(longFormScreen, seriesScreen).forEach { source ->
+        listOf(longFormScreen).forEach { source ->
             assertFalse(source.contains("isVlcPlaying"))
             assertFalse(source.contains("appliedSubtitleSlaveUrl"))
             assertFalse(source.contains("addSlave("))
@@ -31,7 +27,7 @@ class LongFormMedia3PlaybackBoundarySpecTest {
 
     @Test
     fun tvLongFormScreensDoNotUseAccessTokenQueryForPlaybackAssets() {
-        listOf(longFormScreen, seriesScreen).forEach { source ->
+        listOf(longFormScreen).forEach { source ->
             assertFalse(source.contains("appendAccessTokenQuery"))
             assertFalse(source.contains("access_token"))
         }
@@ -40,20 +36,14 @@ class LongFormMedia3PlaybackBoundarySpecTest {
     @Test
     fun tvLongFormScreensUseMedia3SnapshotForHistory() {
         assertTrue(longFormScreen.contains("reportTvLongFormMedia3History("))
-        assertTrue(seriesScreen.contains("reportTvSeriesMedia3History("))
         assertFalse(longFormScreen.contains("reportTvLongFormHistory("))
-        assertFalse(seriesScreen.contains("reportTvSeriesHistory("))
     }
 
     @Test
     fun tvLongFormScreensReportMedia3HistoryOnLifecyclePause() {
         assertTrue(longFormScreen.contains("onLifecyclePauseSnapshot = { snapshot ->"))
-        assertTrue(seriesScreen.contains("onLifecyclePauseSnapshot = { snapshot ->"))
         assertTrue(
             longFormScreen.contains("reportTvLongFormMedia3History(viewModel, detail.id, snapshot)"),
-        )
-        assertTrue(
-            seriesScreen.contains("reportTvSeriesMedia3History(viewModel, uiState.currentVideoId, snapshot)"),
         )
     }
 

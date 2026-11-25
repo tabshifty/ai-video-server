@@ -43,7 +43,6 @@ class AppPreferencesStore @Inject constructor(
         val tvAccountSubtitlePreference = stringPreferencesKey("tv_account_subtitle_preference")
         val tvAccountAudioPreference = stringPreferencesKey("tv_account_audio_preference")
         val tvSeekStepSeconds = stringPreferencesKey("tv_seek_step_seconds")
-        val tvSeriesAutoplayEnabled = booleanPreferencesKey("tv_series_autoplay_enabled")
         val tvDeviceFallbackId = stringPreferencesKey("tv_device_fallback_id")
         val tvScreensaverEnabled = booleanPreferencesKey("tv_screensaver_enabled")
         val tvScreensaverIdleMinutes = intPreferencesKey("tv_screensaver_idle_minutes")
@@ -80,10 +79,6 @@ class AppPreferencesStore @Inject constructor(
 
     val tvSeekStepSecondsFlow: Flow<Int> = dataStore.data.map { prefs ->
         normalizeTvSeekStepSeconds(prefs[Keys.tvSeekStepSeconds]?.toIntOrNull())
-    }
-
-    val tvSeriesAutoplayEnabledFlow: Flow<Boolean> = dataStore.data.map { prefs ->
-        prefs[Keys.tvSeriesAutoplayEnabled] ?: true
     }
 
     val tvScreensaverSettingsFlow: Flow<TvScreensaverSettings> = dataStore.data.map { prefs ->
@@ -169,15 +164,6 @@ class AppPreferencesStore @Inject constructor(
     suspend fun saveTvSeekStepSeconds(seconds: Int) {
         dataStore.edit { prefs ->
             prefs[Keys.tvSeekStepSeconds] = normalizeTvSeekStepSeconds(seconds).toString()
-        }
-    }
-
-    suspend fun readTvSeriesAutoplayEnabled(): Boolean? =
-        dataStore.data.first()[Keys.tvSeriesAutoplayEnabled]
-
-    suspend fun saveTvSeriesAutoplayEnabled(enabled: Boolean) {
-        dataStore.edit { prefs ->
-            prefs[Keys.tvSeriesAutoplayEnabled] = enabled
         }
     }
 

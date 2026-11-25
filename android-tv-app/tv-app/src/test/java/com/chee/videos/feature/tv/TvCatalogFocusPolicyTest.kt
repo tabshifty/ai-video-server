@@ -10,14 +10,21 @@ import org.junit.Test
 class TvCatalogFocusPolicyTest {
 
     @Test
-    fun `prefers continue watching when present`() {
+    fun `prefers featured then continue watching`() {
         assertEquals(
             TvCatalogInitialFocusTarget.FEATURED,
             resolveTvCatalogInitialFocusTarget(
                 hasFeaturedContent = true,
                 hasContinueWatching = true,
-                sectionItemCounts = listOf(3, 2),
-                tvSeriesCount = 4,
+                movieCount = 2,
+                avCount = 1,
+            ),
+        )
+        assertEquals(
+            TvCatalogInitialFocusTarget.CONTINUE_WATCHING,
+            resolveTvCatalogInitialFocusTarget(
+                hasFeaturedContent = false,
+                hasContinueWatching = true,
                 movieCount = 2,
                 avCount = 1,
             ),
@@ -25,51 +32,12 @@ class TvCatalogFocusPolicyTest {
     }
 
     @Test
-    fun `falls back to first section item before shelves`() {
-        assertEquals(
-            TvCatalogInitialFocusTarget.FEATURED,
-            resolveTvCatalogInitialFocusTarget(
-                hasFeaturedContent = true,
-                hasContinueWatching = false,
-                sectionItemCounts = listOf(0, 2),
-                tvSeriesCount = 4,
-                movieCount = 2,
-                avCount = 1,
-            ),
-        )
-        assertEquals(
-            TvCatalogInitialFocusTarget.FIRST_SECTION_ITEM,
-            resolveTvCatalogInitialFocusTarget(
-                hasFeaturedContent = false,
-                hasContinueWatching = false,
-                sectionItemCounts = listOf(0, 2),
-                tvSeriesCount = 4,
-                movieCount = 2,
-                avCount = 1,
-            ),
-        )
-    }
-
-    @Test
-    fun `falls back through shelves then menu when content is empty`() {
-        assertEquals(
-            TvCatalogInitialFocusTarget.TV_SERIES_ITEM,
-            resolveTvCatalogInitialFocusTarget(
-                hasFeaturedContent = false,
-                hasContinueWatching = false,
-                sectionItemCounts = emptyList(),
-                tvSeriesCount = 1,
-                movieCount = 2,
-                avCount = 3,
-            ),
-        )
+    fun `falls back through movie and av shelves then menu`() {
         assertEquals(
             TvCatalogInitialFocusTarget.MOVIE_ITEM,
             resolveTvCatalogInitialFocusTarget(
                 hasFeaturedContent = false,
                 hasContinueWatching = false,
-                sectionItemCounts = emptyList(),
-                tvSeriesCount = 0,
                 movieCount = 2,
                 avCount = 3,
             ),
@@ -79,8 +47,6 @@ class TvCatalogFocusPolicyTest {
             resolveTvCatalogInitialFocusTarget(
                 hasFeaturedContent = false,
                 hasContinueWatching = false,
-                sectionItemCounts = emptyList(),
-                tvSeriesCount = 0,
                 movieCount = 0,
                 avCount = 3,
             ),
@@ -90,20 +56,6 @@ class TvCatalogFocusPolicyTest {
             resolveTvCatalogInitialFocusTarget(
                 hasFeaturedContent = false,
                 hasContinueWatching = false,
-                sectionItemCounts = emptyList(),
-                tvSeriesCount = 0,
-                movieCount = 0,
-                avCount = 0,
-            ),
-        )
-        assertEquals(
-            "sections 非空但全为 0 时仍应回退到 MENU",
-            TvCatalogInitialFocusTarget.MENU,
-            resolveTvCatalogInitialFocusTarget(
-                hasFeaturedContent = false,
-                hasContinueWatching = false,
-                sectionItemCounts = listOf(0, 0),
-                tvSeriesCount = 0,
                 movieCount = 0,
                 avCount = 0,
             ),

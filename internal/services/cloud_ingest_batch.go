@@ -57,9 +57,9 @@ func normalizeCloudIngestBatchInput(input models.CloudIngestBatchInput) (models.
 		batch.VideoType = "short"
 	}
 	switch batch.VideoType {
-	case "short", "movie", "episode", "av":
+	case "short", "movie", "av":
 	default:
-		return models.CloudIngestBatch{}, nil, fmt.Errorf("%w: 视频 type 只能是 short/movie/episode/av", models.ErrCloudIngestBatchInvalidInput)
+		return models.CloudIngestBatch{}, nil, fmt.Errorf("%w: 视频 type 只能是 short/movie/av", models.ErrCloudIngestBatchInvalidInput)
 	}
 	// 视频合集仍只属于短视频：非短视频携带合集会让命中已有视频时静默写入。
 	if batch.VideoType != "short" && len(batch.CollectionIDs) > 0 {

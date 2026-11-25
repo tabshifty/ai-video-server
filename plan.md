@@ -1,5 +1,15 @@
 # plan.md
 
+## 2026-11-25 12:05 +0800 下线电视剧能力并清理剧集数据
+- 范围：后端、管理端、Android TV App、数据库与磁盘数据同步下线电视剧（series/seasons/episodes）与 `episode` 视频类型；电影、`18+`、短视频、IPTV、TV 配对/遥控/屏保保持不变。
+- 数据：新增迁移 `0054_remove_tv_series`，先把剧集视频原片/转码/缩略图/字幕/系列图片路径写入 `tv_series_purge_files`，再删除 `type='episode'` 视频与 `episodes/seasons/series`；新增 `cmd/purge-tv-series-files` 读取清单删除磁盘文件并清理 `storage/tv/series`，默认支持 `-dry-run`。回滚迁移只恢复空表结构，已删数据不可恢复。
+- 后端：删除 `/tv/series/*`、`/admin/tv/series|seasons|episodes/*` 路由与处理器/仓库；TV 首页与搜索/海报墙仅保留 movie/av，`kind` 缺省回落 movie；删除 TMDB 剧集刮削、剧集自动连播失败态、series/season/episode 模型与统计；上传/分片/压缩包/云导入/ED2K 均不再接受 `episode`。
+- 管理端：删除「电视剧管理」页面、路由、导航、命令面板入口与 API；移除视频详情待绑定面板/季集字段/剧集刮削入口、通用刮削剧集类型、上传与导入的「剧集分集」选项、仪表盘电视剧集指标。
+- TV App：首页菜单固定为「电影、18+、短视频、搜索、设置」；删除电视剧首页分区、详情页、播放器、追剧续看、自动连播设置、剧集搜索/海报墙跳转与对应路由；保留电影/18+ 的长视频详情与播放器。
+- 版本：`android-tv-app` versionCode 149→150，versionName 0.1.149→0.1.150；手机端无涉及，不升版本。
+- 验证：`go build ./...`、`go test ./...`（仅既有 `TestParseTVAPKMetadataParsesReleaseAPK` 夹具版本码失败）；`admin-web` 64 文件 889 用例通过、`npm run build` 通过；`./gradlew :tv-app:testDebugUnitTest` 通过、`:tv-app:assembleDebug` 通过。
+- 部署注意：迁移会永久删除电视剧相关数据，执行前必须先备份；迁移后运行 `go run ./cmd/purge-tv-series-files`（可先 `-dry-run`）清理磁盘文件；确认无残留后再删除 `tv_series_purge_files`（命令会自动删除空表）。
+
 ## 2026-11-24 17:45 +0800 修复：导入成功被并发失败写入覆盖
 - 现象：一条已入库（视频 ready、有 video_id、有 imported_at）的导入记录 `status=failed`，列表显示入库失败。
 - 根因：`recordAutoImportFailure` 是"先读状态、再写失败"的两步。成功那次在 `Process` 里消费掉源文件后 `Finish(imported)`；与此同时修复扫描仍在跑，`Create` 拿不到文件 → 报文件缺失 → 按读到的旧状态（copying/queued）判定非终态 → 无条件 `UpdateProgress(failed)` 覆盖了刚提交的成功。`MarkFailed` 与 `failImport` 同样是先读后写。

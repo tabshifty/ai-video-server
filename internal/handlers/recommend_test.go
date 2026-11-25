@@ -58,19 +58,7 @@ func TestRegisterIncludesImageCollectionRoutes(t *testing.T) {
 		"GET /api/v1/tv-remote/devices/current/session",
 		"POST /api/v1/tv-remote/sessions/:session_id/current-index",
 		"POST /api/v1/tv-remote/sessions/:session_id/end",
-		"GET /api/v1/tv/series/:id",
 		"GET /api/v1/admin/video-tags",
-		"GET /api/v1/admin/tv/series",
-		"GET /api/v1/admin/tv/series/:id",
-		"POST /api/v1/admin/tv/series",
-		"PUT /api/v1/admin/tv/series/:id",
-		"DELETE /api/v1/admin/tv/series/:id",
-		"POST /api/v1/admin/tv/series/:id/seasons",
-		"PUT /api/v1/admin/tv/seasons/:id",
-		"DELETE /api/v1/admin/tv/seasons/:id",
-		"POST /api/v1/admin/tv/seasons/:id/episodes",
-		"PUT /api/v1/admin/tv/episodes/:id",
-		"DELETE /api/v1/admin/tv/episodes/:id",
 	} {
 		if _, ok := routes[want]; !ok {
 			t.Fatalf("expected route %s to be registered", want)

@@ -636,8 +636,6 @@ async function load() {
     expect(template).toContain(':before-close="handleDetailBeforeClose"')
     expect(template).toMatch(/<el-drawer\b(?=[^>]*v-model="detailVisible")(?=[^>]*data-density="form")[^>]*>/)
     expect(template).toContain('<div class="drawer-table-wrap">\n            <el-table :data="subtitleItems"')
-    expect(findRule(style.slice(style.indexOf('@media (max-width: 63.9375rem)')), '.episode-fields')).toContain('grid-template-columns: repeat(2, minmax(0, 1fr))')
-    expect(findRule(style.slice(style.indexOf('@media (max-width: 63.9375rem)')), '.episode-fields :deep(.el-input-number)')).toContain('width: 100%')
     expect(findRule(style.slice(style.indexOf('@media (max-width: 63.9375rem)')), '.tv-pending-candidate')).toContain('flex-wrap: wrap')
     expect(findRule(style.slice(style.indexOf('@media (max-width: 63.9375rem)')), '.tv-pending-candidate > span')).toContain('overflow-wrap: anywhere')
     expect(findRule(style, '.drawer-table-wrap')).toContain('overflow-x: auto')

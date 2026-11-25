@@ -24,7 +24,6 @@ import com.chee.videos.core.model.TvHomePayload
 import com.chee.videos.core.model.TvRemoteDeviceSessionPayload
 import com.chee.videos.core.model.TvRemoteSessionDto
 import com.chee.videos.core.model.TvSearchPayload
-import com.chee.videos.core.model.TvSeriesDetailDto
 import com.chee.videos.core.model.UserStateDto
 import com.chee.videos.core.model.UserProfileDto
 import com.chee.videos.core.model.VideoDetailDto
@@ -297,11 +296,6 @@ private class FakeDetailApiService : ApiService {
         sortOrder: String,
     ): ApiEnvelope<TvCatalogWallPayload> = error("unused")
 
-    override suspend fun tvSeriesDetail(
-        url: String,
-        authorization: String,
-    ): ApiEnvelope<TvSeriesDetailDto> = error("unused")
-
     override suspend fun createTvAuthSession(
         url: String,
         body: TvAuthSessionCreateRequest,
@@ -498,11 +492,6 @@ private class DelayedDetailApiService : ApiService {
         sortBy: String,
         sortOrder: String,
     ): ApiEnvelope<TvCatalogWallPayload> = error("unused")
-
-    override suspend fun tvSeriesDetail(
-        url: String,
-        authorization: String,
-    ): ApiEnvelope<TvSeriesDetailDto> = error("unused")
 
     override suspend fun createTvAuthSession(
         url: String,

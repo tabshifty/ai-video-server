@@ -18,7 +18,6 @@ export function buildDashboardMetricGroups(stats = {}) {
     inventory: [
       { key: 'short', label: '短视频', value: count(stats.short_videos) },
       { key: 'movie', label: '电影', value: count(stats.movie_videos) },
-      { key: 'episode', label: '电视剧集', value: count(stats.episode_videos) },
       { key: 'av', label: 'AV', value: count(stats.av_videos) }
     ]
   }

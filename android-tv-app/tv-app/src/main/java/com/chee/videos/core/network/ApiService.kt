@@ -20,7 +20,6 @@ import com.chee.videos.core.model.TvScreensaverImagesPayload
 import com.chee.videos.core.model.TvRemoteDeviceSessionPayload
 import com.chee.videos.core.model.TvRemoteSessionDto
 import com.chee.videos.core.model.TvSearchPayload
-import com.chee.videos.core.model.TvSeriesDetailDto
 import com.chee.videos.core.model.UserProfileDto
 import com.chee.videos.core.model.VideoDetailDto
 import retrofit2.http.Body
@@ -99,10 +98,7 @@ interface ApiService {
     ): ApiEnvelope<TvCatalogWallPayload>
 
     @GET
-    suspend fun tvSeriesDetail(
-        @Url url: String,
-        @Header("Authorization") authorization: String,
-    ): ApiEnvelope<TvSeriesDetailDto>
+
 
     @POST
     suspend fun createTvAuthSession(

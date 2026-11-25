@@ -26,7 +26,7 @@ import (
 // @Produce json
 // @Security BearerAuth
 // @Param file formData file true "video file"
-// @Param type formData string true "short|movie|episode|av"
+// @Param type formData string true "short|movie|av"
 // @Param title formData string false "title"
 // @Param description formData string false "description"
 // @Param tags formData string false "tags json array or csv"
@@ -43,8 +43,8 @@ func (a *API) Upload(c *gin.Context) {
 		return
 	}
 	typ := c.PostForm("type")
-	if typ != "short" && typ != "movie" && typ != "episode" && typ != "av" {
-		bad(c, "type must be one of: short, movie, episode, av")
+	if typ != "short" && typ != "movie" && typ != "av" {
+		bad(c, "type must be one of: short, movie, av")
 		return
 	}
 	hash := strings.TrimSpace(c.PostForm("hash"))
@@ -142,7 +142,7 @@ func (a *API) Upload(c *gin.Context) {
 			return
 		}
 	}
-	if typ == "movie" || typ == "episode" || typ == "av" {
+	if typ == "movie" || typ == "av" {
 		payload := queue.ScrapePayload{
 			VideoID:  result.VideoID.String(),
 			FilePath: result.InputPath,
@@ -152,12 +152,6 @@ func (a *API) Upload(c *gin.Context) {
 		if typ == "movie" {
 			if err := a.enqueuer.EnqueueScrapeMovie(payload); err != nil {
 				a.logger.Error("enqueue scrape movie failed", "video_id", result.VideoID, "error", err)
-				response.Error(c, 3, err.Error())
-				return
-			}
-		} else if typ == "episode" {
-			if err := a.enqueuer.EnqueueScrapeTV(payload); err != nil {
-				a.logger.Error("enqueue scrape tv failed", "video_id", result.VideoID, "error", err)
 				response.Error(c, 3, err.Error())
 				return
 			}
@@ -171,7 +165,7 @@ func (a *API) Upload(c *gin.Context) {
 	}
 
 	respStatus := result.Status
-	if typ == "movie" || typ == "episode" || typ == "av" {
+	if typ == "movie" || typ == "av" {
 		respStatus = "scraping"
 	}
 
@@ -334,15 +328,13 @@ func isAllowedVideoExt(name string) bool {
 	}
 }
 
-// Scrape handles movie/series metadata search and sync.
+// Scrape handles movie metadata search and sync.
 func (a *API) Scrape(c *gin.Context) {
 	var req struct {
-		VideoID       string `json:"video_id"`
-		FilePath      string `json:"file_path"`
-		TMDBID        int    `json:"tmdb_id"`
-		MediaType     string `json:"media_type"` // movie | tv
-		SeasonNumber  int    `json:"season_number"`
-		EpisodeNumber int    `json:"episode_number"`
+		VideoID   string `json:"video_id"`
+		FilePath  string `json:"file_path"`
+		TMDBID    int    `json:"tmdb_id"`
+		MediaType string `json:"media_type"` // movie
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		bad(c, "invalid payload")
@@ -388,21 +380,13 @@ func (a *API) Scrape(c *gin.Context) {
 	if mediaType == "" {
 		mediaType = "movie"
 	}
-
-	if mediaType == "tv" {
-		if req.SeasonNumber <= 0 || req.EpisodeNumber <= 0 {
-			bad(c, "season_number and episode_number are required for tv")
-			return
-		}
-		if err := a.scrapeSvc.SyncTVEpisode(c.Request.Context(), videoID, req.TMDBID, req.SeasonNumber, req.EpisodeNumber); err != nil {
-			response.Error(c, 6, err.Error())
-			return
-		}
-	} else {
-		if err := a.scrapeSvc.SyncMovieMetadata(c.Request.Context(), videoID, req.TMDBID); err != nil {
-			response.Error(c, 6, err.Error())
-			return
-		}
+	if mediaType != "movie" {
+		bad(c, "media_type must be movie")
+		return
+	}
+	if err := a.scrapeSvc.SyncMovieMetadata(c.Request.Context(), videoID, req.TMDBID); err != nil {
+		response.Error(c, 6, err.Error())
+		return
 	}
 
 	ok(c, gin.H{"video_id": videoID, "tmdb_id": req.TMDBID, "media_type": mediaType, "synced": true})

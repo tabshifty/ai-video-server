@@ -293,7 +293,6 @@ class MineViewModel @Inject constructor(
         return when (type) {
             "short" -> "短视频"
             "movie" -> "电影"
-            "episode" -> "电视剧"
             "av" -> "AV"
             else -> "视频"
         }

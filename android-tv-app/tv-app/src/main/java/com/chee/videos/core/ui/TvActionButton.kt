@@ -21,7 +21,6 @@ import androidx.compose.ui.unit.dp
  * Primary = 暖金实底 + 深色画布前景，Secondary = 暗玻璃底 + 主文字色；
  * 内边距 18/12（满足 10-foot 焦点目标高度），titleSmall SemiBold；
  * 焦点缩放 Primary 1.06f / Secondary 1.05f（CONTEXT.md「TV 焦点反馈只缩放」的主操作分档）。
- * 例外：TvSeriesDetailScreen 按 CONTEXT.md「TV 参考图」授权保留本地实现，不接入本组件。
  */
 enum class TvActionButtonTone { Primary, Secondary }
 

@@ -3,8 +3,6 @@ package com.chee.videos.feature.tv
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.chee.videos.core.model.TvHomeVideoDto
-import com.chee.videos.core.model.TvSectionDto
-import com.chee.videos.core.model.TvSeriesSummaryDto
 import com.chee.videos.core.model.TvSearchResultDto
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -20,20 +18,17 @@ data class TvCatalogUiState(
     val loading: Boolean = true,
     val selectedMenu: TvHomeMenuItem = TvHomeMenuItem.defaultSelected(),
     val query: String = "",
-    val kind: String = "tv",
+    val kind: String = "movie",
     val baseUrl: String = "",
     val featured: TvHomeShelfItemUiModel? = null,
     val recentWatching: List<TvHomeShelfItemUiModel> = emptyList(),
     val recentUpdates: List<TvHomeShelfItemUiModel> = emptyList(),
     val continueWatching: TvContinueWatchingUiModel? = null,
-    val sections: List<TvCatalogSectionUiModel> = emptyList(),
-    val tvSeries: List<TvHomeShelfItemUiModel> = emptyList(),
     val movies: List<TvHomeShelfItemUiModel> = emptyList(),
     val av: List<TvHomeShelfItemUiModel> = emptyList(),
     val searchResults: List<TvSearchResultUiModel> = emptyList(),
     val searchLoading: Boolean = false,
     val tvSeekStepSeconds: Int = TvPlaybackSeekStepSetting.defaultSeconds,
-    val seriesAutoplayEnabled: Boolean = TvSeriesAutoplaySetting.DEFAULT_ENABLED,
     val errorMessage: String? = null,
 )
 
@@ -111,13 +106,6 @@ class TvCatalogViewModel @Inject constructor(
         }
     }
 
-    fun setSeriesAutoplayEnabled(enabled: Boolean) {
-        _uiState.update { it.copy(seriesAutoplayEnabled = enabled) }
-        viewModelScope.launch {
-            repository.saveTvSeriesAutoplayEnabled(enabled)
-        }
-    }
-
     fun updateQuery(query: String) {
         _uiState.update { it.copy(query = query, selectedMenu = TvHomeMenuItem.Search) }
         if (query.isBlank()) {
@@ -146,7 +134,7 @@ class TvCatalogViewModel @Inject constructor(
         }
     }
 
-    private fun loadHome(kind: String = _uiState.value.selectedMenu.homeKind.ifBlank { "tv" }) {
+    private fun loadHome(kind: String = _uiState.value.selectedMenu.homeKind.ifBlank { "movie" }) {
         val versionAtRequest = nextCatalogRequestVersion()
         val normalizedKind = normalizeTvHomeKind(kind)
         viewModelScope.launch {
@@ -181,8 +169,6 @@ class TvCatalogViewModel @Inject constructor(
                             recentWatching = typedRecentWatching,
                             recentUpdates = recentUpdates,
                             continueWatching = payload.continueWatching?.let(::tvContinueWatchingToUiModel),
-                            sections = coerceListOrEmpty<TvSectionDto>(payload.sections).map(::tvSectionToUiModel),
-                            tvSeries = coerceListOrEmpty<TvHomeVideoDto>(payload.tvSeries).map(::tvHomeVideoToUiModel),
                             movies = coerceListOrEmpty<TvHomeVideoDto>(payload.movies).map(::tvHomeVideoToUiModel),
                             av = coerceListOrEmpty<TvHomeVideoDto>(payload.av).map(::tvHomeVideoToUiModel),
                             searchResults = emptyList(),
@@ -203,8 +189,6 @@ class TvCatalogViewModel @Inject constructor(
                             recentWatching = emptyList(),
                             recentUpdates = emptyList(),
                             continueWatching = null,
-                            sections = emptyList(),
-                            tvSeries = emptyList(),
                             movies = emptyList(),
                             av = emptyList(),
                             searchResults = emptyList(),
@@ -303,13 +287,7 @@ class TvCatalogViewModel @Inject constructor(
     private fun loadTvPlaybackSettings() {
         viewModelScope.launch {
             val stepSeconds = TvPlaybackSeekStepSetting.normalize(repository.readTvSeekStepSeconds())
-            val autoplayEnabled = TvSeriesAutoplaySetting.parse(repository.readTvSeriesAutoplayEnabled())
-            _uiState.update {
-                it.copy(
-                    tvSeekStepSeconds = stepSeconds,
-                    seriesAutoplayEnabled = autoplayEnabled,
-                )
-            }
+            _uiState.update { it.copy(tvSeekStepSeconds = stepSeconds) }
         }
     }
 

@@ -10,9 +10,7 @@ class TvResumePromptCardSpecTest {
     @Test
     fun `long form and series players render a non-focusable resume notice`() {
         val longForm = Path.of("src/main/java/com/chee/videos/feature/tv/TvLongFormPlayerScreen.kt").readText()
-        val series = Path.of("src/main/java/com/chee/videos/feature/tv/TvSeriesPlayerScreen.kt").readText()
-
-        listOf(longForm, series).forEach { source ->
+        listOf(longForm).forEach { source ->
             assertTrue(source.contains("shouldTriggerResumePrompt("))
             assertTrue(source.contains("resumeNoticeText ="))
             assertTrue(source.contains("TvLongFormPlaybackChrome("))
@@ -20,7 +18,6 @@ class TvResumePromptCardSpecTest {
             assertFalse(source.contains("showBackConfirmPrompt"))
         }
         assertTrue(longForm.contains("resumedFromHistoryVideoId == detail.id"))
-        assertTrue(series.contains("resumedFromHistoryVideoId == uiState.currentVideoId"))
     }
 
     @Test
@@ -42,16 +39,15 @@ class TvResumePromptCardSpecTest {
     @Test
     fun `resume prompt call sites avoid naked timing and position literals`() {
         val longForm = Path.of("src/main/java/com/chee/videos/feature/tv/TvLongFormPlayerScreen.kt").readText()
-        val series = Path.of("src/main/java/com/chee/videos/feature/tv/TvSeriesPlayerScreen.kt").readText()
         val card = Path.of("src/main/java/com/chee/videos/feature/tv/TvResumePromptCard.kt").readText()
 
-        listOf(longForm, series, card).forEach { source ->
+        listOf(longForm, card).forEach { source ->
             assertFalse(source.contains("5_000L"))
             assertFalse(source.contains("5000L"))
             assertFalse(source.contains("10_000L"))
             assertFalse(source.contains("10000L"))
         }
-        listOf(longForm, series).forEach { source ->
+        listOf(longForm).forEach { source ->
             assertFalse(source.contains("padding(start = 48.dp"))
             assertFalse(source.contains("bottom = 156.dp"))
         }
@@ -61,9 +57,7 @@ class TvResumePromptCardSpecTest {
     fun `resume prompt does not expose focus freeze behavior`() {
         val card = Path.of("src/main/java/com/chee/videos/feature/tv/TvResumePromptCard.kt").readText()
         val longForm = Path.of("src/main/java/com/chee/videos/feature/tv/TvLongFormPlayerScreen.kt").readText()
-        val series = Path.of("src/main/java/com/chee/videos/feature/tv/TvSeriesPlayerScreen.kt").readText()
-
-        listOf(card, longForm, series).forEach { source ->
+        listOf(card, longForm).forEach { source ->
             assertFalse(source.contains("onFocusChanged"))
             assertFalse(source.contains("isResumePromptFocused"))
             assertFalse(source.contains("freezeResumePrompt"))

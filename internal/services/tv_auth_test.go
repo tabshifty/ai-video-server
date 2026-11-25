@@ -65,17 +65,16 @@ func TestBuildTVSearchPayloadIncludesAVContent(t *testing.T) {
 	payload := buildTVSearchPayload(
 		1,
 		20,
-		[]models.TvSeriesSummaryDto{{ID: 7, Title: "雾城档案"}},
 		[]models.VideoListItem{{ID: uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), Title: "午夜列车", Type: "movie", ThumbnailPath: "/movie.jpg"}},
 		[]models.VideoListItem{{ID: uuid.MustParse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"), Title: "SNIS-001", Type: "av", ThumbnailPath: "/av.jpg"}},
-		3,
+		2,
 	)
 
-	if len(payload.Items) != 3 {
-		t.Fatalf("expected 3 items, got=%d", len(payload.Items))
+	if len(payload.Items) != 2 {
+		t.Fatalf("expected 2 items, got=%d", len(payload.Items))
 	}
-	gotTypes := []string{payload.Items[0].Type, payload.Items[1].Type, payload.Items[2].Type}
-	if strings.Join(gotTypes, ",") != "av,movie,tv" {
+	gotTypes := []string{payload.Items[0].Type, payload.Items[1].Type}
+	if strings.Join(gotTypes, ",") != "av,movie" {
 		t.Fatalf("unexpected types ordering/content: %v", gotTypes)
 	}
 }

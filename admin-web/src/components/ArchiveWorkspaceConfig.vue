@@ -36,7 +36,7 @@ function options(kind: string, key: string) {
           <el-option label="统一标题" value="uniform" /><el-option label="按文件名" value="filename" />
         </el-select>
         <el-select v-else-if="field.kind === 'type'" v-model="model[field.key]" :disabled="disabled" aria-label="视频类型">
-          <el-option label="短视频" value="short" /><el-option label="电影" value="movie" /><el-option label="剧集" value="episode" /><el-option label="AV" value="av" />
+          <el-option label="短视频" value="short" /><el-option label="电影" value="movie" /><el-option label="AV" value="av" />
         </el-select>
         <el-select v-else-if="field.kind === 'tags'" v-model="model[field.key]" multiple filterable remote allow-create default-first-option :remote-method="(q: string) => emit('search-tags', q)" :disabled="disabled" aria-label="标签">
           <el-option v-for="tag in [...new Set([...tagOptions, ...(model[field.key] || [])])]" :key="tag" :label="tag" :value="tag" />

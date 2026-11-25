@@ -59,7 +59,6 @@ import com.chee.videos.core.ui.TvPageLoadingState
 import com.chee.videos.core.ui.TvTypography
 import com.chee.videos.core.viewmodel.AppRootViewModel
 import com.chee.videos.feature.connection.ConnectionScreen
-import com.chee.videos.feature.tv.TvEpisodeArg
 import com.chee.videos.feature.tv.TvLongFormDetailRoutePattern
 import com.chee.videos.feature.tv.TvLongFormPlayerRoutePattern
 import com.chee.videos.feature.tv.TvLongFormStartFromBeginningArg
@@ -67,28 +66,20 @@ import com.chee.videos.feature.tv.TvLongFormVideoIdArg
 import com.chee.videos.feature.tv.TvLongFormVideoTypeArg
 import com.chee.videos.feature.tv.TvLongFormDetailScreen
 import com.chee.videos.feature.tv.TvLongFormPlayerScreen
-import com.chee.videos.feature.tv.TvSeriesRoutePattern
 import com.chee.videos.feature.tv.TvCatalogWallKindArg
 import com.chee.videos.feature.tv.TvCatalogWallRoutePattern
 import com.chee.videos.feature.tv.TvCatalogWallTitleArg
-import com.chee.videos.feature.tv.TvPlayerRoutePattern
 import com.chee.videos.feature.tv.TvRemotePlaybackRoutePattern
 import com.chee.videos.feature.tv.TvRemotePlaybackScreen
 import com.chee.videos.feature.tv.TvRemotePlaybackSessionIdArg
-import com.chee.videos.feature.tv.TvSeasonArg
-import com.chee.videos.feature.tv.TvSeriesDetailScreen
-import com.chee.videos.feature.tv.TvSeriesIdArg
 import com.chee.videos.feature.tv.TvShortFeedRoute
 import com.chee.videos.feature.tv.TvHomeMenuItem
 import com.chee.videos.feature.tv.TvShortFeedScreen
-import com.chee.videos.feature.tv.TvSeriesPlayerScreen
 import com.chee.videos.feature.tv.TvScreensaverHost
 import com.chee.videos.feature.tv.LocalTvScreensaverController
-import com.chee.videos.feature.tv.buildTvSeriesRoute
 import com.chee.videos.feature.tv.buildTvCatalogWallRoute
 import com.chee.videos.feature.tv.buildTvLongFormDetailRoute
 import com.chee.videos.feature.tv.buildTvLongFormPlayerRoute
-import com.chee.videos.feature.tv.buildTvPlayerRoute
 import com.chee.videos.feature.tv.buildTvRemotePlaybackRoute
 import kotlinx.coroutines.delay
 
@@ -255,12 +246,6 @@ private fun TvAuthenticatedNav(
                 ) {
                     composable("tv-home") {
                         com.chee.videos.feature.tv.TvCatalogScreen(
-                            onOpenSeries = { seriesId ->
-                                navController.navigate(buildTvSeriesRoute(seriesId))
-                            },
-                            onOpenContinueWatching = { seriesId, season, episode ->
-                                navController.navigate(buildTvPlayerRoute(seriesId, season, episode))
-                            },
                             onOpenLongForm = { videoId, videoType ->
                                 navController.navigate(buildTvLongFormDetailRoute(videoId, videoType))
                             },
@@ -295,7 +280,6 @@ private fun TvAuthenticatedNav(
                             com.chee.videos.feature.tv.TvPosterWallScreen(
                                 baseUrl = baseUrl,
                                 onBack = { navController.popBackStack() },
-                                onOpenSeries = { seriesId -> navController.navigate(buildTvSeriesRoute(seriesId)) },
                                 onOpenLongForm = { videoId, videoType ->
                                     navController.navigate(buildTvLongFormDetailRoute(videoId, videoType))
                                 },
@@ -369,42 +353,6 @@ private fun TvAuthenticatedNav(
                                 homeMenuFocusTarget = TvHomeMenuItem.Shorts
                                 navController.popBackStack()
                             },
-                        )
-                    }
-                    composable(
-                        route = TvSeriesRoutePattern,
-                        arguments = listOf(navArgument(TvSeriesIdArg) { type = NavType.StringType }),
-                    ) {
-                        CompositionLocalProvider(LocalTvAnimatedContentScope provides this@composable) {
-                            TvSeriesDetailScreen(
-                                onBack = { navController.popBackStack() },
-                                onPlayEpisode = { seriesId, season, episode, startFromBeginning ->
-                                    navController.navigate(
-                                        buildTvPlayerRoute(seriesId, season, episode, startFromBeginning),
-                                    )
-                                },
-                            )
-                        }
-                    }
-                    composable(
-                        route = TvPlayerRoutePattern,
-                        arguments = listOf(
-                            navArgument(TvSeriesIdArg) { type = NavType.StringType },
-                            navArgument(TvSeasonArg) { type = NavType.IntType; defaultValue = 1 },
-                            navArgument(TvEpisodeArg) { type = NavType.IntType; defaultValue = 1 },
-                            navArgument(TvLongFormStartFromBeginningArg) {
-                                type = NavType.BoolType
-                                defaultValue = false
-                            },
-                        ),
-                        enterTransition = { EnterTransition.None },
-                        exitTransition = { ExitTransition.None },
-                        popEnterTransition = { EnterTransition.None },
-                        popExitTransition = { ExitTransition.None },
-                    ) {
-                        TvSeriesPlayerScreen(
-                            accessToken = accessToken,
-                            onBack = { navController.popBackStack() },
                         )
                     }
                 }
@@ -515,15 +463,11 @@ internal fun shouldHandleTvShellBack(route: String?): Boolean {
     return value == TvCatalogWallRoutePattern ||
         value.startsWith("tv/wall/") ||
         value == TvLongFormDetailRoutePattern ||
-        value.startsWith("tv/detail/") ||
-        value == TvSeriesRoutePattern ||
-        value.startsWith("tv/series/")
+        value.startsWith("tv/detail/")
 }
 
 private fun String.isTvPlaybackRoute(): Boolean =
-    this == TvPlayerRoutePattern ||
-        startsWith("tv/player/") ||
-        this == TvLongFormPlayerRoutePattern ||
+    this == TvLongFormPlayerRoutePattern ||
         startsWith("tv/long-form-player/") ||
         this == TvRemotePlaybackRoutePattern ||
         startsWith("tv/remote-shorts/")

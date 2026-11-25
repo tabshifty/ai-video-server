@@ -623,7 +623,6 @@ onMounted(() => {
             <el-select v-model="form.type" style="width: 220px">
               <el-option label="短视频" value="short" />
               <el-option label="电影" value="movie" />
-              <el-option label="剧集分集" value="episode" />
               <el-option label="AV" value="av" />
             </el-select>
           </el-form-item>

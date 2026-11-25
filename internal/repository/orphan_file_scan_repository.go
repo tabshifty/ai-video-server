@@ -341,64 +341,6 @@ FROM images
 	rows.Close()
 
 	rows, err = r.pool.Query(ctx, `
-SELECT COALESCE(poster_path, ''), COALESCE(backdrop_path, '')
-FROM series
-`)
-	if err != nil {
-		return nil, fmt.Errorf("query tv series references: %w", err)
-	}
-	for rows.Next() {
-		var posterPath, backdropPath string
-		if err := rows.Scan(&posterPath, &backdropPath); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("scan tv series reference: %w", err)
-		}
-		add(posterPath)
-		add(backdropPath)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, fmt.Errorf("iterate tv series references: %w", err)
-	}
-	rows.Close()
-
-	rows, err = r.pool.Query(ctx, `SELECT COALESCE(poster_path, '') FROM seasons`)
-	if err != nil {
-		return nil, fmt.Errorf("query tv season references: %w", err)
-	}
-	for rows.Next() {
-		var path string
-		if err := rows.Scan(&path); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("scan tv season reference: %w", err)
-		}
-		add(path)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, fmt.Errorf("iterate tv season references: %w", err)
-	}
-	rows.Close()
-
-	rows, err = r.pool.Query(ctx, `SELECT COALESCE(still_path, '') FROM episodes`)
-	if err != nil {
-		return nil, fmt.Errorf("query tv episode references: %w", err)
-	}
-	for rows.Next() {
-		var path string
-		if err := rows.Scan(&path); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("scan tv episode reference: %w", err)
-		}
-		add(path)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, fmt.Errorf("iterate tv episode references: %w", err)
-	}
-	rows.Close()
-
-	rows, err = r.pool.Query(ctx, `
 SELECT COALESCE(cover_url, '')
 FROM collections
 `)

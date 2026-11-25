@@ -86,10 +86,9 @@ describe('resolveRouterHistoryBase', () => {
     })
   })
 
-  it('电视剧、工具箱与系统设置使用壳层标题且只移除对应兼容 meta', () => {
+  it('工具箱与系统设置使用壳层标题且只移除对应兼容 meta', () => {
     const source = readFileSync(new URL('./index.js', import.meta.url), 'utf8')
     const routes = [
-      ["path: '/tv-series'", "{ path: '/tv-series', component: TvSeriesManage },"],
       ["path: '/toolbox'", "{ path: '/toolbox', component: Toolbox },"],
       ["path: '/settings'", "{ path: '/settings', component: SystemSettings },"]
     ]

@@ -349,7 +349,7 @@ func resolveTranscodeProfileMetadata(plan transcodePlan) string {
 
 func isLongformVideoType(videoType string) bool {
 	switch normalizeVideoType(videoType) {
-	case "movie", "episode":
+	case "movie":
 		return true
 	default:
 		return false

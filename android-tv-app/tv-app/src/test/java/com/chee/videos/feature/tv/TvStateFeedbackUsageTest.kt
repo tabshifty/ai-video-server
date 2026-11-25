@@ -12,8 +12,6 @@ class TvStateFeedbackUsageTest {
         val posterWall = Path.of("src/main/java/com/chee/videos/feature/tv/TvPosterWallScreen.kt").readText()
         val longFormDetail = Path.of("src/main/java/com/chee/videos/feature/tv/TvLongFormDetailScreen.kt").readText()
         val longFormPlayer = Path.of("src/main/java/com/chee/videos/feature/tv/TvLongFormPlayerScreen.kt").readText()
-        val seriesDetail = Path.of("src/main/java/com/chee/videos/feature/tv/TvSeriesDetailScreen.kt").readText()
-        val seriesPlayer = Path.of("src/main/java/com/chee/videos/feature/tv/TvSeriesPlayerScreen.kt").readText()
 
         assertTrue(catalog.contains("TvPageLoadingState("))
         assertTrue(catalog.contains("TvErrorState("))
@@ -26,9 +24,5 @@ class TvStateFeedbackUsageTest {
         assertTrue(longFormDetail.contains("TvErrorState("))
         assertTrue(longFormPlayer.contains("TvErrorState("))
         assertTrue(longFormPlayer.contains("onAction = viewModel::load"))
-        assertTrue(seriesDetail.contains("TvPageLoadingState("))
-        assertTrue(seriesDetail.contains("TvErrorState("))
-        assertTrue(seriesPlayer.contains("TvErrorState("))
-        assertTrue(seriesPlayer.contains("onAction = viewModel::retry"))
     }
 }

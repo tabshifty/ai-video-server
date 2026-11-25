@@ -260,7 +260,6 @@ export const CLOUD_INGEST_TITLE_MODES = [
 export const CLOUD_INGEST_VIDEO_TYPES = [
   { value: 'short', label: '短视频' },
   { value: 'movie', label: '电影' },
-  { value: 'episode', label: '剧集分集' },
   { value: 'av', label: 'AV' }
 ]
 
@@ -352,7 +351,6 @@ export function resolveIngestStatusMeta(row) {
 export const INGEST_VIDEO_TYPE_LABELS = {
   short: '短视频',
   movie: '电影',
-  episode: '剧集分集',
   av: 'AV'
 }
 
