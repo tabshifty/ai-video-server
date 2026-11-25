@@ -246,6 +246,15 @@ onMounted(load)
 </template>
 
 <style scoped>
+.toolbar-search {
+  width: 20rem;
+  max-width: 100%;
+}
+
+.toolbar-select {
+  width: 9.5rem;
+}
+
 .drama-page {
   display: flex;
   flex-direction: column;
