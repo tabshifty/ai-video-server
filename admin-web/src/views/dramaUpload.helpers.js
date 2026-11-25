@@ -1,3 +1,15 @@
+const VIDEO_EXTENSIONS = new Set([
+  '.mp4', '.mkv', '.avi', '.ts', '.mov', '.wmv', '.flv', '.webm',
+  '.m4v', '.rmvb', '.rm', '.3gp', '.mpg', '.mpeg', '.m2ts', '.mts',
+  '.ogv', '.asf', '.f4v', '.vob'
+])
+
+export function isVideoFilename(filename) {
+  const name = baseName(filename).toLowerCase()
+  const index = name.lastIndexOf('.')
+  return index > 0 && VIDEO_EXTENSIONS.has(name.slice(index))
+}
+
 export function baseName(filename) {
   return String(filename || '').split(/[\\/]/).pop() || ''
 }
@@ -49,9 +61,10 @@ export function resolveRowStates(rows, existingEpisodeNos = []) {
 }
 
 export function buildDramaUploadRows(files, existingEpisodeNos = []) {
-  const rows = (files || []).map((file) => {
+  const rows = (files || []).map((file, index) => {
     const episodeNo = parseEpisodeNo(file.name)
     return {
+      id: `${index}-${file.name}`,
       file,
       filename: file.name,
       episodeNo,
@@ -59,6 +72,20 @@ export function buildDramaUploadRows(files, existingEpisodeNos = []) {
     }
   })
   return resolveRowStates(rows, existingEpisodeNos)
+}
+
+// 集号被手工改动后，未被用户编辑过的默认标题跟随新集号。
+export function retitleRows(previousRows, nextRows) {
+  return nextRows.map((row, index) => {
+    const previous = previousRows[index]
+    if (!previous || previous.episodeNo === row.episodeNo) return row
+    const previousDefault = defaultEpisodeTitle(previous.episodeNo)
+    const currentTitle = String(row.title || '').trim()
+    if (currentTitle === '' || currentTitle === previousDefault) {
+      return { ...row, title: defaultEpisodeTitle(row.episodeNo) }
+    }
+    return row
+  })
 }
 
 export const dramaRowStateLabels = {

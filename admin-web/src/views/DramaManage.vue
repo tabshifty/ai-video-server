@@ -204,7 +204,7 @@ onMounted(load)
       </SectionCard>
     </div>
 
-    <el-dialog v-model="dialogVisible" title="新建短剧" width="560px">
+    <el-dialog v-model="dialogVisible" title="新建短剧" width="min(560px, calc(100vw - 32px))">
       <el-form label-width="72px">
         <el-form-item label="标题" required>
           <el-input v-model="form.title" maxlength="200" show-word-limit placeholder="短剧标题" />

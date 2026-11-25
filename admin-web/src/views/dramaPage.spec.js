@@ -38,6 +38,25 @@ describe('短剧管理端契约', () => {
     }
   })
 
+  it('只使用 SectionCard 真实提供的插槽', () => {
+    const card = read('../../src/components/base/SectionCard.vue')
+    const supported = new Set([...card.matchAll(/\$slots\.(\w+)/g)].map((match) => match[1]))
+    const detail = read('./DramaDetail.vue')
+    expect(supported.has('title')).toBe(true)
+    expect(supported.has('actions')).toBe(true)
+    expect(detail).not.toContain('<template #header>')
+    expect(detail).toContain('<template #title>短剧集')
+    expect(detail).toContain('<template #actions>')
+  })
+
+  it('批量上传具备重复提交锁、非视频过滤与取消控制', () => {
+    const detail = read('./DramaDetail.vue')
+    expect(detail).toContain('starting.value = true')
+    expect(detail).toContain('uploadAbortController.value?.abort()')
+    expect(detail).toContain('isVideoFilename(file.name)')
+    expect(detail).toContain('row.result !== \'success\'')
+  })
+
   it('列表页展示集数与连载状态，不出现上架/下架', () => {
     const source = read('./DramaManage.vue')
     expect(source).toContain('episodeSummary')

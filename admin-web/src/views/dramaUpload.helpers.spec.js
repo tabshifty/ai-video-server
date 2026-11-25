@@ -5,8 +5,10 @@ import {
   countReplaceRows,
   defaultEpisodeTitle,
   hasBlockingDramaRows,
+  isVideoFilename,
   parseEpisodeNo,
-  resolveRowStates
+  resolveRowStates,
+  retitleRows
 } from './dramaUpload.helpers'
 
 describe('短剧上传集号解析', () => {
@@ -24,6 +26,14 @@ describe('短剧上传集号解析', () => {
     expect(parseEpisodeNo('1080p.mp4')).toBe(0)
     expect(parseEpisodeNo('12345.mp4')).toBe(0)
     expect(parseEpisodeNo('')).toBe(0)
+  })
+
+  it('只把视频扩展名视为可上传文件', () => {
+    expect(isVideoFilename('01.mp4')).toBe(true)
+    expect(isVideoFilename('S01E02.MKV')).toBe(true)
+    expect(isVideoFilename('02.jpg')).toBe(false)
+    expect(isVideoFilename('第2集.srt')).toBe(false)
+    expect(isVideoFilename('无扩展名')).toBe(false)
   })
 
   it('集号标题使用第 N 集', () => {
@@ -59,6 +69,20 @@ describe('短剧上传确认表', () => {
     const fixed = resolveRowStates(resolved, [2])
     expect(fixed.map((row) => row.state)).toEqual(['new', 'replace', 'new', 'new'])
     expect(hasBlockingDramaRows(fixed)).toBe(false)
+  })
+
+  it('手工改集号后同步未编辑的默认标题', () => {
+    const previous = [
+      { episodeNo: 1080, title: '第1080集' },
+      { episodeNo: 2, title: '自定标题' }
+    ]
+    const next = [
+      { episodeNo: 8, title: '第1080集' },
+      { episodeNo: 3, title: '自定标题' }
+    ]
+    const retitled = retitleRows(previous, next)
+    expect(retitled[0].title).toBe('第8集')
+    expect(retitled[1].title).toBe('自定标题')
   })
 
   it('按集号升序上传', () => {

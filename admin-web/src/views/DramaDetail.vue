@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import Layout from '../components/Layout.vue'
@@ -24,7 +24,9 @@ import {
   countReplaceRows,
   dramaRowStateLabels,
   hasBlockingDramaRows,
-  resolveRowStates
+  isVideoFilename,
+  resolveRowStates,
+  retitleRows
 } from './dramaUpload.helpers'
 
 const route = useRoute()
@@ -53,7 +55,10 @@ const form = reactive({
 const uploadDialog = ref(false)
 const uploadRows = ref([])
 const uploading = ref(false)
+const starting = ref(false)
 const cancelRequested = ref(false)
+const uploadAbortController = ref(null)
+const replaceJob = ref(null)
 const currentFileName = ref('')
 const fileInput = ref(null)
 const folderInput = ref(null)
@@ -78,6 +83,7 @@ const episodeStatusTypes = {
 }
 
 const existingEpisodeNos = computed(() => episodes.value.map((item) => Number(item.episode_no) || 0))
+const operationBusy = computed(() => uploading.value || starting.value || Boolean(replaceJob.value))
 const replaceCount = computed(() => countReplaceRows(uploadRows.value))
 const uploadBlocked = computed(() => uploading.value || hasBlockingDramaRows(uploadRows.value))
 
@@ -122,7 +128,7 @@ async function saveMeta() {
       tags: form.tags,
       status: form.status
     })
-    drama.value = { ...drama.value, ...updated, episodes: undefined }
+    drama.value = { ...drama.value, ...updated }
     syncForm(updated)
     ElMessage.success('已保存')
   } catch (err) {
@@ -145,7 +151,7 @@ async function onCoverChange(event) {
     const formData = new FormData()
     formData.append('file', file)
     const updated = await uploadAdminDramaCover(dramaId.value, formData)
-    drama.value = { ...drama.value, ...updated, episodes: undefined }
+    drama.value = { ...drama.value, ...updated }
     ElMessage.success('封面已更新')
   } catch (err) {
     ElMessage.error(err?.message || '封面上传失败')
@@ -172,76 +178,99 @@ function onFilesChange(event) {
 
 function addUploadFiles(files) {
   if (!files.length) return
-  uploadRows.value = buildDramaUploadRows(files, existingEpisodeNos.value)
+  const videos = files.filter((file) => isVideoFilename(file.name))
+  const skipped = files.length - videos.length
+  if (!videos.length) {
+    ElMessage.warning('没有可上传的视频文件')
+    return
+  }
+  if (skipped > 0) {
+    ElMessage.info(`已跳过 ${skipped} 个非视频文件`)
+  }
+  uploadRows.value = buildDramaUploadRows(videos, existingEpisodeNos.value)
   currentFileName.value = ''
   uploadDialog.value = true
 }
 
 function removeUploadRow(index) {
-  if (uploading.value) return
+  if (uploading.value || starting.value) return
   const next = uploadRows.value.filter((_, idx) => idx !== index)
   uploadRows.value = resolveRowStates(next, existingEpisodeNos.value)
 }
 
 function recomputeRows() {
-  uploadRows.value = resolveRowStates(uploadRows.value, existingEpisodeNos.value)
+  const previous = uploadRows.value.map((row) => ({ episodeNo: row.episodeNo, title: row.title }))
+  const resolved = resolveRowStates(uploadRows.value, existingEpisodeNos.value)
+  uploadRows.value = retitleRows(previous, resolved)
 }
 
 async function startUpload() {
-  if (uploading.value) return
-  if (hasBlockingDramaRows(uploadRows.value)) {
-    ElMessage.warning('请先修正标红的集号')
-    return
-  }
-  const ordered = buildDramaUploadOrder(uploadRows.value)
-  const replace = countReplaceRows(ordered)
-  if (replace > 0) {
-    try {
-      await ElMessageBox.confirm(
-        `将替换 ${replace} 集已有内容，旧视频和文件会被删除，是否继续？`,
-        '确认替换',
-        { type: 'warning', confirmButtonText: '继续上传', cancelButtonText: '取消' }
-      )
-    } catch {
+  if (uploading.value || starting.value) return
+  starting.value = true
+  try {
+    if (hasBlockingDramaRows(uploadRows.value)) {
+      ElMessage.warning('请先修正标红的集号')
       return
     }
-  }
-
-  uploading.value = true
-  cancelRequested.value = false
-  let success = 0
-  let failed = 0
-  for (const row of ordered) {
-    if (cancelRequested.value) break
-    row.result = 'uploading'
-    row.progress = 0
-    row.message = ''
-    currentFileName.value = row.filename
-    try {
-      await uploadSingleRow(row)
-      row.result = 'success'
-      success += 1
-    } catch (err) {
-      if (cancelRequested.value) {
-        row.result = 'cancelled'
-        row.message = '已取消'
-      } else {
-        row.result = 'failed'
-        row.message = err?.message || '上传失败'
-        failed += 1
+    const ordered = buildDramaUploadOrder(uploadRows.value.filter((row) => row.result !== 'success'))
+    if (ordered.length === 0) {
+      ElMessage.success('所有文件都已上传')
+      uploadDialog.value = false
+      return
+    }
+    const replace = countReplaceRows(ordered)
+    if (replace > 0) {
+      try {
+        await ElMessageBox.confirm(
+          `将替换 ${replace} 集已有内容，旧视频和文件会被删除，是否继续？`,
+          '确认替换',
+          { type: 'warning', confirmButtonText: '继续上传', cancelButtonText: '取消' }
+        )
+      } catch {
+        return
       }
     }
-  }
-  uploading.value = false
-  currentFileName.value = ''
-  await load()
-  if (cancelRequested.value) {
-    ElMessage.info(`已取消，成功 ${success} 集`)
-  } else if (failed > 0) {
-    ElMessage.warning(`完成：成功 ${success} 集，失败 ${failed} 集`)
-  } else {
-    ElMessage.success(`已上传 ${success} 集`)
-    uploadDialog.value = false
+
+    uploading.value = true
+    cancelRequested.value = false
+    uploadAbortController.value = new AbortController()
+    let success = 0
+    let failed = 0
+    for (const row of ordered) {
+      if (cancelRequested.value) break
+      row.result = 'uploading'
+      row.progress = 0
+      row.message = ''
+      currentFileName.value = row.filename
+      try {
+        await uploadSingleRow(row)
+        row.result = 'success'
+        success += 1
+      } catch (err) {
+        if (cancelRequested.value) {
+          row.result = 'cancelled'
+          row.message = '已取消'
+        } else {
+          row.result = 'failed'
+          row.message = err?.message || '上传失败'
+          failed += 1
+        }
+      }
+    }
+    if (cancelRequested.value) {
+      ElMessage.info(`已取消，成功 ${success} 集`)
+    } else if (failed > 0) {
+      ElMessage.warning(`完成：成功 ${success} 集，失败 ${failed} 集`)
+    } else {
+      ElMessage.success(`已上传 ${success} 集`)
+      uploadDialog.value = false
+    }
+    await load()
+  } finally {
+    starting.value = false
+    uploading.value = false
+    uploadAbortController.value = null
+    currentFileName.value = ''
   }
 }
 
@@ -251,6 +280,7 @@ function cancelUpload() {
     return
   }
   cancelRequested.value = true
+  uploadAbortController.value?.abort()
 }
 
 async function uploadSingleRow(row) {
@@ -284,7 +314,7 @@ async function uploadSingleRow(row) {
       if (cancelRequested.value) throw new Error('已取消')
       const start = index * chunkSize
       const chunk = row.file.slice(start, Math.min(start + chunkSize, row.file.size))
-      await uploadChunk(sessionId, index, chunk)
+      await uploadChunk(sessionId, index, chunk, uploadAbortController.value?.signal)
       row.progress = 30 + Math.round(((index + 1) / totalChunks) * 70)
     }
     const completed = await uploadComplete(sessionId)
@@ -356,6 +386,7 @@ async function removeEpisode(row) {
 }
 
 function pickReplaceFile(row) {
+  if (operationBusy.value) return
   pendingReplaceEpisode.value = row
   replaceInput.value?.click()
 }
@@ -366,6 +397,14 @@ async function onReplaceChange(event) {
   const row = pendingReplaceEpisode.value
   pendingReplaceEpisode.value = null
   if (!file || !row) return
+  if (operationBusy.value) {
+    ElMessage.warning('已有上传任务进行中，请稍后再试')
+    return
+  }
+  if (!isVideoFilename(file.name)) {
+    ElMessage.warning('请选择视频文件')
+    return
+  }
   try {
     await ElMessageBox.confirm(
       `用「${file.name}」替换第${row.episode_no}集？旧视频和文件会被删除。`,
@@ -384,16 +423,20 @@ async function onReplaceChange(event) {
     progress: 0,
     message: ''
   }
+  replaceJob.value = uploadRow
   uploading.value = true
   cancelRequested.value = false
+  uploadAbortController.value = new AbortController()
   currentFileName.value = file.name
   try {
     await uploadSingleRow(uploadRow)
     ElMessage.success('已替换')
   } catch (err) {
-    ElMessage.error(err?.message || '替换失败')
+    ElMessage.error(cancelRequested.value ? '已取消' : (err?.message || '替换失败'))
   } finally {
+    replaceJob.value = null
     uploading.value = false
+    uploadAbortController.value = null
     currentFileName.value = ''
     await load()
   }
@@ -422,6 +465,7 @@ async function compactEpisodes() {
 }
 
 async function removeDrama() {
+  if (!drama.value) return
   try {
     const { value } = await ElMessageBox.prompt(
       `删除后短剧、全部短剧集和文件都会消失，不可恢复。请输入短剧标题「${drama.value?.title}」确认。`,
@@ -465,6 +509,7 @@ function formatSize(bytes) {
   return `${(size / 1024).toFixed(0)} KB`
 }
 
+watch(dramaId, load)
 onMounted(load)
 </script>
 
@@ -473,7 +518,7 @@ onMounted(load)
     <template #header-actions>
       <el-button @click="router.push('/dramas')">返回列表</el-button>
       <el-button :loading="loading" @click="load">刷新</el-button>
-      <el-button type="danger" plain :loading="deleting" @click="removeDrama">删除短剧</el-button>
+      <el-button type="danger" plain :loading="deleting" :disabled="!drama || loading || operationBusy" @click="removeDrama">删除短剧</el-button>
     </template>
 
     <div class="page-shell drama-detail-page" v-loading="loading && !loaded">
@@ -537,14 +582,12 @@ onMounted(load)
         </SectionCard>
 
         <SectionCard>
-          <template #header>
-            <div class="episode-header">
-              <span>短剧集（{{ episodes.length }} 集）</span>
-              <div class="episode-actions">
-                <el-button :disabled="uploading" @click="pickFiles">选择文件</el-button>
-                <el-button :disabled="uploading" @click="pickFolder">选择文件夹</el-button>
-                <el-button :loading="compacting" :disabled="episodes.length === 0" @click="compactEpisodes">重排为 1..N</el-button>
-              </div>
+          <template #title>短剧集（{{ episodes.length }} 集）</template>
+          <template #actions>
+            <div class="episode-actions">
+              <el-button :disabled="operationBusy" @click="pickFiles">选择文件</el-button>
+              <el-button :disabled="operationBusy" @click="pickFolder">选择文件夹</el-button>
+              <el-button :loading="compacting" :disabled="episodes.length === 0 || operationBusy" @click="compactEpisodes">重排为 1..N</el-button>
             </div>
           </template>
 
@@ -557,7 +600,11 @@ onMounted(load)
               <el-button type="primary" @click="pickFiles">批量上传</el-button>
             </template>
           </EmptyState>
-          <el-table v-else :data="episodes" row-key="video_id" class="episode-table">
+          <template v-else>
+            <p v-if="replaceJob" class="drama-hint" role="status">
+              正在替换第{{ replaceJob.episodeNo }}集：{{ replaceJob.progress }}%
+            </p>
+            <el-table :data="episodes" row-key="video_id" class="episode-table">
             <el-table-column label="集号" prop="episode_no" width="72" />
             <el-table-column label="缩略图" width="96">
               <template #default="{ row }">
@@ -584,13 +631,14 @@ onMounted(load)
             </el-table-column>
             <el-table-column label="操作" width="260" fixed="right">
               <template #default="{ row }">
-                <el-button link type="primary" @click="renameEpisode(row)">改标题</el-button>
-                <el-button link type="primary" @click="pickReplaceFile(row)">替换</el-button>
-                <el-button link type="primary" @click="retranscodeEpisode(row)">重转码</el-button>
-                <el-button link type="danger" @click="removeEpisode(row)">删除</el-button>
+                <el-button link type="primary" :disabled="operationBusy" @click="renameEpisode(row)">改标题</el-button>
+                <el-button link type="primary" :disabled="operationBusy" @click="pickReplaceFile(row)">替换</el-button>
+                <el-button link type="primary" :disabled="operationBusy" @click="retranscodeEpisode(row)">重转码</el-button>
+                <el-button link type="danger" :disabled="operationBusy" @click="removeEpisode(row)">删除</el-button>
               </template>
             </el-table-column>
-          </el-table>
+            </el-table>
+          </template>
         </SectionCard>
       </template>
     </div>
@@ -603,7 +651,7 @@ onMounted(load)
     <el-dialog
       v-model="uploadDialog"
       title="批量上传短剧集"
-      width="760px"
+      width="min(760px, calc(100vw - 32px))"
       :close-on-click-modal="false"
       :close-on-press-escape="!uploading"
       :show-close="!uploading"
@@ -611,7 +659,7 @@ onMounted(load)
       <p class="drama-hint">
         共 {{ uploadRows.length }} 个文件；集号来自文件名，可在下方逐行修改。标红的行需要先修正。
       </p>
-      <el-table :data="uploadRows" max-height="420" row-key="filename">
+      <el-table :data="uploadRows" max-height="420" row-key="id">
         <el-table-column label="文件" prop="filename" min-width="200" show-overflow-tooltip />
         <el-table-column label="集号" width="120">
           <template #default="{ row }">
@@ -624,6 +672,7 @@ onMounted(load)
               size="small"
               controls-position="right"
               :disabled="uploading"
+              :aria-label="`${row.filename} 集号`"
               @change="recomputeRows"
             />
           </template>
@@ -663,7 +712,7 @@ onMounted(load)
       <p v-if="replaceCount > 0" class="drama-hint drama-warning">
         其中 {{ replaceCount }} 集将替换已有内容，提交前会再次确认。
       </p>
-      <p v-if="currentFileName" class="drama-hint">正在上传：{{ currentFileName }}</p>
+      <p v-if="currentFileName" class="drama-hint" role="status">正在上传：{{ currentFileName }}</p>
       <template #footer>
         <el-button @click="cancelUpload">{{ uploading ? '取消上传' : '关闭' }}</el-button>
         <el-button type="primary" :loading="uploading" :disabled="uploadBlocked" @click="startUpload">
