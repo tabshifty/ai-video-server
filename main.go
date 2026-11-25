@@ -135,6 +135,30 @@ func (a archiveImportQueueAdapter) EnqueueArchiveExtract(batchID uuid.UUID, pass
 	})
 }
 
+type dramaImportQueueAdapter struct {
+	enqueuer *queue.Enqueuer
+}
+
+func (a dramaImportQueueAdapter) EnqueueTranscode(videoID, inputPath, outputDir, targetFormat string, force bool) error {
+	if a.enqueuer == nil {
+		return fmt.Errorf("queue enqueuer unavailable")
+	}
+	return a.enqueuer.EnqueueTranscode(queue.TranscodePayload{
+		VideoID:      videoID,
+		InputPath:    inputPath,
+		OutputDir:    outputDir,
+		TargetFormat: targetFormat,
+		Force:        force,
+	})
+}
+
+func (a dramaImportQueueAdapter) EnqueueDramaImport(batchID uuid.UUID, password string) error {
+	if a.enqueuer == nil {
+		return fmt.Errorf("queue enqueuer unavailable")
+	}
+	return a.enqueuer.EnqueueDramaImport(batchID, password)
+}
+
 func (a archiveImportQueueAdapter) EnqueueCloudIngest(importID int64, attempt int, input models.CloudDownloadImportInput) error {
 	if a.enqueuer == nil {
 		return fmt.Errorf("queue enqueuer unavailable")
@@ -312,6 +336,10 @@ func runServer(cfg config.Config, pool *pgxpool.Pool, repo *repository.VideoRepo
 		cloudLocalFileSvc := services.NewCloudLocalFileDeletionService(cloudRepo, cloudImportRepo, cfg.DownloadDir, logger)
 		telegramForumDownload = forumdownload.New(pool, cloudSvc, logger)
 		api.SetCloudDownloadService(cloudSvc)
+		api.SetDramaImportService(services.NewDramaImportService(
+			repo, uploadSvc, archiveImportSvc, cloudRepo,
+			dramaImportQueueAdapter{enqueuer: enqueuer}, cfg.StorageRoot, logger,
+		))
 		api.SetCloudDownloadImportService(cloudImportSvc)
 		api.SetCloudFileDeletionService(cloudFileDeletionSvc)
 		api.SetCloudLocalFileDeletionService(cloudLocalFileSvc)
@@ -375,6 +403,10 @@ func runWorker(cfg config.Config, repo *repository.VideoRepository, transSvc *se
 	imageSvc := services.NewImageService(repo, cfg.UploadTempDir, cfg.StorageRoot, logger)
 	archiveImportSvc := services.NewArchiveImportService(pool, uploadSvc, imageSvc, repo, archiveImportQueueAdapter{enqueuer: enqueuer}, cfg.StorageRoot, cfg.UploadTempDir, logger)
 	processor.SetArchiveExtractService(archiveImportSvc)
+	processor.SetDramaImportService(services.NewDramaImportService(
+		repo, uploadSvc, archiveImportSvc, nil,
+		dramaImportQueueAdapter{enqueuer: enqueuer}, cfg.StorageRoot, logger,
+	))
 	workspaceCtx, workspaceCancel := context.WithCancel(context.Background())
 	defer workspaceCancel()
 	go archiveImportSvc.RunWorkspaceReconciler(workspaceCtx)

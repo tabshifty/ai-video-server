@@ -450,3 +450,20 @@ func TestShortDramaMigration(t *testing.T) {
 	assertSQLPattern(t, down, `(?is)drop\s+table\s+if\s+exists\s+dramas`)
 	assertSQLPattern(t, down, `(?is)check\s*\(\s*type\s+in\s*\(\s*'short'\s*,\s*'movie'\s*,\s*'av'\s*\)\s*\)`)
 }
+
+func TestDramaImportMigration(t *testing.T) {
+	t.Parallel()
+
+	up := readMigrationForTest(t, "0056_drama_import.up.sql")
+	down := readMigrationForTest(t, "0056_drama_import.down.sql")
+
+	assertSQLPattern(t, up, `(?is)create\s+table\s+if\s+not\s+exists\s+drama_import_batches`)
+	assertSQLPattern(t, up, `(?is)cloud_task_id\s+bigint\s+references\s+cloud_download_tasks`)
+	assertSQLPattern(t, up, `(?is)status\s+text\s+not\s+null\s+default\s+'queued'`)
+	assertSQLPattern(t, up, `(?is)create\s+unique\s+index\s+if\s+not\s+exists\s+idx_drama_import_batches_task`)
+	assertSQLPattern(t, up, `(?is)create\s+table\s+if\s+not\s+exists\s+drama_import_files`)
+	assertSQLPattern(t, up, `(?is)status\s+text\s+not\s+null\s+check\s*\(\s*status\s+in\s*\(\s*'imported'\s*,\s*'skipped'\s*,\s*'failed'\s*\)`)
+
+	assertSQLPattern(t, down, `(?is)drop\s+table\s+if\s+exists\s+drama_import_files`)
+	assertSQLPattern(t, down, `(?is)drop\s+table\s+if\s+exists\s+drama_import_batches`)
+}

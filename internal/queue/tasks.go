@@ -121,6 +121,7 @@ type Processor struct {
 	archiveImport ArchiveExtractService
 	cloudDownload CloudDownload
 	cloudImport   CloudDownloadImport
+	dramaImport   DramaImportProcessor
 }
 
 type ArchiveExtractService interface {
@@ -148,6 +149,9 @@ func (p *Processor) Register(mux *asynq.ServeMux) {
 	}
 	if p.cloudImport != nil {
 		mux.HandleFunc(TypeCloudIngest, p.HandleCloudIngest)
+	}
+	if p.dramaImport != nil {
+		mux.HandleFunc(TypeDramaImport, p.HandleDramaImport)
 	}
 }
 

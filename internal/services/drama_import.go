@@ -1,0 +1,402 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"video-server/internal/models"
+	"video-server/internal/repository"
+)
+
+var (
+	ErrDramaImportTaskInvalid = errors.New("cloud task is not importable as a drama")
+	ErrDramaImportUnsupported = errors.New("source is neither an archive nor a directory")
+)
+
+type dramaImportEnqueuer interface {
+	EnqueueTranscode(videoID, inputPath, outputDir, targetFormat string, force bool) error
+	EnqueueDramaImport(batchID uuid.UUID, password string) error
+}
+
+type dramaImportTaskSource interface {
+	GetByID(ctx context.Context, id int64) (models.CloudDownloadTask, error)
+}
+
+// DramaImportService imports a downloaded archive/directory into one drama.
+type DramaImportService struct {
+	repo       *repository.VideoRepository
+	uploadSvc  *UploadService
+	extractor  *ArchiveImportService
+	cloudTasks dramaImportTaskSource
+	enqueuer   dramaImportEnqueuer
+	storage    string
+	logger     *slog.Logger
+}
+
+func NewDramaImportService(
+	repo *repository.VideoRepository,
+	uploadSvc *UploadService,
+	extractor *ArchiveImportService,
+	cloudTasks dramaImportTaskSource,
+	enqueuer dramaImportEnqueuer,
+	storageRoot string,
+	logger *slog.Logger,
+) *DramaImportService {
+	return &DramaImportService{
+		repo:       repo,
+		uploadSvc:  uploadSvc,
+		extractor:  extractor,
+		cloudTasks: cloudTasks,
+		enqueuer:   enqueuer,
+		storage:    storageRoot,
+		logger:     logger,
+	}
+}
+
+func (s *DramaImportService) extractDir(batchID uuid.UUID) string {
+	return filepath.Join(s.storage, "drama-imports", batchID.String(), "extract")
+}
+
+// Create validates the 115 task and queues one import batch. A second request
+// for the same task returns the existing batch instead of starting a new one.
+func (s *DramaImportService) Create(ctx context.Context, taskID int64, in models.DramaImportCreateInput, createdBy *uuid.UUID) (models.DramaImportBatch, bool, error) {
+	if createdBy == nil {
+		return models.DramaImportBatch{}, false, fmt.Errorf("缺少操作者")
+	}
+	if existing, found, err := s.repo.GetDramaImportBatchByTask(ctx, taskID); err != nil {
+		return models.DramaImportBatch{}, false, err
+	} else if found {
+		if existing.Status != "failed" && existing.Status != "partial" {
+			return existing, true, nil
+		}
+		if err := s.repo.ResetDramaImportBatch(ctx, existing.ID); err != nil {
+			return models.DramaImportBatch{}, false, err
+		}
+		if err := s.enqueuer.EnqueueDramaImport(existing.ID, strings.TrimSpace(in.Password)); err != nil {
+			_ = s.repo.FinishDramaImportBatch(ctx, existing.ID, "failed", "投递导入任务失败: "+err.Error(), 0, 0, 0)
+			return models.DramaImportBatch{}, false, err
+		}
+		existing.Status = "queued"
+		existing.Error = ""
+		existing.TotalFiles = 0
+		existing.ImportedFiles = 0
+		existing.SkippedFiles = 0
+		existing.FailedFiles = 0
+		return existing, false, nil
+	}
+	if s.cloudTasks == nil || s.enqueuer == nil {
+		return models.DramaImportBatch{}, false, fmt.Errorf("115 短剧导入未启用")
+	}
+	task, err := s.cloudTasks.GetByID(ctx, taskID)
+	if err != nil {
+		return models.DramaImportBatch{}, false, fmt.Errorf("读取 115 任务失败: %w", err)
+	}
+	if strings.ToLower(strings.TrimSpace(task.Status)) != models.CloudDownloadCompleted {
+		return models.DramaImportBatch{}, false, fmt.Errorf("%w: 任务尚未完成", ErrDramaImportTaskInvalid)
+	}
+	sourcePath := strings.TrimSpace(task.LocalPath)
+	if sourcePath == "" {
+		return models.DramaImportBatch{}, false, fmt.Errorf("%w: 本地文件路径为空", ErrDramaImportTaskInvalid)
+	}
+	info, err := os.Stat(sourcePath)
+	if err != nil {
+		return models.DramaImportBatch{}, false, fmt.Errorf("%w: 本地文件不存在", ErrDramaImportTaskInvalid)
+	}
+	if _, err := s.repo.GetDrama(ctx, in.DramaID); err != nil {
+		if errors.Is(err, repository.ErrDramaNotFound) {
+			return models.DramaImportBatch{}, false, fmt.Errorf("短剧不存在")
+		}
+		return models.DramaImportBatch{}, false, err
+	}
+
+	sourceKind := "directory"
+	archiveFormat := ""
+	if info.IsDir() {
+		sourceKind = "directory"
+	} else {
+		format, formatErr := detectArchiveFormatByContent(sourcePath)
+		if formatErr != nil {
+			fileName := filepath.Base(sourcePath)
+			format, formatErr = detectArchiveFormat(fileName)
+			if formatErr != nil {
+				return models.DramaImportBatch{}, false, fmt.Errorf("%w: 请选择压缩包或存放剧集的目录", ErrDramaImportUnsupported)
+			}
+		}
+		sourceKind = "archive"
+		archiveFormat = format
+	}
+
+	batch := models.DramaImportBatch{
+		CloudTaskID:     &taskID,
+		DramaID:         in.DramaID,
+		SourcePath:      sourcePath,
+		SourceKind:      sourceKind,
+		ArchiveFormat:   archiveFormat,
+		Status:          "queued",
+		ReplaceExisting: in.ReplaceExisting,
+		CreatedBy:       createdBy,
+	}
+	if err := s.repo.CreateDramaImportBatch(ctx, &batch); err != nil {
+		return models.DramaImportBatch{}, false, err
+	}
+	if err := s.enqueuer.EnqueueDramaImport(batch.ID, strings.TrimSpace(in.Password)); err != nil {
+		_ = s.repo.FinishDramaImportBatch(ctx, batch.ID, "failed", "投递导入任务失败: "+err.Error(), 0, 0, 0)
+		return models.DramaImportBatch{}, false, err
+	}
+	return batch, false, nil
+}
+
+// Process runs one queued batch: extract when needed, then import every video.
+func (s *DramaImportService) Process(ctx context.Context, batchID uuid.UUID, password string) error {
+	batch, err := s.repo.GetDramaImportBatch(ctx, batchID)
+	if err != nil {
+		return err
+	}
+	if batch.Status == "completed" || batch.Status == "partial" || batch.Status == "failed" {
+		return nil
+	}
+	if batch.CreatedBy == nil {
+		return s.failBatch(ctx, batchID, "批次缺少操作者")
+	}
+
+	if err := s.repo.SetDramaImportBatchStatus(ctx, batchID, "extracting", ""); err != nil {
+		return err
+	}
+
+	sourceDir := batch.SourcePath
+	if batch.SourceKind == "archive" {
+		sourceDir = s.extractDir(batchID)
+		if s.extractor == nil {
+			return s.failBatch(ctx, batchID, "解压服务不可用")
+		}
+		if err := s.extractor.ExtractArchiveTo(ctx, batch.ArchiveFormat, batch.SourcePath, sourceDir, strings.TrimSpace(password)); err != nil {
+			return s.failBatch(ctx, batchID, "解压失败: "+err.Error())
+		}
+		defer func() {
+			if cleanupErr := os.RemoveAll(filepath.Join(s.storage, "drama-imports", batchID.String())); cleanupErr != nil && s.logger != nil {
+				s.logger.Warn("cleanup drama import extract dir failed", "batch_id", batchID, "error", cleanupErr)
+			}
+		}()
+	}
+
+	files, err := collectDramaImportFiles(sourceDir)
+	if err != nil {
+		return s.failBatch(ctx, batchID, err.Error())
+	}
+	if len(files) == 0 {
+		return s.failBatch(ctx, batchID, "压缩包或目录中没有可导入的视频文件")
+	}
+	if err := s.repo.SetDramaImportBatchTotal(ctx, batchID, len(files)); err != nil {
+		return err
+	}
+	if err := s.repo.SetDramaImportBatchStatus(ctx, batchID, "importing", ""); err != nil {
+		return err
+	}
+
+	imported, skipped, failed := 0, 0, 0
+	seenEpisode := make(map[int]struct{}, len(files))
+	var lastErr string
+
+	for _, path := range files {
+		relative, relErr := filepath.Rel(sourceDir, path)
+		if relErr != nil {
+			relative = filepath.Base(path)
+		}
+		episodeNo := ParseDramaEpisodeNo(path)
+		result := models.DramaImportFile{RelativePath: relative, EpisodeNo: episodeNo}
+
+		switch {
+		case episodeNo <= 0:
+			result.Status = "skipped"
+			result.Reason = "无法从文件名解析集号"
+		case episodeTaken(seenEpisode, episodeNo):
+			result.Status = "skipped"
+			result.Reason = fmt.Sprintf("同一批次中第%d集重复", episodeNo)
+		default:
+			videoID, importStatus, reason := s.importOne(ctx, batch, path, episodeNo)
+			result.Status = importStatus
+			result.Reason = reason
+			result.VideoID = videoID
+			seenEpisode[episodeNo] = struct{}{}
+		}
+
+		switch result.Status {
+		case "imported":
+			imported++
+		case "skipped":
+			skipped++
+		default:
+			failed++
+			lastErr = result.Reason
+		}
+		if err := s.repo.AddDramaImportFile(ctx, batchID, result); err != nil {
+			return s.failBatch(ctx, batchID, "记录导入结果失败: "+err.Error())
+		}
+		if err := s.repo.UpdateDramaImportBatchProgress(ctx, batchID, imported, skipped, failed); err != nil {
+			return s.failBatch(ctx, batchID, "更新导入进度失败: "+err.Error())
+		}
+	}
+
+	status := "completed"
+	switch {
+	case failed > 0 && imported == 0:
+		status = "failed"
+	case failed > 0 || skipped > 0:
+		status = "partial"
+	}
+	if err := s.repo.FinishDramaImportBatch(ctx, batchID, status, lastErr, imported, skipped, failed); err != nil {
+		return err
+	}
+	if s.logger != nil {
+		s.logger.Info("drama import finished", "batch_id", batchID, "status", status, "imported", imported, "skipped", skipped, "failed", failed)
+	}
+	return nil
+}
+
+func (s *DramaImportService) importOne(ctx context.Context, batch models.DramaImportBatch, path string, episodeNo int) (*uuid.UUID, string, string) {
+	if !batch.ReplaceExisting {
+		if _, found, err := s.repo.FindDramaEpisodeVideoID(ctx, batch.DramaID, episodeNo); err != nil {
+			return nil, "failed", err.Error()
+		} else if found {
+			return nil, "skipped", fmt.Sprintf("第%d集已存在", episodeNo)
+		}
+	}
+
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return nil, "failed", "文件不可读或为空"
+	}
+	videoID := uuid.New()
+	destDir := filepath.Join(s.storage, "videos", videoID.String())
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		return nil, "failed", "创建视频目录失败: " + err.Error()
+	}
+	destPath := filepath.Join(destDir, "source-original"+strings.ToLower(filepath.Ext(path)))
+	cleanup := func() {
+		if err := os.RemoveAll(destDir); err != nil && s.logger != nil {
+			s.logger.Warn("cleanup drama import video dir failed", "video_id", videoID, "error", err)
+		}
+		_ = s.repo.DeleteVideoByID(context.WithoutCancel(ctx), videoID)
+	}
+	if err := copyCloudImportFile(destPath, path); err != nil {
+		cleanup()
+		return nil, "failed", "复制文件失败: " + err.Error()
+	}
+
+	result, err := s.uploadSvc.SaveUploadedFile(ctx, LocalUploadInput{
+		UserID:    *batch.CreatedBy,
+		FilePath:  destPath,
+		Filename:  filepath.Base(path),
+		FileSize:  info.Size(),
+		Title:     fmt.Sprintf("第%d集", episodeNo),
+		Type:      "drama",
+		DramaID:   batch.DramaID,
+		EpisodeNo: episodeNo,
+		VideoID:   videoID,
+	}, 0)
+	if err != nil {
+		cleanup()
+		switch {
+		case errors.Is(err, ErrDramaFileExists):
+			return nil, "skipped", "文件已在视频库中"
+		case errors.Is(err, ErrHashTypeConflict):
+			return nil, "skipped", "文件已作为其他类型视频存在"
+		default:
+			return nil, "failed", "创建视频失败: " + err.Error()
+		}
+	}
+
+	if err := s.enqueuer.EnqueueTranscode(result.VideoID.String(), destPath, filepath.Join(s.storage, "videos"), "mp4", false); err != nil {
+		cleanup()
+		return nil, "failed", "投递转码失败: " + err.Error()
+	}
+	oldVideoID, err := s.repo.ReplaceDramaEpisode(ctx, batch.DramaID, episodeNo, result.VideoID, fmt.Sprintf("第%d集", episodeNo))
+	if err != nil {
+		cleanup()
+		return nil, "failed", "绑定短剧集失败: " + err.Error()
+	}
+	if oldVideoID != uuid.Nil {
+		removeDramaEpisodeFiles(s.storage, oldVideoID)
+	}
+	return &result.VideoID, "imported", ""
+}
+
+func (s *DramaImportService) failBatch(ctx context.Context, batchID uuid.UUID, message string) error {
+	if err := s.repo.FinishDramaImportBatch(ctx, batchID, "failed", message, 0, 0, 0); err != nil {
+		return err
+	}
+	if s.logger != nil {
+		s.logger.Error("drama import failed", "batch_id", batchID, "error", message)
+	}
+	return fmt.Errorf("%s", message)
+}
+
+func episodeTaken(seen map[int]struct{}, episodeNo int) bool {
+	_, ok := seen[episodeNo]
+	return ok
+}
+
+var dramaImportVideoExts = map[string]bool{
+	".mp4": true, ".mkv": true, ".avi": true, ".ts": true, ".mov": true,
+	".wmv": true, ".flv": true, ".webm": true, ".m4v": true, ".rmvb": true,
+	".rm": true, ".3gp": true, ".mpg": true, ".mpeg": true, ".m2ts": true,
+	".mts": true, ".ogv": true, ".asf": true, ".f4v": true, ".vob": true,
+}
+
+func collectDramaImportFiles(root string) ([]string, error) {
+	info, err := os.Stat(root)
+	if err != nil {
+		return nil, fmt.Errorf("读取导入目录失败: %w", err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("导入目录不存在")
+	}
+	files := make([]string, 0, 64)
+	err = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			name := entry.Name()
+			if name == "__MACOSX" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") || strings.HasPrefix(name, "._") {
+			return nil
+		}
+		if !dramaImportVideoExts[strings.ToLower(filepath.Ext(name))] {
+			return nil
+		}
+		info, infoErr := entry.Info()
+		if infoErr != nil || info.Size() == 0 {
+			return nil
+		}
+		files = append(files, path)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("扫描导入目录失败: %w", err)
+	}
+	sort.Strings(files)
+	return files, nil
+}
+
+func removeDramaEpisodeFiles(storageRoot string, videoID uuid.UUID) {
+	for _, dir := range []string{
+		filepath.Join(storageRoot, "videos", videoID.String()),
+		filepath.Join(storageRoot, "subtitles", videoID.String()),
+	} {
+		_ = os.RemoveAll(dir)
+	}
+}

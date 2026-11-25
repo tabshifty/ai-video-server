@@ -79,6 +79,7 @@ type API struct {
 	cloudDownloadImport    cloudDownloadImportService
 	cloudFileDeletion      cloudFileDeletionService
 	cloudLocalFileDeletion cloudLocalFileDeletionService
+	dramaImportSvc         dramaImportService
 	tvAPKSvc               tvAPKService
 	iptvSvc                iptvService
 	enqueuer               taskEnqueuer
@@ -258,6 +259,9 @@ func (a *API) Register(r *gin.Engine) {
 			admin.POST("/tv-app/releases/:id/restore", a.AdminRestoreTVAppRelease)
 			admin.DELETE("/tv-app/releases/:id", a.AdminDeleteTVAppReleaseDraft)
 			admin.GET("/tv-app/releases/:id/download/:abi", a.AdminDownloadTVAppAPK)
+			admin.POST("/cloud-downloads/:id/drama-import", a.AdminCreateDramaImport)
+			admin.GET("/cloud-downloads/:id/drama-import", a.AdminDramaImportByTask)
+			admin.GET("/drama-imports/:id", a.AdminDramaImportBatch)
 			admin.GET("/dramas", a.AdminListDramas)
 			admin.POST("/dramas", a.AdminCreateDrama)
 			admin.GET("/dramas/:id", a.AdminDramaDetail)

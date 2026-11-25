@@ -2462,3 +2462,10 @@ func findArchiveExtractorCommand(names ...string) string {
 	}
 	return ""
 }
+
+// ExtractArchiveTo exposes the archive extractor to other import flows so they
+// reuse the same 7zip/unrar/zip fallbacks instead of shelling out separately.
+func (s *ArchiveImportService) ExtractArchiveTo(ctx context.Context, format, archivePath, extractedDir, password string) error {
+	_, err := s.extractArchive(ctx, format, archivePath, extractedDir, password, archiveEncodingAuto)
+	return err
+}
