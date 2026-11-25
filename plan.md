@@ -5,7 +5,7 @@
 - 文件清理：按迁移生成的 630 条清单过滤出 340 条 `/Volumes/large/` 绝对路径，删除 277 个现存文件（约 164.2 GB）；另删除 `episode` 视频专属目录残留文件（约 2.9 GB）与 `/Volumes/large/videos/tv/series`（26 个文件，约 5.9 MB），复核清单内路径已全部不存在、`tv` 目录已移除。
 - 数据库：确认 `series/seasons/episodes` 表不存在、`videos(type='episode')` 为 0，删除 `tv_series_purge_files` 清单表；删除前备份仍保留在开发机 `/tmp/tv-series-backup-20261125-120650.json`。
 - 部署：`git push deploy master` 发布提交 `754cb48`，hook 完成 admin-web 构建、Go 编译、签名、migration 检查与 launchd 重启；`/healthz` 返回 `{"status":"ok"}`，`/api/v1/tv/series/1` 与 `/api/v1/admin/tv/series` 均返回 404，当前 admin bundle 不再包含“电视剧管理”。
-- 待人工：旧版 TV APK 仍带电视剧入口，需安装新构建 `android-tv-app/tv-app/build/outputs/apk/debug/tv-app-debug.apk`（0.1.150）；安装后电视剧入口才会从电视端消失。
+- 待人工：旧版 TV APK 仍带电视剧入口，需安装新构建 `android-tv-app/tv-app/build/outputs/apk/debug/tv-app-arm64-v8a-debug.apk`（0.1.150，另含 armeabi-v7a 产物）；安装后电视剧入口才会从电视端消失。
 
 ## 2026-11-25 12:07 +0800 远程开发库执行电视剧数据删除
 - 对 `.env.remote-local` 指向的开发库执行迁移 `0054_remove_tv_series`，执行前已将 `series/seasons/episodes` 与 `videos(type='episode')` 全量导出到 `/tmp/tv-series-backup-20261125-120650.json`。
