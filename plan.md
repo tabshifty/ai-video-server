@@ -1,5 +1,13 @@
 # plan.md
 
+## 2026-11-25 16:20 +0800 短剧支持从 115 云下载批量入库
+- 新增迁移 `0056_drama_import`：`drama_import_batches`（每任务唯一）与 `drama_import_files`（逐文件结果），记录源路径、压缩格式、替换开关、计数与终态。
+- 新增 `DramaImportService` 与 `drama:import` 后台任务：压缩包先解压再递归扫描，目录直接扫描；按文件名解析集号，复用短剧上传的哈希校验、视频行创建、集号绑定与转码入队；解析失败/同批重复/未允许替换的已存在集跳过，单文件失败不中断整批。
+- 新增 115 任务「导入为短剧」接口与批次进度接口；管理端新增 `DramaImportDialog`，支持选择或新建短剧、解压密码、替换开关、进度轮询与失败重试。
+- 部署提交 `e7ac0bd`：迁移 `0056` 已应用，管理端产物 `index-CVFqdVTn.js`。
+- 端到端自检：构造含 `01.mp4`/`02.mp4` 的 zip 与临时 115 任务 → 导入批次 `completed`，2 集全部 `imported` 并转码为 `ready`（1s/2s、320x568），删除短剧后批次、文件、`videos(type='drama')` 均归零。
+- 已知边界：两个字节完全相同的视频会被哈希规则判定为重复而跳过（自检中同参数生成的视频即如此）；这是“短剧集拒绝秒传”的预期行为。
+
 ## 2026-11-25 15:20 +0800 短剧功能部署并完成端到端自检
 - `git push deploy master` 发布提交 `1d27296`：hook 重建管理端（`assets/index-CPrLYola.js`）、重新编译 Go、执行迁移 `0055_short_drama` 并重启 launchd，`/healthz` 返回 OK。
 - 数据库确认 `schema_migrations` 最高版本为 `0055_short_drama.up.sql`，`dramas`/`drama_episodes` 已建，短剧接口 `/api/v1/admin/dramas` 返回鉴权信封而非 404，公开封面路由对不存在短剧返回 404。
