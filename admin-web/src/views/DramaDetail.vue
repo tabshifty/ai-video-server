@@ -666,7 +666,7 @@ onMounted(load)
             <el-input-number
               v-model="row.episodeNo"
               :min="0"
-              :max="99999"
+              :max="9999"
               :step="1"
               step-strictly
               size="small"
