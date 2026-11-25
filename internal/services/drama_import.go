@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"video-server/internal/hashutil"
 	"video-server/internal/models"
 	"video-server/internal/repository"
 )
@@ -291,16 +292,23 @@ func (s *DramaImportService) importOne(ctx context.Context, batch models.DramaIm
 		return nil, "failed", "复制文件失败: " + err.Error()
 	}
 
+	contentHash, hashErr := hashutil.SHA256(destPath)
+	if hashErr != nil {
+		cleanup()
+		return nil, "failed", "计算文件哈希失败: " + hashErr.Error()
+	}
 	result, err := s.uploadSvc.SaveUploadedFile(ctx, LocalUploadInput{
-		UserID:    *batch.CreatedBy,
-		FilePath:  destPath,
-		Filename:  filepath.Base(path),
-		FileSize:  info.Size(),
-		Title:     fmt.Sprintf("第%d集", episodeNo),
-		Type:      "drama",
-		DramaID:   batch.DramaID,
-		EpisodeNo: episodeNo,
-		VideoID:   videoID,
+		UserID:       *batch.CreatedBy,
+		FilePath:     destPath,
+		Filename:     filepath.Base(path),
+		FileSize:     info.Size(),
+		Title:        fmt.Sprintf("第%d集", episodeNo),
+		Type:         "drama",
+		Hash:         contentHash,
+		HashVerified: true,
+		DramaID:      batch.DramaID,
+		EpisodeNo:    episodeNo,
+		VideoID:      videoID,
 	}, 0)
 	if err != nil {
 		cleanup()
