@@ -90,21 +90,27 @@ type cloudFileDeletionSummaryRepository interface {
 	ListSummariesByTaskIDs(ctx context.Context, taskIDs []int64) (map[int64]models.CloudDownloadFileDeletionSummary, error)
 }
 
+// dramaImportSummaryRepository supplies the short-drama import badge for task rows.
+type dramaImportSummaryRepository interface {
+	ListDramaImportSummariesByTaskIDs(ctx context.Context, taskIDs []int64) (map[int64]models.CloudDownloadDramaImportSummary, error)
+}
+
 // CloudDownloadService orchestrates parse -> 115 submit -> 115 wait -> download.
 type CloudDownloadService struct {
-	repo             cloudDownloadRepository
-	importSummaries  cloudDownloadImportSummaryRepository
-	fileDeletions    cloudFileDeletionSummaryRepository
-	batchRepo        cloudIngestBatchRepository
-	batchImporter    cloudBatchAutoImporter
-	client           *cloud.Client
-	downloadDir      string
-	enqueuer         CloudDownloadEnqueuer
-	logger           *slog.Logger
-	pollInterval     time.Duration
-	filePollInterval time.Duration
-	fileWaitTimeout  time.Duration
-	ensureSession    cloudSessionProvider
+	repo                 cloudDownloadRepository
+	importSummaries      cloudDownloadImportSummaryRepository
+	dramaImportSummaries dramaImportSummaryRepository
+	fileDeletions        cloudFileDeletionSummaryRepository
+	batchRepo            cloudIngestBatchRepository
+	batchImporter        cloudBatchAutoImporter
+	client               *cloud.Client
+	downloadDir          string
+	enqueuer             CloudDownloadEnqueuer
+	logger               *slog.Logger
+	pollInterval         time.Duration
+	filePollInterval     time.Duration
+	fileWaitTimeout      time.Duration
+	ensureSession        cloudSessionProvider
 }
 
 // NewCloudDownloadService builds the service.
@@ -140,6 +146,11 @@ func NewCloudDownloadService(
 // SetImportSummaryRepository attaches the optional import summary lookup.
 func (s *CloudDownloadService) SetImportSummaryRepository(repo cloudDownloadImportSummaryRepository) {
 	s.importSummaries = repo
+}
+
+// SetDramaImportSummaryRepository attaches the optional short-drama import badge lookup.
+func (s *CloudDownloadService) SetDramaImportSummaryRepository(repo dramaImportSummaryRepository) {
+	s.dramaImportSummaries = repo
 }
 
 // SetIngestBatchRepository attaches the optional batch ingest persistence.
@@ -486,6 +497,7 @@ func (s *CloudDownloadService) List(ctx context.Context, status string, page, pa
 		return nil, 0, err
 	}
 	s.attachImportSummaries(ctx, tasks)
+	s.attachDramaImportSummaries(ctx, tasks)
 	s.attachFileDeletionSummaries(ctx, tasks)
 	return tasks, total, nil
 }
@@ -497,6 +509,7 @@ func (s *CloudDownloadService) ListByBatch(ctx context.Context, status string, b
 		return nil, 0, err
 	}
 	s.attachImportSummaries(ctx, tasks)
+	s.attachDramaImportSummaries(ctx, tasks)
 	s.attachFileDeletionSummaries(ctx, tasks)
 	return tasks, total, nil
 }
@@ -517,6 +530,26 @@ func (s *CloudDownloadService) attachImportSummaries(ctx context.Context, tasks 
 	for index := range tasks {
 		if summary, ok := summaries[tasks[index].ID]; ok {
 			tasks[index].Import = &summary
+		}
+	}
+}
+
+func (s *CloudDownloadService) attachDramaImportSummaries(ctx context.Context, tasks []models.CloudDownloadTask) {
+	if s.dramaImportSummaries == nil || len(tasks) == 0 {
+		return
+	}
+	ids := make([]int64, 0, len(tasks))
+	for _, task := range tasks {
+		ids = append(ids, task.ID)
+	}
+	summaries, err := s.dramaImportSummaries.ListDramaImportSummariesByTaskIDs(ctx, ids)
+	if err != nil {
+		s.logWarn("load drama import summaries failed", "error", err)
+		return
+	}
+	for index := range tasks {
+		if summary, ok := summaries[tasks[index].ID]; ok {
+			tasks[index].DramaImport = &summary
 		}
 	}
 }

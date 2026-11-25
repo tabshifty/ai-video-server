@@ -314,6 +314,7 @@ func runServer(cfg config.Config, pool *pgxpool.Pool, repo *repository.VideoRepo
 		cloudImportRepo := repository.NewCloudDownloadImportRepository(pool)
 		cloudSvc := services.NewCloudDownloadService(cloudRepo, cloudClient, cfg.DownloadDir, enqueuer, logger)
 		cloudSvc.SetImportSummaryRepository(cloudImportRepo)
+		cloudSvc.SetDramaImportSummaryRepository(repo)
 		cloudImportSvc := services.NewCloudDownloadImportService(
 			cloudRepo,
 			cloudImportRepo,
@@ -417,6 +418,7 @@ func runWorker(cfg config.Config, repo *repository.VideoRepository, transSvc *se
 		cloudImportRepo := repository.NewCloudDownloadImportRepository(pool)
 		cloudSvc := services.NewCloudDownloadService(cloudRepo, cloudClient, cfg.DownloadDir, enqueuer, logger)
 		cloudSvc.SetImportSummaryRepository(cloudImportRepo)
+		cloudSvc.SetDramaImportSummaryRepository(repo)
 		cloudImportSvc := services.NewCloudDownloadImportService(
 			cloudRepo,
 			cloudImportRepo,

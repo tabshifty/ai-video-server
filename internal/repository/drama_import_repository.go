@@ -186,3 +186,31 @@ WHERE id=$1
 	}
 	return tx.Commit(ctx)
 }
+
+// ListDramaImportSummariesByTaskIDs returns the latest batch per 115 task.
+func (r *VideoRepository) ListDramaImportSummariesByTaskIDs(ctx context.Context, taskIDs []int64) (map[int64]models.CloudDownloadDramaImportSummary, error) {
+	out := make(map[int64]models.CloudDownloadDramaImportSummary, len(taskIDs))
+	if len(taskIDs) == 0 {
+		return out, nil
+	}
+	rows, err := r.pool.Query(ctx, `
+SELECT b.cloud_task_id, b.id, b.status, b.drama_id, COALESCE(d.title, ''),
+       b.imported_files, b.failed_files
+FROM drama_import_batches b
+LEFT JOIN dramas d ON d.id = b.drama_id
+WHERE b.cloud_task_id = ANY($1::bigint[])
+`, taskIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list drama import summaries: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var taskID int64
+		var item models.CloudDownloadDramaImportSummary
+		if err := rows.Scan(&taskID, &item.ID, &item.Status, &item.DramaID, &item.DramaTitle, &item.ImportedFiles, &item.FailedFiles); err != nil {
+			return nil, fmt.Errorf("scan drama import summary: %w", err)
+		}
+		out[taskID] = item
+	}
+	return out, rows.Err()
+}

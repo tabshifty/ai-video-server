@@ -434,6 +434,18 @@ function openDramaImport(row) {
   dramaImportVisible.value = true
 }
 
+function canStartDramaImport(row) {
+  return row.status === 'completed' && !row.local_file_deleted_at && !row.drama_import
+}
+
+function dramaImportLabel(row) {
+  const batch = row.drama_import
+  if (!batch) return ''
+  if (['queued', 'extracting', 'importing'].includes(batch.status)) return '短剧导入中'
+  if (batch.status === 'completed') return '查看短剧导入'
+  return '短剧导入未完成'
+}
+
 function openImportResult(row) {
   const destination = importDestination(row)
   if (destination) {
@@ -481,6 +493,10 @@ function canDeleteLocalFileRow(row) {
 }
 
 function handleCloudFileDeletionCommand(command, row) {
+  if (command === 'drama-import' || command === 'drama-import-progress') {
+    openDramaImport(row)
+    return
+  }
   if (command === 'delete-cloud-file') {
     openDeleteCloudFileDialog(row)
     return
@@ -909,7 +925,7 @@ onUnmounted(() => {
               <el-table-column label="创建时间" width="160">
                 <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
               </el-table-column>
-              <el-table-column label="操作" width="160">
+              <el-table-column label="操作" width="200">
                 <template #default="{ row }">
                   <div class="cloud-actions">
                     <template v-if="resolveCloudImportAction(row) === 'import'">
@@ -975,15 +991,8 @@ onUnmounted(() => {
                       </el-button>
                     </template>
                     <span v-else class="cloud-empty-action">--</span>
-                    <el-button
-                      v-if="row.status === 'completed' && !row.local_file_deleted_at"
-                      size="small"
-                      @click="openDramaImport(row)"
-                    >
-                      导入为短剧
-                    </el-button>
                     <el-dropdown
-                      v-if="canDeleteCloudFileRow(row) || canDeleteLocalFileRow(row)"
+                      v-if="row.status === 'completed' || canDeleteCloudFileRow(row) || canDeleteLocalFileRow(row)"
                       trigger="click"
                       placement="bottom-end"
                       popper-class="cloud-file-actions-popper"
@@ -998,6 +1007,12 @@ onUnmounted(() => {
                       />
                       <template #dropdown>
                         <el-dropdown-menu>
+                          <el-dropdown-item v-if="canStartDramaImport(row)" command="drama-import">
+                            导入为短剧
+                          </el-dropdown-item>
+                          <el-dropdown-item v-else-if="row.drama_import" command="drama-import-progress" :disabled="['queued', 'extracting', 'importing'].includes(row.drama_import.status)">
+                            {{ dramaImportLabel(row) }}
+                          </el-dropdown-item>
                           <el-dropdown-item v-if="canDeleteLocalFileRow(row)" command="delete-local-file">
                             删除本地文件
                           </el-dropdown-item>
@@ -1061,7 +1076,7 @@ onUnmounted(() => {
       </template>
     </el-dialog>
 
-    <DramaImportDialog v-model:visible="dramaImportVisible" :task="dramaImportTask" />
+    <DramaImportDialog v-model:visible="dramaImportVisible" :task="dramaImportTask" @imported="load({ silent: true })" />
     <CloudDownloadImportDialog
       v-model="importDialogVisible"
       :task="importTask"
@@ -1225,9 +1240,13 @@ onUnmounted(() => {
 
 .cloud-actions {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--space-2);
+}
+
+.cloud-actions > * {
+  flex: 0 0 auto;
 }
 
 .cloud-actions :deep(.el-button) {

@@ -141,6 +141,8 @@ type CloudDownloadTask struct {
 	IngestForced bool `json:"ingest_forced,omitempty"`
 	// Import is the explicit media-library import summary, when one exists.
 	Import *CloudDownloadImportSummary `json:"import,omitempty"`
+	// DramaImport is the short-drama import batch summary, when one exists.
+	DramaImport *CloudDownloadDramaImportSummary `json:"drama_import,omitempty"`
 	// FileDeletion is the optional 115 recycle-bin cleanup summary.
 	FileDeletion *CloudDownloadFileDeletionSummary `json:"file_deletion,omitempty"`
 }
@@ -182,4 +184,15 @@ type CloudDownloadBatchSummary struct {
 type CloudDownloadBatchResult struct {
 	Items   []CloudDownloadBatchItem  `json:"items"`
 	Summary CloudDownloadBatchSummary `json:"summary"`
+}
+
+// CloudDownloadDramaImportSummary lets the task list hide or relabel the
+// "导入为短剧" action once a batch already exists.
+type CloudDownloadDramaImportSummary struct {
+	ID            uuid.UUID `json:"id"`
+	Status        string    `json:"status"`
+	DramaID       uuid.UUID `json:"drama_id"`
+	DramaTitle    string    `json:"drama_title"`
+	ImportedFiles int       `json:"imported_files"`
+	FailedFiles   int       `json:"failed_files"`
 }
