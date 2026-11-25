@@ -1,5 +1,14 @@
 # plan.md
 
+## 2026-11-25 15:12 +0800 按独立评审修复短剧上传与删除边界
+- 上传顺序改为“先入队转码、再绑定集”：入队失败只丢弃新视频，旧集保持可用，修复替换时先删旧集导致的不可逆丢失。
+- 短剧上传强制绑定 `drama_id`/`episode_no`，归档导入的视频类型收回 `short|movie|av` 白名单，堵住无主 `type='drama'` 视频行占用哈希的漏洞。
+- 替换、删单集、删整剧前占用视频文件锁并与转码/旋转互斥；删除时同时清理 `subtitles/<videoID>`，不再只删 `videos/<videoID>`。
+- 集号限制为 1..9999；短剧集拒绝关联图片图集；绑定 SQL 校验目标视频必须是 `type='drama'`。
+- 搜索、继续观看、我的上传、收藏/喜欢、推荐候选与演员作品在服务端排除 `drama`；孤儿扫描加入 `dramas` 目录并登记封面引用。
+- 回滚迁移先把 `videos`/`dramas` 路径写入 `short_drama_purge_files`；补充依赖删除、内容排除、绑定要求与迁移断言。
+- 验证：`go build ./...` 通过；`go test ./...` 仅剩既有 `TestParseTVAPKMetadataParsesReleaseAPK` 失败；`admin-web` 913 用例通过，`npm run build` 通过。
+
 ## 2026-11-25 14:45 +0800 短剧功能后端与管理端落地
 - 迁移 `0055_short_drama`：`videos.type` 增加 `drama`，新增 `dramas` 与 `drama_episodes`（`(drama_id, episode_no)` 主键、`video_id` 全局唯一、双向级联）；回滚会删除全部 `type='drama'` 视频行，不可逆已在迁移注释写明。
 - 后端：新增短剧仓储（列表/详情/创建/更新/封面/删除/替换集/删集/改标题/重排/统计）与 `/admin/dramas*` 管理接口；封面公开读取 `/api/v1/dramas/:id/cover`；分片上传 `init` 接收 `drama_id`/`episode_no` 并写入会话 `extra`，`complete` 事务内替换集号并清理旧视频目录；短剧集拒绝一切哈希命中；管理端视频列表排除 `drama`；仪表盘新增短剧与短剧集计数。
