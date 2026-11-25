@@ -4,6 +4,8 @@ import { resolveRouterHistoryBase } from './historyBase'
 import Login from '../views/Login.vue'
 import Dashboard from '../views/Dashboard.vue'
 import VideoList from '../views/VideoList.vue'
+import DramaManage from '../views/DramaManage.vue'
+import DramaDetail from '../views/DramaDetail.vue'
 import PendingDeleteShorts from '../views/PendingDeleteShorts.vue'
 import VideoUpload from '../views/VideoUpload.vue'
 import TvAppManage from '../views/TvAppManage.vue'
@@ -35,6 +37,8 @@ const routes = [
   { path: '/', redirect: '/dashboard' },
   { path: '/dashboard', component: Dashboard },
   { path: '/videos', component: VideoList },
+  { path: '/dramas', component: DramaManage },
+  { path: '/dramas/:id', component: DramaDetail },
   { path: '/short-pending-delete', component: PendingDeleteShorts },
   { path: '/tv-app', component: TvAppManage },
   { path: '/iptv', component: IPTVManage },

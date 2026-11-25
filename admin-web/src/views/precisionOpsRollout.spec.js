@@ -61,7 +61,8 @@ const shellViews = [
   'AVManualScrape.vue', 'ActorManage.vue', 'CloudDownloadList.vue', 'CollectionManage.vue', 'Dashboard.vue',
   'ForumPostList.vue', 'IPTVManage.vue', 'ImageCollectionManage.vue', 'ImageManage.vue', 'PendingDeleteShorts.vue',
   'ScrapePreview.vue', 'SystemSettings.vue', 'TaskMonitor.vue', 'TelegramManage.vue', 'Toolbox.vue',
-  'TvAppManage.vue', 'UserManage.vue', 'VideoList.vue', 'VideoUpload.vue'
+  'TvAppManage.vue', 'UserManage.vue', 'VideoList.vue', 'VideoUpload.vue',
+  'DramaManage.vue', 'DramaDetail.vue'
 ]
 const standalonePageViews = [
   'ArchiveImportWorkspace.vue', 'CloudArchiveImport.vue',
@@ -174,11 +175,11 @@ function exactRoutePattern(component, withCompatibilityMeta) {
 }
 
 describe('Precision Ops 第一阶段 rollout', () => {
-  it('assigns all 29 Vue views to exactly one boundary', () => {
+  it('assigns all 31 Vue views to exactly one boundary', () => {
     const actual = readdirSync(new URL('.', import.meta.url)).filter((name) => name.endsWith('.vue')).sort()
     const assigned = [...shellViews, ...standalonePageViews, ...componentViews].sort()
     expect(actual).toEqual(assigned)
-    expect(assigned).toHaveLength(29)
+    expect(assigned).toHaveLength(31)
   })
 
   it('fully removes the ordinary-page compatibility meta', () => {

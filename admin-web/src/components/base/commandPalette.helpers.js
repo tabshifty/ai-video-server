@@ -17,6 +17,7 @@ export const adminShellNavGroups = [
     label: '内容管理',
     items: [
       { path: '/videos', label: '视频管理', title: '视频管理', icon: 'Film', alias: 'video videos sj spgl' },
+      { path: '/dramas', label: '短剧管理', title: '短剧管理', icon: 'VideoCamera', alias: 'drama dramas short drama duanju dj' },
       { path: '/short-pending-delete', label: '待删除短视频', title: '待删除短视频', icon: 'Delete', alias: 'short pending delete cleanup dsc dsp dscdsp ql' },
       { path: '/actors', label: '演员管理', title: '演员管理', icon: 'Avatar', alias: 'actor actors yy' },
       { path: '/collections', label: '合集管理', title: '合集管理', icon: 'List', alias: 'collection collections hj' },

@@ -7,6 +7,8 @@ describe('dashboard helpers', () => {
       short_videos: 12,
       movie_videos: 3,
       av_videos: 4,
+      drama_count: 6,
+      drama_episode_count: 90,
       total_users: 5,
       today_uploads: 6,
       queue_length: 2,
@@ -19,7 +21,7 @@ describe('dashboard helpers', () => {
       ['磁盘剩余', '10.00 GB'],
       ['总用户数', 5]
     ])
-    expect(groups.inventory.map((item) => item.value)).toEqual([12, 3, 4])
+    expect(groups.inventory.map((item) => item.value)).toEqual([12, 3, 4, 6, 90])
     expect(JSON.stringify(groups)).not.toMatch(/失败率|健康|告警/)
   })
 
@@ -32,7 +34,7 @@ describe('dashboard helpers', () => {
     })
 
     expect(groups.runtime.map((item) => item.value)).toEqual([0, 0, '0.00 GB', 7])
-    expect(groups.inventory.map((item) => item.value)).toEqual([0, 0, 0])
+    expect(groups.inventory.map((item) => item.value)).toEqual([0, 0, 0, 0, 0])
   })
 
   it('只链接到四个已有管理端目标', () => {

@@ -255,3 +255,24 @@ export const generateAdminArchiveWorkspaceGroups = (id, payload) => request.post
 export const getVideoRotation = (id) => request.get(`/admin/videos/${id}/rotation`)
 export const previewVideoRotation = (id, mode) => request.post(`/admin/videos/${id}/rotation/preview`, { mode }, { timeout: 45000 })
 export const submitVideoRotation = (id, payload) => request.post(`/admin/videos/${id}/rotation`, payload, { timeout: 60000 })
+
+export const getAdminDramas = (params) => request.get('/admin/dramas', { params })
+export const createAdminDrama = (payload) => request.post('/admin/dramas', payload)
+export const getAdminDrama = (id) => request.get(`/admin/dramas/${id}`)
+export const updateAdminDrama = (id, payload) => request.put(`/admin/dramas/${id}`, payload)
+export const deleteAdminDrama = (id) =>
+  request.delete(`/admin/dramas/${id}`, {
+    timeout: 0
+  })
+export const uploadAdminDramaCover = (id, formData) =>
+  request.post(`/admin/dramas/${id}/cover`, formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 0
+  })
+export const updateAdminDramaEpisode = (dramaId, videoId, payload) =>
+  request.patch(`/admin/dramas/${dramaId}/episodes/${videoId}`, payload)
+export const deleteAdminDramaEpisode = (dramaId, videoId) =>
+  request.delete(`/admin/dramas/${dramaId}/episodes/${videoId}`, {
+    timeout: 0
+  })
+export const compactAdminDramaEpisodes = (dramaId) => request.post(`/admin/dramas/${dramaId}/episodes/compact`)
