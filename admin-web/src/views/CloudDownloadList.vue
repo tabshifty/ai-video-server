@@ -37,6 +37,7 @@ import {
   hasActiveCloudFileDeletions
 } from './cloudDownloadFileDeletion.helpers'
 import { canConfirmLocalFileDeletion, canDeleteCloudDownloadLocalFile, localFileDeletionSizeLabel } from './cloudDownloadLocalFileDeletion.helpers'
+import { canStartDramaImport, dramaImportLabel } from './cloudDramaImport.helpers'
 import { extractApiErrorMessage } from './toolbox.helpers'
 import {
   ingestBatchKey,
@@ -434,17 +435,6 @@ function openDramaImport(row) {
   dramaImportVisible.value = true
 }
 
-function canStartDramaImport(row) {
-  return row.status === 'completed' && !row.local_file_deleted_at && !row.drama_import
-}
-
-function dramaImportLabel(row) {
-  const batch = row.drama_import
-  if (!batch) return ''
-  if (['queued', 'extracting', 'importing'].includes(batch.status)) return '短剧导入中'
-  if (batch.status === 'completed') return '查看短剧导入'
-  return '短剧导入未完成'
-}
 
 function openImportResult(row) {
   const destination = importDestination(row)
@@ -925,7 +915,7 @@ onUnmounted(() => {
               <el-table-column label="创建时间" width="160">
                 <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
               </el-table-column>
-              <el-table-column label="操作" width="200">
+              <el-table-column label="操作" width="210" fixed="right">
                 <template #default="{ row }">
                   <div class="cloud-actions">
                     <template v-if="resolveCloudImportAction(row) === 'import'">
@@ -999,6 +989,7 @@ onUnmounted(() => {
                       @command="handleCloudFileDeletionCommand($event, row)"
                     >
                       <el-button
+                        class="cloud-more-button"
                         :icon="MoreFilled"
                         circle
                         size="small"
@@ -1247,6 +1238,17 @@ onUnmounted(() => {
 
 .cloud-actions > * {
   flex: 0 0 auto;
+}
+
+.cloud-actions :deep(.el-dropdown) {
+  flex: 0 0 auto;
+}
+
+.cloud-more-button {
+  flex: 0 0 auto;
+  width: 24px;
+  min-width: 24px;
+  padding: 0;
 }
 
 .cloud-actions :deep(.el-button) {

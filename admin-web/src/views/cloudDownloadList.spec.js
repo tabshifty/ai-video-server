@@ -129,7 +129,7 @@ describe('115 云下载列表页', () => {
   })
 
   it('操作列加宽，窄屏导入与下载按钮保持 44px 触控目标', () => {
-    expect(template).toMatch(/label="操作" width="200"/)
+    expect(template).toMatch(/label="操作" width="210" fixed="right"/)
     expect(style).toContain('.cloud-actions')
     expect(style).toMatch(/\.cloud-actions\s*\{[^}]*flex-wrap:\s*nowrap/)
     expect(style).toMatch(/\.cloud-actions > \*\s*\{[^}]*flex:\s*0 0 auto/)
