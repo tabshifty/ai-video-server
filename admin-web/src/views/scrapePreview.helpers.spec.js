@@ -21,7 +21,7 @@ describe('scrapePreview helpers', () => {
     })
   })
 
-  it('keeps season and episode out of non-tv confirm payloads', () => {
+  it('ignores unknown season and episode fields in confirm payloads', () => {
     expect(buildScrapeConfirmPayload(
       { type: 'movie', season_number: 1, episode_number: 2 },
       { video_id: 'video-1', tmdb_id: 10, title: '盗梦空间', metadata: null }

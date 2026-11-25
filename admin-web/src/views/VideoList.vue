@@ -1765,13 +1765,13 @@ onBeforeUnmount(() => {
         <el-tab-pane label="基本信息" name="basic">
         <SectionCard dense>
         <el-form-item v-if="detail.type === 'av' && detail.status === 'av_scrape_pending'" label="待确认">
-          <div class="tv-pending-panel">
+          <div class="scrape-pending-panel">
             <el-alert
               type="warning"
               :closable="false"
               title="欧美 AV 已完成自动刮削，确认候选或弃刮后才会开始转码。"
             />
-            <div class="tv-pending-actions">
+            <div class="scrape-pending-actions">
               <el-button type="primary" plain @click="openAVManualScrape">去确认候选</el-button>
               <el-button type="danger" plain @click="skipAVScrape">弃刮并转码</el-button>
             </div>
@@ -1786,15 +1786,15 @@ onBeforeUnmount(() => {
                 {{ avScrapePendingState().attempt.error || '-' }}
               </el-descriptions-item>
             </el-descriptions>
-            <div v-if="avScrapePendingState().candidates.length > 0" class="tv-pending-candidates">
-              <div class="tv-pending-candidates__title">自动候选</div>
+            <div v-if="avScrapePendingState().candidates.length > 0" class="scrape-pending-candidates">
+              <div class="scrape-pending-candidates__title">自动候选</div>
               <div
                 v-for="(candidate, index) in avScrapePendingState().candidates"
                 :key="`${candidate.external_id || candidate.title}-${index}`"
-                class="tv-pending-candidate"
+                class="scrape-pending-candidate"
               >
                 <span>{{ candidate.title || '-' }}</span>
-                <span class="tv-pending-candidate__meta">
+                <span class="scrape-pending-candidate__meta">
                   {{ avMatchSourceLabel(candidate.match_source || candidate.metadata?.match_source) }} / {{ candidate.scrape_source || '-' }}
                 </span>
               </div>
@@ -2400,29 +2400,29 @@ onBeforeUnmount(() => {
   color: var(--el-text-color-regular);
 }
 
-.tv-pending-panel {
+.scrape-pending-panel {
   width: 100%;
   display: grid;
   gap: var(--space-3);
 }
 
-.tv-pending-actions {
+.scrape-pending-actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
 }
 
-.tv-pending-candidates {
+.scrape-pending-candidates {
   display: grid;
   gap: var(--space-2);
 }
 
-.tv-pending-candidates__title {
+.scrape-pending-candidates__title {
   color: var(--text-secondary);
   font-size: var(--text-small);
 }
 
-.tv-pending-candidate {
+.scrape-pending-candidate {
   display: flex;
   justify-content: space-between;
   gap: var(--space-3);
@@ -2432,7 +2432,7 @@ onBeforeUnmount(() => {
   color: var(--text-primary);
 }
 
-.tv-pending-candidate__meta {
+.scrape-pending-candidate__meta {
   color: var(--text-muted);
   font-size: var(--text-caption);
 }
@@ -2513,11 +2513,11 @@ onBeforeUnmount(() => {
     width: 100%;
   }
 
-  .tv-pending-candidate {
+  .scrape-pending-candidate {
     flex-wrap: wrap;
   }
 
-  .tv-pending-candidate > span {
+  .scrape-pending-candidate > span {
     min-width: 0;
     overflow-wrap: anywhere;
   }
