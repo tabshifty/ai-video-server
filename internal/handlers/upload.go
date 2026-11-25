@@ -43,6 +43,10 @@ func (a *API) Upload(c *gin.Context) {
 		return
 	}
 	typ := c.PostForm("type")
+	if typ == "drama" {
+		bad(c, "短剧集请使用分片上传接口")
+		return
+	}
 	if typ != "short" && typ != "movie" && typ != "av" {
 		bad(c, "type must be one of: short, movie, av")
 		return

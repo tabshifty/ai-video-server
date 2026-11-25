@@ -427,3 +427,24 @@ func assertSQLPattern(t *testing.T, sql, pattern string) {
 		t.Fatalf("migration SQL does not match %q:\n%s", pattern, sql)
 	}
 }
+
+func TestShortDramaMigration(t *testing.T) {
+	t.Parallel()
+
+	up := readMigrationForTest(t, "0055_short_drama.up.sql")
+	down := readMigrationForTest(t, "0055_short_drama.down.sql")
+
+	assertSQLPattern(t, up, `(?is)drop\s+constraint\s+if\s+exists\s+videos_type_check`)
+	assertSQLPattern(t, up, `(?is)check\s*\(\s*type\s+in\s*\(\s*'short'\s*,\s*'movie'\s*,\s*'av'\s*,\s*'drama'\s*\)`)
+	assertSQLPattern(t, up, `(?is)create\s+table\s+if\s+not\s+exists\s+dramas`)
+	assertSQLPattern(t, up, `(?is)status\s+text\s+not\s+null\s+default\s+'ongoing'\s+check\s*\(\s*status\s+in\s*\(\s*'ongoing'\s*,\s*'completed'\s*\)`)
+	assertSQLPattern(t, up, `(?is)create\s+table\s+if\s+not\s+exists\s+drama_episodes`)
+	assertSQLPattern(t, up, `(?is)episode_no\s+int\s+not\s+null\s+check\s*\(\s*episode_no\s*>\s*0\s*\)`)
+	assertSQLPattern(t, up, `(?is)video_id\s+uuid\s+not\s+null\s+unique\s+references\s+videos\(id\)\s+on\s+delete\s+cascade`)
+	assertSQLPattern(t, up, `(?is)primary\s+key\s*\(\s*drama_id\s*,\s*episode_no\s*\)`)
+
+	assertSQLPattern(t, down, `(?is)delete\s+from\s+videos\s+where\s+type\s*=\s*'drama'`)
+	assertSQLPattern(t, down, `(?is)drop\s+table\s+if\s+exists\s+drama_episodes`)
+	assertSQLPattern(t, down, `(?is)drop\s+table\s+if\s+exists\s+dramas`)
+	assertSQLPattern(t, down, `(?is)check\s*\(\s*type\s+in\s*\(\s*'short'\s*,\s*'movie'\s*,\s*'av'\s*\)\s*\)`)
+}

@@ -42,7 +42,18 @@ func (a *API) UploadCheck(c *gin.Context) {
 		return
 	}
 	if exists {
-		ok(c, gin.H{"exists": true, "video_id": videoID})
+		payload := gin.H{"exists": true, "video_id": videoID}
+		if video, err := a.repo.GetVideoByID(c.Request.Context(), videoID); err == nil {
+			payload["video_type"] = video.Type
+			if video.Type == "drama" {
+				if dramaID, episodeNo, dramaTitle, found, lookupErr := a.repo.FindDramaEpisodeByVideoID(c.Request.Context(), videoID); lookupErr == nil && found {
+					payload["drama_id"] = dramaID
+					payload["drama_title"] = dramaTitle
+					payload["episode_no"] = episodeNo
+				}
+			}
+		}
+		ok(c, payload)
 		return
 	}
 	ok(c, gin.H{"exists": false})

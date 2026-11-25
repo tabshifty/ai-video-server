@@ -28,6 +28,7 @@ var ErrPendingDeleteOnlyForShort = errors.New("pending delete only supports shor
 var ErrPendingDeleteRequiresReady = errors.New("pending delete requires ready short video")
 var ErrPendingDeleteNotPending = errors.New("short video is not pending delete")
 var ErrAdminPendingDeleteStatusEdit = errors.New("pending delete status cannot be edited manually")
+var ErrDramaTypeImmutable = errors.New("drama episode type cannot be changed")
 
 func (r *VideoRepository) CountVideosByType(ctx context.Context) (shorts, movies, avs int64, err error) {
 	err = r.pool.QueryRow(ctx, `
@@ -103,7 +104,8 @@ func adminVideoOrderClause(sortBy, sortOrder string) string {
 }
 
 func (r *VideoRepository) AdminListVideos(ctx context.Context, f models.AdminVideoFilter) ([]models.AdminVideoListItem, int, error) {
-	where := []string{"1=1"}
+	// 短剧集只在短剧管理页维护，不混入视频列表。
+	where := []string{"v.type <> 'drama'"}
 	args := make([]any, 0, 10)
 	next := func(v any) string {
 		args = append(args, v)
@@ -331,6 +333,9 @@ func (r *VideoRepository) AdminUpdateVideo(ctx context.Context, videoID uuid.UUI
 	}
 	if video.Status == "pending_delete" && nextType != "short" {
 		return ErrAdminPendingDeleteStatusEdit
+	}
+	if (video.Type == "drama" || nextType == "drama") && nextType != video.Type {
+		return ErrDramaTypeImmutable
 	}
 	requestedStatus = strings.ToLower(strings.TrimSpace(requestedStatus))
 	if requestedStatus != "" {

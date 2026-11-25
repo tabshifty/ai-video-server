@@ -12,6 +12,8 @@ type AdminStats struct {
 	ShortVideos       int64          `json:"short_videos"`
 	MovieVideos       int64          `json:"movie_videos"`
 	AVVideos          int64          `json:"av_videos"`
+	DramaCount        int64          `json:"drama_count"`
+	DramaEpisodeCount int64          `json:"drama_episode_count"`
 	TotalUsers        int64          `json:"total_users"`
 	TodayUploads      int64          `json:"today_uploads"`
 	QueueLength       int64          `json:"queue_length"`

@@ -3,8 +3,10 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -46,18 +48,49 @@ func (a *API) UploadInit(c *gin.Context) {
 		ImageCollectionID string   `json:"image_collection_id"`
 		SiteCategory      string   `json:"site_category"`
 		CollectionIDs     []string `json:"collection_ids"`
+		DramaID           string   `json:"drama_id"`
+		EpisodeNo         int      `json:"episode_no"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		bad(c, "invalid payload")
 		return
 	}
 	req.Type = strings.ToLower(strings.TrimSpace(req.Type))
-	if req.Type != "short" && req.Type != "movie" && req.Type != "av" {
-		bad(c, "type must be one of: short, movie, av")
+	if req.Type != "short" && req.Type != "movie" && req.Type != "av" && req.Type != "drama" {
+		bad(c, "type must be one of: short, movie, av, drama")
 		return
 	}
 	if role != "admin" && req.Type != "short" {
 		response.Error(c, 403, "insufficient role for video type")
+		return
+	}
+
+	var dramaID uuid.UUID
+	if req.Type == "drama" {
+		parsed, parseErr := uuid.Parse(strings.TrimSpace(req.DramaID))
+		if parseErr != nil {
+			bad(c, "短剧ID无效")
+			return
+		}
+		if req.EpisodeNo <= 0 {
+			bad(c, "短剧集号必须大于 0")
+			return
+		}
+		if _, err := a.repo.GetDrama(c.Request.Context(), parsed); err != nil {
+			if errors.Is(err, repository.ErrDramaNotFound) {
+				bad(c, "短剧不存在")
+				return
+			}
+			response.Error(c, 2001, err.Error())
+			return
+		}
+		if len(req.CollectionIDs) > 0 {
+			bad(c, "短剧集不能加入短视频合集")
+			return
+		}
+		dramaID = parsed
+	} else if strings.TrimSpace(req.DramaID) != "" || req.EpisodeNo != 0 {
+		bad(c, "只有短剧集可以指定短剧和集号")
 		return
 	}
 	if !isSHA256Hex(req.Hash) {
@@ -143,6 +176,16 @@ func (a *API) UploadInit(c *gin.Context) {
 	if err != nil {
 		response.Error(c, 2001, err.Error())
 		return
+	}
+	if req.Type == "drama" {
+		if _, err := a.chunkUpload.Annotate(session.ID, map[string]any{
+			"drama_id":   dramaID.String(),
+			"episode_no": req.EpisodeNo,
+		}); err != nil {
+			_ = a.chunkUpload.Abort(session.ID)
+			response.Error(c, 2001, err.Error())
+			return
+		}
 	}
 	ok(c, gin.H{
 		"upload_session_id": session.ID,
@@ -253,6 +296,8 @@ func (a *API) UploadComplete(c *gin.Context) {
 			bad(c, "invalid type")
 		case errors.Is(err, services.ErrHashTypeConflict):
 			response.Error(c, 409, "hash exists with another video type")
+		case errors.Is(err, services.ErrDramaFileExists):
+			response.Error(c, 409, "该文件已在视频库中，短剧集不可重复使用")
 		case errors.Is(err, repository.ErrCollectionsOnlyForShort):
 			bad(c, "仅短视频支持合集")
 		default:
@@ -268,7 +313,40 @@ func (a *API) UploadComplete(c *gin.Context) {
 		return
 	}
 
-	if session.Type == "short" && result.Enqueue {
+	if session.Type == "drama" {
+		dramaID, episodeNo, bindErr := dramaBindingFromSession(session)
+		if bindErr != nil {
+			_ = a.repo.DeleteVideoByID(c.Request.Context(), result.VideoID)
+			_ = os.Remove(mergedPath)
+			_ = a.chunkUpload.Abort(req.SessionID)
+			response.Error(c, 2004, bindErr.Error())
+			return
+		}
+		title := strings.TrimSpace(session.Title)
+		if title == "" {
+			title = fmt.Sprintf("第%d集", episodeNo)
+		}
+		oldVideoID, linkErr := a.repo.ReplaceDramaEpisode(c.Request.Context(), dramaID, episodeNo, result.VideoID, title)
+		if linkErr != nil {
+			_ = a.repo.DeleteVideoByID(c.Request.Context(), result.VideoID)
+			_ = os.Remove(mergedPath)
+			_ = a.chunkUpload.Abort(req.SessionID)
+			switch {
+			case errors.Is(linkErr, repository.ErrDramaNotFound):
+				response.Error(c, 404, "短剧不存在")
+			default:
+				response.Error(c, 2004, "绑定短剧集失败: "+linkErr.Error())
+			}
+			return
+		}
+		if oldVideoID != uuid.Nil {
+			if err := os.RemoveAll(filepath.Join(a.storageRoot, "videos", oldVideoID.String())); err != nil {
+				a.logger.Warn("delete replaced drama episode files failed", "video_id", oldVideoID, "error", err)
+			}
+		}
+	}
+
+	if (session.Type == "short" || session.Type == "drama") && result.Enqueue {
 		payload := queue.TranscodePayload{
 			VideoID:      result.VideoID.String(),
 			InputPath:    result.InputPath,
@@ -399,4 +477,26 @@ func validateCollectionStringsForType(typ string, collectionIDs []string) error 
 		return errCollectionsOnlyForShort
 	}
 	return nil
+}
+
+// dramaBindingFromSession reads the drama binding written by UploadInit.
+func dramaBindingFromSession(session services.ChunkSession) (uuid.UUID, int, error) {
+	rawID, _ := session.Extra["drama_id"].(string)
+	dramaID, err := uuid.Parse(strings.TrimSpace(rawID))
+	if err != nil {
+		return uuid.Nil, 0, errors.New("上传会话缺少有效的短剧ID，请重新上传")
+	}
+	episodeNo := 0
+	switch value := session.Extra["episode_no"].(type) {
+	case float64:
+		episodeNo = int(value)
+	case int:
+		episodeNo = value
+	case int64:
+		episodeNo = int(value)
+	}
+	if episodeNo <= 0 {
+		return uuid.Nil, 0, errors.New("上传会话缺少有效的短剧集号，请重新上传")
+	}
+	return dramaID, episodeNo, nil
 }

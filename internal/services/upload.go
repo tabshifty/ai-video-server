@@ -26,6 +26,9 @@ var (
 	ErrInvalidType      = errors.New("invalid video type")
 	ErrInvalidUpload    = errors.New("invalid upload")
 	ErrHashTypeConflict = errors.New("hash already exists with different video type")
+	// ErrDramaFileExists rejects reusing an existing video as a drama episode;
+	// one video can only ever belong to one episode.
+	ErrDramaFileExists = errors.New("drama episode file already exists in library")
 )
 
 // UploadService stores uploaded files and creates video records.
@@ -88,7 +91,7 @@ func NewUploadService(repo *repository.VideoRepository, uploadDir, storageRoot s
 }
 
 func (s *UploadService) PreviewUploadedFile(ctx context.Context, in LocalUploadInput) (UploadPreview, error) {
-	if in.Type != "short" && in.Type != "movie" && in.Type != "av" {
+	if in.Type != "short" && in.Type != "movie" && in.Type != "av" && in.Type != "drama" {
 		return UploadPreview{}, ErrInvalidType
 	}
 	info, err := os.Stat(in.FilePath)
@@ -105,6 +108,12 @@ func (s *UploadService) PreviewUploadedFile(ctx context.Context, in LocalUploadI
 		existingVideo, getErr := s.repo.GetVideoByID(ctx, existingID)
 		if getErr != nil {
 			return UploadPreview{}, getErr
+		}
+		if in.Type == "drama" {
+			if existingVideo.Type == "drama" {
+				return UploadPreview{}, ErrDramaFileExists
+			}
+			return UploadPreview{}, ErrHashTypeConflict
 		}
 		if existingVideo.Type != in.Type {
 			return UploadPreview{}, ErrHashTypeConflict
@@ -127,7 +136,7 @@ func (s *UploadService) SaveUploadedFile(ctx context.Context, in LocalUploadInpu
 }
 
 func (s *UploadService) saveLocalFile(ctx context.Context, in LocalUploadInput, maxVideoSize int64, refreshExistingOriginalPath bool) (UploadResult, error) {
-	if in.Type != "short" && in.Type != "movie" && in.Type != "av" {
+	if in.Type != "short" && in.Type != "movie" && in.Type != "av" && in.Type != "drama" {
 		return UploadResult{}, ErrInvalidType
 	}
 	info, err := os.Stat(in.FilePath)
@@ -152,6 +161,12 @@ func (s *UploadService) saveLocalFile(ctx context.Context, in LocalUploadInput, 
 		existingVideo, getErr := s.repo.GetVideoByID(ctx, existingID)
 		if getErr != nil {
 			return UploadResult{}, getErr
+		}
+		if in.Type == "drama" {
+			if existingVideo.Type == "drama" {
+				return UploadResult{}, ErrDramaFileExists
+			}
+			return UploadResult{}, ErrHashTypeConflict
 		}
 		if existingVideo.Type != in.Type {
 			return UploadResult{}, ErrHashTypeConflict
@@ -267,6 +282,12 @@ func (s *UploadService) saveLocalFile(ctx context.Context, in LocalUploadInput, 
 			existingVideo, getVideoErr := s.repo.GetVideoByID(ctx, existingID)
 			if getVideoErr != nil {
 				return UploadResult{}, getVideoErr
+			}
+			if in.Type == "drama" {
+				if existingVideo.Type == "drama" {
+					return UploadResult{}, ErrDramaFileExists
+				}
+				return UploadResult{}, ErrHashTypeConflict
 			}
 			if existingVideo.Type != in.Type {
 				return UploadResult{}, ErrHashTypeConflict

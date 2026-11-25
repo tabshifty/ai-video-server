@@ -50,6 +50,11 @@ func (a *API) AdminStats(c *gin.Context) {
 		response.Error(c, 1004, err.Error())
 		return
 	}
+	dramaCount, dramaEpisodeCount, err := a.repo.CountDramas(c.Request.Context())
+	if err != nil {
+		response.Error(c, 1008, err.Error())
+		return
+	}
 
 	var queueLength int64
 	inspector := asynq.NewInspector(asynq.RedisClientOpt{Addr: a.redisAddr, Password: a.redisPassword})
@@ -67,10 +72,12 @@ func (a *API) AdminStats(c *gin.Context) {
 	}
 
 	ok(c, models.AdminStats{
-		TotalVideos:       shorts + movies + avs,
+		TotalVideos:       shorts + movies + avs + dramaEpisodeCount,
 		ShortVideos:       shorts,
 		MovieVideos:       movies,
 		AVVideos:          avs,
+		DramaCount:        dramaCount,
+		DramaEpisodeCount: dramaEpisodeCount,
 		TotalUsers:        totalUsers,
 		TodayUploads:      todayUploads,
 		QueueLength:       queueLength,

@@ -167,6 +167,25 @@ func (s *ChunkUploadService) Abort(sessionID string) error {
 	return os.RemoveAll(s.sessionDir(sessionID))
 }
 
+// Annotate merges extra session metadata (for example the drama binding) and persists it.
+func (s *ChunkUploadService) Annotate(sessionID string, extra map[string]any) (ChunkSession, error) {
+	session, err := s.Load(sessionID)
+	if err != nil {
+		return ChunkSession{}, err
+	}
+	if session.Extra == nil {
+		session.Extra = map[string]any{}
+	}
+	for key, value := range extra {
+		session.Extra[key] = value
+	}
+	session.LastUpdated = time.Now().UTC()
+	if err := s.persist(session); err != nil {
+		return ChunkSession{}, err
+	}
+	return session, nil
+}
+
 func (s *ChunkUploadService) Load(sessionID string) (ChunkSession, error) {
 	raw, err := os.ReadFile(s.metaPath(sessionID))
 	if err != nil {
