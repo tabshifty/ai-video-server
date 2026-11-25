@@ -1,5 +1,10 @@
 # plan.md
 
+## 2026-11-25 13:56 +0800 管理端电视剧残留清理并重新部署
+- 将视频详情中仅服务 AV 待确认的 `tv-pending-*` 样式/节点统一改名为 `scrape-pending-*`，去掉管理端残留的电视剧命名；同步更新页面源码断言。
+- 新增 `admin-web/src/views/tvSeriesRemoval.spec.js`，锁定管理端不再注册 `/tv-series` 路由、导航、命令面板、电视剧 API，且上传/列表/刮削页不再出现 `episode` 类型或“剧集分集”。
+- 验证：`npm test -- --run` 64 文件 891 用例通过；`npm run build` 通过；`git push deploy master` 发布提交 `696ba3d`，hook 重新构建前端，部署产物 `index-CY5qi-Km.js` 中“电视剧/剧集/tv-series/episode/TvSeries”计数均为 0。
+
 ## 2026-11-25 13:53 +0800 部署机执行电视剧数据与文件清理并上线新版本
 - 访问部署机 `chee@192.168.1.24`：确认 `STORAGE_ROOT=/Volumes/large/videos`，剧集视频与系列图片实际位于该外挂盘；部署库与 `.env.remote-local` 指向同一实例。
 - 文件清理：按迁移生成的 630 条清单过滤出 340 条 `/Volumes/large/` 绝对路径，删除 277 个现存文件（约 164.2 GB）；另删除 `episode` 视频专属目录残留文件（约 2.9 GB）与 `/Volumes/large/videos/tv/series`（26 个文件，约 5.9 MB），复核清单内路径已全部不存在、`tv` 目录已移除。
