@@ -1,5 +1,11 @@
 # plan.md
 
+## 2026-11-25 15:20 +0800 短剧功能部署并完成端到端自检
+- `git push deploy master` 发布提交 `1d27296`：hook 重建管理端（`assets/index-CPrLYola.js`）、重新编译 Go、执行迁移 `0055_short_drama` 并重启 launchd，`/healthz` 返回 OK。
+- 数据库确认 `schema_migrations` 最高版本为 `0055_short_drama.up.sql`，`dramas`/`drama_episodes` 已建，短剧接口 `/api/v1/admin/dramas` 返回鉴权信封而非 404，公开封面路由对不存在短剧返回 404。
+- 端到端自检：临时创建管理员账号（完成后删除）→ 新建短剧 → 上传 2 秒 320x568 测试视频 → 分片 complete → 转码 `ready`（时长 2s、缩略图 200）→ 上传并读取封面（PNG 200）→ 列表统计 1 集/1 就绪 → 删除短剧。删除后数据库 `dramas/drama_episodes/videos(type='drama')` 均为 0，`videos/<id>` 与 `dramas/<id>` 目录已移除，测试账号与临时文件清理完毕。
+- 管理端需强制刷新一次以加载新 bundle；手机端与 TV 端播放仍不在本期范围。
+
 ## 2026-11-25 15:12 +0800 按独立评审修复短剧上传与删除边界
 - 上传顺序改为“先入队转码、再绑定集”：入队失败只丢弃新视频，旧集保持可用，修复替换时先删旧集导致的不可逆丢失。
 - 短剧上传强制绑定 `drama_id`/`episode_no`，归档导入的视频类型收回 `short|movie|av` 白名单，堵住无主 `type='drama'` 视频行占用哈希的漏洞。
