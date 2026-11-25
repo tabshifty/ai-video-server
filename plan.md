@@ -1,5 +1,10 @@
 # plan.md
 
+## 2026-11-25 12:07 +0800 远程开发库执行电视剧数据删除
+- 对 `.env.remote-local` 指向的开发库执行迁移 `0054_remove_tv_series`，执行前已将 `series/seasons/episodes` 与 `videos(type='episode')` 全量导出到 `/tmp/tv-series-backup-20261125-120650.json`。
+- 结果：`series/seasons/episodes` 表已删除，`videos` 中 `type='episode'` 由 69 条降为 0；迁移生成了 630 条待清理文件路径，保留在 `tv_series_purge_files` 供部署主机执行 `purge-tv-series-files`。
+- 磁盘文件未在本机删除：清单中的 `/Volumes/large/...` 属于远程主机存储，本机不可访问；需在部署主机运行 `go run ./cmd/purge-tv-series-files`（可先 `-dry-run`）清理，命令会在清单清空后删除清单表。
+
 ## 2026-11-25 12:05 +0800 下线电视剧能力并清理剧集数据
 - 范围：后端、管理端、Android TV App、数据库与磁盘数据同步下线电视剧（series/seasons/episodes）与 `episode` 视频类型；电影、`18+`、短视频、IPTV、TV 配对/遥控/屏保保持不变。
 - 数据：新增迁移 `0054_remove_tv_series`，先把剧集视频原片/转码/缩略图/字幕/系列图片路径写入 `tv_series_purge_files`，再删除 `type='episode'` 视频与 `episodes/seasons/series`；新增 `cmd/purge-tv-series-files` 读取清单删除磁盘文件并清理 `storage/tv/series`，默认支持 `-dry-run`。回滚迁移只恢复空表结构，已删数据不可恢复。
