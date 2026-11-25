@@ -107,3 +107,26 @@ func TestShouldUpdateExistingVideoOriginalPath(t *testing.T) {
 		})
 	}
 }
+
+func TestDramaUploadRequiresEpisodeBinding(t *testing.T) {
+	t.Parallel()
+
+	svc := NewUploadService(nil, "", "", nil)
+	ctx := context.Background()
+
+	for _, in := range []LocalUploadInput{
+		{Type: "drama", FilePath: "/nonexistent/drama.mp4"},
+		{Type: "drama", FilePath: "/nonexistent/drama.mp4", EpisodeNo: 1},
+	} {
+		if _, err := svc.PreviewUploadedFile(ctx, in); !errors.Is(err, ErrInvalidType) {
+			t.Fatalf("preview drama without binding error = %v, want ErrInvalidType", err)
+		}
+		if _, err := svc.SaveUploadedFile(ctx, in, 0); !errors.Is(err, ErrInvalidType) {
+			t.Fatalf("save drama without binding error = %v, want ErrInvalidType", err)
+		}
+	}
+
+	if got := predictedUploadStatus("drama"); got != "uploaded" {
+		t.Fatalf("drama predicted status = %q, want uploaded", got)
+	}
+}

@@ -136,6 +136,7 @@ func orphanFileScanRoots(storageRoot string) []string {
 		filepath.Join(storageRoot, "posters"),
 		filepath.Join(storageRoot, "actors"),
 		filepath.Join(storageRoot, "subtitles"),
+		filepath.Join(storageRoot, "dramas"),
 		filepath.Join(storageRoot, "tv"),
 	}
 }

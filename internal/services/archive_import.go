@@ -653,6 +653,9 @@ func (s *ArchiveImportService) UpdateFile(ctx context.Context, fileID uuid.UUID,
 	if videoType == "" {
 		videoType = "short"
 	}
+	if videoType != "short" && videoType != "movie" && videoType != "av" {
+		return models.ArchiveImportFileListItem{}, fmt.Errorf("不支持的视频类型: %s", videoType)
+	}
 	if file.MediaKind == "video" && strings.EqualFold(videoType, defaults.VideoType) {
 		file.VideoType = defaults.VideoType
 		overrides.VideoType = false

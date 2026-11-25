@@ -82,8 +82,12 @@ type LocalUploadInput struct {
 	HashVerified bool
 	// VideoID lets an importer reserve the storage directory before Save.
 	// Zero means SaveUploadedFile generates a new id as usual.
-	VideoID  uuid.UUID
-	Metadata map[string]any
+	VideoID uuid.UUID
+	// DramaID/EpisodeNo are required for type=drama; drama episodes only
+	// enter the library through the chunked upload binding step.
+	DramaID   uuid.UUID
+	EpisodeNo int
+	Metadata  map[string]any
 }
 
 func NewUploadService(repo *repository.VideoRepository, uploadDir, storageRoot string, logger *slog.Logger) *UploadService {
@@ -92,6 +96,9 @@ func NewUploadService(repo *repository.VideoRepository, uploadDir, storageRoot s
 
 func (s *UploadService) PreviewUploadedFile(ctx context.Context, in LocalUploadInput) (UploadPreview, error) {
 	if in.Type != "short" && in.Type != "movie" && in.Type != "av" && in.Type != "drama" {
+		return UploadPreview{}, ErrInvalidType
+	}
+	if in.Type == "drama" && (in.DramaID == uuid.Nil || in.EpisodeNo <= 0) {
 		return UploadPreview{}, ErrInvalidType
 	}
 	info, err := os.Stat(in.FilePath)
@@ -137,6 +144,9 @@ func (s *UploadService) SaveUploadedFile(ctx context.Context, in LocalUploadInpu
 
 func (s *UploadService) saveLocalFile(ctx context.Context, in LocalUploadInput, maxVideoSize int64, refreshExistingOriginalPath bool) (UploadResult, error) {
 	if in.Type != "short" && in.Type != "movie" && in.Type != "av" && in.Type != "drama" {
+		return UploadResult{}, ErrInvalidType
+	}
+	if in.Type == "drama" && (in.DramaID == uuid.Nil || in.EpisodeNo <= 0) {
 		return UploadResult{}, ErrInvalidType
 	}
 	info, err := os.Stat(in.FilePath)

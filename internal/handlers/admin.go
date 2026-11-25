@@ -422,6 +422,10 @@ func (a *API) AdminUpdateVideo(c *gin.Context) {
 			bad(c, "待删除短视频只能在待删除页保留或最终删除")
 			return
 		}
+		if errors.Is(err, repository.ErrDramaTypeImmutable) {
+			bad(c, "短剧集不能修改视频类型")
+			return
+		}
 		response.Error(c, 1007, err.Error())
 		return
 	}

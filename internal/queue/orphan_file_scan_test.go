@@ -24,8 +24,11 @@ func TestOrphanFileScanRootsReturnsKnownBusinessTrees(t *testing.T) {
 	t.Parallel()
 
 	roots := orphanFileScanRoots("/storage")
-	if len(roots) != 6 {
-		t.Fatalf("expected 6 scan roots, got %d: %v", len(roots), roots)
+	if len(roots) != 7 {
+		t.Fatalf("expected 7 scan roots, got %d: %v", len(roots), roots)
+	}
+	if roots[5] != filepath.Join("/storage", "dramas") {
+		t.Fatalf("unexpected dramas root: %v", roots[5])
 	}
 	if roots[0] != filepath.Join("/storage", "videos") {
 		t.Fatalf("unexpected first root: %v", roots[0])

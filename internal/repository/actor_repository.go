@@ -295,6 +295,7 @@ FROM video_actors va
 JOIN videos v ON v.id = va.video_id
 WHERE va.actor_id=$1
   AND v.status='ready'
+  AND v.type <> 'drama'
 `, []any{actorID}
 }
 
@@ -305,6 +306,7 @@ FROM videos v
 JOIN video_actors va ON va.video_id = v.id
 WHERE va.actor_id=$1
   AND v.status='ready'
+  AND v.type <> 'drama'
 ORDER BY v.created_at DESC
 LIMIT $2 OFFSET $3
 `, []any{actorID, limit, offset}

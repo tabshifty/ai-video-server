@@ -1051,6 +1051,7 @@ SELECT DISTINCT v.id, v.title, v.type, v.transcoded_path, v.duration_seconds
 FROM videos v
 JOIN video_tags vt ON vt.video_id = v.id
 WHERE v.status = 'ready'
+  AND v.type <> 'drama'
   AND vt.tag = ANY($2)
   AND NOT EXISTS (SELECT 1 FROM excluded e WHERE e.video_id = v.id)
 ORDER BY v.created_at DESC
@@ -1090,6 +1091,7 @@ LEFT JOIN LATERAL (
 	WHERE uva.video_id = v.id AND uva.action_type = 'view' AND uva.created_at >= NOW() - INTERVAL '30 days'
 ) s ON true
 WHERE v.status = 'ready'
+  AND v.type <> 'drama'
 ORDER BY COALESCE(s.views,0) DESC, v.created_at DESC
 LIMIT $1`, limit)
 	if err != nil {

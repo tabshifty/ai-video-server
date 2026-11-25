@@ -191,6 +191,7 @@ WHERE a.user_id=$1
   AND a.action_type='view'
   AND a.watch_seconds > 0
   AND v.status='ready'
+  AND v.type <> 'drama'
 `, userID).Scan(&total)
 	if err != nil {
 		return nil, 0, fmt.Errorf("count continue watching: %w", err)
@@ -204,6 +205,7 @@ WHERE a.user_id=$1
   AND a.action_type='view'
   AND a.watch_seconds > 0
   AND v.status='ready'
+  AND v.type <> 'drama'
 ORDER BY a.updated_at DESC
 LIMIT $2 OFFSET $3
 `, userID, limit, offset)
@@ -332,6 +334,7 @@ const searchVideosCountSQL = `
 SELECT COUNT(*)
 FROM videos v
 WHERE v.status='ready'
+  AND v.type <> 'drama'
   AND ($1 = 'all' OR v.type = $1)
   AND (
     LOWER(v.title) LIKE $2 OR
@@ -344,6 +347,7 @@ func searchVideosSelectSQL(orderClause string) string {
 SELECT v.id, v.title, v.type, v.thumbnail_path, v.transcoded_path, v.duration_seconds, v.created_at, COALESCE(v.metadata, '{}'::jsonb)
 FROM videos v
 WHERE v.status='ready'
+  AND v.type <> 'drama'
   AND ($1 = 'all' OR v.type = $1)
   AND (
     LOWER(v.title) LIKE $2 OR
@@ -531,14 +535,14 @@ LIMIT $2 OFFSET $3
 
 func (r *VideoRepository) GetUploadedVideos(ctx context.Context, userID uuid.UUID, limit, offset int) ([]models.VideoListItem, int, error) {
 	var total int
-	if err := r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM videos WHERE user_id=$1 AND status<>'pending_delete'`, userID).Scan(&total); err != nil {
+	if err := r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM videos WHERE user_id=$1 AND status<>'pending_delete' AND type<>'drama'`, userID).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("count uploaded videos: %w", err)
 	}
 
 	rows, err := r.pool.Query(ctx, `
 SELECT id, title, type, thumbnail_path, transcoded_path, duration_seconds, created_at, COALESCE(metadata, '{}'::jsonb)
 FROM videos
-WHERE user_id=$1 AND status<>'pending_delete'
+WHERE user_id=$1 AND status<>'pending_delete' AND type<>'drama'
 ORDER BY created_at DESC
 LIMIT $2 OFFSET $3
 `, userID, limit, offset)
@@ -573,6 +577,7 @@ SELECT COUNT(*)
 FROM user_video_actions a
 JOIN videos v ON v.id = a.video_id
 WHERE a.user_id=$1 AND a.action_type=$2 AND v.status='ready'
+  AND v.type <> 'drama'
 `, userID, action).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("count action videos: %w", err)
 	}
@@ -582,6 +587,7 @@ SELECT v.id, v.title, v.type, v.thumbnail_path, v.transcoded_path, v.duration_se
 FROM user_video_actions a
 JOIN videos v ON v.id = a.video_id
 WHERE a.user_id=$1 AND a.action_type=$2 AND v.status='ready'
+  AND v.type <> 'drama'
 ORDER BY a.updated_at DESC
 LIMIT $3 OFFSET $4
 `, userID, action, limit, offset)

@@ -72,8 +72,8 @@ func (a *API) UploadInit(c *gin.Context) {
 			bad(c, "短剧ID无效")
 			return
 		}
-		if req.EpisodeNo <= 0 {
-			bad(c, "短剧集号必须大于 0")
+		if req.EpisodeNo <= 0 || req.EpisodeNo > 9999 {
+			bad(c, "短剧集号必须在 1 到 9999 之间")
 			return
 		}
 		if _, err := a.repo.GetDrama(c.Request.Context(), parsed); err != nil {
@@ -86,6 +86,10 @@ func (a *API) UploadInit(c *gin.Context) {
 		}
 		if len(req.CollectionIDs) > 0 {
 			bad(c, "短剧集不能加入短视频合集")
+			return
+		}
+		if strings.TrimSpace(req.ImageCollectionID) != "" {
+			bad(c, "短剧集不能关联图片图集")
 			return
 		}
 		dramaID = parsed
@@ -269,6 +273,38 @@ func (a *API) UploadComplete(c *gin.Context) {
 		return
 	}
 
+	var dramaID uuid.UUID
+	var dramaEpisodeNo int
+	var unlockReplaced func()
+	if session.Type == "drama" {
+		dramaID, dramaEpisodeNo, err = dramaBindingFromSession(session)
+		if err != nil {
+			_ = os.Remove(mergedPath)
+			_ = a.chunkUpload.Abort(req.SessionID)
+			response.Error(c, 2004, err.Error())
+			return
+		}
+		// 替换前先锁住旧集文件，避免与转码/旋转任务同时操作同一目录。
+		if oldVideoID, found, lookupErr := a.repo.FindDramaEpisodeVideoID(c.Request.Context(), dramaID, dramaEpisodeNo); lookupErr != nil {
+			_ = os.Remove(mergedPath)
+			_ = a.chunkUpload.Abort(req.SessionID)
+			response.Error(c, 2004, lookupErr.Error())
+			return
+		} else if found {
+			unlock, lockErr := a.repo.LockVideoFiles(c.Request.Context(), oldVideoID)
+			if lockErr != nil {
+				_ = os.Remove(mergedPath)
+				_ = a.chunkUpload.Abort(req.SessionID)
+				response.Error(c, 409, "该集正在转码或处理中，请稍后重试")
+				return
+			}
+			unlockReplaced = unlock
+		}
+	}
+	if unlockReplaced != nil {
+		defer unlockReplaced()
+	}
+
 	result, err := a.uploadSvc.SaveUploadedFile(c.Request.Context(), services.LocalUploadInput{
 		UserID:            userID,
 		FilePath:          mergedPath,
@@ -284,6 +320,8 @@ func (a *API) UploadComplete(c *gin.Context) {
 		ImageCollectionID: imageCollectionID,
 		SiteCategory:      session.SiteCategory,
 		Hash:              session.Hash,
+		DramaID:           dramaID,
+		EpisodeNo:         dramaEpisodeNo,
 	}, a.maxVideoSize)
 	if err != nil {
 		_ = os.Remove(mergedPath)
@@ -313,39 +351,7 @@ func (a *API) UploadComplete(c *gin.Context) {
 		return
 	}
 
-	if session.Type == "drama" {
-		dramaID, episodeNo, bindErr := dramaBindingFromSession(session)
-		if bindErr != nil {
-			_ = a.repo.DeleteVideoByID(c.Request.Context(), result.VideoID)
-			_ = os.Remove(mergedPath)
-			_ = a.chunkUpload.Abort(req.SessionID)
-			response.Error(c, 2004, bindErr.Error())
-			return
-		}
-		title := strings.TrimSpace(session.Title)
-		if title == "" {
-			title = fmt.Sprintf("第%d集", episodeNo)
-		}
-		oldVideoID, linkErr := a.repo.ReplaceDramaEpisode(c.Request.Context(), dramaID, episodeNo, result.VideoID, title)
-		if linkErr != nil {
-			_ = a.repo.DeleteVideoByID(c.Request.Context(), result.VideoID)
-			_ = os.Remove(mergedPath)
-			_ = a.chunkUpload.Abort(req.SessionID)
-			switch {
-			case errors.Is(linkErr, repository.ErrDramaNotFound):
-				response.Error(c, 404, "短剧不存在")
-			default:
-				response.Error(c, 2004, "绑定短剧集失败: "+linkErr.Error())
-			}
-			return
-		}
-		if oldVideoID != uuid.Nil {
-			if err := os.RemoveAll(filepath.Join(a.storageRoot, "videos", oldVideoID.String())); err != nil {
-				a.logger.Warn("delete replaced drama episode files failed", "video_id", oldVideoID, "error", err)
-			}
-		}
-	}
-
+	// 先入队再绑定集：入队失败时旧集仍完整保留，新视频可直接丢弃。
 	if (session.Type == "short" || session.Type == "drama") && result.Enqueue {
 		payload := queue.TranscodePayload{
 			VideoID:      result.VideoID.String(),
@@ -354,10 +360,43 @@ func (a *API) UploadComplete(c *gin.Context) {
 			TargetFormat: result.TargetFormat,
 		}
 		if err := a.enqueuer.EnqueueTranscode(payload); err != nil {
+			if session.Type == "drama" {
+				_ = a.repo.DeleteVideoByID(c.Request.Context(), result.VideoID)
+				a.removeDramaVideoFiles(result.VideoID)
+				_ = os.Remove(mergedPath)
+				_ = a.chunkUpload.Abort(req.SessionID)
+			}
 			response.Error(c, 2005, err.Error())
 			return
 		}
 	}
+
+	if session.Type == "drama" {
+		title := strings.TrimSpace(session.Title)
+		if title == "" {
+			title = fmt.Sprintf("第%d集", dramaEpisodeNo)
+		}
+		oldVideoID, linkErr := a.repo.ReplaceDramaEpisode(c.Request.Context(), dramaID, dramaEpisodeNo, result.VideoID, title)
+		if linkErr != nil {
+			_ = a.repo.DeleteVideoByID(c.Request.Context(), result.VideoID)
+			a.removeDramaVideoFiles(result.VideoID)
+			_ = os.Remove(mergedPath)
+			_ = a.chunkUpload.Abort(req.SessionID)
+			switch {
+			case errors.Is(linkErr, repository.ErrDramaNotFound):
+				response.Error(c, 404, "短剧不存在")
+			case errors.Is(linkErr, repository.ErrDramaEpisodeVideoInvalid):
+				response.Error(c, 400, "短剧集视频类型无效")
+			default:
+				response.Error(c, 2004, "绑定短剧集失败: "+linkErr.Error())
+			}
+			return
+		}
+		if oldVideoID != uuid.Nil {
+			a.removeDramaVideoFiles(oldVideoID)
+		}
+	}
+
 	if session.Type == "movie" || session.Type == "av" {
 		payload := queue.ScrapePayload{
 			VideoID:  result.VideoID.String(),
@@ -499,4 +538,16 @@ func dramaBindingFromSession(session services.ChunkSession) (uuid.UUID, int, err
 		return uuid.Nil, 0, errors.New("上传会话缺少有效的短剧集号，请重新上传")
 	}
 	return dramaID, episodeNo, nil
+}
+
+// removeDramaVideoFiles removes per-video media and subtitle directories.
+func (a *API) removeDramaVideoFiles(videoID uuid.UUID) {
+	for _, dir := range []string{
+		filepath.Join(a.storageRoot, "videos", videoID.String()),
+		filepath.Join(a.storageRoot, "subtitles", videoID.String()),
+	} {
+		if err := os.RemoveAll(dir); err != nil {
+			a.logger.Warn("delete drama video files failed", "video_id", videoID, "dir", dir, "error", err)
+		}
+	}
 }

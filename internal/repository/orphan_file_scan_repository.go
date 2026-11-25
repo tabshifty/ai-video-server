@@ -257,6 +257,24 @@ FROM videos
 	}
 	rows.Close()
 
+	dramaRows, err := r.pool.Query(ctx, `SELECT cover_path FROM dramas WHERE cover_path <> ''`)
+	if err != nil {
+		return nil, fmt.Errorf("query drama cover references: %w", err)
+	}
+	for dramaRows.Next() {
+		var coverPath string
+		if err := dramaRows.Scan(&coverPath); err != nil {
+			dramaRows.Close()
+			return nil, fmt.Errorf("scan drama cover reference: %w", err)
+		}
+		add(coverPath)
+	}
+	if err := dramaRows.Err(); err != nil {
+		dramaRows.Close()
+		return nil, fmt.Errorf("iterate drama cover references: %w", err)
+	}
+	dramaRows.Close()
+
 	rotationRows, err := r.pool.Query(ctx, `SELECT input_path, original_path, old_thumbnail, output_path, thumbnail_path FROM video_rotation_jobs WHERE status IN ('queued','running','cleanup')`)
 	if err != nil {
 		return nil, fmt.Errorf("query rotation file references: %w", err)

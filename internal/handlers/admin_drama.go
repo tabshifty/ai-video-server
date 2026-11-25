@@ -202,15 +202,35 @@ func (a *API) AdminDeleteDrama(c *gin.Context) {
 		bad(c, "invalid drama id")
 		return
 	}
+	episodes, err := a.repo.ListDramaEpisodes(c.Request.Context(), dramaID)
+	if err != nil {
+		writeDramaError(c, err)
+		return
+	}
+	locks := make([]func(), 0, len(episodes))
+	for _, episode := range episodes {
+		unlock, lockErr := a.repo.LockVideoFiles(c.Request.Context(), episode.VideoID)
+		if lockErr != nil {
+			for _, release := range locks {
+				release()
+			}
+			response.Error(c, 409, "有短剧集正在转码或处理中，请稍后重试")
+			return
+		}
+		locks = append(locks, unlock)
+	}
+	defer func() {
+		for _, release := range locks {
+			release()
+		}
+	}()
 	videoIDs, err := a.repo.DeleteDrama(c.Request.Context(), dramaID)
 	if err != nil {
 		writeDramaError(c, err)
 		return
 	}
 	for _, videoID := range videoIDs {
-		if err := os.RemoveAll(filepath.Join(a.storageRoot, "videos", videoID.String())); err != nil {
-			a.logger.Warn("delete drama episode files failed", "drama_id", dramaID, "video_id", videoID, "error", err)
-		}
+		a.removeDramaVideoFiles(videoID)
 	}
 	if err := os.RemoveAll(filepath.Join(a.storageRoot, "dramas", dramaID.String())); err != nil {
 		a.logger.Warn("delete drama cover dir failed", "drama_id", dramaID, "error", err)
@@ -375,13 +395,17 @@ func (a *API) AdminDeleteDramaEpisode(c *gin.Context) {
 		bad(c, "invalid id")
 		return
 	}
+	unlock, lockErr := a.repo.LockVideoFiles(c.Request.Context(), videoID)
+	if lockErr != nil {
+		response.Error(c, 409, "该集正在转码或处理中，请稍后重试")
+		return
+	}
+	defer unlock()
 	if err := a.repo.DeleteDramaEpisode(c.Request.Context(), dramaID, videoID); err != nil {
 		writeDramaError(c, err)
 		return
 	}
-	if err := os.RemoveAll(filepath.Join(a.storageRoot, "videos", videoID.String())); err != nil {
-		a.logger.Warn("delete drama episode files failed", "drama_id", dramaID, "video_id", videoID, "error", err)
-	}
+	a.removeDramaVideoFiles(videoID)
 	ok(c, gin.H{"deleted": true})
 }
 

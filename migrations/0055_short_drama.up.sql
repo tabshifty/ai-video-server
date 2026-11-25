@@ -25,7 +25,7 @@ CREATE INDEX IF NOT EXISTS idx_dramas_updated ON dramas(updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS drama_episodes (
     drama_id UUID NOT NULL REFERENCES dramas(id) ON DELETE CASCADE,
-    episode_no INT NOT NULL CHECK (episode_no > 0),
+    episode_no INT NOT NULL CHECK (episode_no > 0 AND episode_no <= 9999),
     video_id UUID NOT NULL UNIQUE REFERENCES videos(id) ON DELETE CASCADE,
     title TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

@@ -14,8 +14,9 @@ import (
 )
 
 var (
-	ErrDramaNotFound        = errors.New("drama not found")
-	ErrDramaEpisodeNotFound = errors.New("drama episode not found")
+	ErrDramaNotFound            = errors.New("drama not found")
+	ErrDramaEpisodeNotFound     = errors.New("drama episode not found")
+	ErrDramaEpisodeVideoInvalid = errors.New("drama episode video must be type=drama")
 )
 
 const dramaSelectColumns = `
@@ -228,9 +229,9 @@ func (r *VideoRepository) DeleteDrama(ctx context.Context, dramaID uuid.UUID) ([
 	if _, err := tx.Exec(ctx, `DELETE FROM dramas WHERE id=$1`, dramaID); err != nil {
 		return nil, fmt.Errorf("delete drama: %w", err)
 	}
-	if len(videoIDs) > 0 {
-		if _, err := tx.Exec(ctx, `DELETE FROM videos WHERE id = ANY($1::uuid[])`, videoIDs); err != nil {
-			return nil, fmt.Errorf("delete drama videos: %w", err)
+	for _, videoID := range videoIDs {
+		if err := deleteVideoDependencies(ctx, tx, videoID); err != nil {
+			return nil, fmt.Errorf("delete drama episode video %s: %w", videoID, err)
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -266,15 +267,20 @@ DELETE FROM drama_episodes WHERE drama_id=$1 AND episode_no=$2 RETURNING video_i
 	}
 
 	if oldVideoID != uuid.Nil {
-		if _, err := tx.Exec(ctx, `DELETE FROM videos WHERE id=$1`, oldVideoID); err != nil {
+		if err := deleteVideoDependencies(ctx, tx, oldVideoID); err != nil {
 			return uuid.Nil, fmt.Errorf("delete replaced drama video: %w", err)
 		}
 	}
 
-	if _, err := tx.Exec(ctx, `
-INSERT INTO drama_episodes (drama_id, episode_no, video_id, title) VALUES ($1,$2,$3,$4)
-`, dramaID, episodeNo, videoID, title); err != nil {
+	tag, err := tx.Exec(ctx, `
+INSERT INTO drama_episodes (drama_id, episode_no, video_id, title)
+SELECT $1,$2,$3,$4 FROM videos WHERE id=$3 AND type='drama'
+`, dramaID, episodeNo, videoID, title)
+	if err != nil {
 		return uuid.Nil, fmt.Errorf("insert drama episode: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return uuid.Nil, ErrDramaEpisodeVideoInvalid
 	}
 	if _, err := tx.Exec(ctx, `UPDATE dramas SET updated_at=NOW() WHERE id=$1`, dramaID); err != nil {
 		return uuid.Nil, fmt.Errorf("touch drama: %w", err)
@@ -300,7 +306,7 @@ func (r *VideoRepository) DeleteDramaEpisode(ctx context.Context, dramaID, video
 	if tag.RowsAffected() == 0 {
 		return ErrDramaEpisodeNotFound
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM videos WHERE id=$1`, videoID); err != nil {
+	if err := deleteVideoDependencies(ctx, tx, videoID); err != nil {
 		return fmt.Errorf("delete drama episode video: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE dramas SET updated_at=NOW() WHERE id=$1`, dramaID); err != nil {
@@ -377,6 +383,21 @@ SELECT (SELECT COUNT(*) FROM dramas), (SELECT COUNT(*) FROM drama_episodes)
 		return 0, 0, fmt.Errorf("count dramas: %w", err)
 	}
 	return dramas, episodes, nil
+}
+
+// FindDramaEpisodeVideoID returns the video currently bound to one episode slot.
+func (r *VideoRepository) FindDramaEpisodeVideoID(ctx context.Context, dramaID uuid.UUID, episodeNo int) (uuid.UUID, bool, error) {
+	var videoID uuid.UUID
+	err := r.pool.QueryRow(ctx, `
+SELECT video_id FROM drama_episodes WHERE drama_id=$1 AND episode_no=$2
+`, dramaID, episodeNo).Scan(&videoID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, false, nil
+	}
+	if err != nil {
+		return uuid.Nil, false, fmt.Errorf("find drama episode video: %w", err)
+	}
+	return videoID, true, nil
 }
 
 // FindDramaEpisodeByVideoID resolves the drama an episode video belongs to.
