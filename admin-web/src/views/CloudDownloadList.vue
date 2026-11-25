@@ -10,6 +10,7 @@ import SectionCard from '../components/base/SectionCard.vue'
 import StatusIndicator from '../components/base/StatusIndicator.vue'
 import Toolbar from '../components/base/Toolbar.vue'
 import CloudDownloadImportDialog from '../components/CloudDownloadImportDialog.vue'
+import DramaImportDialog from '../components/DramaImportDialog.vue'
 import {
   deleteCloudDownloadCloudFile,
   deleteCloudDownloadLocalFile,
@@ -84,6 +85,8 @@ const browserStateError = ref('')
 const retryingId = ref(0)
 const previewingImportId = ref(0)
 const importDialogVisible = ref(false)
+const dramaImportVisible = ref(false)
+const dramaImportTask = ref(null)
 const importTask = ref(null)
 const importPreview = ref(null)
 const deletingCloudFileId = ref(0)
@@ -424,6 +427,11 @@ async function startImport(row) {
   } finally {
     previewingImportId.value = 0
   }
+}
+
+function openDramaImport(row) {
+  dramaImportTask.value = row
+  dramaImportVisible.value = true
 }
 
 function openImportResult(row) {
@@ -967,6 +975,13 @@ onUnmounted(() => {
                       </el-button>
                     </template>
                     <span v-else class="cloud-empty-action">--</span>
+                    <el-button
+                      v-if="row.status === 'completed' && !row.local_file_deleted_at"
+                      size="small"
+                      @click="openDramaImport(row)"
+                    >
+                      导入为短剧
+                    </el-button>
                     <el-dropdown
                       v-if="canDeleteCloudFileRow(row) || canDeleteLocalFileRow(row)"
                       trigger="click"
@@ -1046,6 +1061,7 @@ onUnmounted(() => {
       </template>
     </el-dialog>
 
+    <DramaImportDialog v-model:visible="dramaImportVisible" :task="dramaImportTask" />
     <CloudDownloadImportDialog
       v-model="importDialogVisible"
       :task="importTask"

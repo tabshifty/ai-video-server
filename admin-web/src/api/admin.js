@@ -276,3 +276,10 @@ export const deleteAdminDramaEpisode = (dramaId, videoId) =>
     timeout: 0
   })
 export const compactAdminDramaEpisodes = (dramaId) => request.post(`/admin/dramas/${dramaId}/episodes/compact`)
+
+export const createDramaImport = (taskId, payload) =>
+  request.post(`/admin/cloud-downloads/${taskId}/drama-import`, payload, {
+    timeout: 0
+  })
+export const getDramaImportByTask = (taskId) => request.get(`/admin/cloud-downloads/${taskId}/drama-import`)
+export const getDramaImportBatch = (batchId) => request.get(`/admin/drama-imports/${batchId}`)

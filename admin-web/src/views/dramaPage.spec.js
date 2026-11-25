@@ -63,6 +63,19 @@ describe('短剧管理端契约', () => {
     expect(source).toMatch(/\.toolbar-select\s*\{[^}]*width:\s*9\.5rem/)
   })
 
+  it('115 任务列表提供短剧导入入口并复用批次进度', () => {
+    const list = read('./CloudDownloadList.vue')
+    expect(list).toContain("import DramaImportDialog from '../components/DramaImportDialog.vue'")
+    expect(list).toContain('导入为短剧')
+    expect(list).toContain('openDramaImport')
+
+    const dialog = read('../components/DramaImportDialog.vue')
+    expect(dialog).toContain('createDramaImport')
+    expect(dialog).toContain('getDramaImportByTask')
+    expect(dialog).toContain('getDramaImportBatch')
+    expect(dialog).toContain('replace_existing')
+  })
+
   it('列表页展示集数与连载状态，不出现上架/下架', () => {
     const source = read('./DramaManage.vue')
     expect(source).toContain('episodeSummary')
