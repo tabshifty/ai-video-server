@@ -1,5 +1,16 @@
 # plan.md
 
+## 2026-11-25 14:45 +0800 短剧功能后端与管理端落地
+- 迁移 `0055_short_drama`：`videos.type` 增加 `drama`，新增 `dramas` 与 `drama_episodes`（`(drama_id, episode_no)` 主键、`video_id` 全局唯一、双向级联）；回滚会删除全部 `type='drama'` 视频行，不可逆已在迁移注释写明。
+- 后端：新增短剧仓储（列表/详情/创建/更新/封面/删除/替换集/删集/改标题/重排/统计）与 `/admin/dramas*` 管理接口；封面公开读取 `/api/v1/dramas/:id/cover`；分片上传 `init` 接收 `drama_id`/`episode_no` 并写入会话 `extra`，`complete` 事务内替换集号并清理旧视频目录；短剧集拒绝一切哈希命中；管理端视频列表排除 `drama`；仪表盘新增短剧与短剧集计数。
+- 管理端：新增 `/dramas` 列表与 `/dramas/:id` 详情页，支持新建、封面、元数据、批量上传（文件名解析集号、逐行修正、替换确认）、改标题、替换、重转码、删集、重排为 1..N、输入标题确认删剧；导航、命令面板、路由与仪表盘指标同步接入。
+- 验证：`go build ./...` 通过；`go test ./...` 仅剩既有 `TestParseTVAPKMetadataParsesReleaseAPK`（版本号 148 vs 121）失败；`admin-web` 67 个测试文件 909 用例通过，`npm run build` 通过。
+- 未完成：尚未部署到部署机；未做真实上传手工验证；手机端与 TV 端播放不在本期范围。
+
+## 2026-11-25 14:30 +0800 短剧功能设计收口
+- 与用户完成两轮设计问答并全部按推荐方案收口：短剧=单季、按集号顺序；每集复用 `videos` 行并新增 `type='drama'`；本期只做后端与管理端；批量多选/文件夹上传，文件名解析集号且可逐行修正；纯手工元数据；封面独立上传、缺省回退首集缩略图；无上架/下架，转码成功即可播放。
+- 新增 `docs/短剧功能设计.md`（存储、上传、接口、页面、验证计划）与 `docs/adr/0039-short-drama-episodes-as-video-rows.md`；`CONTEXT.md` 增加短剧领域术语与接口兼容约定。
+
 ## 2026-11-25 13:56 +0800 管理端电视剧残留清理并重新部署
 - 将视频详情中仅服务 AV 待确认的 `tv-pending-*` 样式/节点统一改名为 `scrape-pending-*`，去掉管理端残留的电视剧命名；同步更新页面源码断言。
 - 新增 `admin-web/src/views/tvSeriesRemoval.spec.js`，锁定管理端不再注册 `/tv-series` 路由、导航、命令面板、电视剧 API，且上传/列表/刮削页不再出现 `episode` 类型或“剧集分集”。
