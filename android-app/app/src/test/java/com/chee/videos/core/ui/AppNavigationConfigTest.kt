@@ -9,6 +9,7 @@ class AppNavigationConfigTest {
         assertEquals(
             listOf(
                 "短视频" to "short",
+                "短剧" to "drama",
                 "合集" to "short_collection",
                 "AV" to "av",
             ),

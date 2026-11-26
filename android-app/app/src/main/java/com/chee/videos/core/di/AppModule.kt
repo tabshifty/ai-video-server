@@ -24,6 +24,9 @@ private val Context.appDataStore: DataStore<Preferences> by preferencesDataStore
 @InstallIn(SingletonComponent::class)
 object AppModule {
     @Provides
+    fun provideDramaStore(repository: com.chee.videos.feature.drama.DramaRepository): com.chee.videos.feature.drama.DramaStore = repository
+
+    @Provides
     @Singleton
     fun provideGson(): Gson = GsonBuilder().create()
 

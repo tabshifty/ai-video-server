@@ -338,6 +338,6 @@ sealed class AppRootState {
     data class Ready(val baseUrl: String, val accessToken: String) : AppRootState()
 }
 
-class AppException(message: String) : RuntimeException(message)
+class AppException(message: String, val code: Int? = null) : RuntimeException(message)
 
 class AuthExpiredException : RuntimeException("登录已失效，请重新登录")

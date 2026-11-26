@@ -352,7 +352,7 @@ class VideoRepository @Inject constructor(
         return UrlBuilder.source(baseUrl, videoId, preferredLongFormPlaybackProfile().wireValue)
     }
 
-    private suspend fun <T> callWithAuth(
+    internal suspend fun <T> callWithAuth(
         block: suspend (baseUrl: String, authorization: String) -> ApiEnvelope<T>,
     ): Result<T> {
         val baseUrl = store.readActiveBaseUrl()
@@ -379,7 +379,7 @@ class VideoRepository @Inject constructor(
 
         val data = resp.data
         if (resp.code != 0 || data == null) {
-            return Result.failure(AppException(resp.msg.ifBlank { "请求失败(code=${resp.code})" }))
+            return Result.failure(AppException(resp.msg.ifBlank { "请求失败(code=${resp.code})" }, resp.code))
         }
         return Result.success(data)
     }

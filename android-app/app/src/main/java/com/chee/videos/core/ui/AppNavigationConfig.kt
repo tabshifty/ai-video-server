@@ -22,6 +22,7 @@ internal data class AppNavigationTransitionSpec(
 
 internal val homeContentTabs = listOf(
     HomeContentTabSpec(title = "短视频", type = "short"),
+    HomeContentTabSpec(title = "短剧", type = "drama"),
     HomeContentTabSpec(title = "合集", type = "short_collection"),
     HomeContentTabSpec(title = "AV", type = "av"),
 )

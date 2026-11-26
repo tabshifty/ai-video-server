@@ -284,6 +284,7 @@ private fun AuthenticatedNav(
                     HomeScreen(
                         baseUrl = baseUrl,
                         accessToken = accessToken,
+                        onOpenDrama = { id -> navController.navigate("drama/${Uri.encode(id)}") },
                         onOpenDetail = { videoId, videoType ->
                             navController.navigate(buildVideoDetailRoute(videoId, videoType))
                         },
@@ -301,6 +302,11 @@ private fun AuthenticatedNav(
                         onShortFullscreenChange = { isShortFullscreen = it },
                     )
                 }
+            }
+
+            composable("drama/{dramaId}", arguments = listOf(navArgument("dramaId") { type = NavType.StringType })) {
+                com.chee.videos.feature.drama.DramaPlayerScreen(baseUrl, accessToken,
+                    onBack = { navController.popBackStack() })
             }
 
             composable("mine") {

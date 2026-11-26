@@ -85,6 +85,7 @@ fun HomeScreen(
     onOpenShortDiscover: (mode: String, value: String, title: String) -> Unit,
     onOpenShortCollection: (collectionId: String, collectionName: String) -> Unit,
     onOpenImageCollectionViewer: (String) -> Unit,
+    onOpenDrama: (String) -> Unit,
     onShortFullscreenChange: (Boolean) -> Unit = {},
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
@@ -141,6 +142,8 @@ fun HomeScreen(
                         onFullscreenChange = { isShortFullscreen = it },
                     )
                 }
+
+                "drama" -> com.chee.videos.feature.drama.DramaCatalogScreen(baseUrl, onOpenDrama)
 
                 "short_collection" -> {
                     ShortCollectionsScreen(
