@@ -29,6 +29,7 @@ type dramaImportEnqueuer interface {
 
 type dramaImportTaskSource interface {
 	GetByID(ctx context.Context, id int64) (models.CloudDownloadTask, error)
+	MarkLocalFileDeleted(ctx context.Context, id int64, deletedBy *uuid.UUID) error
 }
 
 // DramaImportService imports a downloaded archive/directory into one drama.
@@ -40,6 +41,12 @@ type DramaImportService struct {
 	enqueuer   dramaImportEnqueuer
 	storage    string
 	logger     *slog.Logger
+}
+
+// SetTaskStore attaches the 115 task repository used to mark the downloaded
+// file as deleted after a fully successful import.
+func (s *DramaImportService) SetTaskStore(store dramaImportTaskSource) {
+	s.cloudTasks = store
 }
 
 func NewDramaImportService(
@@ -321,6 +328,10 @@ func (s *DramaImportService) Process(ctx context.Context, batchID uuid.UUID, pas
 	if err := s.repo.FinishDramaImportBatch(ctx, batchID, status, lastErr, imported, skipped, failed); err != nil {
 		return err
 	}
+	if status == "completed" {
+		// 全部成功才删除 115 下载源；部分完成或失败保留原文件供重试。
+		s.deleteImportedSource(ctx, batch)
+	}
 	if s.logger != nil {
 		s.logger.Info("drama import finished", "batch_id", batchID, "status", status, "imported", imported, "skipped", skipped, "failed", failed)
 	}
@@ -400,6 +411,30 @@ func (s *DramaImportService) importOne(ctx context.Context, batch models.DramaIm
 		removeDramaEpisodeFiles(s.storage, oldVideoID)
 	}
 	return &result.VideoID, "imported", ""
+}
+
+// deleteImportedSource removes a fully imported file source and records the
+// deletion on the 115 task. Directory sources are never removed automatically.
+func (s *DramaImportService) deleteImportedSource(ctx context.Context, batch models.DramaImportBatch) {
+	if batch.SourceKind == "directory" {
+		return
+	}
+	sourcePath := strings.TrimSpace(batch.SourcePath)
+	if sourcePath == "" {
+		return
+	}
+	if err := os.Remove(sourcePath); err != nil && !os.IsNotExist(err) {
+		if s.logger != nil {
+			s.logger.Warn("delete imported drama source failed", "batch_id", batch.ID, "path", sourcePath, "error", err)
+		}
+		return
+	}
+	if batch.CloudTaskID == nil || s.cloudTasks == nil {
+		return
+	}
+	if err := s.cloudTasks.MarkLocalFileDeleted(context.WithoutCancel(ctx), *batch.CloudTaskID, batch.CreatedBy); err != nil && s.logger != nil {
+		s.logger.Warn("mark drama source deleted failed", "batch_id", batch.ID, "task_id", *batch.CloudTaskID, "error", err)
+	}
 }
 
 func (s *DramaImportService) failBatch(ctx context.Context, batchID uuid.UUID, message string) error {

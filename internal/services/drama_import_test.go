@@ -1,9 +1,14 @@
 package services
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/google/uuid"
+
+	"video-server/internal/models"
 )
 
 func TestResolveDramaImportSourceSingleFile(t *testing.T) {
@@ -69,5 +74,68 @@ func TestResolveDramaImportSourceArchiveIgnoresEpisode(t *testing.T) {
 	}
 	if _, _, _, err := resolveDramaImportSource(archivePath, info, 2); err == nil {
 		t.Fatal("archive import must not accept an episode number")
+	}
+}
+
+type fakeDramaTaskStore struct {
+	markedID int64
+	markedBy *uuid.UUID
+}
+
+func (f *fakeDramaTaskStore) GetByID(ctx context.Context, id int64) (models.CloudDownloadTask, error) {
+	return models.CloudDownloadTask{}, nil
+}
+
+func (f *fakeDramaTaskStore) MarkLocalFileDeleted(ctx context.Context, id int64, deletedBy *uuid.UUID) error {
+	f.markedID = id
+	f.markedBy = deletedBy
+	return nil
+}
+
+func TestDeleteImportedDramaSource(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	source := filepath.Join(dir, "drama.zip")
+	if err := os.WriteFile(source, []byte("zip"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	taskID := int64(42)
+	userID := uuid.New()
+	store := &fakeDramaTaskStore{}
+	svc := &DramaImportService{cloudTasks: store}
+
+	svc.deleteImportedSource(context.Background(), models.DramaImportBatch{
+		SourceKind:  "archive",
+		SourcePath:  source,
+		CloudTaskID: &taskID,
+		CreatedBy:   &userID,
+	})
+	if _, err := os.Stat(source); !os.IsNotExist(err) {
+		t.Fatalf("source still exists: %v", err)
+	}
+	if store.markedID != taskID || store.markedBy == nil || *store.markedBy != userID {
+		t.Fatalf("task not marked deleted: %+v", store)
+	}
+}
+
+func TestDeleteImportedDramaSourceKeepsDirectory(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	taskID := int64(7)
+	store := &fakeDramaTaskStore{}
+	svc := &DramaImportService{cloudTasks: store}
+
+	svc.deleteImportedSource(context.Background(), models.DramaImportBatch{
+		SourceKind:  "directory",
+		SourcePath:  dir,
+		CloudTaskID: &taskID,
+	})
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatalf("directory removed: %v", err)
+	}
+	if store.markedID != 0 {
+		t.Fatal("directory source must not mark task deleted")
 	}
 }

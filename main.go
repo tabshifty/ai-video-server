@@ -404,10 +404,11 @@ func runWorker(cfg config.Config, repo *repository.VideoRepository, transSvc *se
 	imageSvc := services.NewImageService(repo, cfg.UploadTempDir, cfg.StorageRoot, logger)
 	archiveImportSvc := services.NewArchiveImportService(pool, uploadSvc, imageSvc, repo, archiveImportQueueAdapter{enqueuer: enqueuer}, cfg.StorageRoot, cfg.UploadTempDir, logger)
 	processor.SetArchiveExtractService(archiveImportSvc)
-	processor.SetDramaImportService(services.NewDramaImportService(
+	dramaImportSvc := services.NewDramaImportService(
 		repo, uploadSvc, archiveImportSvc, nil,
 		dramaImportQueueAdapter{enqueuer: enqueuer}, cfg.StorageRoot, logger,
-	))
+	)
+	processor.SetDramaImportService(dramaImportSvc)
 	workspaceCtx, workspaceCancel := context.WithCancel(context.Background())
 	defer workspaceCancel()
 	go archiveImportSvc.RunWorkspaceReconciler(workspaceCtx)
@@ -419,6 +420,7 @@ func runWorker(cfg config.Config, repo *repository.VideoRepository, transSvc *se
 		cloudSvc := services.NewCloudDownloadService(cloudRepo, cloudClient, cfg.DownloadDir, enqueuer, logger)
 		cloudSvc.SetImportSummaryRepository(cloudImportRepo)
 		cloudSvc.SetDramaImportSummaryRepository(repo)
+		dramaImportSvc.SetTaskStore(cloudRepo)
 		cloudImportSvc := services.NewCloudDownloadImportService(
 			cloudRepo,
 			cloudImportRepo,
