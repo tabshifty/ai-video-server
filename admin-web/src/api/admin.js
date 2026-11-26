@@ -283,3 +283,4 @@ export const createDramaImport = (taskId, payload) =>
   })
 export const getDramaImportByTask = (taskId) => request.get(`/admin/cloud-downloads/${taskId}/drama-import`)
 export const getDramaImportBatch = (batchId) => request.get(`/admin/drama-imports/${batchId}`)
+export const previewDramaImport = (taskId) => request.get(`/admin/cloud-downloads/${taskId}/drama-import/preview`)

@@ -17,10 +17,10 @@ var ErrDramaImportNotFound = errors.New("drama import batch not found")
 func (r *VideoRepository) CreateDramaImportBatch(ctx context.Context, b *models.DramaImportBatch) error {
 	err := r.pool.QueryRow(ctx, `
 INSERT INTO drama_import_batches
-    (cloud_task_id, drama_id, source_path, source_kind, archive_format, status, replace_existing, created_by)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+    (cloud_task_id, drama_id, source_path, source_kind, archive_format, status, replace_existing, created_by, episode_no)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
 RETURNING id, created_at, updated_at
-`, b.CloudTaskID, b.DramaID, b.SourcePath, b.SourceKind, b.ArchiveFormat, b.Status, b.ReplaceExisting, b.CreatedBy,
+`, b.CloudTaskID, b.DramaID, b.SourcePath, b.SourceKind, b.ArchiveFormat, b.Status, b.ReplaceExisting, b.CreatedBy, b.EpisodeNo,
 	).Scan(&b.ID, &b.CreatedAt, &b.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("insert drama import batch: %w", err)
@@ -30,7 +30,7 @@ RETURNING id, created_at, updated_at
 
 const dramaImportSelectSQL = `
 SELECT b.id, b.cloud_task_id, b.drama_id, COALESCE(d.title, ''),
-       b.source_path, b.source_kind, b.archive_format, b.status, b.replace_existing,
+       b.source_path, b.source_kind, b.archive_format, b.episode_no, b.status, b.replace_existing,
        b.total_files, b.imported_files, b.skipped_files, b.failed_files, b.error,
        b.created_by, b.created_at, b.updated_at, b.finished_at
 FROM drama_import_batches b
@@ -39,7 +39,7 @@ LEFT JOIN dramas d ON d.id = b.drama_id`
 func scanDramaImportBatch(row pgx.Row) (models.DramaImportBatch, error) {
 	var b models.DramaImportBatch
 	if err := row.Scan(&b.ID, &b.CloudTaskID, &b.DramaID, &b.DramaTitle,
-		&b.SourcePath, &b.SourceKind, &b.ArchiveFormat, &b.Status, &b.ReplaceExisting,
+		&b.SourcePath, &b.SourceKind, &b.ArchiveFormat, &b.EpisodeNo, &b.Status, &b.ReplaceExisting,
 		&b.TotalFiles, &b.ImportedFiles, &b.SkippedFiles, &b.FailedFiles, &b.Error,
 		&b.CreatedBy, &b.CreatedAt, &b.UpdatedAt, &b.FinishedAt); err != nil {
 		return models.DramaImportBatch{}, err

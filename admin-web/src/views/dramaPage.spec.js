@@ -74,6 +74,9 @@ describe('短剧管理端契约', () => {
     expect(dialog).toContain('getDramaImportByTask')
     expect(dialog).toContain('getDramaImportBatch')
     expect(dialog).toContain('replace_existing')
+    expect(dialog).toContain('previewDramaImport')
+    expect(dialog).toContain("source_kind === 'file'")
+    expect(dialog).toContain('episode_no: singleFile ? episodeNo : 0')
   })
 
   it('列表页展示集数与连载状态，不出现上架/下架', () => {

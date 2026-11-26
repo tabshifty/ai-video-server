@@ -261,6 +261,7 @@ func (a *API) Register(r *gin.Engine) {
 			admin.GET("/tv-app/releases/:id/download/:abi", a.AdminDownloadTVAppAPK)
 			admin.POST("/cloud-downloads/:id/drama-import", a.AdminCreateDramaImport)
 			admin.GET("/cloud-downloads/:id/drama-import", a.AdminDramaImportByTask)
+			admin.GET("/cloud-downloads/:id/drama-import/preview", a.AdminPreviewDramaImport)
 			admin.GET("/drama-imports/:id", a.AdminDramaImportBatch)
 			admin.GET("/dramas", a.AdminListDramas)
 			admin.POST("/dramas", a.AdminCreateDrama)

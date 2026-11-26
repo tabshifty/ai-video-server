@@ -9,13 +9,16 @@ import (
 // DramaImportBatch is one explicit import of a downloaded archive/directory
 // into a short drama.
 type DramaImportBatch struct {
-	ID              uuid.UUID  `json:"id"`
-	CloudTaskID     *int64     `json:"cloud_task_id"`
-	DramaID         uuid.UUID  `json:"drama_id"`
-	DramaTitle      string     `json:"drama_title"`
-	SourcePath      string     `json:"source_path"`
-	SourceKind      string     `json:"source_kind"`
-	ArchiveFormat   string     `json:"archive_format"`
+	ID            uuid.UUID `json:"id"`
+	CloudTaskID   *int64    `json:"cloud_task_id"`
+	DramaID       uuid.UUID `json:"drama_id"`
+	DramaTitle    string    `json:"drama_title"`
+	SourcePath    string    `json:"source_path"`
+	SourceKind    string    `json:"source_kind"`
+	ArchiveFormat string    `json:"archive_format"`
+	// EpisodeNo is the fixed episode number for single-file imports; 0 means
+	// parse every file name inside an archive/directory.
+	EpisodeNo       int        `json:"episode_no"`
 	Status          string     `json:"status"`
 	ReplaceExisting bool       `json:"replace_existing"`
 	TotalFiles      int        `json:"total_files"`
@@ -47,4 +50,14 @@ type DramaImportCreateInput struct {
 	DramaID         uuid.UUID `json:"drama_id"`
 	Password        string    `json:"password"`
 	ReplaceExisting bool      `json:"replace_existing"`
+	EpisodeNo       int       `json:"episode_no"`
+}
+
+// DramaImportPreview describes the local source before starting an import.
+type DramaImportPreview struct {
+	SourceKind    string `json:"source_kind"`
+	ArchiveFormat string `json:"archive_format"`
+	FileName      string `json:"file_name"`
+	EpisodeNo     int    `json:"episode_no"`
+	FileCount     int    `json:"file_count"`
 }

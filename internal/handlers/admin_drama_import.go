@@ -18,6 +18,7 @@ import (
 // dramaImportService starts one 115 archive/directory import into a drama.
 type dramaImportService interface {
 	Create(ctx context.Context, taskID int64, in models.DramaImportCreateInput, createdBy *uuid.UUID) (models.DramaImportBatch, bool, error)
+	Preview(ctx context.Context, taskID int64) (models.DramaImportPreview, error)
 }
 
 func (a *API) SetDramaImportService(svc dramaImportService) {
@@ -38,6 +39,7 @@ func (a *API) AdminCreateDramaImport(c *gin.Context) {
 		DramaID         string `json:"drama_id"`
 		Password        string `json:"password"`
 		ReplaceExisting bool   `json:"replace_existing"`
+		EpisodeNo       int    `json:"episode_no"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		bad(c, "invalid payload")
@@ -57,12 +59,31 @@ func (a *API) AdminCreateDramaImport(c *gin.Context) {
 		DramaID:         dramaID,
 		Password:        req.Password,
 		ReplaceExisting: req.ReplaceExisting,
+		EpisodeNo:       req.EpisodeNo,
 	}, &userID)
 	if err != nil {
 		response.Error(c, 1302, err.Error())
 		return
 	}
 	ok(c, gin.H{"batch": batch, "existing": existing})
+}
+
+func (a *API) AdminPreviewDramaImport(c *gin.Context) {
+	if a.dramaImportSvc == nil {
+		response.Error(c, 1301, "115 短剧导入未启用")
+		return
+	}
+	taskID, err := strconv.ParseInt(strings.TrimSpace(c.Param("id")), 10, 64)
+	if err != nil || taskID <= 0 {
+		bad(c, "invalid task id")
+		return
+	}
+	preview, err := a.dramaImportSvc.Preview(c.Request.Context(), taskID)
+	if err != nil {
+		response.Error(c, 1305, err.Error())
+		return
+	}
+	ok(c, preview)
 }
 
 func (a *API) AdminDramaImportBatch(c *gin.Context) {

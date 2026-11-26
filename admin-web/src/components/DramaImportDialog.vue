@@ -6,7 +6,8 @@ import {
   createDramaImport,
   getAdminDramas,
   getDramaImportBatch,
-  getDramaImportByTask
+  getDramaImportByTask,
+  previewDramaImport
 } from '../api/admin'
 
 const props = defineProps({
@@ -18,8 +19,9 @@ const emit = defineEmits(['update:visible', 'imported'])
 const loading = ref(false)
 const submitting = ref(false)
 const batch = ref(null)
+const preview = ref(null)
 const dramaOptions = ref([])
-const form = reactive({ mode: 'existing', dramaId: '', newTitle: '', password: '', replaceExisting: false })
+const form = reactive({ mode: 'existing', dramaId: '', newTitle: '', password: '', replaceExisting: false, episodeNo: null })
 let pollTimer = null
 
 const terminalStatuses = ['completed', 'partial', 'failed']
@@ -79,6 +81,8 @@ async function bootstrap() {
   stopPolling()
   try {
     await loadDramas()
+    preview.value = await previewDramaImport(props.task.id).catch(() => null)
+    if (preview.value?.episode_no) form.episodeNo = preview.value.episode_no
     const data = await getDramaImportByTask(props.task.id)
     if (data?.batch) {
       batch.value = data.batch
@@ -117,12 +121,19 @@ async function submit() {
     ElMessage.warning('请选择目标短剧')
     return
   }
+  const singleFile = preview.value?.source_kind === 'file'
+  const episodeNo = Number(form.episodeNo) || 0
+  if (singleFile && (episodeNo <= 0 || episodeNo > 9999)) {
+    ElMessage.warning('请填写 1 到 9999 的集号')
+    return
+  }
   submitting.value = true
   try {
     const data = await createDramaImport(props.task.id, {
       drama_id: dramaId,
       password: form.password,
-      replace_existing: form.replaceExisting
+      replace_existing: form.replaceExisting,
+      episode_no: singleFile ? episodeNo : 0
     })
     batch.value = data.batch
     if (data.existing) ElMessage.info('该任务已有导入批次，继续显示进度')
@@ -154,6 +165,8 @@ watch(() => props.visible, (visible) => {
     form.newTitle = ''
     form.password = ''
     form.replaceExisting = false
+    form.episodeNo = null
+    preview.value = null
     bootstrap()
   } else {
     stopPolling()
@@ -173,9 +186,16 @@ onUnmounted(stopPolling)
   >
     <div v-loading="loading" class="drama-import-body">
       <el-alert
+        v-if="preview?.source_kind === 'file'"
         type="info"
         :closable="false"
-        title="压缩包会先解压再按文件名解析集号；无法解析的文件会被跳过并列出。"
+        :title="`单文件视频：${preview.file_name}，请填写它属于第几集。`"
+      />
+      <el-alert
+        v-else
+        type="info"
+        :closable="false"
+        :title="preview?.source_kind === 'directory' ? `目录包含 ${preview.file_count} 个视频，集号按文件名解析。` : '压缩包会先解压再按文件名解析集号；无法解析的文件会被跳过并列出。'"
       />
 
       <template v-if="!batch">
@@ -193,6 +213,9 @@ onUnmounted(stopPolling)
           </el-form-item>
           <el-form-item v-else label="短剧标题">
             <el-input v-model="form.newTitle" maxlength="200" show-word-limit placeholder="新建短剧标题" />
+          </el-form-item>
+          <el-form-item v-if="preview?.source_kind === 'file'" label="集号">
+            <el-input-number v-model="form.episodeNo" :min="1" :max="9999" controls-position="right" />
           </el-form-item>
           <el-form-item label="解压密码">
             <el-input v-model="form.password" type="password" show-password placeholder="压缩包无密码可留空" />

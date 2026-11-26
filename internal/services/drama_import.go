@@ -62,6 +62,74 @@ func NewDramaImportService(
 	}
 }
 
+// Preview reports whether the task source is an archive, a directory or a
+// single video, so the dialog can ask for an episode number only when needed.
+func (s *DramaImportService) Preview(ctx context.Context, taskID int64) (models.DramaImportPreview, error) {
+	if s.cloudTasks == nil {
+		return models.DramaImportPreview{}, fmt.Errorf("115 短剧导入未启用")
+	}
+	task, err := s.cloudTasks.GetByID(ctx, taskID)
+	if err != nil {
+		return models.DramaImportPreview{}, fmt.Errorf("读取 115 任务失败: %w", err)
+	}
+	sourcePath := strings.TrimSpace(task.LocalPath)
+	if sourcePath == "" {
+		return models.DramaImportPreview{}, fmt.Errorf("%w: 本地文件路径为空", ErrDramaImportTaskInvalid)
+	}
+	info, err := os.Stat(sourcePath)
+	if err != nil {
+		return models.DramaImportPreview{}, fmt.Errorf("%w: 本地文件不存在", ErrDramaImportTaskInvalid)
+	}
+	preview := models.DramaImportPreview{FileName: filepath.Base(sourcePath)}
+	if info.IsDir() {
+		preview.SourceKind = "directory"
+		if files, scanErr := collectDramaImportFiles(sourcePath); scanErr == nil {
+			preview.FileCount = len(files)
+		}
+		return preview, nil
+	}
+	if format, formatErr := detectArchiveFormatByContent(sourcePath); formatErr == nil {
+		preview.SourceKind = "archive"
+		preview.ArchiveFormat = format
+		return preview, nil
+	}
+	kind, _, episodeNo, kindErr := resolveDramaImportSource(sourcePath, info, 0)
+	if kindErr != nil {
+		return models.DramaImportPreview{}, kindErr
+	}
+	preview.SourceKind = kind
+	preview.EpisodeNo = episodeNo
+	return preview, nil
+}
+
+func resolveDramaImportSource(sourcePath string, info os.FileInfo, requestedEpisode int) (kind, archiveFormat string, episodeNo int, err error) {
+	if info.IsDir() {
+		if requestedEpisode > 0 {
+			return "", "", 0, fmt.Errorf("%w: 目录导入不需要指定集号", ErrDramaImportTaskInvalid)
+		}
+		return "directory", "", 0, nil
+	}
+	if !info.Mode().IsRegular() {
+		return "", "", 0, fmt.Errorf("%w: 源不是普通文件或目录", ErrDramaImportUnsupported)
+	}
+	if format, formatErr := detectArchiveFormatByContent(sourcePath); formatErr == nil {
+		if requestedEpisode > 0 {
+			return "", "", 0, fmt.Errorf("%w: 压缩包导入不需要指定集号", ErrDramaImportTaskInvalid)
+		}
+		return "archive", format, 0, nil
+	}
+	if requestedEpisode <= 0 {
+		requestedEpisode = ParseDramaEpisodeNo(filepath.Base(sourcePath))
+	}
+	if requestedEpisode <= 0 || requestedEpisode > 9999 {
+		return "", "", 0, fmt.Errorf("%w: 单文件导入需要填写 1 到 9999 的集号", ErrDramaImportTaskInvalid)
+	}
+	if !dramaImportVideoExts[strings.ToLower(filepath.Ext(sourcePath))] {
+		return "", "", 0, fmt.Errorf("%w: 请选择压缩包、视频文件或存放剧集的目录", ErrDramaImportUnsupported)
+	}
+	return "file", "", requestedEpisode, nil
+}
+
 func (s *DramaImportService) extractDir(batchID uuid.UUID) string {
 	return filepath.Join(s.storage, "drama-imports", batchID.String(), "extract")
 }
@@ -118,21 +186,9 @@ func (s *DramaImportService) Create(ctx context.Context, taskID int64, in models
 		return models.DramaImportBatch{}, false, err
 	}
 
-	sourceKind := "directory"
-	archiveFormat := ""
-	if info.IsDir() {
-		sourceKind = "directory"
-	} else {
-		format, formatErr := detectArchiveFormatByContent(sourcePath)
-		if formatErr != nil {
-			fileName := filepath.Base(sourcePath)
-			format, formatErr = detectArchiveFormat(fileName)
-			if formatErr != nil {
-				return models.DramaImportBatch{}, false, fmt.Errorf("%w: 请选择压缩包或存放剧集的目录", ErrDramaImportUnsupported)
-			}
-		}
-		sourceKind = "archive"
-		archiveFormat = format
+	sourceKind, archiveFormat, episodeNo, kindErr := resolveDramaImportSource(sourcePath, info, in.EpisodeNo)
+	if kindErr != nil {
+		return models.DramaImportBatch{}, false, kindErr
 	}
 
 	batch := models.DramaImportBatch{
@@ -141,6 +197,7 @@ func (s *DramaImportService) Create(ctx context.Context, taskID int64, in models
 		SourcePath:      sourcePath,
 		SourceKind:      sourceKind,
 		ArchiveFormat:   archiveFormat,
+		EpisodeNo:       episodeNo,
 		Status:          "queued",
 		ReplaceExisting: in.ReplaceExisting,
 		CreatedBy:       createdBy,
@@ -188,9 +245,15 @@ func (s *DramaImportService) Process(ctx context.Context, batchID uuid.UUID, pas
 		}()
 	}
 
-	files, err := collectDramaImportFiles(sourceDir)
-	if err != nil {
-		return s.failBatch(ctx, batchID, err.Error())
+	var files []string
+	if batch.SourceKind == "file" {
+		files = []string{batch.SourcePath}
+	} else {
+		var collectErr error
+		files, collectErr = collectDramaImportFiles(sourceDir)
+		if collectErr != nil {
+			return s.failBatch(ctx, batchID, collectErr.Error())
+		}
 	}
 	if len(files) == 0 {
 		return s.failBatch(ctx, batchID, "压缩包或目录中没有可导入的视频文件")
@@ -212,6 +275,9 @@ func (s *DramaImportService) Process(ctx context.Context, batchID uuid.UUID, pas
 			relative = filepath.Base(path)
 		}
 		episodeNo := ParseDramaEpisodeNo(path)
+		if batch.EpisodeNo > 0 {
+			episodeNo = batch.EpisodeNo
+		}
 		result := models.DramaImportFile{RelativePath: relative, EpisodeNo: episodeNo}
 
 		switch {
