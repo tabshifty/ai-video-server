@@ -37,7 +37,7 @@ import {
   hasActiveCloudFileDeletions
 } from './cloudDownloadFileDeletion.helpers'
 import { canConfirmLocalFileDeletion, canDeleteCloudDownloadLocalFile, localFileDeletionSizeLabel } from './cloudDownloadLocalFileDeletion.helpers'
-import { canStartDramaImport, dramaImportLabel } from './cloudDramaImport.helpers'
+import { canStartDramaImport, dramaImportLabel, dramaImportStatusMeta } from './cloudDramaImport.helpers'
 import { extractApiErrorMessage } from './toolbox.helpers'
 import {
   ingestBatchKey,
@@ -860,10 +860,15 @@ onUnmounted(() => {
                     :label="ingestMeta(row).label"
                     :tone="ingestMeta(row).tone"
                   />
+                  <StatusIndicator
+                    v-else-if="dramaImportStatusMeta(row)"
+                    :label="dramaImportStatusMeta(row).label"
+                    :tone="dramaImportStatusMeta(row).tone"
+                  />
                   <el-tag v-if="row.ingest_forced" size="small" type="warning" effect="plain">
                     强制
                   </el-tag>
-                  <span v-else-if="!ingestMeta(row)">--</span>
+                  <span v-else-if="!ingestMeta(row) && !dramaImportStatusMeta(row)">--</span>
                 </template>
               </el-table-column>
               <el-table-column label="来源" min-width="130" show-overflow-tooltip>
@@ -939,6 +944,15 @@ onUnmounted(() => {
                       >
                         查看批次
                       </el-button>
+                    </template>
+                    <template v-else-if="resolveCloudImportAction(row) === 'drama-imported'">
+                      <el-button link type="success" @click="openDramaImport(row)">短剧已导入</el-button>
+                    </template>
+                    <template v-else-if="resolveCloudImportAction(row) === 'drama-importing'">
+                      <el-button link type="warning" @click="openDramaImport(row)">短剧导入中</el-button>
+                    </template>
+                    <template v-else-if="resolveCloudImportAction(row) === 'drama-import-failed'">
+                      <el-button link type="danger" @click="openDramaImport(row)">短剧导入未完成</el-button>
                     </template>
                     <template v-else-if="resolveCloudImportAction(row) === 'missing'">
                       <span class="cloud-empty-action">文件不存在</span>

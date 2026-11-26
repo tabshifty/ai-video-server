@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canStartDramaImport, dramaImportLabel } from './cloudDramaImport.helpers'
+import { canStartDramaImport, dramaImportLabel, dramaImportStatusMeta } from './cloudDramaImport.helpers'
 
 describe('115 短剧导入入口', () => {
   it('已完成且未导入的任务才提供入口', () => {
@@ -20,5 +20,15 @@ describe('115 短剧导入入口', () => {
     expect(dramaImportLabel({ drama_import: { status: 'completed' } })).toBe('查看短剧导入')
     expect(dramaImportLabel({ drama_import: { status: 'importing' } })).toBe('短剧导入中')
     expect(dramaImportLabel({ drama_import: { status: 'failed' } })).toBe('短剧导入未完成')
+  })
+})
+
+describe('115 短剧导入状态', () => {
+  it('按批次状态给出列内标签', () => {
+    expect(dramaImportStatusMeta({ drama_import: { status: 'completed' } })).toEqual({ label: '短剧已导入', tone: 'success' })
+    expect(dramaImportStatusMeta({ drama_import: { status: 'importing' } })).toEqual({ label: '短剧导入中', tone: 'warning' })
+    expect(dramaImportStatusMeta({ drama_import: { status: 'partial' } })).toEqual({ label: '短剧部分导入', tone: 'warning' })
+    expect(dramaImportStatusMeta({ drama_import: { status: 'failed' } })).toEqual({ label: '短剧导入失败', tone: 'danger' })
+    expect(dramaImportStatusMeta({})).toBeNull()
   })
 })

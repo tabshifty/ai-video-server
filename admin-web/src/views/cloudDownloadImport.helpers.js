@@ -161,6 +161,12 @@ export function hasActiveImportTasks(tasks) {
 }
 
 export function resolveCloudImportAction(task, now = Date.now()) {
+  const dramaStatus = String(task?.drama_import?.status || '')
+  if (dramaStatus) {
+    if (dramaStatus === 'queued' || dramaStatus === 'extracting' || dramaStatus === 'importing') return 'drama-importing'
+    if (dramaStatus === 'completed') return 'drama-imported'
+    return 'drama-import-failed'
+  }
   const importStatus = String(task?.import?.status || '')
   // 本地文件被显式删除后，任何未成功的导入（无记录或 failed）都不再提供入口，
   // 否则会渲染出必然 410 的“重试导入”。

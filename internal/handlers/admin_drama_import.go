@@ -110,7 +110,13 @@ func (a *API) AdminDramaImportByTask(c *gin.Context) {
 		ok(c, gin.H{"batch": nil})
 		return
 	}
-	a.writeDramaImportBatch(c, batch.ID)
+	files, err := a.repo.ListDramaImportFiles(c.Request.Context(), batch.ID)
+	if err != nil {
+		response.Error(c, 1304, err.Error())
+		return
+	}
+	batch.Files = files
+	ok(c, gin.H{"batch": batch})
 }
 
 func (a *API) writeDramaImportBatch(c *gin.Context, batchID uuid.UUID) {
