@@ -478,3 +478,14 @@ func TestDramaImportSingleFileMigration(t *testing.T) {
 	assertSQLPattern(t, up, `(?is)check\s*\(\s*episode_no\s*>=\s*0\s+and\s+episode_no\s*<=\s*9999\s*\)`)
 	assertSQLPattern(t, down, `(?is)drop\s+column\s+if\s+exists\s+episode_no`)
 }
+
+func TestDramaImportSourceFileMigration(t *testing.T) {
+	t.Parallel()
+
+	up := readMigrationForTest(t, "0058_drama_import_source_file.up.sql")
+	down := readMigrationForTest(t, "0058_drama_import_source_file.down.sql")
+
+	assertSQLPattern(t, up, `(?is)source_kind\s+in\s*\(\s*'archive'\s*,\s*'directory'\s*,\s*'file'\s*\)`)
+	assertSQLPattern(t, down, `(?is)delete\s+from\s+drama_import_batches\s+where\s+source_kind\s*=\s*'file'`)
+	assertSQLPattern(t, down, `(?is)source_kind\s+in\s*\(\s*'archive'\s*,\s*'directory'\s*\)`)
+}
