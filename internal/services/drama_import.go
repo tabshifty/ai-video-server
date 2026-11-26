@@ -93,12 +93,11 @@ func (s *DramaImportService) Preview(ctx context.Context, taskID int64) (models.
 		preview.ArchiveFormat = format
 		return preview, nil
 	}
-	kind, _, episodeNo, kindErr := resolveDramaImportSource(sourcePath, info, 0)
-	if kindErr != nil {
-		return models.DramaImportPreview{}, kindErr
+	if !dramaImportVideoExts[strings.ToLower(filepath.Ext(sourcePath))] {
+		return models.DramaImportPreview{}, fmt.Errorf("%w: 请选择压缩包、视频文件或存放剧集的目录", ErrDramaImportUnsupported)
 	}
-	preview.SourceKind = kind
-	preview.EpisodeNo = episodeNo
+	preview.SourceKind = "file"
+	preview.EpisodeNo = ParseDramaEpisodeNo(preview.FileName)
 	return preview, nil
 }
 
@@ -118,14 +117,14 @@ func resolveDramaImportSource(sourcePath string, info os.FileInfo, requestedEpis
 		}
 		return "archive", format, 0, nil
 	}
+	if !dramaImportVideoExts[strings.ToLower(filepath.Ext(sourcePath))] {
+		return "", "", 0, fmt.Errorf("%w: 请选择压缩包、视频文件或存放剧集的目录", ErrDramaImportUnsupported)
+	}
 	if requestedEpisode <= 0 {
 		requestedEpisode = ParseDramaEpisodeNo(filepath.Base(sourcePath))
 	}
 	if requestedEpisode <= 0 || requestedEpisode > 9999 {
 		return "", "", 0, fmt.Errorf("%w: 单文件导入需要填写 1 到 9999 的集号", ErrDramaImportTaskInvalid)
-	}
-	if !dramaImportVideoExts[strings.ToLower(filepath.Ext(sourcePath))] {
-		return "", "", 0, fmt.Errorf("%w: 请选择压缩包、视频文件或存放剧集的目录", ErrDramaImportUnsupported)
 	}
 	return "file", "", requestedEpisode, nil
 }
