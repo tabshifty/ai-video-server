@@ -1,5 +1,10 @@
 # plan.md
 
+## 2026-11-26 11:04 +0800 短剧导入成功后删除 115 下载源
+- 批次状态为 `completed` 时删除压缩包/单文件源，并调用 `MarkLocalFileDeleted` 在任务上记录本地已删除；`partial`/`failed` 保留源文件，目录源一律不自动删除。
+- worker 通过 `SetTaskStore(cloudRepo)` 获得 115 任务仓储；服务端构造时直接复用。
+- 部署提交 `a87656e`；线上自检：zip 导入 2 集 `completed` 后源文件已删除、任务 `local_file_deleted_at=true`，短剧保持 `drama_import=completed`。
+
 ## 2026-11-26 09:31 +0800 修正 115 短剧导入后的状态与入口
 - 短剧导入状态优先于普通入库：列表“入库状态”列展示短剧已导入/导入中/部分导入/失败；操作列对应显示“短剧已导入 / 短剧导入中 / 短剧导入未完成”，不再显示“入媒体库”。
 - `GET /admin/cloud-downloads/:id/drama-import` 统一返回 `{batch}`（含逐文件结果），修复点“查看短剧导入”仍显示新建表单的问题。
