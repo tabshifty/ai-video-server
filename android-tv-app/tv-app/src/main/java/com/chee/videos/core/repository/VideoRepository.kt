@@ -36,6 +36,19 @@ class VideoRepository @Inject constructor(
     private val authRepository: AuthRepository,
     private val playbackProfileResolver: PlaybackProfileResolver,
 ) {
+    suspend fun fetchDramas(page: Int): Result<com.chee.videos.core.model.TvDramaCatalog> = callWithAuth { base, bearer ->
+        api.dramas("${UrlBuilder.normalizeBaseUrl(base)}/api/v1/dramas", bearer, page, 24)
+    }
+
+    suspend fun fetchDrama(id: String): Result<com.chee.videos.core.model.TvDramaDetail> = callWithAuth { base, bearer ->
+        api.drama("${UrlBuilder.normalizeBaseUrl(base)}/api/v1/dramas/$id", bearer)
+    }
+
+    suspend fun saveDramaProgress(id: String, progress: com.chee.videos.core.model.TvDramaProgress, expectedAccount: String): Result<Map<String, Boolean>> = callWithAuth { base, bearer ->
+        check(com.chee.videos.core.model.tvDramaAccountKey(base, bearer) == expectedAccount) { "账号已切换，保留原账号记录" }
+        api.dramaProgress("${UrlBuilder.normalizeBaseUrl(base)}/api/v1/dramas/$id/progress", bearer, progress)
+    }
+
     suspend fun fetchShortFeed(
         pageSize: Int = 20,
         excludeIds: List<String> = emptyList(),
@@ -430,7 +443,7 @@ class VideoRepository @Inject constructor(
 
         val data = resp.data
         if (resp.code != 0 || data == null) {
-            return Result.failure(AppException(resp.msg.ifBlank { "请求失败(code=${resp.code})" }))
+            return Result.failure(AppException(resp.msg.ifBlank { "请求失败(code=${resp.code})" }, resp.code))
         }
         return Result.success(data)
     }

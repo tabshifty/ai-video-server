@@ -211,6 +211,10 @@ private fun videoDetail(
 )
 
 private class FakeDetailApiService : ApiService {
+    override suspend fun dramas(url: String, authorization: String, page: Int, pageSize: Int): ApiEnvelope<com.chee.videos.core.model.TvDramaCatalog> = error("unused")
+    override suspend fun drama(url: String, authorization: String): ApiEnvelope<com.chee.videos.core.model.TvDramaDetail> = error("unused")
+    override suspend fun dramaProgress(url: String, authorization: String, progress: com.chee.videos.core.model.TvDramaProgress): ApiEnvelope<Map<String, Boolean>> = error("unused")
+
     val historyRequests = mutableListOf<RecordHistoryRequest>()
 
     override suspend fun detail(
@@ -409,6 +413,10 @@ private class FakeDetailApiService : ApiService {
 }
 
 private class DelayedDetailApiService : ApiService {
+    override suspend fun dramas(url: String, authorization: String, page: Int, pageSize: Int): ApiEnvelope<com.chee.videos.core.model.TvDramaCatalog> = error("unused")
+    override suspend fun drama(url: String, authorization: String): ApiEnvelope<com.chee.videos.core.model.TvDramaDetail> = error("unused")
+    override suspend fun dramaProgress(url: String, authorization: String, progress: com.chee.videos.core.model.TvDramaProgress): ApiEnvelope<Map<String, Boolean>> = error("unused")
+
     private val pendingDetailRequests = ArrayDeque<CompletableDeferred<ApiEnvelope<VideoDetailDto>>>()
     val historyRequests = mutableListOf<RecordHistoryRequest>()
 

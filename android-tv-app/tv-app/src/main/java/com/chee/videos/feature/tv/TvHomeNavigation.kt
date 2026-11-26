@@ -8,6 +8,7 @@ enum class TvHomeMenuItem(
 ) {
     Movie("电影", "movie"),
     Adult("18+", "av"),
+    Drama("短剧", ""),
     Shorts("短视频", ""),
     Search("搜索", ""),
     Settings("设置", ""),
@@ -17,7 +18,7 @@ enum class TvHomeMenuItem(
         get() = this == Movie || this == Adult
 
     companion object {
-        fun defaults(): List<TvHomeMenuItem> = listOf(Movie, Adult, Shorts, Search, Settings)
+        fun defaults(): List<TvHomeMenuItem> = listOf(Movie, Adult, Drama, Shorts, Search, Settings)
         fun defaultSelected(): TvHomeMenuItem = Movie
     }
 }

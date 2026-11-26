@@ -154,6 +154,8 @@ fun TvCatalogScreen(
     onPlayLongForm: (String, String) -> Unit,
     onOpenCatalogWall: (String, String) -> Unit = { _, _ -> },
     onOpenShorts: () -> Unit = {},
+    onPlayDrama: (String) -> Unit = {},
+    baseUrl: String = "",
     homeContentFocusRequester: FocusRequester? = null,
     requestedMenuFocusItem: TvHomeMenuItem? = null,
     onRequestedMenuFocusConsumed: () -> Unit = {},
@@ -177,6 +179,7 @@ fun TvCatalogScreen(
     val movieFocusRequester = remember { FocusRequester() }
     val avFocusRequester = remember { FocusRequester() }
     val settingsFocusRequester = remember { FocusRequester() }
+    val dramaFocusRequester = remember { FocusRequester() }
     // 记忆化：两个解析函数会遍历全部分区并做字符串拼接/列表分配，
     // uiState 其它字段（如搜索 query 逐字符）变化不应重复执行。
     // key 均为 data class / List，remember 按 equals 比较，引用未变即命中缓存。
@@ -219,6 +222,7 @@ fun TvCatalogScreen(
         val requester = when (uiState.selectedMenu) {
             TvHomeMenuItem.Search -> searchFocusRequester
             TvHomeMenuItem.Settings -> settingsFocusRequester
+            TvHomeMenuItem.Drama -> dramaFocusRequester
             else -> when (initialFocusTarget) {
                 TvCatalogInitialFocusTarget.FEATURED -> featuredFocusRequester
                 TvCatalogInitialFocusTarget.CONTINUE_WATCHING -> continueFocusRequester
@@ -238,6 +242,7 @@ fun TvCatalogScreen(
             return@LaunchedTvInitialFocus
         }
         if (uiState.loading || isSearching || menuHasFocus) return@LaunchedTvInitialFocus
+        if (uiState.selectedMenu == TvHomeMenuItem.Drama) return@LaunchedTvInitialFocus
         if (uiState.selectedMenu == TvHomeMenuItem.Settings) {
             menuFocusRequester.tryRequestFocus()
             return@LaunchedTvInitialFocus
@@ -269,6 +274,11 @@ fun TvCatalogScreen(
         )
         if (uiState.loading) {
             TvPageLoadingState(message = "正在加载${uiState.selectedMenu.label}")
+            return
+        }
+        if (uiState.selectedMenu == TvHomeMenuItem.Drama) {
+            TvDramaCatalog(baseUrl = baseUrl, contentFocusRequester = dramaFocusRequester,
+                menuFocusRequester = menuFocusRequester, onPlay = onPlayDrama)
             return
         }
         if (uiState.selectedMenu == TvHomeMenuItem.Settings) {
@@ -811,6 +821,7 @@ private fun tvHomeMenuIcon(item: TvHomeMenuItem): ImageVector {
     return when (item) {
         TvHomeMenuItem.Movie -> Icons.Filled.LocalMovies
         TvHomeMenuItem.Adult -> Icons.Filled.Warning
+        TvHomeMenuItem.Drama -> Icons.Filled.LocalMovies
         TvHomeMenuItem.Shorts -> Icons.Filled.PlayArrow
         TvHomeMenuItem.Search -> Icons.Filled.Search
         TvHomeMenuItem.Settings -> Icons.Filled.Settings

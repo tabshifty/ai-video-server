@@ -52,3 +52,17 @@ type DramaListFilter struct {
 	Page     int
 	PageSize int
 }
+
+// DramaProgress is the last received per-account position inside one drama.
+type DramaProgress struct {
+	VideoID      uuid.UUID `json:"video_id"`
+	WatchSeconds int       `json:"watch_seconds"`
+	Completed    bool      `json:"completed"`
+}
+
+// PlayableDrama is the client catalog card, without storage paths or admin data.
+type PlayableDrama struct {
+	ID       uuid.UUID `json:"id"`
+	Title    string    `json:"title"`
+	CoverURL string    `json:"cover_url"`
+}

@@ -354,6 +354,6 @@ data class TvAuthStatusEnvelope(
     @SerializedName("data") val data: TvAuthSessionStatusPayload? = null,
 )
 
-class AppException(message: String) : RuntimeException(message)
+class AppException(message: String, val code: Int = -1) : RuntimeException(message)
 
 class AuthExpiredException : RuntimeException("登录已失效，请重新登录")

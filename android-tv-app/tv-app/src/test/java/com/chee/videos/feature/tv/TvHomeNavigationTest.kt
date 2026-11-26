@@ -25,7 +25,7 @@ class TvHomeNavigationTest {
     @Test
     fun menuDefaultsToMovieWithFixedOrderAndAvLabel() {
         assertEquals(
-            listOf("电影", "18+", "短视频", "搜索", "设置"),
+            listOf("电影", "18+", "短剧", "短视频", "搜索", "设置"),
             TvHomeMenuItem.defaults().map { it.label },
         )
         assertEquals(TvHomeMenuItem.Movie, TvHomeMenuItem.defaultSelected())

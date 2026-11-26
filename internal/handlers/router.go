@@ -63,6 +63,7 @@ type orphanFileScanRepository interface {
 // API bundles all HTTP handlers.
 type API struct {
 	repo                   *repository.VideoRepository
+	dramaPlaybackRepo      dramaPlaybackRepository
 	orphanFileScanRepo     orphanFileScanRepository
 	uploadSvc              *services.UploadService
 	chunkUpload            *services.ChunkUploadService
@@ -206,6 +207,9 @@ func (a *API) Register(r *gin.Engine) {
 		v1.GET("/videos/:id/source/signed", a.VideoSourceSigned)
 		v1.GET("/videos/:id/thumbnail", a.VideoThumbnail)
 		v1.GET("/dramas/:id/cover", a.DramaCover)
+		v1.GET("/dramas", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.ListPlayableDramas)
+		v1.GET("/dramas/:id", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.PlayableDramaDetail)
+		v1.POST("/dramas/:id/progress", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.SaveDramaProgress)
 		v1.GET("/videos/:id/subtitles/:subtitle_id/file", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.VideoSubtitleFile)
 		v1.POST("/history", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.RecordHistory)
 		v1.GET("/history/continue", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.ContinueHistory)

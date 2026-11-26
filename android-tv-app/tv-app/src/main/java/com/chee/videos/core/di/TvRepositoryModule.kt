@@ -15,6 +15,10 @@ import javax.inject.Singleton
 abstract class TvRepositoryModule {
     @Binds
     @Singleton
+    abstract fun bindTvDramaStore(impl: com.chee.videos.feature.tv.TvDramaRepository): com.chee.videos.feature.tv.TvDramaStore
+
+    @Binds
+    @Singleton
     abstract fun bindTvRepository(impl: NetworkTvRepository): TvRepository
 
     @Binds

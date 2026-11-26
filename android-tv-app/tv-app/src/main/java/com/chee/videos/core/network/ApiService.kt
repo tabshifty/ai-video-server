@@ -30,6 +30,17 @@ import retrofit2.http.Query
 import retrofit2.http.Url
 
 interface ApiService {
+    @GET
+    suspend fun dramas(@Url url: String, @Header("Authorization") authorization: String,
+        @Query("page") page: Int, @Query("page_size") pageSize: Int): ApiEnvelope<com.chee.videos.core.model.TvDramaCatalog>
+
+    @GET
+    suspend fun drama(@Url url: String, @Header("Authorization") authorization: String): ApiEnvelope<com.chee.videos.core.model.TvDramaDetail>
+
+    @POST
+    suspend fun dramaProgress(@Url url: String, @Header("Authorization") authorization: String,
+        @Body progress: com.chee.videos.core.model.TvDramaProgress): ApiEnvelope<Map<String, Boolean>>
+
     @POST
     suspend fun login(
         @Url url: String,

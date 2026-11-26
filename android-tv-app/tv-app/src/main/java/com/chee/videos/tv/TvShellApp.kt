@@ -72,6 +72,10 @@ import com.chee.videos.feature.tv.TvCatalogWallTitleArg
 import com.chee.videos.feature.tv.TvRemotePlaybackRoutePattern
 import com.chee.videos.feature.tv.TvRemotePlaybackScreen
 import com.chee.videos.feature.tv.TvRemotePlaybackSessionIdArg
+import com.chee.videos.feature.tv.TvDramaIdArg
+import com.chee.videos.feature.tv.TvDramaPlayerRoutePattern
+import com.chee.videos.feature.tv.TvDramaPlayerScreen
+import com.chee.videos.feature.tv.buildTvDramaPlayerRoute
 import com.chee.videos.feature.tv.TvShortFeedRoute
 import com.chee.videos.feature.tv.TvHomeMenuItem
 import com.chee.videos.feature.tv.TvShortFeedScreen
@@ -246,6 +250,8 @@ private fun TvAuthenticatedNav(
                 ) {
                     composable("tv-home") {
                         com.chee.videos.feature.tv.TvCatalogScreen(
+                            baseUrl = baseUrl,
+                            onPlayDrama = { navController.navigate(buildTvDramaPlayerRoute(it)) },
                             onOpenLongForm = { videoId, videoType ->
                                 navController.navigate(buildTvLongFormDetailRoute(videoId, videoType))
                             },
@@ -338,6 +344,17 @@ private fun TvAuthenticatedNav(
                             onSessionEnded = remoteCoordinatorViewModel::dismissSession,
                             onBack = { navController.popBackStack() },
                         )
+                    }
+                    composable(
+                        route = TvDramaPlayerRoutePattern,
+                        arguments = listOf(navArgument(TvDramaIdArg) { type = NavType.StringType }),
+                        enterTransition = { EnterTransition.None },
+                        exitTransition = { ExitTransition.None },
+                        popEnterTransition = { EnterTransition.None },
+                        popExitTransition = { ExitTransition.None },
+                    ) {
+                        TvDramaPlayerScreen(baseUrl = baseUrl, accessToken = accessToken,
+                            onBack = { navController.popBackStack() })
                     }
                     composable(
                         route = TvShortFeedRoute,
