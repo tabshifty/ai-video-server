@@ -1,5 +1,9 @@
 # plan.md
 
+## 2026-11-28 09:30 +0800 115 任务无可执行操作时隐藏更多菜单
+- 操作列“更多”图标改为按实际条目渲染：仅当存在短剧导入入口/短剧批次、可删除本地文件或可移入 115 回收站时才显示；普通已入库且本地已删除的任务不再出现空菜单。
+- 部署提交 `cb523be`，管理端产物 `index-OauORu5T.js`，管理端 919 个用例通过。
+
 ## 2026-11-26 16:47 +0800 手机短剧自动化验证完成
 - 结果：已完成设计范围内的手机短剧功能，独立评审问题已修复；屏幕常亮改为监听实际播放状态，复验通过。
 - 验证：`cd android-app && ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug` 通过，179 项单测零失败；Debug APK 为 `android-app/app/build/outputs/apk/debug/app-debug.apk`，版本 `0.1.13（14）`。差异与 UTF-8 编码检查通过。
