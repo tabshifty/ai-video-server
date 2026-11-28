@@ -100,6 +100,8 @@ func buildTranscodeVideoArgs(inputPath, outputPath string, profile TranscodeProf
 		"-max_error_rate", "1.0",
 		"-fflags", "+discardcorrupt",
 		"-err_detect", "ignore_err",
+		// 丢弃音频参数突变帧，避免损坏的 AAC 触发无法完成的声道重采样。
+		"-drop_changed:a:0", "1",
 		"-i", inputPath,
 		"-map", "0:V:0",
 		"-map", "0:a:0?",

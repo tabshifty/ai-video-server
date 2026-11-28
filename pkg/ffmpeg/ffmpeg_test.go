@@ -21,6 +21,23 @@ func TestPreferredHardwareAvcEncoder(t *testing.T) {
 	}
 }
 
+func TestBuildTranscodeVideoArgsDropsChangedAudioFramesBeforeInput(t *testing.T) {
+	for _, profile := range []TranscodeProfile{TranscodeProfileHEVCPrimary, TranscodeProfileAVCCompat} {
+		t.Run(string(profile), func(t *testing.T) {
+			args := buildTranscodeVideoArgs("/tmp/in.mov", "/tmp/out.mp4", profile, TranscodeOptions{})
+			assertArgPair(t, args, "-drop_changed:a:0", "1")
+			for i, arg := range args {
+				if arg == "-i" {
+					assertArgPair(t, args[:i], "-drop_changed:a:0", "1")
+					break
+				}
+			}
+			assertArgAbsent(t, args, "-drop_changed:v")
+			assertArgAbsent(t, args, "-ac")
+		})
+	}
+}
+
 func TestBuildTranscodeVideoArgsForHevcPrimary(t *testing.T) {
 	args := buildTranscodeVideoArgs("/tmp/in.mov", "/tmp/out.mp4", TranscodeProfileHEVCPrimary, TranscodeOptions{CRF: "23", SpatialAQ: true})
 
