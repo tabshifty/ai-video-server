@@ -1,5 +1,12 @@
 # plan.md
 
+## 2026-11-29 01:45 +0800 修复 115 云下载任务一直“下载中”
+- 现象：任务停在 `pending/queued`，115 浏览器云下载列表看不到；worker 每 2 分钟 reconcile 却无进展。
+- 定位：任务实际已在 115 完成（stat 0 第 34 页、状态“下载成功”），但 `FindTask` 只扫描 `stat=12/13` 第一页；该账号完成列表约 3762 条，任务被埋在后面，`WaitForTask` 一直轮询不到。
+- 修复：`task_lists` 改用 `info_hash` 过滤精确定位（115 支持该参数），`FindTask`/`FindTaskDeep`/`FindUniqueTaskDeep` 全部切换；分页表达式保留给后台列表。
+- 部署提交 `125ecf4`；重启后 342、343 已进入 `downloading`（115 显示下载成功，开始本地落盘），340/341 排队等待下载槽位；344-347 等待前序任务释放。
+- 影响：历史上因同一原因卡住的任务在 worker 重启后会自动恢复，无需手工改库。
+
 ## 2026-11-28 16:35 +0800 损坏音频参数突变修复验证
 - 实现：首个音频流在输入前设置 `-drop_changed:a:0 1`；HEVC/AVC 共用该策略，不改变正常音轨声道数或视频参数变化处理。追加长期容错约定。
 - 验证：新增双 profile 输入选项作用域回归测试先失败后通过；`go test ./pkg/ffmpeg -count=1`、`go test ./internal/services -run 'TestBuildTranscode|TestResolveProbe' -count=1`、`go vet ./pkg/ffmpeg` 通过，差异与中文编码检查通过。
