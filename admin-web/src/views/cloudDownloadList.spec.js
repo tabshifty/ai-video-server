@@ -97,6 +97,8 @@ describe('115 云下载列表页', () => {
     expect(template).toContain('canDeleteCloudFileRow(row)')
     expect(script).toContain('MoreFilled')
     expect(template).toContain('aria-label="更多云下载操作"')
+    expect(template).toContain('v-if="hasCloudMoreActions(row)"')
+    expect(template).not.toContain("v-if=\"row.status === 'completed' || canDeleteCloudFileRow(row) || canDeleteLocalFileRow(row)\"")
     expect(template).toContain('cloudFileDeletionActionLabel(row)')
     expect(template).toContain('handleCloudFileDeletionCommand')
     expect(template).toContain('移入 115 回收站')

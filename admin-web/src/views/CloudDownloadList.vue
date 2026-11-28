@@ -482,6 +482,13 @@ function canDeleteLocalFileRow(row) {
   return canDeleteCloudDownloadLocalFile(row)
 }
 
+function hasCloudMoreActions(row) {
+  return canStartDramaImport(row) ||
+    Boolean(row.drama_import) ||
+    canDeleteLocalFileRow(row) ||
+    canDeleteCloudFileRow(row)
+}
+
 function handleCloudFileDeletionCommand(command, row) {
   if (command === 'drama-import' || command === 'drama-import-progress') {
     openDramaImport(row)
@@ -996,7 +1003,7 @@ onUnmounted(() => {
                     </template>
                     <span v-else class="cloud-empty-action">--</span>
                     <el-dropdown
-                      v-if="row.status === 'completed' || canDeleteCloudFileRow(row) || canDeleteLocalFileRow(row)"
+                      v-if="hasCloudMoreActions(row)"
                       trigger="click"
                       placement="bottom-end"
                       popper-class="cloud-file-actions-popper"
