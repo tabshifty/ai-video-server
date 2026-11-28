@@ -288,10 +288,34 @@ func SubmitURLs(ctx context.Context, s *Session, links []string, wpPathID string
 
 // ListTasks returns one page of 115 cloud-download tasks for a stat filter.
 func ListTasks(ctx context.Context, s *Session, stat int, page int) ([]Task, error) {
-	expr := fmt.Sprintf(`(async () => {
+	return listTasks(ctx, s, buildTaskListExpression(stat, page, ""))
+}
+
+// listTasksByInfoHash asks 115 to filter by info hash. Large accounts can have
+// thousands of finished tasks, so paging cannot reliably find a fresh task.
+func listTasksByInfoHash(ctx context.Context, s *Session, infoHash string) ([]Task, error) {
+	return listTasks(ctx, s, buildTaskListExpression(0, 1, infoHash))
+}
+
+func listTasks(ctx context.Context, s *Session, expr string) ([]Task, error) {
+	var tasks []Task
+	if err := s.Evaluate(ctx, expr, &tasks); err != nil {
+		return nil, err
+	}
+	return tasks, nil
+}
+
+// buildTaskListExpression builds the task_lists request. A non-empty info hash
+// switches the request to 115's hash filter instead of stat paging.
+func buildTaskListExpression(stat int, page int, infoHash string) string {
+	filter := fmt.Sprintf("body.set('stat', %s);", jsString(fmt.Sprint(stat)))
+	if infoHash != "" {
+		filter = fmt.Sprintf("body.set('info_hash', %s);", jsString(strings.ToLower(strings.TrimSpace(infoHash))))
+	}
+	return fmt.Sprintf(`(async () => {
 		const body = new URLSearchParams();
 		body.set('page', %s);
-		body.set('stat', %s);
+		%s
 		try {
 			const t = String(Math.floor(Date.now() / 1000));
 			const sign = browserInterface.ChromeGetLixianKey(t, String(USER_ID));
@@ -319,42 +343,70 @@ func ListTasks(ctx context.Context, s *Session, stat int, page int) ([]Task, err
 			file_category: Number(x.file_category) || 0,
 			add_time: Number(x.add_time) || 0
 		}));
-	})()`, jsString(fmt.Sprint(page)), jsString(fmt.Sprint(stat)))
-
-	var tasks []Task
-	if err := s.Evaluate(ctx, expr, &tasks); err != nil {
-		return nil, err
-	}
-	return tasks, nil
+	})()`, jsString(fmt.Sprint(page)), filter)
 }
 
 // FindTask locates a task by info hash across the downloading and finished
 // lists. Page 1 is enough for the download state machine: 115 orders tasks
 // newest first and a just-submitted task is at the top.
 func FindTask(ctx context.Context, s *Session, infoHash string) (*Task, error) {
-	return FindTaskDeep(ctx, s, infoHash, 1)
+	tasks, err := listTasksByInfoHash(ctx, s, infoHash)
+	if err != nil {
+		return nil, err
+	}
+	want := normalizeHash(infoHash)
+	for i := range tasks {
+		if normalizeHash(tasks[i].InfoHash) == want {
+			copy := tasks[i]
+			return &copy, nil
+		}
+	}
+	return nil, nil
 }
 
 // FindTaskDeep is the bounded historical lookup used by the cleanup path. It
 // scans a small number of pages because an old completed task is not
 // guaranteed to be on page 1. It never scans unboundedly.
 func FindTaskDeep(ctx context.Context, s *Session, infoHash string, maxPages int) (*Task, error) {
-	task, _, err := findTasksDeep(ctx, s, infoHash, maxPages)
-	return task, err
+	tasks, err := listTasksByInfoHash(ctx, s, infoHash)
+	if err != nil {
+		return nil, err
+	}
+	want := normalizeHash(infoHash)
+	for i := range tasks {
+		if normalizeHash(tasks[i].InfoHash) == want {
+			copy := tasks[i]
+			return &copy, nil
+		}
+	}
+	return nil, nil
 }
 
 // FindUniqueTaskDeep is the cleanup lookup. A repeated info hash can belong to
 // more than one 115 task/account, so ambiguity must not silently pick the first
 // row and delete an unrelated file.
 func FindUniqueTaskDeep(ctx context.Context, s *Session, infoHash string, maxPages int) (*Task, error) {
-	task, count, err := findTasksDeep(ctx, s, infoHash, maxPages)
+	tasks, err := listTasksByInfoHash(ctx, s, infoHash)
 	if err != nil {
 		return nil, err
+	}
+	want := normalizeHash(infoHash)
+	var first *Task
+	count := 0
+	for i := range tasks {
+		if normalizeHash(tasks[i].InfoHash) != want {
+			continue
+		}
+		count++
+		if first == nil {
+			copy := tasks[i]
+			first = &copy
+		}
 	}
 	if count > 1 {
 		return nil, ErrAmbiguousTask
 	}
-	return task, nil
+	return first, nil
 }
 
 func findTasksDeep(ctx context.Context, s *Session, infoHash string, maxPages int) (*Task, int, error) {
