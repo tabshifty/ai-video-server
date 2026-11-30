@@ -84,6 +84,10 @@ type cloudBatchAutoImporter interface {
 // probe must never hold the cloud worker.
 const autoImportTimeout = 5 * time.Minute
 
+// ErrDownloadNotStarted means the browser downloader never created a file for
+// the triggered task; retrying must re-trigger instead of waiting hours.
+var ErrDownloadNotStarted = errors.New("cloud: local download did not start")
+
 // cloudFileDeletionSummaryRepository supplies the optional 115 cleanup view for
 // task list rows.
 type cloudFileDeletionSummaryRepository interface {
@@ -109,6 +113,7 @@ type CloudDownloadService struct {
 	logger               *slog.Logger
 	pollInterval         time.Duration
 	filePollInterval     time.Duration
+	fileStartTimeout     time.Duration
 	fileWaitTimeout      time.Duration
 	ensureSession        cloudSessionProvider
 }
@@ -129,6 +134,7 @@ func NewCloudDownloadService(
 		logger:           logger,
 		pollInterval:     15 * time.Second,
 		filePollInterval: 5 * time.Second,
+		fileStartTimeout: 5 * time.Minute,
 		fileWaitTimeout:  5 * time.Hour,
 	}
 	if client != nil {
@@ -765,6 +771,12 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 	expectedSize := expectedDownloadSize(cloudTask, task.DeclaredSize)
 	path, err := s.waitForFile(ctx, name, expectedSize)
 	if err != nil {
+		if errors.Is(err, ErrDownloadNotStarted) {
+			clearCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			_ = s.repo.ClearDownloadTrigger(clearCtx, id)
+			cancel()
+			return s.fail(ctx, id, "本地下载未开始：115 下载器没有创建文件，云盘文件可能已被删除或文件名过长，请重试或重新提交")
+		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return s.block(ctx, id, models.CloudBlockedNeedsAttention, "等待本地文件落盘超时")
 		}
@@ -830,6 +842,12 @@ func (s *CloudDownloadService) waitForFile(ctx context.Context, name string, wan
 		waitTimeout = 5 * time.Hour
 	}
 	deadline := time.Now().Add(waitTimeout)
+	startTimeout := s.fileStartTimeout
+	if startTimeout <= 0 {
+		startTimeout = 5 * time.Minute
+	}
+	startDeadline := time.Now().Add(startTimeout)
+	started := false
 
 	type observation struct {
 		size    int64
@@ -838,6 +856,9 @@ func (s *CloudDownloadService) waitForFile(ctx context.Context, name string, wan
 	seen := make(map[string]observation)
 
 	for {
+		if !started && downloadFilePresent(s.downloadDir, name, stem) {
+			started = true
+		}
 		if path, info, ok := findDownloadedFile(s.downloadDir, name, stem, wantSize); ok {
 			current := observation{size: info.Size(), modTime: info.ModTime()}
 			previous, exists := seen[path]
@@ -850,6 +871,9 @@ func (s *CloudDownloadService) waitForFile(ctx context.Context, name string, wan
 				return finalPath, nil
 			}
 		}
+		if !started && time.Now().After(startDeadline) {
+			return "", ErrDownloadNotStarted
+		}
 		if time.Now().After(deadline) {
 			return "", fmt.Errorf("timed out waiting for %q in %s", name, s.downloadDir)
 		}
@@ -859,6 +883,30 @@ func (s *CloudDownloadService) waitForFile(ctx context.Context, name string, wan
 		case <-time.After(interval):
 		}
 	}
+}
+
+// downloadFilePresent reports whether the downloader created any file (final
+// or its own partial naming) for the expected name.
+func downloadFilePresent(dir, name, stem string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	extension := filepath.Ext(name)
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		fileName := entry.Name()
+		baseName := fileName
+		if stripped := stripBrowserDownloadSuffix(fileName); stripped != "" {
+			baseName = stripped
+		}
+		if downloadNamesEqual(baseName, name) || isDuplicateDownloadName(baseName, stem, extension) {
+			return true
+		}
+	}
+	return false
 }
 
 // browserDownloadSuffix matches 115Browser's own downloader naming:
