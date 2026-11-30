@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { MoreFilled } from '@element-plus/icons-vue'
 import AdminTablePagination from '../components/AdminTablePagination.vue'
 import Layout from '../components/Layout.vue'
@@ -19,6 +19,7 @@ import {
   getCloudLoginQR,
   listCloudDownloads,
   listCloudIngestBatches,
+  forceRetryCloudDownload,
   previewCloudDownloadImport,
   retryCloudDownload
 } from '../api/admin'
@@ -88,6 +89,7 @@ const previewingImportId = ref(0)
 const importDialogVisible = ref(false)
 const dramaImportVisible = ref(false)
 const dramaImportTask = ref(null)
+const forceRetryingId = ref(0)
 const importTask = ref(null)
 const importPreview = ref(null)
 const deletingCloudFileId = ref(0)
@@ -482,14 +484,46 @@ function canDeleteLocalFileRow(row) {
   return canDeleteCloudDownloadLocalFile(row)
 }
 
+function canForceRetry(row) {
+  return row.status === 'failed' || row.status === 'blocked'
+}
+
 function hasCloudMoreActions(row) {
   return canStartDramaImport(row) ||
     Boolean(row.drama_import) ||
+    canForceRetry(row) ||
     canDeleteLocalFileRow(row) ||
     canDeleteCloudFileRow(row)
 }
 
+async function forceRetryTask(row) {
+  if (!row?.id || forceRetryingId.value) return
+  try {
+    await ElMessageBox.confirm(
+      '将删除 115 侧的云下载任务并重新提交原始链接，云端会重新下载该文件。确定继续？',
+      '删除 115 任务并重新提交',
+      { type: 'warning', confirmButtonText: '删除并重新提交', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  forceRetryingId.value = row.id
+  try {
+    await forceRetryCloudDownload(row.id)
+    ElMessage.success('已删除 115 任务并重新提交')
+    await load()
+  } catch (error) {
+    ElMessage.error(extractErrorMessage(error, '重新提交失败'))
+  } finally {
+    forceRetryingId.value = 0
+  }
+}
+
 function handleCloudFileDeletionCommand(command, row) {
+  if (command === 'force-retry') {
+    forceRetryTask(row)
+    return
+  }
   if (command === 'drama-import' || command === 'drama-import-progress') {
     openDramaImport(row)
     return
@@ -1024,6 +1058,9 @@ onUnmounted(() => {
                           </el-dropdown-item>
                           <el-dropdown-item v-else-if="row.drama_import" command="drama-import-progress" :disabled="['queued', 'extracting', 'importing'].includes(row.drama_import.status)">
                             {{ dramaImportLabel(row) }}
+                          </el-dropdown-item>
+                          <el-dropdown-item v-if="canForceRetry(row)" command="force-retry" :disabled="forceRetryingId === row.id">
+                            删除 115 任务并重新提交
                           </el-dropdown-item>
                           <el-dropdown-item v-if="canDeleteLocalFileRow(row)" command="delete-local-file">
                             删除本地文件

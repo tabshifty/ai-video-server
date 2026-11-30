@@ -286,6 +286,47 @@ func SubmitURLs(ctx context.Context, s *Session, links []string, wpPathID string
 	return out, nil
 }
 
+// DeleteTaskByHash removes one 115 cloud-download task by info hash. 115's
+// task_del accepts the hash directly and reports state=true even for a task
+// that already disappeared.
+func DeleteTaskByHash(ctx context.Context, s *Session, infoHash string) error {
+	expr := buildDeleteTaskExpression(infoHash)
+
+	var out struct {
+		State    bool   `json:"state"`
+		ErrCode  int    `json:"errcode"`
+		ErrorMsg string `json:"error_msg"`
+	}
+	if err := s.Evaluate(ctx, expr, &out); err != nil {
+		return err
+	}
+	if !out.State {
+		return fmt.Errorf("115 删除任务失败（errcode %d）: %s", out.ErrCode, out.ErrorMsg)
+	}
+	return nil
+}
+
+func buildDeleteTaskExpression(infoHash string) string {
+	return fmt.Sprintf(`(async () => {
+		const body = new URLSearchParams();
+		body.append('hash[0]', %s);
+		try {
+			const t = String(Math.floor(Date.now() / 1000));
+			const sign = browserInterface.ChromeGetLixianKey(t, String(USER_ID));
+			body.set('uid', String(USER_ID));
+			body.set('sign', sign);
+			body.set('time', t);
+		} catch (e) {}
+		const r = await fetch('/web/lixian/?ct=lixian&ac=task_del', {
+			method: 'POST', credentials: 'include',
+			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: body.toString()
+		});
+		const j = await r.json();
+		return { state: !!j.state, errcode: j.errcode || 0, error_msg: j.error_msg || j.msg || '' };
+	})()`, jsString(normalizeHash(infoHash)))
+}
+
 // ListTasks returns one page of 115 cloud-download tasks for a stat filter.
 func ListTasks(ctx context.Context, s *Session, stat int, page int) ([]Task, error) {
 	return listTasks(ctx, s, buildTaskListExpression(stat, page, ""))

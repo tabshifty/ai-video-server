@@ -22,6 +22,7 @@ type cloudDownloadService interface {
 	SubmitBatch(ctx context.Context, links []string, createdBy *uuid.UUID) (models.CloudDownloadBatchResult, error)
 	SubmitIngestBatch(ctx context.Context, input models.CloudIngestBatchInput, createdBy *uuid.UUID) (models.CloudIngestBatch, models.CloudDownloadBatchResult, error)
 	Retry(ctx context.Context, id int64) (models.CloudDownloadTask, error)
+	ForceRetry(ctx context.Context, id int64) (models.CloudDownloadTask, error)
 	List(ctx context.Context, status string, page, pageSize int) ([]models.CloudDownloadTask, int, error)
 	ListByBatch(ctx context.Context, status string, batchID uuid.UUID, page, pageSize int) ([]models.CloudDownloadTask, int, error)
 	StatusByHashes(ctx context.Context, hashes []string) (map[string]models.CloudDownloadStatus, error)
@@ -186,6 +187,25 @@ func (a *API) AdminCloudDownloadStatuses(c *gin.Context) {
 		return
 	}
 	ok(c, gin.H{"statuses": statuses})
+}
+
+// AdminCloudDownloadForceRetry deletes the 115 task and resubmits the link.
+func (a *API) AdminCloudDownloadForceRetry(c *gin.Context) {
+	if a.cloudDownload == nil {
+		response.Error(c, 1090, "cloud download is disabled")
+		return
+	}
+	id, err := strconv.ParseInt(strings.TrimSpace(c.Param("id")), 10, 64)
+	if err != nil || id <= 0 {
+		bad(c, "invalid task id")
+		return
+	}
+	task, err := a.cloudDownload.ForceRetry(c.Request.Context(), id)
+	if err != nil {
+		response.Error(c, 1091, err.Error())
+		return
+	}
+	ok(c, gin.H{"task": task})
 }
 
 // AdminCloudDownloadRetry requeues a failed or blocked task.

@@ -82,6 +82,14 @@ describe('115 云下载列表页', () => {
     expect(script).toMatch(/handleImportSubmitted[\s\S]*syncPolling\(\)[\s\S]*await load\(\)/)
   })
 
+  it('失败任务可通过更多菜单删除 115 任务并重新提交', () => {
+    expect(template).toContain('删除 115 任务并重新提交')
+    expect(template).toContain("command=\"force-retry\"")
+    expect(script).toContain('forceRetryCloudDownload(row.id)')
+    expect(script).toContain('canForceRetry(row)')
+    expect(script).toMatch(/row\.status === 'failed' \|\| row\.status === 'blocked'/)
+  })
+
   it('已完成任务通过更多菜单删除本地暂存文件', () => {
     expect(template).toContain('canDeleteLocalFileRow(row)')
     expect(template).toContain('删除本地文件')

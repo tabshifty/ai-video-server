@@ -54,6 +54,8 @@ type cloudSession interface {
 	FindTask(ctx context.Context, infoHash string) (*cloud.Task, error)
 	WaitForTask(ctx context.Context, infoHash string, interval time.Duration, onProgress func(cloud.Task)) (*cloud.Task, error)
 	CreateDownloadTask(ctx context.Context, name, pickCode string) error
+	FindUniqueTask(ctx context.Context, infoHash string) (*cloud.Task, error)
+	DeleteTaskByHash(ctx context.Context, infoHash string) error
 }
 
 type cloudSessionProvider func(ctx context.Context) (cloudSession, cloud.State, error)
@@ -458,6 +460,37 @@ func summarizeCloudDownloadBatch(items []models.CloudDownloadBatchItem) models.C
 }
 
 // Retry resets a failed/blocked task and schedules it again.
+// ForceRetry deletes the finished 115 task and submits the original link
+// again. It exists for tasks whose cloud file disappeared: a plain retry keeps
+// the existing 115 task and can never recreate the download.
+func (s *CloudDownloadService) ForceRetry(ctx context.Context, id int64) (models.CloudDownloadTask, error) {
+	task, err := s.repo.GetByID(ctx, id)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return models.CloudDownloadTask{}, fmt.Errorf("%w: %d", models.ErrCloudDownloadNotFound, id)
+		}
+		return models.CloudDownloadTask{}, err
+	}
+	if task.Status != models.CloudDownloadFailed && task.Status != models.CloudDownloadBlocked {
+		return task, fmt.Errorf("%w: %s", models.ErrCloudDownloadNotRetryable, task.Status)
+	}
+	session, _, err := s.ensureSession(ctx)
+	if err != nil {
+		return models.CloudDownloadTask{}, err
+	}
+	defer session.Close()
+	existing, err := session.FindUniqueTask(ctx, task.InfoHash)
+	if err != nil {
+		return models.CloudDownloadTask{}, fmt.Errorf("查找 115 任务失败: %w", err)
+	}
+	if existing != nil {
+		if err := session.DeleteTaskByHash(ctx, task.InfoHash); err != nil {
+			return models.CloudDownloadTask{}, err
+		}
+	}
+	return s.Retry(ctx, id)
+}
+
 func (s *CloudDownloadService) Retry(ctx context.Context, id int64) (models.CloudDownloadTask, error) {
 	task, err := s.repo.GetByID(ctx, id)
 	if err != nil {
@@ -1296,6 +1329,14 @@ type liveCloudSession struct {
 }
 
 func (l liveCloudSession) Close() { l.session.Close() }
+
+func (l liveCloudSession) FindUniqueTask(ctx context.Context, infoHash string) (*cloud.Task, error) {
+	return cloud.FindUniqueTaskDeep(ctx, l.session, infoHash, 1)
+}
+
+func (l liveCloudSession) DeleteTaskByHash(ctx context.Context, infoHash string) error {
+	return cloud.DeleteTaskByHash(ctx, l.session, infoHash)
+}
 
 func (l liveCloudSession) Quota(ctx context.Context) (cloud.Quota, error) {
 	return cloud.QuotaInfo(ctx, l.session)

@@ -236,6 +236,8 @@ export const createCloudIngestBatch = (payload) =>
 export const listCloudIngestBatches = (params) =>
   request.get('/admin/cloud-downloads/ingest-batches', { params })
 export const retryCloudDownload = (id) => request.post(`/admin/cloud-downloads/${id}/retry`)
+export const forceRetryCloudDownload = (id) =>
+  request.post(`/admin/cloud-downloads/${id}/retry-force`, {}, { timeout: 0 })
 export const getCloudDownloadImportTask = (id) => request.get(`/admin/cloud-downloads/${id}/import`)
 export const previewCloudDownloadImport = (id) => request.post(`/admin/cloud-downloads/${id}/import/preview`)
 export const importCloudDownload = (id, payload) => request.post(`/admin/cloud-downloads/${id}/import`, payload)

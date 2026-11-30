@@ -358,6 +358,7 @@ func (a *API) Register(r *gin.Engine) {
 			admin.POST("/cloud-downloads/ingest-batches", a.AdminCloudDownloadIngestBatchCreate)
 			admin.GET("/cloud-downloads/ingest-batches", a.AdminCloudDownloadIngestBatchList)
 			admin.POST("/cloud-downloads/:id/retry", a.AdminCloudDownloadRetry)
+			admin.POST("/cloud-downloads/:id/retry-force", a.AdminCloudDownloadForceRetry)
 			admin.GET("/cloud-downloads/:id/import", a.AdminCloudDownloadImportTask)
 			admin.POST("/cloud-downloads/:id/import/preview", a.AdminCloudDownloadImportPreview)
 			admin.POST("/cloud-downloads/:id/import", a.AdminCloudDownloadImport)

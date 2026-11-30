@@ -24,3 +24,15 @@ func TestBuildTaskListExpressionUsesInfoHashFilter(t *testing.T) {
 		t.Fatal("paged expression must not send info_hash")
 	}
 }
+
+func TestDeleteTaskExpressionUsesInfoHash(t *testing.T) {
+	t.Parallel()
+
+	expr := buildDeleteTaskExpression("ABC123")
+	if !strings.Contains(expr, "ac=task_del") {
+		t.Fatalf("missing task_del endpoint: %s", expr)
+	}
+	if !strings.Contains(expr, `body.append('hash[0]', "abc123")`) {
+		t.Fatalf("missing hash[0] parameter: %s", expr)
+	}
+}
