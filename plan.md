@@ -1,5 +1,18 @@
 # plan.md
 
+## 2026-12-02 09:23 +0800 Hermes 确认访问修复已安装并验证
+- 实现：新增精确版本检查与备份安装器，更新共用门禁函数识别 `div.enter-btn`，点击失败及重试耗尽显式报错；本机 helper 已安装，下次 Node 抓取直接生效。
+- 红绿验证：旧函数在新版按钮、缺入口、点击无效三项回归失败；新函数 6 项测试全通过，安装预检、重复安装、备份及未知版本拒绝修改通过；运行 helper 的 Node 语法检查通过。
+- 现场：持有 CDP 站点锁后，监控自身 `cdp_fetch/parse_forum_threads` 读取版块成功（26 条主题），帖子 `3954882` 抓取成功且含 `postmessage` 正文；未主动执行完整推送任务。现有 cron 自行运行中，本记录不把只读验证等同于全流程投递验收。
+- 回滚：运行文件原版备份为 `~/.hermes/scripts/sehuatang_chrome_cdp.mjs.before-confirm-gate-20261202092055020207`；恢复该文件即可撤销运行时修复。
+- 提交范围：仅 `integrations/hermes-sehuatang-cdp/`、`CONTEXT.md`、`plan.md`；差异与中文编码检查通过，既有 `docs/examples/` 未纳入。
+
+## 2026-12-02 09:16 +0800 修复 Hermes 新版确认访问门禁
+- 定位：9222 CDP 页面出现「确认访问 / Continue」，入口为无 onclick 属性的 `div.enter-btn`，旧 helper 无法选中；定时日志持续报验证失败。
+- 方案：保留旧年龄门禁兼容，新增精确入口与文案匹配；门禁点击失败或重试耗尽必须报错，避免把门禁当帖子正文。通过版本化补丁维护本机 helper，安装前备份。
+- 影响文件：`integrations/hermes-sehuatang-cdp/`、`CONTEXT.md`、`plan.md`；运行文件为 `~/.hermes/scripts/sehuatang_chrome_cdp.mjs`。
+- 验证：先用真实新版 DOM 构造回归，再运行 Node 测试、语法检查及只读版块／帖子抓取；不主动触发 Telegram 推送。
+
 ## 2026-11-30 11:50 +0800 115 支持删除任务并重新提交
 - 新增 `ac=task_del`（`hash[0]=info_hash`）与 `ForceRetry`：先删除 115 旧任务，再重新提交原始链接；仅允许 `failed/blocked` 任务，并发/删除失败直接报错。
 - 管理端失败任务的更多菜单新增「删除 115 任务并重新提交」，二次确认后调用 `POST /admin/cloud-downloads/:id/retry-force`。
