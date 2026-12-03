@@ -1739,3 +1739,5 @@
 - `discardcorrupt`、`ignore_err` 和错误率容忍不能阻止滤镜参数变化；固定输出 `-ac` 也不能消除未知输入声道布局的重采样错误。丢弃帧不恢复损坏内容，也不保证严重损坏媒体最终可用。此选项已在 FFmpeg 8.1.2 验证；原始媒体恢复、补静音及完整播放质量需另行检查。
 
 - `Hermes 色花堂确认访问门禁`：新版站点入口为脚本绑定事件的 `div.button.enter-btn`（「确认访问 / Continue」），不能仅搜索 `a/button/input/[onclick]`。本机 `~/.hermes/scripts/sehuatang_chrome_cdp.mjs` 的版块／帖子抓取与预览图下载共用门禁处理；点击失败或有限重试后门禁未消失必须报错，禁止当成正文入库。仓库通过 `integrations/hermes-sehuatang-cdp/install.py` 精确替换函数并自动备份，独立 Node 调用使下次定时运行直接生效；现场只读验证也须取得 `sehuatang_cdp.lock`，避免与历史补漏导航竞争。
+
+- `Hermes 访问验证人工提醒`：监控和历史补漏共用 `cdp_fetch` 的失败提醒，确认门禁失败或版块页权限／验证阻塞时通过现有 Telegram 目标请求人工打开 CDP 9222 检查，不将帖子阅读权限不足当成全站真人验证。两任务使用独立提醒文件锁与发送时间状态，持续阻塞每小时最多一次；仅退出码 0、`success=true` 且非 `skipped` 才计时。提醒失败不能吞掉原始抓取错误、推进历史游标或改变业务队列。源码及可回滚安装器在 `integrations/hermes-sehuatang-cdp/`。
