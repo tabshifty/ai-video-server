@@ -73,7 +73,7 @@ class AlertTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('installer', ROOT / 'install-alerts.py')
         installer = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(installer)
-        before = (ROOT / 'cdp-fetch-before.py').read_text()
+        before = (ROOT / 'cdp-fetch-before.py').read_text().rstrip() + '\n\n'
         after = installer.patched(before, (ROOT / 'alert-wrapper.py').read_text())
         compile(after, '<patched>', 'exec')
         self.assertIn('reason = failure.get("reason")', after)

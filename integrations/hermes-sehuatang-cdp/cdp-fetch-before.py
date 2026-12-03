@@ -43,4 +43,3 @@ def cdp_fetch(url):
         "url": resolved_url,
         "method": "chrome-cdp",
     }
-

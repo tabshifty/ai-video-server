@@ -26,7 +26,7 @@ def main():
     root = Path(__file__).resolve().parent
     target = args.home / 'scripts/watch_sehuatang_forum95.py'
     module = target.parent / 'sehuatang_verification_alert.py'
-    before = (root / 'cdp-fetch-before.py').read_text()
+    before = (root / 'cdp-fetch-before.py').read_text().rstrip() + '\n\n'
     after = patched(before, (root / 'alert-wrapper.py').read_text())
     current = target.read_text()
     installed = current.count(after) == 1
