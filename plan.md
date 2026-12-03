@@ -1,5 +1,18 @@
 # plan.md
 
+## 2026-12-03 19:44 +0800 Hermes 真人验证自动点击已安装并验证
+- 实现：Cloudflare 官方可见组件通过同一 CDP 会话定位，鼠标四段移动后悬停 120 毫秒、按下 80 毫秒再松开；每次抓取最多一次点击，有限等待后继续站点确认访问或报错进入既有 Telegram 提醒。版块、帖子、预览图共用处理。
+- 红绿验证：原门禁函数在 6 项新增挑战回归中全部失败，新版 13 项 Node 测试与 6 项 Python 提醒测试均通过。真实独立 Chrome 使用 closed shadow root 与跨域 iframe 的本地拦截页面，验证鼠标点击、确认访问和正文恢复通过；实验初次因响应缺 UTF-8 解码失败，补齐测试响应 charset 后通过。
+- 运行时：可回滚安装及幂等预检、Node 语法检查通过；持 CDP 锁调用已安装监控的抓取函数，真实版块解析 26 条主题，帖子正文读取成功。本轮真实访问未再次遇到挑战，不把本地组件实验等同于所有 Cloudflare 策略均可自动通过。
+- 回滚：恢复 `~/.hermes/scripts/sehuatang_chrome_cdp.mjs.before-confirm-gate-20261203194300458375`。无需重启 gateway，下次独立 Node 抓取直接生效；未知布局或验证持续失败仍保留人工提醒。
+- 提交范围：仅 `integrations/hermes-sehuatang-cdp/`、`CONTEXT.md`、`plan.md`；差异和中文编码检查通过，既有 `docs/examples/` 保留且不纳入。
+
+## 2026-12-03 19:39 +0800 Hermes 自动点击真人验证方案
+- 证据：现场 Cloudflare「请验证您是真人」位于 closed shadow root 中的 iframe，普通页面选择器无法定位；CDP `DOM.getDocument(pierce=true)` 加 `DOM.getBoxModel` 得到组件位置，点击可见复选框后可恢复到确认访问页及论坛列表。
+- 方案：共用门禁函数识别挑战页，在同一 CDP 会话获取挑战 iframe 的可见位置并发送鼠标按下／抬起事件；有限轮询后继续处理站点确认访问，仍受限则明确失败，沿用 Telegram 提醒。仅在站点挑战页定位 Cloudflare 官方组件，不盲点普通页面。
+- 范围：`integrations/hermes-sehuatang-cdp/`、`CONTEXT.md`、`plan.md`；安装器支持从旧版确认访问补丁升级并备份；不修改 cron、业务队列或游标。
+- 验证：先补挑战定位／点击／失败回归，再执行 Python 与 Node 测试、可见 closed shadow iframe 浏览器实验、运行时只读抓取与差异检查，完成后提交。
+
 ## 2026-12-03 17:29 +0800 提醒补丁格式与现场验证复核
 - 修正：旧函数快照移除多余文件末尾空行，由安装器规范化替换分隔；运行时补丁内容不变。
 - 验证：历史补漏通过 importlib 单独载入监控模块，不能用 Python 函数对象身份判断共享入口；已分别模拟两个已安装模块的验证失败，两者均正确调用提醒。6 项 Python 测试、安装兼容检查与 `git diff --check` 通过。

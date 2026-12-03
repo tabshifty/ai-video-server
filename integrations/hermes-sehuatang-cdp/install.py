@@ -14,13 +14,16 @@ def main():
     root = Path(__file__).resolve().parent
     target = args.home / 'scripts/sehuatang_chrome_cdp.mjs'
     current = target.read_text(encoding='utf-8')
-    before = (root / 'gate-before.js').read_text(encoding='utf-8').strip()
+    versions = [(root / name).read_text(encoding='utf-8').strip()
+                for name in ('gate-before.js', 'gate-confirm.js')]
     after = (root / 'gate.js').read_text(encoding='utf-8').strip()
     if current.count(after) == 1:
         print('门禁修复已安装')
         return
-    if current.count(before) != 1:
+    matches = [version for version in versions if current.count(version) == 1]
+    if len(matches) != 1:
         raise SystemExit('helper 版本不兼容，未修改文件')
+    before = matches[0]
     if args.check:
         print('兼容检查通过，可以安装门禁修复')
         return

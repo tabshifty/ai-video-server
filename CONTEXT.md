@@ -1741,3 +1741,5 @@
 - `Hermes 色花堂确认访问门禁`：新版站点入口为脚本绑定事件的 `div.button.enter-btn`（「确认访问 / Continue」），不能仅搜索 `a/button/input/[onclick]`。本机 `~/.hermes/scripts/sehuatang_chrome_cdp.mjs` 的版块／帖子抓取与预览图下载共用门禁处理；点击失败或有限重试后门禁未消失必须报错，禁止当成正文入库。仓库通过 `integrations/hermes-sehuatang-cdp/install.py` 精确替换函数并自动备份，独立 Node 调用使下次定时运行直接生效；现场只读验证也须取得 `sehuatang_cdp.lock`，避免与历史补漏导航竞争。
 
 - `Hermes 访问验证人工提醒`：监控和历史补漏共用 `cdp_fetch` 的失败提醒，确认门禁失败或版块页权限／验证阻塞时通过现有 Telegram 目标请求人工打开 CDP 9222 检查，不将帖子阅读权限不足当成全站真人验证。两任务使用独立提醒文件锁与发送时间状态，持续阻塞每小时最多一次；仅退出码 0、`success=true` 且非 `skipped` 才计时。提醒失败不能吞掉原始抓取错误、推进历史游标或改变业务队列。源码及可回滚安装器在 `integrations/hermes-sehuatang-cdp/`。
+
+- `Hermes Cloudflare 真人验证点击`：真人验证 iframe 位于 closed shadow root，普通 `querySelector`／Playwright locator 无法定位；须通过同一 CDP WebSocket 会话执行 `DOM.getDocument(pierce=true)`、`DOM.getBoxModel` 与鼠标事件，跨会话复用 nodeId 不可靠。仅在挑战页点击来源为官方 challenges.cloudflare.com、尺寸符合现场 300×65 的可见组件；分段移动、悬停后短按松开，每次抓取最多一次，再等待并处理站点确认访问。未知组件或持续挑战以 `confirmation gate` 错误退出，保持 Telegram 人工提醒兼容；本地浏览器测试必须用 UTF-8 响应头，避免中文挑战文案被错误解码导致检测假阴性。

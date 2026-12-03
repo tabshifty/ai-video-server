@@ -8,6 +8,8 @@
 
 ```bash
 node --test integrations/hermes-sehuatang-cdp/gate.test.mjs
+node --test integrations/hermes-sehuatang-cdp/challenge.test.mjs
+node integrations/hermes-sehuatang-cdp/browser-check.mjs
 python3 integrations/hermes-sehuatang-cdp/install.py --check
 python3 integrations/hermes-sehuatang-cdp/install.py
 node --check ~/.hermes/scripts/sehuatang_chrome_cdp.mjs
@@ -18,6 +20,10 @@ node --check ~/.hermes/scripts/sehuatang_chrome_cdp.mjs
 现场验证应使用监控脚本的 `cdp_site_lock()` 串行访问浏览器，并只调用 `cdp_fetch()`、`parse_forum_threads()` 检查版块主题及帖子正文；不要为验证抓取而执行带 Telegram 推送的完整任务。
 
 ## 真人验证人工提醒
+
+已支持现场 Cloudflare 的 300×65 真人验证组件：挑战页识别后，通过同一 CDP 会话的 `DOM.getDocument(pierce=true)` 穿透 closed shadow root，匹配官方 `challenges.cloudflare.com/cdn-cgi/challenge-platform/` iframe，获取可见位置并发送鼠标移动、按下和抬起事件。鼠标分四段接近复选框，悬停 120 毫秒，按下 80 毫秒后松开；每次抓取最多点击一次，之后等待验证完成并继续处理「确认访问」。组件不可见、来源或布局不匹配时不点击，有限等待后报错并进入人工提醒。此逻辑同时覆盖版块、帖子和预览图抓取；站点策略或布局变化仍可能需要人工处理。
+
+`install.py` 支持从原版及已安装的确认访问版本升级，并保留运行文件备份。`browser-check.mjs` 使用独立临时 Chrome，在全部请求均被本地拦截的页面中验证 closed shadow iframe 点击与后续确认页恢复，不使用正在运行的论坛浏览器或凭据；可用 `HERMES_PLAYWRIGHT_PATH`、`HERMES_CHROME_PATH` 覆盖依赖位置。
 
 真人验证可能间歇出现，不能假设它与普通「确认访问」按钮采用相同结构。`install-alerts.py` 为新帖监控与历史补漏共用的 `cdp_fetch()` 安装失败提醒：确认门禁明确失败，或版块页被判为验证／权限页面时，通过现有 `hermes send --to telegram --json --file -` 通道提醒人工打开 CDP 9222 浏览器检查。提醒是访问阻塞提示，不断言一定存在某种验证码；帖子自身的阅读权限不足不触发该提醒。
 

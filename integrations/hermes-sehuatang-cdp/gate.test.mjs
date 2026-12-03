@@ -69,3 +69,18 @@ test('安装可预检、备份和重复执行；未知版本拒绝修改', () =>
     assert.equal(fs.readFileSync(target, 'utf8'), 'unknown');
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
+
+test('已安装的确认访问版本可直接升级且备份原函数', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-gate-upgrade-'));
+  try {
+    fs.mkdirSync(path.join(home, 'scripts'));
+    const target = path.join(home, 'scripts/sehuatang_chrome_cdp.mjs');
+    const original = fs.readFileSync(path.join(root, 'gate-confirm.js'), 'utf8');
+    fs.writeFileSync(target, original);
+    const result = spawnSync('python3', [path.join(root, 'install.py'), '--home', home]);
+    assert.equal(result.status, 0, result.stderr.toString());
+    assert.ok(fs.readFileSync(target, 'utf8').includes('clickCloudflareCheckbox'));
+    const backup = fs.readdirSync(path.dirname(target)).find(n => n.includes('.before-confirm-gate-'));
+    assert.equal(fs.readFileSync(path.join(path.dirname(target), backup), 'utf8'), original);
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
