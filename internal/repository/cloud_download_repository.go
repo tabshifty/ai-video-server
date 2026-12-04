@@ -2,8 +2,10 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -231,6 +233,47 @@ WHERE id = $1`, id, status, blockedReason, errorMessage)
 		return fmt.Errorf("set cloud download status: %w", err)
 	}
 	return nil
+}
+
+// Touch refreshes updated_at without changing the lifecycle state. The worker
+// calls it periodically while waiting on a long 115 task or a local file, so
+// the reconciler can tell a live attempt from an abandoned one.
+func (r *CloudDownloadRepository) Touch(ctx context.Context, id int64) error {
+	_, err := r.pool.Exec(ctx, `
+UPDATE cloud_download_tasks SET updated_at = now()
+WHERE id = $1 AND status NOT IN ('completed', 'failed')`, id)
+	if err != nil {
+		return fmt.Errorf("touch cloud download task: %w", err)
+	}
+	return nil
+}
+
+// RequeueStale atomically takes ownership of a stale non-terminal row and
+// moves it back to pending with a fresh retry generation. The conditional
+// update prevents two reconciler instances from recovering the same row, and
+// preserving download_triggered_at avoids triggering a second native download
+// when the worker resumes an already-started transfer.
+func (r *CloudDownloadRepository) RequeueStale(ctx context.Context, id int64, staleBefore time.Time) (int, bool, error) {
+	var retryCount int
+	err := r.pool.QueryRow(ctx, `
+UPDATE cloud_download_tasks SET
+    status = 'pending',
+    retry_count = retry_count + 1,
+    blocked_reason = NULL,
+    error_message = NULL,
+    finished_at = NULL,
+    updated_at = now()
+WHERE id = $1
+  AND status IN ('submitting', 'queued', 'ready', 'downloading')
+  AND updated_at < $2
+RETURNING retry_count`, id, staleBefore).Scan(&retryCount)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("requeue stale cloud download task: %w", err)
+	}
+	return retryCount, true, nil
 }
 
 // SetProgress records the 115-side percentage.

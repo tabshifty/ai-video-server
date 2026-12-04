@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -35,6 +36,8 @@ type cloudDownloadRepository interface {
 	ListByBatch(ctx context.Context, status string, batchID uuid.UUID, page, pageSize int) ([]models.CloudDownloadTask, int, error)
 	StatusByHashes(ctx context.Context, hashes []string) (map[string]models.CloudDownloadStatus, error)
 	SetStatus(ctx context.Context, id int64, status, blockedReason, errorMessage string) error
+	Touch(ctx context.Context, id int64) error
+	RequeueStale(ctx context.Context, id int64, staleBefore time.Time) (int, bool, error)
 	SetProgress(ctx context.Context, id int64, percent float64, cloudStatus string) error
 	SetReady(ctx context.Context, id int64, pickCode, cloudFileID, cloudParentID, cloudUserID string, cloudFileCategory int) error
 	SetLocalPath(ctx context.Context, id int64, localPath string) error
@@ -86,6 +89,21 @@ type cloudBatchAutoImporter interface {
 // probe must never hold the cloud worker.
 const autoImportTimeout = 5 * time.Minute
 
+const (
+	// cloudDownloadHeartbeatInterval keeps updated_at fresh while a worker is
+	// genuinely waiting on 115 or on the native downloader. The reconciler uses
+	// updated_at to distinguish a live long-running attempt from a dead one.
+	cloudDownloadHeartbeatInterval = 30 * time.Second
+	// cloudDownloadStaleAfter is intentionally several heartbeat intervals. A
+	// missed beat must not let the reconciler create a second worker for a task
+	// that is still alive.
+	cloudDownloadStaleAfter = 5 * time.Minute
+	// cloudDownloadSizeMismatchGrace is the fallback window after which a stable,
+	// non-partial file is accepted even when the size declared by the source
+	// (often a bogus 86-byte placeholder in old ed2k posts) disagrees with it.
+	cloudDownloadSizeMismatchGrace = 30 * time.Second
+)
+
 // ErrDownloadNotStarted means the browser downloader never created a file for
 // the triggered task; retrying must re-trigger instead of waiting hours.
 var ErrDownloadNotStarted = errors.New("cloud: local download did not start")
@@ -103,21 +121,23 @@ type dramaImportSummaryRepository interface {
 
 // CloudDownloadService orchestrates parse -> 115 submit -> 115 wait -> download.
 type CloudDownloadService struct {
-	repo                 cloudDownloadRepository
-	importSummaries      cloudDownloadImportSummaryRepository
-	dramaImportSummaries dramaImportSummaryRepository
-	fileDeletions        cloudFileDeletionSummaryRepository
-	batchRepo            cloudIngestBatchRepository
-	batchImporter        cloudBatchAutoImporter
-	client               *cloud.Client
-	downloadDir          string
-	enqueuer             CloudDownloadEnqueuer
-	logger               *slog.Logger
-	pollInterval         time.Duration
-	filePollInterval     time.Duration
-	fileStartTimeout     time.Duration
-	fileWaitTimeout      time.Duration
-	ensureSession        cloudSessionProvider
+	repo                  cloudDownloadRepository
+	importSummaries       cloudDownloadImportSummaryRepository
+	dramaImportSummaries  dramaImportSummaryRepository
+	fileDeletions         cloudFileDeletionSummaryRepository
+	batchRepo             cloudIngestBatchRepository
+	batchImporter         cloudBatchAutoImporter
+	client                *cloud.Client
+	downloadDir           string
+	enqueuer              CloudDownloadEnqueuer
+	logger                *slog.Logger
+	pollInterval          time.Duration
+	filePollInterval      time.Duration
+	fileStartTimeout      time.Duration
+	fileWaitTimeout       time.Duration
+	fileSizeMismatchGrace time.Duration
+	heartbeatInterval     time.Duration
+	ensureSession         cloudSessionProvider
 }
 
 // NewCloudDownloadService builds the service.
@@ -129,15 +149,17 @@ func NewCloudDownloadService(
 	logger *slog.Logger,
 ) *CloudDownloadService {
 	svc := &CloudDownloadService{
-		repo:             repo,
-		client:           client,
-		downloadDir:      downloadDir,
-		enqueuer:         enqueuer,
-		logger:           logger,
-		pollInterval:     15 * time.Second,
-		filePollInterval: 5 * time.Second,
-		fileStartTimeout: 5 * time.Minute,
-		fileWaitTimeout:  5 * time.Hour,
+		repo:                  repo,
+		client:                client,
+		downloadDir:           downloadDir,
+		enqueuer:              enqueuer,
+		logger:                logger,
+		pollInterval:          15 * time.Second,
+		filePollInterval:      5 * time.Second,
+		fileStartTimeout:      5 * time.Minute,
+		fileWaitTimeout:       5 * time.Hour,
+		fileSizeMismatchGrace: cloudDownloadSizeMismatchGrace,
+		heartbeatInterval:     cloudDownloadHeartbeatInterval,
 	}
 	if client != nil {
 		svc.ensureSession = func(ctx context.Context) (cloudSession, cloud.State, error) {
@@ -636,15 +658,40 @@ func (s *CloudDownloadService) Reconcile(ctx context.Context) error {
 	if len(tasks) == 0 {
 		return nil
 	}
+	staleBefore := time.Now().Add(-cloudDownloadStaleAfter)
 	enqueued := 0
+	recovered := 0
 	for _, task := range tasks {
-		if err := s.enqueuer.EnqueueCloudDownload(task.ID, task.RetryCount); err != nil {
-			s.logWarn("reconcile cloud download: enqueue failed", "task_id", task.ID, "error", err)
+		enqueueTask := task
+		switch task.Status {
+		case models.CloudDownloadSubmitting, models.CloudDownloadQueued,
+			models.CloudDownloadReady, models.CloudDownloadDownloading:
+			if !task.UpdatedAt.IsZero() && task.UpdatedAt.Before(staleBefore) {
+				retryCount, ok, recoverErr := s.repo.RequeueStale(ctx, task.ID, staleBefore)
+				if recoverErr != nil {
+					s.logWarn("reconcile cloud download: stale recovery failed", "task_id", task.ID, "error", recoverErr)
+					continue
+				}
+				if !ok {
+					// Another reconciler or the worker itself refreshed the row
+					// between our read and the conditional update.
+					continue
+				}
+				enqueueTask.Status = models.CloudDownloadPending
+				enqueueTask.RetryCount = retryCount
+				recovered++
+				s.logWarn("reconcile cloud download: recovered stale task",
+					"task_id", task.ID, "previous_status", task.Status,
+					"stale_for", time.Since(task.UpdatedAt).Round(time.Second), "retry_count", retryCount)
+			}
+		}
+		if err := s.enqueuer.EnqueueCloudDownload(enqueueTask.ID, enqueueTask.RetryCount); err != nil {
+			s.logWarn("reconcile cloud download: enqueue failed", "task_id", enqueueTask.ID, "error", err)
 			continue
 		}
 		enqueued++
 	}
-	s.logInfo("cloud download reconciled", "unfinished", len(tasks), "enqueued", enqueued)
+	s.logInfo("cloud download reconciled", "unfinished", len(tasks), "recovered", recovered, "enqueued", enqueued)
 	return nil
 }
 
@@ -705,6 +752,11 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 		// blocked needs an explicit user retry, which resets the row to pending.
 		return nil
 	}
+	// Refresh updated_at while this worker owns the task. The reconciler uses
+	// that lease to distinguish a live long wait from an abandoned queue job.
+	stopHeartbeat := s.startHeartbeat(ctx, id)
+	defer stopHeartbeat()
+	s.logInfo("cloud download processing", "task_id", id, "status", task.Status, "retry_count", task.RetryCount)
 	if s.ensureSession == nil {
 		return s.fail(ctx, id, "云下载浏览器客户端未配置")
 	}
@@ -733,6 +785,16 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 		if findErr != nil {
 			return findErr // transient: retry the lookup on the next attempt
 		}
+		if cloudTaskUnusable(existing) {
+			// 115 keeps failed tasks forever and add_task_urls returns 10008
+			// for them. A retry must delete the failed task first, otherwise
+			// every retry only observes the same failed task again.
+			s.logWarn("delete failed 115 task before resubmit", "task_id", id, "cloud_status", existing.Status)
+			if err := session.DeleteTaskByHash(ctx, task.InfoHash); err != nil {
+				return err
+			}
+			existing = nil
+		}
 		submitNeeded = existing == nil
 	}
 	if submitNeeded {
@@ -747,8 +809,24 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 		if err != nil {
 			return err // transient: CDP/network; the next attempt re-submits
 		}
+		if result.ErrCode == cloud.ErrCodeTaskExists {
+			existing, findErr := session.FindTask(ctx, task.InfoHash)
+			if findErr != nil {
+				return findErr
+			}
+			if cloudTaskUnusable(existing) {
+				s.logWarn("delete failed 115 task returned by duplicate submit", "task_id", id, "cloud_status", existing.Status)
+				if err := session.DeleteTaskByHash(ctx, task.InfoHash); err != nil {
+					return err
+				}
+				result, err = session.SubmitURLs(ctx, []string{task.SourceURL}, dirID)
+				if err != nil {
+					return err
+				}
+			}
+		}
 		if !result.State && result.ErrCode != cloud.ErrCodeTaskExists {
-			return s.fail(ctx, id, fmt.Sprintf("115 拒绝提交（errcode %d）: %s", result.ErrCode, result.ErrorMsg))
+			return s.fail(ctx, id, fmt.Sprintf("115 \u62d2\u7edd\u63d0\u4ea4\uff08errcode %d\uff09: %s", result.ErrCode, result.ErrorMsg))
 		}
 		if err := s.repo.SetStatus(ctx, id, models.CloudDownloadQueued, "", ""); err != nil {
 			return err
@@ -764,11 +842,15 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return s.block(ctx, id, models.CloudBlockedNeedsAttention, "等待 115 云下载超时")
 		}
+		if cloudTaskUnusable(cloudTask) {
+			return s.fail(ctx, id, fmt.Sprintf("115 \u4e91\u7aef\u79bb\u7ebf\u4e0b\u8f7d\u5931\u8d25\uff08%s\uff09\uff1a\u6e90\u6587\u4ef6\u65e0\u53ef\u7528\u8282\u70b9\u6216\u5df2\u88ab\u5220\u9664\uff0c\u8bf7\u66f4\u6362\u8d44\u6e90", cloudTask.StatusText))
+		}
 		return s.fail(ctx, id, fmt.Sprintf("115 云下载失败: %v", err))
 	}
 	if cloudTask == nil || cloudTask.PickCode == "" {
 		return s.fail(ctx, id, "115 未返回 pick_code")
 	}
+	s.logInfo("115 cloud task finished", "task_id", id, "cloud_status", cloudTask.Status, "pick_code", cloudTask.PickCode)
 	if err := s.repo.SetReady(ctx, id, cloudTask.PickCode, cloudTask.DeleteFileID, cloudTask.WPPathID, state.UserID, cloudTask.FileCategory); err != nil {
 		return err
 	}
@@ -781,11 +863,38 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 		return s.fail(ctx, id, "115 未返回文件名")
 	}
 
+	stem := strings.TrimSuffix(name, filepath.Ext(name))
+
 	// Claim the one-shot trigger. A redelivered job or a second worker sees
 	// the marker and only waits for the already-started download.
 	claimed, err := s.repo.ClaimDownloadTrigger(ctx, id)
 	if err != nil {
 		return err
+	}
+	// A worker can die after claiming the trigger but before the native
+	// downloader creates a file. Once the previous trigger is older than the
+	// start timeout and no matching local file exists, release the claim and
+	// try once more instead of waiting forever or failing a recoverable task.
+	triggerTimeout := s.fileStartTimeout
+	if triggerTimeout <= 0 {
+		triggerTimeout = 5 * time.Minute
+	}
+	if !claimed && task.DownloadTriggeredAt != nil &&
+		time.Since(*task.DownloadTriggeredAt) >= triggerTimeout &&
+		!downloadFilePresent(s.downloadDir, name, stem) {
+		clearCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		clearErr := s.repo.ClearDownloadTrigger(clearCtx, id)
+		cancel()
+		if clearErr != nil {
+			return clearErr
+		}
+		claimed, err = s.repo.ClaimDownloadTrigger(ctx, id)
+		if err != nil {
+			return err
+		}
+		if claimed {
+			s.logWarn("cloud download reclaimed stale trigger", "task_id", id)
+		}
 	}
 	if claimed {
 		if err := s.repo.SetStatus(ctx, id, models.CloudDownloadDownloading, "", ""); err != nil {
@@ -797,6 +906,7 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 			cancel()
 			return s.fail(ctx, id, fmt.Sprintf("触发本地下载失败: %v", err))
 		}
+		s.logInfo("cloud download trigger sent", "task_id", id, "name", name)
 	} else if err := s.repo.SetStatus(ctx, id, models.CloudDownloadDownloading, "", ""); err != nil {
 		return err
 	}
@@ -820,6 +930,7 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 	if err := s.repo.SetLocalPath(completeCtx, id, path); err != nil {
 		return err
 	}
+	s.logInfo("cloud download completed", "task_id", id, "local_path", path)
 	// Always try: the task may have been attached to a batch after Process read
 	// its snapshot. The importer no-ops for tasks without one, and the
 	// reconciler repairs anything this attempt loses.
@@ -857,6 +968,18 @@ func (s *CloudDownloadService) fail(ctx context.Context, id int64, message strin
 	return s.setTerminalStatus(ctx, id, models.CloudDownloadFailed, "", message)
 }
 
+func cloudTaskUnusable(task *cloud.Task) bool {
+	if task == nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(task.Status)) {
+	case "failed", "deleted":
+		return true
+	default:
+		return false
+	}
+}
+
 // waitForFile polls the download directory until a stable, complete file
 // appears. The file must keep the same size and mtime for one poll interval so
 // a downloader that writes directly to the final name cannot be mistaken for a
@@ -880,6 +1003,10 @@ func (s *CloudDownloadService) waitForFile(ctx context.Context, name string, wan
 		startTimeout = 5 * time.Minute
 	}
 	startDeadline := time.Now().Add(startTimeout)
+	mismatchGrace := s.fileSizeMismatchGrace
+	if mismatchGrace <= 0 {
+		mismatchGrace = cloudDownloadSizeMismatchGrace
+	}
 	started := false
 
 	type observation struct {
@@ -887,19 +1014,37 @@ func (s *CloudDownloadService) waitForFile(ctx context.Context, name string, wan
 		modTime time.Time
 	}
 	seen := make(map[string]observation)
+	firstSeen := make(map[string]time.Time)
 
 	for {
 		if !started && downloadFilePresent(s.downloadDir, name, stem) {
 			started = true
 		}
-		if path, info, ok := findDownloadedFile(s.downloadDir, name, stem, wantSize); ok {
+		path, info, ok := findDownloadedFile(s.downloadDir, name, stem, wantSize)
+		sizeMatched := ok
+		if !ok {
+			// Old ed2k posts often contain a placeholder size such as 86 bytes.
+			// A stable, non-partial local file is still the real download; refusing
+			// it forever would monopolize a cloud worker for hours.
+			path, info, ok = findDownloadedFile(s.downloadDir, name, stem, nil)
+		}
+		if ok {
+			now := time.Now()
+			if _, exists := firstSeen[path]; !exists {
+				firstSeen[path] = now
+			}
 			current := observation{size: info.Size(), modTime: info.ModTime()}
 			previous, exists := seen[path]
 			seen[path] = current
-			if exists && previous.size == current.size && previous.modTime.Equal(current.modTime) {
+			stable := exists && previous.size == current.size && previous.modTime.Equal(current.modTime)
+			if stable && (sizeMatched || now.Sub(firstSeen[path]) >= mismatchGrace) {
+				if !sizeMatched && wantSize != nil && *wantSize > 0 {
+					s.logWarn("cloud download local size differs from declared size; accepting stable file",
+						"name", name, "expected_size", *wantSize, "actual_size", info.Size())
+				}
 				finalPath, renameErr := finalizeDownloadedFile(path, info)
 				if renameErr != nil {
-					s.logWarn("115 下载文件重命名失败", "path", path, "error", renameErr)
+					s.logWarn("cloud download rename failed", "path", path, "error", renameErr)
 				}
 				return finalPath, nil
 			}
@@ -915,6 +1060,44 @@ func (s *CloudDownloadService) waitForFile(ctx context.Context, name string, wan
 			return "", ctx.Err()
 		case <-time.After(interval):
 		}
+	}
+}
+
+// startHeartbeat refreshes updated_at until the returned stop function is
+// called. It is best-effort: a transient DB failure must not fail the download
+// itself, because the next beat will retry.
+func (s *CloudDownloadService) startHeartbeat(ctx context.Context, id int64) func() {
+	interval := s.heartbeatInterval
+	if interval <= 0 {
+		interval = cloudDownloadHeartbeatInterval
+	}
+	writeCtx := context.WithoutCancel(ctx)
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	touch := func() {
+		beatCtx, cancel := context.WithTimeout(writeCtx, 5*time.Second)
+		defer cancel()
+		if err := s.repo.Touch(beatCtx, id); err != nil {
+			s.logWarn("cloud download heartbeat failed", "task_id", id, "error", err)
+		}
+	}
+	go func() {
+		defer close(done)
+		touch()
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				touch()
+			}
+		}
+	}()
+	return func() {
+		close(stop)
+		<-done
 	}
 }
 
@@ -961,7 +1144,23 @@ func stripBrowserDownloadSuffix(name string) string {
 }
 
 func normalizeDownloadName(name string) string {
-	return downloadIllegalNameChars.ReplaceAllString(strings.TrimSpace(name), "_")
+	name = downloadIllegalNameChars.ReplaceAllString(strings.TrimSpace(name), "_")
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, name)
+}
+
+func stripDownloadNameNoise(name string) string {
+	name = downloadIllegalNameChars.ReplaceAllString(name, "")
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, name)
 }
 
 func downloadNamesEqual(left, right string) bool {
@@ -971,7 +1170,7 @@ func downloadNamesEqual(left, right string) bool {
 	if normalizeDownloadName(left) == normalizeDownloadName(right) {
 		return true
 	}
-	return downloadIllegalNameChars.ReplaceAllString(left, "") == downloadIllegalNameChars.ReplaceAllString(right, "")
+	return stripDownloadNameNoise(left) == stripDownloadNameNoise(right)
 }
 
 // findDownloadedFile returns a completed download for the declared name. It
@@ -1026,7 +1225,7 @@ func findDownloadedFile(dir, name, stem string, wantSize *int64) (string, os.Fil
 
 func isDuplicateDownloadName(fileName, stem, extension string) bool {
 	normalized := normalizeDownloadName(fileName)
-	prefix := normalizeDownloadName(stem) + " ("
+	prefix := normalizeDownloadName(stem) + "("
 	if !strings.HasPrefix(normalized, prefix) {
 		return false
 	}

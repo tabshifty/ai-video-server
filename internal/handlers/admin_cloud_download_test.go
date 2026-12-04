@@ -41,6 +41,10 @@ func (f *fakeBatchCloudDownloadService) Retry(context.Context, int64) (models.Cl
 	return models.CloudDownloadTask{}, nil
 }
 
+func (f *fakeBatchCloudDownloadService) ForceRetry(context.Context, int64) (models.CloudDownloadTask, error) {
+	return models.CloudDownloadTask{}, f.err
+}
+
 func (f *fakeBatchCloudDownloadService) List(context.Context, string, int, int) ([]models.CloudDownloadTask, int, error) {
 	return nil, 0, nil
 }
