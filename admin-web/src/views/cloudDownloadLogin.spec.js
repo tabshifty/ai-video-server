@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { computed, reactive, ref } from 'vue'
+import { computed, nextTick, reactive, ref } from 'vue'
 // 用真实实现注入，不要 stub：之前 stub 成 () => null 把一个运行期
 // ReferenceError（列表页忘记 import）完全遮住了。
 import {
@@ -9,6 +9,7 @@ import {
   normalizedIngestBatchID,
   resolveIngestStatusMeta
 } from './ed2kIngest.helpers'
+import { cloudDownloadRowKey, resolveCloudShiftRangeSelection } from './cloudDownloadSelection.helpers'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Run the page's actual setup/lifecycle with controlled API responses.
@@ -24,7 +25,7 @@ function createPage() {
     listCloudIngestBatches: vi.fn().mockResolvedValue({ items: [] })
   }
   const bindings = {
-    computed, reactive, ref, useRouter: () => ({}),
+    computed, nextTick, reactive, ref, useRouter: () => ({}),
     useRoute: () => ({ query: {} }),
     watch: () => () => {},
     resolveIngestStatusMeta,
@@ -32,6 +33,10 @@ function createPage() {
     ingestBatchKey,
     ingestBatchLabel,
     ingestBatchSelectedLabel,
+    cloudDownloadRowKey,
+    resolveCloudShiftRangeSelection,
+    // 页面在 Node 里跑生命周期，Shift 键监听的全局对象需要显式提供。
+    window: { addEventListener: vi.fn(), removeEventListener: vi.fn() },
     onMounted: fn => mounted.push(fn), onUnmounted: fn => unmounted.push(fn),
     hasActiveImportTasks: () => false, hasActiveCloudFileDeletions: () => false, ...api
   }

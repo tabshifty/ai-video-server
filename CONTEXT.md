@@ -1750,3 +1750,12 @@
 - 服务边界: handler 逐任务复用单条 `DeleteCloudFile`；单条失败仅记 `failed` item，不阻断其他成功任务；不新增 DB schema，与单条共享 one-per-task 清理记录。
 - 前端边界: 选择列仅 `canDeleteCloudDownloadFile`；`BulkActionBar` + 批量确认弹窗；响应后合并 `task` + `file_deletion` 摘要并刷新列表，然后清空选择。
 - 验证: `go test ./... -count=1`、`cd admin-web && npx vitest run`、`npm run build` 通过。
+
+### 115 云下载列表 Shift 区间勾选
+
+- 列表勾选的区间语义：先普通点击一行确定锚点，再按住 Shift 点击另一行，锚点到该行之间「可勾选」的行整体加入或移出选择；锚点本身不随区间点击移动，因此可以反复以同一锚点扩展或收缩区间。
+- 区间只在当前页可见顺序内成立（`list` 顺序），跨页不成立：翻页、换筛选、改每页条数都会清空选择并复位锚点。锚点按行 `id` 保存而不是下标，轮询刷新后下标会漂移、id 不会；锚点或当前行不在当前页时退化为单行勾选。
+- 不可勾选行（`canDeleteCloudFileRow` 为假，例如未完成、已在清理中）必须被区间跳过：el-table 通过 ref 暴露的 `toggleRowSelection(row, selected)` 默认 `ignoreSelectable = true`，直接重放会把禁用行也勾上，所以要先用 `selectable` 过滤再重放。
+- el-table 的事件顺序是 `select` 先于 `selection-change`（`store.toggleRowSelection` 内先发 `select` 再发 `selection-change`），所以区间计算要以「点击前的已选集合」为基线，被点击的那一行由区间本身覆盖。
+- 区间重放期间（`clearSelection` + 逐行 `toggleRowSelection`）会触发多次中间态 `selection-change`，必须用同步标记忽略，否则空选择中间态会把锚点复位、把已选集合清空；重放结束后以 `getSelectionRows()` 为准回写，保证批量操作条数量与界面复选框一致。
+- Shift 键状态用 window 级 `keydown/keyup/blur` 跟踪（与 `VideoList.vue` 同一模式），组件卸载时必须移除监听。

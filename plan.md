@@ -1,5 +1,13 @@
 # plan.md
 
+## 2026-12-04 10:50 +0800 115 云下载列表勾选支持 Shift 区间选择
+- 需求：115 云下载列表的勾选框要能按住 Shift 做范围选择，替代逐行点击。
+- 方案：新增 `admin-web/src/views/cloudDownloadSelection.helpers.js` 纯函数（按行 id 定位当前页顺序、区间加入／移出、跳过不可勾选行）；`CloudDownloadList.vue` 用 window `keydown/keyup/blur` 跟踪 Shift、按行 id 记录锚点，在 `@select` 里计算区间后用 `clearSelection` + `toggleRowSelection` 重放；区间只覆盖当前页可见顺序，锚点不在当前页时退化为单行勾选。
+- 边界：不可勾选行（`canDeleteCloudFileRow` 为假）不参与区间；`select` 先于 `selection-change` 触发，因此区间以点击前的已选集合为基线；重放期间忽略中间态 `selection-change`，结束后以 `getSelectionRows()` 为准；表头全选把锚点设为当前页首行，清空选择时锚点复位。
+- 影响文件：`admin-web/src/views/CloudDownloadList.vue`、`cloudDownloadSelection.helpers.js`(新增)、`cloudDownloadSelection.helpers.spec.js`(新增)、`cloudDownloadShiftSelection.spec.js`(新增)、`cloudDownloadList.spec.js`、`cloudDownloadLogin.spec.js`（Node 生命周期 harness 需注入 `window`/`nextTick`/新 helper）、`CONTEXT.md`、`plan.md`。
+- 验证：`cd admin-web && npx vitest run`（70 文件 / 935 用例通过，含 6 项真实执行 setup 的区间勾选行为测试）、`npm run build` 通过。
+- 未做：未在真实浏览器里手工点验；跨页区间不成立（翻页本就清空选择），未新增跨页选择能力。
+
 ## 2026-12-03 19:44 +0800 Hermes 真人验证自动点击已安装并验证
 - 实现：Cloudflare 官方可见组件通过同一 CDP 会话定位，鼠标四段移动后悬停 120 毫秒、按下 80 毫秒再松开；每次抓取最多一次点击，有限等待后继续站点确认访问或报错进入既有 Telegram 提醒。版块、帖子、预览图共用处理。
 - 红绿验证：原门禁函数在 6 项新增挑战回归中全部失败，新版 13 项 Node 测试与 6 项 Python 提醒测试均通过。真实独立 Chrome 使用 closed shadow root 与跨域 iframe 的本地拦截页面，验证鼠标点击、确认访问和正文恢复通过；实验初次因响应缺 UTF-8 解码失败，补齐测试响应 charset 后通过。

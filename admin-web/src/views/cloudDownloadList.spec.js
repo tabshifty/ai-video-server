@@ -203,4 +203,22 @@ describe('115 云下载列表页', () => {
     expect(template).toContain('@click="confirmBatchDeleteCloudFiles"')
   })
 
+  it('勾选支持 Shift 区间选择，且只覆盖当前页可勾选行', () => {
+    expect(script).toContain("from './cloudDownloadSelection.helpers'")
+    expect(script).toContain('resolveCloudShiftRangeSelection')
+    expect(script).toContain('shiftKeyPressed')
+    expect(script).toContain('selectionAnchorID')
+    expect(script).toContain('function onCloudFileRowSelect(selection, row)')
+    expect(script).toContain('function onCloudFileSelectAll(selection)')
+    expect(script).toContain("window.addEventListener('keydown', updateShiftKeyState)")
+    expect(script).toContain("window.addEventListener('keyup', updateShiftKeyState)")
+    expect(script).toContain("window.addEventListener('blur', updateShiftKeyFromBlur)")
+    expect(script).toContain("window.removeEventListener('keydown', updateShiftKeyState)")
+    expect(script).toContain("window.removeEventListener('keyup', updateShiftKeyState)")
+    expect(script).toContain("window.removeEventListener('blur', updateShiftKeyFromBlur)")
+    expect(script).toContain('isSelectable: canDeleteCloudFileRow')
+    expect(template).toContain('@select="onCloudFileRowSelect"')
+    expect(template).toContain('@select-all="onCloudFileSelectAll"')
+  })
+
 })

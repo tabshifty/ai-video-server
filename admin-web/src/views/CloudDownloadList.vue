@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { MoreFilled } from '@element-plus/icons-vue'
@@ -40,6 +40,10 @@ import {
   hasActiveCloudFileDeletions
 } from './cloudDownloadFileDeletion.helpers'
 import { canConfirmLocalFileDeletion, canDeleteCloudDownloadLocalFile, localFileDeletionSizeLabel } from './cloudDownloadLocalFileDeletion.helpers'
+import {
+  cloudDownloadRowKey,
+  resolveCloudShiftRangeSelection
+} from './cloudDownloadSelection.helpers'
 import { canStartDramaImport, dramaImportLabel, dramaImportStatusMeta } from './cloudDramaImport.helpers'
 import { extractApiErrorMessage } from './toolbox.helpers'
 import {
@@ -101,6 +105,9 @@ const deleteCloudFileError = ref('')
 const blockedCloudFileDeletionIds = ref([])
 const cloudTableRef = ref(null)
 const selectedCloudFileRows = ref([])
+const selectionAnchorID = ref('')
+const selectionSyncing = ref(false)
+const shiftKeyPressed = ref(false)
 const batchDeleteCloudFileDialogVisible = ref(false)
 const batchDeleteCloudFileError = ref('')
 const batchDeletingCloudFiles = ref(false)
@@ -494,12 +501,85 @@ const cloudFileBulkActions = computed(() => [
 ])
 
 function onCloudFileSelectionChange(rows) {
+  // 区间重放期间表格会先清空再逐行勾选，这些中间态不能覆盖计算结果。
+  if (selectionSyncing.value) {
+    return
+  }
   selectedCloudFileRows.value = Array.isArray(rows) ? rows : []
+  if (selectedCloudFileRows.value.length === 0) {
+    selectionAnchorID.value = ''
+  }
 }
 
 function clearCloudFileSelection() {
   selectedCloudFileRows.value = []
+  selectionAnchorID.value = ''
   cloudTableRef.value?.clearSelection?.()
+}
+
+function updateShiftKeyState(event) {
+  shiftKeyPressed.value = !!event?.shiftKey
+}
+
+function updateShiftKeyFromBlur() {
+  shiftKeyPressed.value = false
+}
+
+function selectedCloudFileIDs() {
+  return selectedCloudFileRows.value.map(cloudDownloadRowKey).filter((id) => id !== '')
+}
+
+// 按 id 重放勾选：区间选择后表格要回到与计算结果一致的状态。
+function applyCloudFileSelectionByIDs(ids) {
+  const selectedSet = new Set(ids)
+  const computedRows = list.value.filter(
+    (row) => selectedSet.has(cloudDownloadRowKey(row)) && canDeleteCloudFileRow(row)
+  )
+  selectionSyncing.value = true
+  selectedCloudFileRows.value = computedRows
+  nextTick(() => {
+    cloudTableRef.value?.clearSelection?.()
+    for (const row of computedRows) {
+      cloudTableRef.value?.toggleRowSelection?.(row, true)
+    }
+    // 以表格实际勾选为准，避免计算结果与界面复选框不一致。
+    const applied = cloudTableRef.value?.getSelectionRows?.()
+    selectedCloudFileRows.value = Array.isArray(applied) ? applied : computedRows
+    if (selectedCloudFileRows.value.length === 0) {
+      selectionAnchorID.value = ''
+    }
+    selectionSyncing.value = false
+  })
+}
+
+// Shift 区间选择只覆盖当前页可见顺序；锚点不在当前页时退化为单行勾选。
+function onCloudFileRowSelect(selection, row) {
+  const rowID = cloudDownloadRowKey(row)
+  if (!rowID) {
+    return
+  }
+  const isSelected = Array.isArray(selection) && selection.some((item) => cloudDownloadRowKey(item) === rowID)
+  if (shiftKeyPressed.value) {
+    const rangeIDs = resolveCloudShiftRangeSelection({
+      rows: list.value,
+      anchorID: selectionAnchorID.value,
+      currentID: rowID,
+      selectedIDs: selectedCloudFileIDs(),
+      selecting: isSelected,
+      isSelectable: canDeleteCloudFileRow
+    })
+    if (rangeIDs) {
+      applyCloudFileSelectionByIDs(rangeIDs)
+      return
+    }
+  }
+  selectionAnchorID.value = rowID
+}
+
+function onCloudFileSelectAll(selection) {
+  selectionAnchorID.value = Array.isArray(selection) && selection.length > 0
+    ? cloudDownloadRowKey(list.value[0])
+    : ''
 }
 
 function openBatchDeleteCloudFileDialog() {
@@ -805,6 +885,9 @@ onMounted(() => {
   loadBrowserState()
   loadIngestBatchOptions()
   browserTimer = setInterval(loadBrowserState, BROWSER_POLL_INTERVAL_MS)
+  window.addEventListener('keydown', updateShiftKeyState)
+  window.addEventListener('keyup', updateShiftKeyState)
+  window.addEventListener('blur', updateShiftKeyFromBlur)
 })
 
 watch(
@@ -820,6 +903,9 @@ onUnmounted(() => {
   disposed = true
   loadSeq += 1
   clearInterval(browserTimer)
+  window.removeEventListener('keydown', updateShiftKeyState)
+  window.removeEventListener('keyup', updateShiftKeyState)
+  window.removeEventListener('blur', updateShiftKeyFromBlur)
   if (timer) {
     clearInterval(timer)
     timer = null
@@ -940,6 +1026,8 @@ onUnmounted(() => {
               row-key="id"
               border
               @selection-change="onCloudFileSelectionChange"
+              @select="onCloudFileRowSelect"
+              @select-all="onCloudFileSelectAll"
             >
               <el-table-column type="selection" width="44" reserve-selection :selectable="canDeleteCloudFileRow" />
               <el-table-column type="expand" width="44">
