@@ -1743,3 +1743,10 @@
 - `Hermes 访问验证人工提醒`：监控和历史补漏共用 `cdp_fetch` 的失败提醒，确认门禁失败或版块页权限／验证阻塞时通过现有 Telegram 目标请求人工打开 CDP 9222 检查，不将帖子阅读权限不足当成全站真人验证。两任务使用独立提醒文件锁与发送时间状态，持续阻塞每小时最多一次；仅退出码 0、`success=true` 且非 `skipped` 才计时。提醒失败不能吞掉原始抓取错误、推进历史游标或改变业务队列。源码及可回滚安装器在 `integrations/hermes-sehuatang-cdp/`。
 
 - `Hermes Cloudflare 真人验证点击`：真人验证 iframe 位于 closed shadow root，普通 `querySelector`／Playwright locator 无法定位；须通过同一 CDP WebSocket 会话执行 `DOM.getDocument(pierce=true)`、`DOM.getBoxModel` 与鼠标事件，跨会话复用 nodeId 不可靠。仅在挑战页点击来源为官方 challenges.cloudflare.com、尺寸符合现场 300×65 的可见组件；分段移动、悬停后短按松开，每次抓取最多一次，再等待并处理站点确认访问。未知组件或持续挑战以 `confirmation gate` 错误退出，保持 Telegram 人工提醒兼容；本地浏览器测试必须用 UTF-8 响应头，避免中文挑战文案被错误解码导致检测假阴性。
+
+### 115 云下载批量移入回收站
+
+- 接口边界: `POST /api/v1/admin/cloud-downloads/batch/cloud-file-delete`，body `{task_ids:[...], confirm:true}`；单次最多 50，重复 `task_id` 去重；HTTP 200 返回 `items` + `summary`。
+- 服务边界: handler 逐任务复用单条 `DeleteCloudFile`；单条失败仅记 `failed` item，不阻断其他成功任务；不新增 DB schema，与单条共享 one-per-task 清理记录。
+- 前端边界: 选择列仅 `canDeleteCloudDownloadFile`；`BulkActionBar` + 批量确认弹窗；响应后合并 `task` + `file_deletion` 摘要并刷新列表，然后清空选择。
+- 验证: `go test ./... -count=1`、`cd admin-web && npx vitest run`、`npm run build` 通过。

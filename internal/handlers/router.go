@@ -363,6 +363,7 @@ func (a *API) Register(r *gin.Engine) {
 			admin.POST("/cloud-downloads/:id/import/preview", a.AdminCloudDownloadImportPreview)
 			admin.POST("/cloud-downloads/:id/import", a.AdminCloudDownloadImport)
 			admin.POST("/cloud-downloads/:id/cloud-file/delete", a.AdminCloudDownloadDeleteCloudFile)
+			admin.POST("/cloud-downloads/batch/cloud-file-delete", a.AdminCloudDownloadBatchDeleteCloudFile)
 			admin.GET("/cloud-downloads/:id/local-file", a.AdminCloudDownloadLocalFilePreview)
 			admin.POST("/cloud-downloads/:id/local-file/delete", a.AdminCloudDownloadDeleteLocalFile)
 			admin.GET("/cloud-downloads/browser", a.AdminCloudDownloadBrowser)

@@ -59,6 +59,7 @@ import {
   getLatestOrphanFileScan,
   importCloudDownload,
   deleteCloudDownloadCloudFile,
+  deleteCloudDownloadCloudFiles,
   deleteCloudDownloadLocalFile,
   getCloudDownloadLocalFile,
   keepAdminPendingDeleteShort,
@@ -697,6 +698,16 @@ describe('cloud download import apis', () => {
       '/admin/cloud-downloads/42/cloud-file/delete',
       { confirm: true },
       { timeout: 120000 }
+    )
+  })
+
+  it('posts an explicit confirmation for a batch recycle-bin move', async () => {
+    await deleteCloudDownloadCloudFiles([42, 43])
+
+    expect(post).toHaveBeenCalledWith(
+      '/admin/cloud-downloads/batch/cloud-file-delete',
+      { task_ids: [42, 43], confirm: true },
+      { timeout: 0 }
     )
   })
 

@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { MoreFilled } from '@element-plus/icons-vue'
 import AdminTablePagination from '../components/AdminTablePagination.vue'
+import BulkActionBar from '../components/base/BulkActionBar.vue'
 import Layout from '../components/Layout.vue'
 import EmptyState from '../components/base/EmptyState.vue'
 import SectionCard from '../components/base/SectionCard.vue'
@@ -13,6 +14,7 @@ import CloudDownloadImportDialog from '../components/CloudDownloadImportDialog.v
 import DramaImportDialog from '../components/DramaImportDialog.vue'
 import {
   deleteCloudDownloadCloudFile,
+  deleteCloudDownloadCloudFiles,
   deleteCloudDownloadLocalFile,
   getCloudBrowserState,
   getCloudDownloadLocalFile,
@@ -97,6 +99,11 @@ const deleteCloudFileDialogVisible = ref(false)
 const deleteCloudFileTask = ref(null)
 const deleteCloudFileError = ref('')
 const blockedCloudFileDeletionIds = ref([])
+const cloudTableRef = ref(null)
+const selectedCloudFileRows = ref([])
+const batchDeleteCloudFileDialogVisible = ref(false)
+const batchDeleteCloudFileError = ref('')
+const batchDeletingCloudFiles = ref(false)
 const deleteLocalFileDialogVisible = ref(false)
 const deleteLocalFileTask = ref(null)
 const deleteLocalFilePreview = ref(null)
@@ -230,6 +237,7 @@ async function refreshAll() {
 
 function applyStatusFilter() {
   query.page = 1
+  clearCloudFileSelection()
   list.value = []
   total.value = 0
   loaded.value = false
@@ -309,6 +317,7 @@ function applyRouteBatchQuery() {
 
 function setPage(page) {
   query.page = page
+  clearCloudFileSelection()
   list.value = []
   total.value = 0
   loaded.value = false
@@ -319,6 +328,7 @@ function setPage(page) {
 function setPageSize(size) {
   query.page_size = Number(size) || query.page_size
   query.page = 1
+  clearCloudFileSelection()
   list.value = []
   total.value = 0
   loaded.value = false
@@ -472,6 +482,72 @@ const deleteCloudFileWarning = computed(() => {
   }
   return '仅影响 115 云盘源文件，不会删除本地文件或导入记录；可在 115 回收站恢复。移入后不能从 115 重新下载。'
 })
+
+const cloudFileBulkActions = computed(() => [
+  {
+    label: '批量移入 115 回收站',
+    type: 'danger',
+    loading: batchDeletingCloudFiles.value,
+    disabled: batchDeletingCloudFiles.value || selectedCloudFileRows.value.length === 0,
+    onClick: openBatchDeleteCloudFileDialog
+  }
+])
+
+function onCloudFileSelectionChange(rows) {
+  selectedCloudFileRows.value = Array.isArray(rows) ? rows : []
+}
+
+function clearCloudFileSelection() {
+  selectedCloudFileRows.value = []
+  cloudTableRef.value?.clearSelection?.()
+}
+
+function openBatchDeleteCloudFileDialog() {
+  const rows = selectedCloudFileRows.value.filter(canDeleteCloudFileRow)
+  if (rows.length === 0 || batchDeletingCloudFiles.value) return
+  selectedCloudFileRows.value = rows
+  batchDeleteCloudFileError.value = ''
+  batchDeleteCloudFileDialogVisible.value = true
+}
+
+async function confirmBatchDeleteCloudFiles() {
+  const rows = selectedCloudFileRows.value.filter(canDeleteCloudFileRow)
+  if (rows.length === 0 || batchDeletingCloudFiles.value) return
+  batchDeletingCloudFiles.value = true
+  batchDeleteCloudFileError.value = ''
+  try {
+    const data = await deleteCloudDownloadCloudFiles(rows.map((row) => row.id))
+    const items = Array.isArray(data?.items) ? data.items : []
+    for (const item of items) {
+      if (item?.task) applyDeletedTask(item.task)
+    }
+    const summary = data?.summary && typeof data.summary === 'object' ? data.summary : {}
+    const total = Number(summary.total ?? items.length)
+    const deleted = Number(summary.deleted ?? items.filter((item) => item?.status === 'deleted').length)
+    const failed = Number(summary.failed ?? items.filter((item) => item?.status === 'failed').length)
+    batchDeleteCloudFileDialogVisible.value = false
+    clearCloudFileSelection()
+    if (failed > 0) {
+      const firstFailure = items.find((item) => item?.status === 'failed' && String(item?.message || '').trim())
+      ElMessage.warning(firstFailure?.message || String(deleted) + '/' + String(total) + ' ' + '移入 115 回收站失败')
+    } else {
+      ElMessage.success('已移入 115 回收站')
+    }
+    await load()
+  } catch (error) {
+    const message = extractErrorMessage(error, '移入 115 回收站失败')
+    batchDeleteCloudFileError.value = message
+    ElMessage.error(message)
+    await loadBrowserState()
+    await load()
+  } finally {
+    batchDeletingCloudFiles.value = false
+  }
+}
+
+function resetBatchDeleteCloudFileDialog() {
+  batchDeleteCloudFileError.value = ''
+}
 
 function openDeleteCloudFileDialog(row) {
   if (deletingCloudFileId.value || !canDeleteCloudFileRow(row)) return
@@ -857,7 +933,15 @@ onUnmounted(() => {
 
         <template v-else>
           <div class="table-wrap">
-            <el-table v-loading="loading" :data="list" border>
+            <el-table
+              ref="cloudTableRef"
+              v-loading="loading"
+              :data="list"
+              row-key="id"
+              border
+              @selection-change="onCloudFileSelectionChange"
+            >
+              <el-table-column type="selection" width="44" reserve-selection :selectable="canDeleteCloudFileRow" />
               <el-table-column type="expand" width="44">
                 <template #default="{ row }">
                   <dl class="cloud-detail">
@@ -1097,6 +1181,8 @@ onUnmounted(() => {
           </div>
         </template>
       </SectionCard>
+
+      <BulkActionBar :count="selectedCloudFileRows.length" :actions="cloudFileBulkActions" />
     </div>
 
     <el-dialog
@@ -1180,6 +1266,53 @@ onUnmounted(() => {
           :loading="deletingCloudFileId === deleteCloudFileTask?.id"
           :disabled="Boolean(deletingCloudFileId)"
           @click="confirmDeleteCloudFile"
+        >
+          移入回收站
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="batchDeleteCloudFileDialogVisible"
+      title="移入 115 回收站"
+      width="min(32rem, calc(100vw - 2rem))"
+      destroy-on-close
+      :close-on-click-modal="!batchDeletingCloudFiles"
+      :close-on-press-escape="!batchDeletingCloudFiles"
+      :show-close="!batchDeletingCloudFiles"
+      @closed="resetBatchDeleteCloudFileDialog"
+    >
+      <div class="cloud-file-delete">
+        <p class="cloud-file-delete__lead">
+          确认将以下 115 云盘源文件移入回收站？
+        </p>
+        <ul class="cloud-file-delete__batch-list">
+          <li v-for="task in selectedCloudFileRows" :key="task.id">
+            {{ cloudDownloadFileName(task) }}
+          </li>
+        </ul>
+        <el-alert
+          type="warning"
+          :closable="false"
+          show-icon
+          :title="deleteCloudFileWarning"
+        />
+        <el-alert
+          v-if="batchDeleteCloudFileError"
+          type="error"
+          :closable="false"
+          :title="batchDeleteCloudFileError"
+        />
+      </div>
+      <template #footer>
+        <el-button :disabled="batchDeletingCloudFiles" @click="batchDeleteCloudFileDialogVisible = false">
+          取消
+        </el-button>
+        <el-button
+          type="danger"
+          :loading="batchDeletingCloudFiles"
+          :disabled="batchDeletingCloudFiles || selectedCloudFileRows.length === 0"
+          @click="confirmBatchDeleteCloudFiles"
         >
           移入回收站
         </el-button>
@@ -1426,6 +1559,20 @@ onUnmounted(() => {
 
 .cloud-file-delete__path {
   overflow-wrap: anywhere;
+}
+
+.cloud-file-delete__batch-list {
+  max-height: 12rem;
+  overflow: auto;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-soft);
+  color: var(--text-secondary);
+  font-size: var(--text-small);
+  line-height: 1.6;
+  list-style: disc inside;
 }
 
 .cloud-file-delete__file dd {

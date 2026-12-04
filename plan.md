@@ -1549,3 +1549,9 @@
 - 进度：移除视频、图片、演员、合集、用户、任务、论坛、云下载、图片合集、密码库等单表列表页 SectionCard 的重复标题与泛说明；总数统一由分页栏显示，图片批量取消选择并入 BulkActionBar。
 - 影响文件：`admin-web/src/views/{VideoList,ImageManage,ActorManage,CollectionManage,UserManage,TaskMonitor,ForumPostList,CloudDownloadList,ImageCollectionManage,ToolboxPasswordVault}.vue`、`admin-web/src/views/listPageChrome.spec.js`、`admin-web/src/views/videoListPage.spec.js`、`CONTEXT.md`、`plan.md`。
 - 验证：`npx vitest run` 通过（63 文件 / 868 用例）；`npm run build` 通过；等待用户确认后再部署。
+
+## 2026-12-04 10:30 +0800 115 云下载 批量 移入回收站
+
+- 进度: 管理端 115 云下载列表新增多选、BulkActionBar、批量确认弹窗；后端新增 `POST /api/v1/admin/cloud-downloads/batch/cloud-file-delete`，请求 `{task_ids, confirm:true}`，单次最多 50 并去重，逐任务复用 `DeleteCloudFile`，响应 `items` + `summary`；单条失败不阻断其他成功任务，HTTP 200。
+- 影响文件: `internal/models/cloud_download_file_deletion.go`、`internal/handlers/admin_cloud_file_deletion.go`、`internal/handlers/router.go`、`internal/handlers/admin_cloud_file_deletion_test.go`、`admin-web/src/api/admin.js`、`admin-web/src/api/admin.spec.js`、`admin-web/src/views/CloudDownloadList.vue`、`admin-web/src/views/cloudDownloadList.spec.js`、`CONTEXT.md`、`plan.md`。
+- 验证: `go test ./... -count=1`、`go build ./...`、`go vet ./internal/handlers ./internal/models`、`cd admin-web && npx vitest run`、`npm run build` 通过；`git diff --check`、UTF-8 乱码扫描待提交前复核。

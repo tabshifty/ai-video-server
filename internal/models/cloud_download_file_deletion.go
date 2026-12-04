@@ -16,6 +16,17 @@ const (
 	CloudFileFailed   = "failed"
 )
 
+// CloudFileDeletionBatchLimit is the maximum number of tasks one explicit
+// batch recycle-bin request may contain. It is enforced by the handler and
+// the service.
+const CloudFileDeletionBatchLimit = 50
+
+// Per-task outcomes for an explicit batch recycle-bin request.
+const (
+	CloudFileBatchDeleted = "deleted"
+	CloudFileBatchFailed  = "failed"
+)
+
 var (
 	// ErrCloudFileDeleteNotFound means the download task id does not exist.
 	ErrCloudFileDeleteNotFound = errors.New("cloud: download task not found for file deletion")
@@ -64,6 +75,31 @@ type CloudDownloadFileDeletionSummary struct {
 	Note         string     `json:"note,omitempty"`
 	FinishedAt   *time.Time `json:"finished_at,omitempty"`
 	UpdatedAt    time.Time  `json:"updated_at"`
+}
+
+// CloudDownloadFileDeletionBatchItem is one task's outcome in a batch
+// recycle-bin request. Task is present when the task was resolved and the
+// caller can merge its updated file_deletion summary into the list.
+type CloudDownloadFileDeletionBatchItem struct {
+	TaskID  int64              `json:"task_id"`
+	Status  string             `json:"status"`
+	Message string             `json:"message,omitempty"`
+	Task    *CloudDownloadTask `json:"task,omitempty"`
+}
+
+// CloudDownloadFileDeletionBatchSummary counts per-task outcomes.
+type CloudDownloadFileDeletionBatchSummary struct {
+	Total   int `json:"total"`
+	Deleted int `json:"deleted"`
+	Failed  int `json:"failed"`
+}
+
+// CloudDownloadFileDeletionBatchResult is returned by the batch endpoint.
+// Individual failures are represented as failed items so one bad task does
+// not hide successful recycle-bin moves.
+type CloudDownloadFileDeletionBatchResult struct {
+	Items   []CloudDownloadFileDeletionBatchItem  `json:"items"`
+	Summary CloudDownloadFileDeletionBatchSummary `json:"summary"`
 }
 
 // CloudFileDeletionTerminal reports whether the cleanup is finished.

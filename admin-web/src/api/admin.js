@@ -243,6 +243,8 @@ export const previewCloudDownloadImport = (id) => request.post(`/admin/cloud-dow
 export const importCloudDownload = (id, payload) => request.post(`/admin/cloud-downloads/${id}/import`, payload)
 export const deleteCloudDownloadCloudFile = (id) =>
   request.post(`/admin/cloud-downloads/${id}/cloud-file/delete`, { confirm: true }, { timeout: 120000 })
+export const deleteCloudDownloadCloudFiles = (taskIds) =>
+  request.post('/admin/cloud-downloads/batch/cloud-file-delete', { task_ids: taskIds, confirm: true }, { timeout: 0 })
 export const getCloudDownloadLocalFile = (id) => request.get(`/admin/cloud-downloads/${id}/local-file`)
 export const deleteCloudDownloadLocalFile = (id) =>
   request.post(`/admin/cloud-downloads/${id}/local-file/delete`, { confirm: true })

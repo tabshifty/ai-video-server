@@ -184,4 +184,23 @@ describe('115 云下载列表页', () => {
     expect(script).toContain('resolveIngestStatusMeta')
     expect(script).toContain('ingestBatchSelectedLabel')
   })
+
+  it('allows selecting completed rows and batches their 115 recycle-bin move', () => {
+    expect(script).toContain("import BulkActionBar from '../components/base/BulkActionBar.vue'")
+    expect(script).toContain('deleteCloudDownloadCloudFiles')
+    expect(script).toContain('selectedCloudFileRows')
+    expect(script).toContain('cloudFileBulkActions')
+    expect(script).toContain('confirmBatchDeleteCloudFiles')
+    expect(script).toContain('deleteCloudDownloadCloudFiles(rows.map((row) => row.id))')
+    expect(template).toContain('ref="cloudTableRef"')
+    expect(template).toContain('row-key="id"')
+    expect(template).toContain('type="selection"')
+    expect(template).toContain(':selectable="canDeleteCloudFileRow"')
+    expect(template).toContain('@selection-change="onCloudFileSelectionChange"')
+    expect(template).toContain('<BulkActionBar :count="selectedCloudFileRows.length" :actions="cloudFileBulkActions" />')
+    expect(template).toContain('batchDeleteCloudFileDialogVisible')
+    expect(template).toContain('cloud-file-delete__batch-list')
+    expect(template).toContain('@click="confirmBatchDeleteCloudFiles"')
+  })
+
 })
