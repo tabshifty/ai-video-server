@@ -1,5 +1,11 @@
 # plan.md
 
+## 2026-12-09 14:28 +0800 批量视频方向修正：需求访谈第一轮确认
+- 进度：用户确认支持列表多选和筛选结果全选、每批统一相对旋转角度、少数不同角度的视频移出当前批次单独处理；逐项预检，异常不阻塞其余项，重编码明确确认，提交前展示汇总。
+- 范围：本轮仅记录需求与领域术语；后台执行、选择快照、预检交互、失败恢复及进度入口仍待后续访谈，不实施功能。
+- 影响文件：`docs/batch-video-rotation-design.md`、`CONTEXT.md`、`plan.md`。
+- 验证：`git diff --check` 及三个文档 UTF-8／乱码检查通过；纯文档无需构建。已有未跟踪目录 `docs/examples/` 不纳入。
+
 ## 2026-12-04 10:50 +0800 115 云下载列表勾选支持 Shift 区间选择
 - 需求：115 云下载列表的勾选框要能按住 Shift 做范围选择，替代逐行点击。
 - 方案：新增 `admin-web/src/views/cloudDownloadSelection.helpers.js` 纯函数（按行 id 定位当前页顺序、区间加入／移出、跳过不可勾选行）；`CloudDownloadList.vue` 用 window `keydown/keyup/blur` 跟踪 Shift、按行 id 记录锚点，在 `@select` 里计算区间后用 `clearSelection` + `toggleRowSelection` 重放；区间只覆盖当前页可见顺序，锚点不在当前页时退化为单行勾选。
