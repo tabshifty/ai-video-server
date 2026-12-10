@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -2535,7 +2536,13 @@ func (s *ArchiveImportService) extractZipArchiveWithPassword(ctx context.Context
 			return "", fmt.Errorf("create zip parent dir: %w", err)
 		}
 		if err := extractZipEntryWithUnzip(ctx, archivePath, entry.file.Name, entry.targetPath, password); err != nil {
-			return "", err
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) || exitErr.ExitCode() != 11 {
+				return "", err
+			}
+			if err := extractZipEntryWithPortableName(ctx, entry.file, entry.targetPath, password); err != nil {
+				return "", err
+			}
 		}
 	}
 
@@ -2652,24 +2659,104 @@ func (s *ArchiveImportService) extractWithUnzip(ctx context.Context, archivePath
 }
 
 func extractZipEntryWithUnzip(ctx context.Context, archivePath, rawName, targetPath, password string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	out, err := os.Create(targetPath)
 	if err != nil {
 		return fmt.Errorf("create zip entry file: %w", err)
 	}
 
-	args := []string{"-p", "-qq", "-P", password, archivePath, rawName}
+	// unzip 自行解释通配符，exec 不经过 shell 也必须按字面转义名称。
+	pattern := strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`, `]`, `\]`).Replace(rawName)
+	args := []string{"-p", "-qq", "-P", password, archivePath, pattern}
 	cmd := exec.CommandContext(ctx, "unzip", args...)
 	var stderr bytes.Buffer
 	cmd.Stdout = out
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		_ = out.Close()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		// -qq 可能抑制错误密码诊断；82 是 unzip 明确的密码失败退出码。
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			if exitErr.ExitCode() == 82 {
+				return ErrArchivePasswordRequired
+			}
+			// CRC 诊断附带的“may instead be incorrect password”只是猜测。
+			if exitErr.ExitCode() == 2 && strings.Contains(strings.ToLower(stderr.String()), "bad crc") {
+				detail := strings.ReplaceAll(stderr.String(), "(may instead be incorrect password)", "")
+				return fmt.Errorf("extract zip entry with unzip: %w: %s", err, sanitizeArchiveText(detail))
+			}
+		}
 		return archiveCommandError("extract zip entry with unzip", err, stderr.String())
 	}
 	if err := out.Close(); err != nil {
 		return fmt.Errorf("close zip entry file: %w", err)
 	}
 	return nil
+}
+
+// extractZipEntryWithPortableName 避开 unzip 对 Windows/GBK 名称的隐式转码。
+// 仅复制当前条目的原始压缩数据，不解密、不重压缩，也不修改原归档。
+func extractZipEntryWithPortableName(ctx context.Context, entry *zip.File, targetPath, password string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	temp, err := os.CreateTemp(filepath.Dir(targetPath), ".archive-zip-entry-*.zip")
+	if err != nil {
+		return fmt.Errorf("create zip entry fallback: %w", err)
+	}
+	defer os.Remove(temp.Name())
+	defer temp.Close()
+	header := entry.FileHeader
+	header.Name = "entry"
+	header.Comment = ""
+	// 旧 Unicode 路径字段可能覆盖新名称；AES 等其它扩展字段必须保留。
+	header.Extra = nil
+	for extra := entry.Extra; len(extra) >= 4; {
+		size := 4 + int(binary.LittleEndian.Uint16(extra[2:4]))
+		if size > len(extra) {
+			return fmt.Errorf("read zip entry extra: %w", zip.ErrFormat)
+		}
+		if binary.LittleEndian.Uint16(extra[:2]) != 0x7075 {
+			header.Extra = append(header.Extra, extra[:size]...)
+		}
+		extra = extra[size:]
+	}
+	raw, err := entry.OpenRaw()
+	if err != nil {
+		return fmt.Errorf("read raw zip entry: %w", err)
+	}
+	writer := zip.NewWriter(temp)
+	dest, err := writer.CreateRaw(&header)
+	if err != nil {
+		return fmt.Errorf("create raw zip entry: %w", err)
+	}
+	if _, err := io.Copy(dest, archiveContextReader{ctx: ctx, reader: raw}); err != nil {
+		return fmt.Errorf("copy raw zip entry: %w", err)
+	}
+	if err := writer.Close(); err != nil {
+		return fmt.Errorf("finish zip entry fallback: %w", err)
+	}
+	if err := temp.Close(); err != nil {
+		return fmt.Errorf("close zip entry fallback: %w", err)
+	}
+	return extractZipEntryWithUnzip(ctx, temp.Name(), header.Name, targetPath, password)
+}
+
+type archiveContextReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r archiveContextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.reader.Read(p)
 }
 
 func (s *ArchiveImportService) extractWithSevenZip(ctx context.Context, archivePath, extractedDir, password string) error {
