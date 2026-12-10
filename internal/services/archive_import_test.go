@@ -1246,6 +1246,82 @@ func TestArchiveImportApplyGroupToFileHonorsOverrides(t *testing.T) {
 	}
 }
 
+func TestExtractArchiveRecursivelyExpandsNestedArchives(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	level2Path := filepath.Join(root, "level2.zip")
+	if err := writeTestZipArchive(level2Path, []testZipArchiveEntry{{Name: "episode.mp4", Body: "episode-body"}}); err != nil {
+		t.Fatalf("write level2 archive: %v", err)
+	}
+	level2Bytes, err := os.ReadFile(level2Path)
+	if err != nil {
+		t.Fatalf("read level2 archive: %v", err)
+	}
+	level1Path := filepath.Join(root, "level1.zip")
+	if err := writeTestZipArchive(level1Path, []testZipArchiveEntry{{Name: "level2.zip", Body: string(level2Bytes)}}); err != nil {
+		t.Fatalf("write level1 archive: %v", err)
+	}
+	level1Bytes, err := os.ReadFile(level1Path)
+	if err != nil {
+		t.Fatalf("read level1 archive: %v", err)
+	}
+	outerPath := filepath.Join(root, "outer.zip")
+	if err := writeTestZipArchive(outerPath, []testZipArchiveEntry{
+		{Name: "top.mp4", Body: "top-body"},
+		{Name: "level1.zip", Body: string(level1Bytes)},
+	}); err != nil {
+		t.Fatalf("write outer archive: %v", err)
+	}
+
+	extractedDir := filepath.Join(root, "out")
+	if _, err := (&ArchiveImportService{}).extractArchive(context.Background(), "zip", outerPath, extractedDir, "", archiveEncodingAuto); err != nil {
+		t.Fatalf("extractArchive() error = %v", err)
+	}
+
+	for path, want := range map[string]string{
+		"top.mp4":                   "top-body",
+		"level1/level2/episode.mp4": "episode-body",
+	} {
+		data, err := os.ReadFile(filepath.Join(extractedDir, filepath.FromSlash(path)))
+		if err != nil {
+			t.Fatalf("ReadFile(%q) error = %v", path, err)
+		}
+		if string(data) != want {
+			t.Fatalf("ReadFile(%q) = %q, want %q", path, data, want)
+		}
+	}
+	for _, path := range []string{"level1.zip", "level1/level2.zip"} {
+		if _, err := os.Stat(filepath.Join(extractedDir, filepath.FromSlash(path))); !os.IsNotExist(err) {
+			t.Fatalf("nested archive %q should be removed after extraction, stat error = %v", path, err)
+		}
+	}
+}
+
+func TestExtractArchiveKeepsFailedNestedArchiveWithoutFailingTopLevel(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	outerPath := filepath.Join(root, "outer.zip")
+	if err := writeTestZipArchive(outerPath, []testZipArchiveEntry{
+		{Name: "top.mp4", Body: "top-body"},
+		{Name: "broken.zip", Body: "PK\x03\x04not-a-complete-zip"},
+	}); err != nil {
+		t.Fatalf("write outer archive: %v", err)
+	}
+
+	extractedDir := filepath.Join(root, "out")
+	if _, err := (&ArchiveImportService{}).extractArchive(context.Background(), "zip", outerPath, extractedDir, "", archiveEncodingAuto); err != nil {
+		t.Fatalf("extractArchive() error = %v, want top-level success", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(extractedDir, "top.mp4")); err != nil || string(data) != "top-body" {
+		t.Fatalf("top-level file = %q, error = %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(extractedDir, "broken.zip")); err != nil {
+		t.Fatalf("failed nested archive should remain for batch reporting: %v", err)
+	}
+}
+
 func TestDetectArchiveFormatByContentUsesMagicBytes(t *testing.T) {
 	t.Parallel()
 

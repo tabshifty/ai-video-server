@@ -76,6 +76,7 @@ import {
   removeAdminArchiveImportGroupFiles,
   restoreAdminTVAppRelease,
   retryAdminArchiveImportExtract,
+  expandAdminArchiveImportNestedArchives,
   recoverAdminTelegramSource,
   resumeAdminTelegramSource,
   scrapePreview,
@@ -340,6 +341,7 @@ describe('archive import apis', () => {
     await processAdminArchiveImportFile('file-1')
     await processAdminArchiveImportBatch('batch-1')
     await retryAdminArchiveImportExtract('batch-1', payload)
+    await expandAdminArchiveImportNestedArchives('batch-1', payload)
 
     expect(post).toHaveBeenCalledWith('/admin/archive-import/upload', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
@@ -357,6 +359,9 @@ describe('archive import apis', () => {
       timeout: 0
     })
     expect(post).toHaveBeenCalledWith('/admin/archive-import/batches/batch-1/retry-extract', payload, {
+      timeout: 0
+    })
+    expect(post).toHaveBeenCalledWith('/admin/archive-import/batches/batch-1/expand-nested', payload, {
       timeout: 0
     })
   })

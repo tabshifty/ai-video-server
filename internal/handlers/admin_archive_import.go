@@ -633,6 +633,37 @@ func (a *API) AdminProcessArchiveImportBatch(c *gin.Context) {
 	})
 }
 
+// AdminExpandArchiveImportNestedArchives continues extracting nested archives
+// for an already extracted batch without rebuilding imported media rows.
+func (a *API) AdminExpandArchiveImportNestedArchives(c *gin.Context) {
+	if a.archiveImportSvc == nil {
+		response.Error(c, 1071, "archive import service unavailable")
+		return
+	}
+	batchID, okID := parseUUID(c.Param("id"))
+	if !okID {
+		bad(c, "invalid batch id")
+		return
+	}
+	var req struct {
+		Password string `json:"password"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		bad(c, "invalid payload")
+		return
+	}
+	batch, err := a.archiveImportSvc.ExpandNestedArchives(c.Request.Context(), batchID, req.Password)
+	if err != nil {
+		if errors.Is(err, services.ErrArchiveBatchBusy) {
+			response.JSON(c, 1074, "批次正在处理中，请稍后重试", batch)
+			return
+		}
+		response.JSON(c, 1076, err.Error(), batch)
+		return
+	}
+	ok(c, batch)
+}
+
 // AdminRetryArchiveImportExtract retries archive extraction with password and zip entry-name encoding.
 func (a *API) AdminRetryArchiveImportExtract(c *gin.Context) {
 	if a.archiveImportSvc == nil {

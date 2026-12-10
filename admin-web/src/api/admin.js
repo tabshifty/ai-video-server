@@ -170,6 +170,10 @@ export const retryAdminArchiveImportExtract = (id, payload) =>
   request.post(`/admin/archive-import/batches/${id}/retry-extract`, payload, {
     timeout: 0
   })
+export const expandAdminArchiveImportNestedArchives = (id, payload) =>
+  request.post(`/admin/archive-import/batches/${id}/expand-nested`, payload, {
+    timeout: 0
+  })
 export const getAdminImageGenerationStatus = () => request.get('/admin/image-generation/status')
 export const generateAdminImage = (payload) =>
   request.post('/admin/image-generation/generate', payload, {

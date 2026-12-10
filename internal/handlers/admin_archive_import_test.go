@@ -31,6 +31,11 @@ type archiveImportServiceStub struct {
 	retryBatchID     uuid.UUID
 	retryPassword    string
 	retryMode        string
+	expandBatch      models.ArchiveImportBatch
+	expandErr        error
+	expandCalls      int
+	expandBatchID    uuid.UUID
+	expandPassword   string
 	batchUpdateInput services.ArchiveImportBatchUpdateInput
 	batchUpdateFiles []models.ArchiveImportFileListItem
 	batchUpdateErr   error
@@ -116,6 +121,13 @@ func (s *archiveImportServiceStub) RetryExtract(_ context.Context, batchID uuid.
 	s.retryPassword = password
 	s.retryMode = requestedMode
 	return s.retryBatch, s.retryErr
+}
+
+func (s *archiveImportServiceStub) ExpandNestedArchives(_ context.Context, batchID uuid.UUID, password string) (models.ArchiveImportBatch, error) {
+	s.expandCalls++
+	s.expandBatchID = batchID
+	s.expandPassword = password
+	return s.expandBatch, s.expandErr
 }
 
 func (s *archiveImportServiceStub) DeleteBatch(context.Context, uuid.UUID) error {
@@ -221,6 +233,38 @@ func TestAdminRetryArchiveImportExtractPassesEncodingMode(t *testing.T) {
 	}
 	if stub.retryMode != "gbk" {
 		t.Fatalf("expected encoding mode gbk, got %q", stub.retryMode)
+	}
+}
+
+func TestAdminExpandArchiveImportNestedArchivesPassesPassword(t *testing.T) {
+	t.Parallel()
+	gin.SetMode(gin.TestMode)
+
+	batchID := uuid.MustParse("22222222-2222-4222-8222-222222222222")
+	stub := &archiveImportServiceStub{
+		expandBatch: models.ArchiveImportBatch{ID: batchID, Status: "ready"},
+	}
+	api := &API{archiveImportSvc: stub}
+
+	rec := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(rec)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/v1/admin/archive-import/batches/"+batchID.String()+"/expand-nested", bytes.NewBufferString(`{"password":"inner-secret"}`))
+	ctx.Request.Header.Set("Content-Type", "application/json")
+	ctx.Params = gin.Params{{Key: "id", Value: batchID.String()}}
+	ctx.Set("auth_user_id", uuid.MustParse("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"))
+	ctx.Set("auth_role", "admin")
+
+	api.AdminExpandArchiveImportNestedArchives(ctx)
+
+	var resp apiEnvelope
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if resp.Code != 0 {
+		t.Fatalf("expected code=0, got=%d body=%s", resp.Code, rec.Body.String())
+	}
+	if stub.expandCalls != 1 || stub.expandBatchID != batchID || stub.expandPassword != "inner-secret" {
+		t.Fatalf("unexpected expand call: calls=%d id=%s password=%q", stub.expandCalls, stub.expandBatchID, stub.expandPassword)
 	}
 }
 

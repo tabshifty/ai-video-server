@@ -18,6 +18,7 @@ import {
   createAdminImageCollection,
   deleteAdminArchiveImportBatch,
   deleteAdminArchiveImportGroup,
+  expandAdminArchiveImportNestedArchives,
   getAdminArchiveImportBatches,
   getAdminArchiveImportBatchDetail,
   getAdminArchiveImportFileImages,
@@ -86,6 +87,8 @@ const selectedFileSnapshot = ref('')
 const selectedFilenameDraftSnapshot = ref(null)
 const retryExtractPassword = ref('')
 const retryExtractEncodingMode = ref('auto')
+const expandNestedPassword = ref('')
+const expandNestedLoading = ref(false)
 const fileSortMode = ref('original')
 const viewportWidth = ref(readViewportWidth())
 const tagOptions = ref([])
@@ -497,6 +500,7 @@ function formatArchiveReason(reason) {
   const map = {
     directory: '目录项不入库',
     nested_archive_not_allowed: '嵌套压缩包已跳过',
+    nested_archive_extract_failed: '嵌套压缩包未能继续解压（可能加密或格式不支持）',
     unsupported_file_type: '不支持的文件类型',
     empty_path: '路径为空'
   }
@@ -604,6 +608,14 @@ function archiveEncodingModeLabel(mode) {
 function canRetryArchiveExtract(batch) {
   return ['uploaded', 'failed', 'needs_password', 'needs_encoding'].includes(batch?.status)
 }
+function canExpandArchiveNestedArchives(batch) {
+  if (!batch?.id || ['uploaded', 'extracting', 'processing'].includes(String(batch.status || '').trim())) return false
+  return selectedBatchFiles.value.some((file) => {
+    const reason = String(file?.reason || '').trim()
+    return reason === 'nested_archive_extract_failed' || reason === 'nested_archive_not_allowed'
+  })
+}
+
 
 function batchSupportsEncodingRetry(batch) {
   return String(batch?.archive_format || '').trim().toLowerCase() === 'zip'
@@ -1965,6 +1977,24 @@ async function processSelectedArchiveFiles() {
   }
 }
 
+async function runExpandArchiveNestedArchives() {
+  if (!selectedBatch.value?.id) return
+  expandNestedLoading.value = true
+  try {
+    await expandAdminArchiveImportNestedArchives(selectedBatch.value.id, {
+      password: String(expandNestedPassword.value || '').trim()
+    })
+    expandNestedPassword.value = ''
+    ElMessage.success('\u5df2\u7ee7\u7eed\u89e3\u538b\u5d4c\u5957\u538b\u7f29\u5305')
+    await refreshBatchDetail({ skipConfirm: true })
+  } catch (error) {
+    ElMessage.error(extractErrorMessage(error, '\u7ee7\u7eed\u89e3\u538b\u5d4c\u5957\u538b\u7f29\u5305\u5931\u8d25'))
+    await refreshBatchDetail({ skipConfirm: true })
+  } finally {
+    expandNestedLoading.value = false
+  }
+}
+
 async function runRetryExtract() {
   if (!selectedBatch.value?.id) return
   const password = String(retryExtractPassword.value || '').trim()
@@ -2279,6 +2309,7 @@ onUnmounted(() => {
             <div class="archive-drawer__hero-actions">
               <el-button :loading="batchDetailLoading" @click="refreshBatchDetail">刷新详情</el-button>
               <el-button v-if="canRetryArchiveExtract(selectedBatch)" :loading="processingBatch" @click="runRetryExtract">重试解包</el-button>
+              <el-button v-if="canExpandArchiveNestedArchives(selectedBatch)" :loading="expandNestedLoading" @click="runExpandArchiveNestedArchives">继续解压嵌套包</el-button>
             </div>
           </section>
 
@@ -2341,6 +2372,22 @@ onUnmounted(() => {
                 />
               </el-select>
               <el-button type="primary" :loading="processingBatch" @click="runRetryExtract">重试解包</el-button>
+            </div>
+          </SectionCard>
+
+          <SectionCard v-if="canExpandArchiveNestedArchives(selectedBatch)" dense class="archive-password-card">
+            <template #title>继续解压嵌套包</template>
+            <template #description>
+              当前批次还有未成功解压的嵌套压缩包。已入库的媒体不会被重建，新解压出的文件会补充到当前批次。若嵌套包有密码，请在下方填写；如使用分组工作区，请重新加载或重新生成分组以纳入新文件。
+            </template>
+            <div class="archive-password-card__form">
+              <el-input
+                v-model="expandNestedPassword"
+                type="password"
+                show-password
+                placeholder="嵌套包密码（如有）"
+              />
+              <el-button type="primary" :loading="expandNestedLoading" @click="runExpandArchiveNestedArchives">开始继续解压</el-button>
             </div>
           </SectionCard>
 
@@ -2724,7 +2771,7 @@ onUnmounted(() => {
         data-density="form"
       >
         <div class="archive-upload-dialog">
-          <p class="archive-upload-dialog__lead">支持密码包；上传成功后会自动打开新批次详情。压缩包内不允许嵌套压缩包。</p>
+          <p class="archive-upload-dialog__lead">支持密码包；上传成功后会自动打开新批次详情，并自动继续解压嵌套压缩包。</p>
 
           <el-upload
             ref="uploadRef"

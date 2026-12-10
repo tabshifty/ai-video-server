@@ -43,10 +43,16 @@ var (
 )
 
 const (
-	archiveEncodingAuto = "auto"
-	archiveEncodingUTF8 = "utf8"
-	archiveEncodingGBK  = "gbk"
+	archiveEncodingAuto             = "auto"
+	archiveEncodingUTF8             = "utf8"
+	archiveEncodingGBK              = "gbk"
+	archiveNestedExtractMaxDepth    = 3
+	archiveNestedExtractMaxArchives = 64
 )
+
+type archiveExtractState struct {
+	nestedArchives int
+}
 
 type ArchiveImportService struct {
 	db          archiveImportDB
@@ -1097,6 +1103,128 @@ func (s *ArchiveImportService) RetryExtract(ctx context.Context, batchID uuid.UU
 	return s.GetBatch(ctx, batchID)
 }
 
+// ExpandNestedArchives continues extracting nested archives for an existing
+// batch without clearing already imported media rows.
+func (s *ArchiveImportService) ExpandNestedArchives(ctx context.Context, batchID uuid.UUID, password string) (models.ArchiveImportBatch, error) {
+	batch, err := s.GetBatch(ctx, batchID)
+	if err != nil {
+		return models.ArchiveImportBatch{}, err
+	}
+	if batch.ExtractedDir == "" {
+		return models.ArchiveImportBatch{}, fmt.Errorf("batch extracted directory missing")
+	}
+	if batch.Status == "extracting" || batch.Status == "processing" {
+		return models.ArchiveImportBatch{}, ErrArchiveBatchBusy
+	}
+	info, err := os.Stat(batch.ExtractedDir)
+	if err != nil {
+		return models.ArchiveImportBatch{}, fmt.Errorf("stat archive extracted directory: %w", err)
+	}
+	if info.IsDir() == false {
+		return models.ArchiveImportBatch{}, fmt.Errorf("archive extracted path is not a directory")
+	}
+	var active bool
+	if err := s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM archive_import_workspace_jobs WHERE batch_id=$1 AND state IN ('queued','running'))`, batchID).Scan(&active); err != nil {
+		return models.ArchiveImportBatch{}, fmt.Errorf("check archive workspace jobs: %w", err)
+	}
+	if active {
+		return models.ArchiveImportBatch{}, ErrArchiveBatchBusy
+	}
+	requestedMode := batch.EncodingRequestedMode
+	if requestedMode == "" {
+		requestedMode = archiveEncodingAuto
+	}
+	state := &archiveExtractState{}
+	s.extractNestedArchives(ctx, batch.ExtractedDir, strings.TrimSpace(password), requestedMode, 1, state)
+	if err := ctx.Err(); err != nil {
+		return models.ArchiveImportBatch{}, err
+	}
+	// Reconcile even when this attempt expanded nothing: a previous attempt
+	// may have extracted files successfully before its database update failed.
+	if err := s.reconcileArchiveEntriesAfterNestedExtract(ctx, batchID, batch); err != nil {
+		return models.ArchiveImportBatch{}, err
+	}
+	if err := s.refreshArchiveBatchStats(ctx, batchID); err != nil {
+		return models.ArchiveImportBatch{}, err
+	}
+	updated, err := s.GetBatch(ctx, batchID)
+	if err != nil {
+		return models.ArchiveImportBatch{}, err
+	}
+	if state.nestedArchives == 0 {
+		return updated, fmt.Errorf("没有成功解压新的嵌套压缩包；如嵌套包已加密，请补充密码后重试")
+	}
+	return updated, nil
+}
+
+func (s *ArchiveImportService) reconcileArchiveEntriesAfterNestedExtract(ctx context.Context, batchID uuid.UUID, batch models.ArchiveImportBatch) error {
+	entries, err := scanArchiveEntries(batch.ExtractedDir, batch)
+	if err != nil {
+		return err
+	}
+	existing := make(map[string]struct{}, len(entries))
+	rows, err := s.db.Query(ctx, `SELECT relative_path FROM archive_import_files WHERE batch_id=$1`, batchID)
+	if err != nil {
+		return fmt.Errorf("list existing archive entries: %w", err)
+	}
+	for rows.Next() {
+		var relativePath string
+		if err := rows.Scan(&relativePath); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan existing archive entry: %w", err)
+		}
+		existing[relativePath] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("iterate existing archive entries: %w", err)
+	}
+	rows.Close()
+	if _, err := s.db.Exec(ctx, `DELETE FROM archive_import_files WHERE batch_id=$1 AND media_kind='archive'`, batchID); err != nil {
+		return fmt.Errorf("delete replaced nested archive entries: %w", err)
+	}
+	for _, entry := range entries {
+		if _, ok := existing[entry.RelativePath]; ok && entry.MediaKind != "archive" {
+			continue
+		}
+		if err := s.insertArchiveImportEntry(ctx, batchID, entry); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *ArchiveImportService) insertArchiveImportEntry(ctx context.Context, batchID uuid.UUID, entry archiveImportFileMeta) error {
+	tagsRaw, err := json.Marshal(entry.Tags)
+	if err != nil {
+		return fmt.Errorf("marshal archive file tags: %w", err)
+	}
+	videoCollectionsRaw, err := json.Marshal(entry.VideoCollectionIDs)
+	if err != nil {
+		return fmt.Errorf("marshal archive file video collections: %w", err)
+	}
+	imageCollectionsRaw, err := json.Marshal(entry.ImageCollectionIDs)
+	if err != nil {
+		return fmt.Errorf("marshal archive file image collections: %w", err)
+	}
+	metadataRaw, err := json.Marshal(entry.Metadata)
+	if err != nil {
+		return fmt.Errorf("marshal archive file metadata: %w", err)
+	}
+	_, err = s.db.Exec(ctx, `
+INSERT INTO archive_import_files (
+  id, batch_id, relative_path, file_path, entry_type, media_kind, video_type, file_size, mime_type, status,
+  reason, title, description, tags, video_collection_ids, image_collection_ids, linked_video_id, linked_image_id, metadata
+)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,NULL,NULL,$17)
+ON CONFLICT (batch_id, relative_path) DO NOTHING
+`, uuid.New(), batchID, entry.RelativePath, entry.FilePath, entry.EntryType, entry.MediaKind, archiveImportVideoTypeOrDefault(entry.VideoType), entry.FileSize, entry.MIMEType, entry.Status, entry.Reason, entry.Title, entry.Description, tagsRaw, videoCollectionsRaw, imageCollectionsRaw, metadataRaw)
+	if err != nil {
+		return fmt.Errorf("insert archive import entry: %w", err)
+	}
+	return nil
+}
+
 func (s *ArchiveImportService) insertArchiveBatch(ctx context.Context, batch models.ArchiveImportBatch) error {
 	defaultTagsRaw, err := json.Marshal(batch.DefaultTags)
 	if err != nil {
@@ -1394,7 +1522,7 @@ func scanArchiveEntries(extractedDir string, batch models.ArchiveImportBatch) ([
 		status := "pending"
 		if mediaKind == "archive" {
 			status = "skipped"
-			reason = "nested_archive_not_allowed"
+			reason = "nested_archive_extract_failed"
 		} else if mediaKind == "other" {
 			status = "skipped"
 			if reason == "" {
@@ -2072,7 +2200,11 @@ func detectArchiveFormatForFile(filename, path string) (string, error) {
 	return detectArchiveFormat(filename)
 }
 
-func (s *ArchiveImportService) extractArchive(ctx context.Context, format, archivePath, extractedDir, password, requestedMode string) (mode string, err error) {
+func (s *ArchiveImportService) extractArchive(ctx context.Context, format, archivePath, extractedDir, password, requestedMode string) (string, error) {
+	return s.extractArchiveDepth(ctx, format, archivePath, extractedDir, password, requestedMode, 0, &archiveExtractState{})
+}
+
+func (s *ArchiveImportService) extractArchiveDepth(ctx context.Context, format, archivePath, extractedDir, password, requestedMode string, depth int, state *archiveExtractState) (mode string, err error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -2087,6 +2219,26 @@ func (s *ArchiveImportService) extractArchive(ctx context.Context, format, archi
 		}
 	}()
 
+	mode, err = s.extractArchiveOnce(ctx, format, archivePath, extractedDir, password, requestedMode)
+	if err != nil {
+		return "", err
+	}
+	if state == nil {
+		state = &archiveExtractState{}
+	}
+	if depth < archiveNestedExtractMaxDepth {
+		s.extractNestedArchives(ctx, extractedDir, password, requestedMode, depth+1, state)
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return mode, nil
+}
+
+func (s *ArchiveImportService) extractArchiveOnce(ctx context.Context, format, archivePath, extractedDir, password, requestedMode string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	format = strings.ToLower(strings.TrimSpace(format))
 	switch format {
 	case "zip":
@@ -2099,6 +2251,99 @@ func (s *ArchiveImportService) extractArchive(ctx context.Context, format, archi
 	default:
 		return "", ErrArchiveUnsupportedFormat
 	}
+}
+
+// extractNestedArchives expands archives found in an already extracted batch.
+// A failed nested archive is left in place so the batch still records it as a
+// skipped entry instead of discarding the successfully extracted top level.
+func (s *ArchiveImportService) extractNestedArchives(ctx context.Context, extractedDir, password, requestedMode string, depth int, state *archiveExtractState) {
+	if state == nil || state.nestedArchives >= archiveNestedExtractMaxArchives {
+		return
+	}
+	candidates, err := nestedArchiveCandidates(extractedDir)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Warn("scan nested archives failed", "dir", extractedDir, "error", err)
+		}
+		return
+	}
+	for _, archivePath := range candidates {
+		if ctx.Err() != nil || state.nestedArchives >= archiveNestedExtractMaxArchives {
+			return
+		}
+		format, err := detectArchiveFormatByContent(archivePath)
+		if err != nil {
+			continue
+		}
+		targetDir, err := nestedArchiveTargetDir(archivePath)
+		if err != nil {
+			if s.logger != nil {
+				s.logger.Warn("choose nested archive target failed", "path", archivePath, "error", err)
+			}
+			continue
+		}
+		if _, err := s.extractArchiveDepth(ctx, format, archivePath, targetDir, password, requestedMode, depth, state); err != nil {
+			if s.logger != nil {
+				s.logger.Warn("nested archive extraction failed", "path", archivePath, "error", err)
+			}
+			continue
+		}
+		state.nestedArchives++
+		if err := os.Remove(archivePath); err != nil && !os.IsNotExist(err) && s.logger != nil {
+			s.logger.Warn("remove extracted nested archive failed", "path", archivePath, "error", err)
+		}
+	}
+}
+
+func nestedArchiveCandidates(extractedDir string) ([]string, error) {
+	candidates := make([]string, 0, 8)
+	err := filepath.WalkDir(extractedDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() || !isArchiveExt(filepath.Ext(path)) {
+			return nil
+		}
+		if _, err := detectArchiveFormatByContent(path); err == nil {
+			candidates = append(candidates, path)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return candidates, nil
+}
+
+func nestedArchiveTargetDir(archivePath string) (string, error) {
+	base := strings.TrimSpace(filepath.Base(archivePath))
+	base = strings.TrimSuffix(base, filepath.Ext(base))
+	if base == "" || base == "." || base == string(filepath.Separator) {
+		base = "archive"
+	}
+	parent := filepath.Dir(archivePath)
+	for attempt := 0; attempt < 1000; attempt++ {
+		name := base
+		if attempt == 1 {
+			name += "_extracted"
+		} else if attempt > 1 {
+			name += fmt.Sprintf("_extracted_%d", attempt)
+		}
+		candidate := filepath.Join(parent, name)
+		if _, err := os.Stat(candidate); os.IsNotExist(err) {
+			return candidate, nil
+		} else if err != nil {
+			return "", err
+		}
+	}
+	return "", fmt.Errorf("no available nested archive target directory for %s", archivePath)
 }
 
 // extractRarLikeArchive 优先使用 7zip，RAR 兼容性错误可尝试原生工具。

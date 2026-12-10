@@ -91,7 +91,7 @@ describe('toolbox pages', () => {
     expect(archiveImportTool).toContain('压缩包导入')
     expect(archiveImportTool).toContain('zip、rar、7z')
     expect(archiveImportTool).toContain('支持密码包')
-    expect(archiveImportTool).toContain('压缩包内不允许嵌套压缩包')
+    expect(archiveImportTool).toContain('自动继续解压嵌套压缩包')
     expect(archiveImportTool).toContain('批次列表')
     expect(archiveImportTool).toContain('title="上传压缩包"')
     expect(archiveImportTool).toContain('title="批次详情"')

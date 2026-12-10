@@ -50,6 +50,7 @@ type archiveImportService interface {
 	ProcessFile(ctx context.Context, fileID uuid.UUID) (models.ArchiveImportFileListItem, error)
 	ProcessAllFiles(ctx context.Context, batchID uuid.UUID) ([]models.ArchiveImportFileListItem, error)
 	RetryExtract(ctx context.Context, batchID uuid.UUID, password, requestedMode string) (models.ArchiveImportBatch, error)
+	ExpandNestedArchives(ctx context.Context, batchID uuid.UUID, password string) (models.ArchiveImportBatch, error)
 	DeleteBatch(ctx context.Context, batchID uuid.UUID) error
 }
 
@@ -348,6 +349,7 @@ func (a *API) Register(r *gin.Engine) {
 			admin.POST("/archive-import/files/:id/process", a.legacyArchiveWorkspaceGuard("file"), a.AdminProcessArchiveImportFile)
 			admin.POST("/archive-import/batches/:id/process", a.legacyArchiveWorkspaceGuard("batch"), a.AdminProcessArchiveImportBatch)
 			admin.POST("/archive-import/batches/:id/retry-extract", a.AdminRetryArchiveImportExtract)
+			admin.POST("/archive-import/batches/:id/expand-nested", a.AdminExpandArchiveImportNestedArchives)
 			admin.GET("/tasks", a.AdminTasks)
 			// Keep the routes registered when the feature is off so every
 			// endpoint returns the same 503 envelope instead of a raw 404.
