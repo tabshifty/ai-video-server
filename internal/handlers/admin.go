@@ -90,6 +90,15 @@ func (a *API) AdminStats(c *gin.Context) {
 func (a *API) AdminVideos(c *gin.Context) {
 	page := parsePage(c.Query("page"), 1)
 	pageSize := parsePageSize(c.Query("page_size"), 20)
+	var collectionID *uuid.UUID
+	if raw := strings.TrimSpace(c.Query("collection_id")); raw != "" {
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			bad(c, "视频合集ID格式错误")
+			return
+		}
+		collectionID = &id
+	}
 
 	var startTime *time.Time
 	var endTime *time.Time
@@ -105,17 +114,18 @@ func (a *API) AdminVideos(c *gin.Context) {
 	}
 
 	items, total, err := a.repo.AdminListVideos(c.Request.Context(), models.AdminVideoFilter{
-		Page:      page,
-		PageSize:  pageSize,
-		Keyword:   c.Query("q"),
-		Type:      c.Query("type"),
-		Status:    c.Query("status"),
-		User:      c.Query("user"),
-		Tag:       c.Query("tag"),
-		StartTime: startTime,
-		EndTime:   endTime,
-		SortBy:    c.Query("sort_by"),
-		SortOrder: c.Query("sort_order"),
+		Page:         page,
+		PageSize:     pageSize,
+		Keyword:      c.Query("q"),
+		Type:         c.Query("type"),
+		Status:       c.Query("status"),
+		CollectionID: collectionID,
+		User:         c.Query("user"),
+		Tag:          c.Query("tag"),
+		StartTime:    startTime,
+		EndTime:      endTime,
+		SortBy:       c.Query("sort_by"),
+		SortOrder:    c.Query("sort_order"),
 	})
 	if err != nil {
 		response.Error(c, 1005, err.Error())

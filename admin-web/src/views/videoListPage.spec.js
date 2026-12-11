@@ -354,10 +354,11 @@ describe('视频资源集合页', () => {
     }
     expect(ownsSnapshotApplyOrder(savedViewsOptions?.body || '')).toBe(true)
     expect(currentSnapshotBlock).not.toBeNull()
-    expect(currentSnapshotBlock?.body.match(/^\s*(q|type|status|sort_by|sort_order|columns):/gm)?.map((line) => line.trim().split(':')[0])).toEqual([
+    expect(currentSnapshotBlock?.body.match(/^\s*(q|type|status|collection_id|sort_by|sort_order|columns):/gm)?.map((line) => line.trim().split(':')[0])).toEqual([
       'q',
       'type',
       'status',
+      'collection_id',
       'sort_by',
       'sort_order',
       'columns'
@@ -388,12 +389,14 @@ describe('视频资源集合页', () => {
     expect(resetsBeforeLoad(script, /function resetFilters\(\)\s*\{/)).toBe(true)
     expect(resetsBeforeLoad(script, /function setPage\(page\)\s*\{/)).toBe(true)
     expect(script).toContain("const quickSearch = ref(query.q)")
-    expect(script).toContain('const filterDraft = reactive({ q: query.q, type: query.type, status: query.status })')
+    expect(script).toContain('const filterDraft = reactive({ q: query.q, type: query.type, status: query.status, collection_id: query.collection_id })')
     expect(template).toContain('v-model="quickSearch"')
     expect(template).toContain('@click="openFilterDrawer"')
     expect(filterDrawer).toContain('v-model="filterDraft.q"')
     expect(filterDrawer).toContain('v-model="filterDraft.type"')
     expect(filterDrawer).toContain('v-model="filterDraft.status"')
+    expect(filterDrawer).toContain('v-model="filterDraft.collection_id"')
+    expect(filterDrawer).toContain(':remote-method="searchFilterCollections"')
     expect(filterDrawer).toContain('@closed="syncFilterDraftFromQuery"')
     expect(filterDrawer).toContain('@click="applyFilterDrawer"')
     expect(filterDrawer).not.toMatch(/v-model="query\.(?:q|type|status)"/)
@@ -487,6 +490,14 @@ async function load() {
     expect(template).toContain('@remove="removeVideoView"')
     expect(template).toContain('<Toolbar dense>')
     expect(template).toContain('class="page-shell video-list-page" data-density="compact"')
+  })
+
+  it('列表工具栏右侧提供重置和查询按钮', () => {
+    const toolbar = extractElement(template, /<Toolbar dense>/, '</Toolbar>')
+    const actions = extractElement(toolbar, /<template #actions>/, '</template>')
+    expect(actions).toContain('@click="resetFilters">重置</el-button>')
+    expect(actions).toContain('@click="applyFilters">查询</el-button>')
+    expect(actions).toContain(':loading="listLoading"')
   })
 
   it('在视频列表左下侧提供复用当前查询条件的刷新按钮', () => {

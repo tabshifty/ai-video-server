@@ -60,6 +60,7 @@ describe('videoList helpers', () => {
       q: 'A',
       type: 'movie',
       status: 'ready',
+      collection_id: '',
       sort_by: '',
       sort_order: '',
       columns: ['status', 'title', 'operations']
@@ -75,7 +76,7 @@ describe('videoList helpers', () => {
     const defaults = ['title', 'thumbnail', 'status', 'operations']
     const snapshot = normalizeVideoViewSnapshot({}, allowed, defaults)
 
-    expect(snapshot).toEqual({ q: '', type: '', status: '', sort_by: '', sort_order: '', columns: defaults })
+    expect(snapshot).toEqual({ q: '', type: '', status: '', collection_id: '', sort_by: '', sort_order: '', columns: defaults })
     expect(snapshot.columns).not.toBe(defaults)
     expect(normalizeVideoViewSnapshot({ columns: ['title'] }, allowed, defaults).columns).toEqual([
       'title',
@@ -95,6 +96,12 @@ describe('videoList helpers', () => {
       sort_by: '',
       sort_order: ''
     })
+  })
+
+  it('保存视图保留合集筛选且旧快照默认不限制合集', () => {
+    const id = '11111111-1111-4111-8111-111111111111'
+    expect(normalizeVideoViewSnapshot({ collection_id: id }, [], []).collection_id).toBe(id)
+    expect(normalizeVideoViewSnapshot({}, [], []).collection_id).toBe('')
   })
 
   it('格式化视频时长并将未知值显示为横线', () => {

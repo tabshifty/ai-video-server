@@ -86,6 +86,9 @@ const actorOptions = ref([])
 const loadingActors = ref(false)
 const collectionOptions = ref([])
 const loadingCollections = ref(false)
+const filterCollectionOptions = ref([])
+const loadingFilterCollections = ref(false)
+let filterCollectionsSeq = 0
 const imageCollectionOptions = ref([])
 const loadingImageCollections = ref(false)
 const tagOptions = ref([])
@@ -126,9 +129,9 @@ const batchEditForm = reactive({
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const router = useRouter()
 
-const query = reactive({ page: 1, page_size: 20, q: '', type: '', status: '', sort_by: '', sort_order: '' })
+const query = reactive({ page: 1, page_size: 20, q: '', type: '', status: '', collection_id: '', sort_by: '', sort_order: '' })
 const quickSearch = ref(query.q)
-const filterDraft = reactive({ q: query.q, type: query.type, status: query.status })
+const filterDraft = reactive({ q: query.q, type: query.type, status: query.status, collection_id: query.collection_id })
 const SAVED_VIEWS_KEY = 'admin-videolist-saved-views-v1'
 const COLUMN_VISIBILITY_KEY = 'admin-videolist-columns'
 const COLUMN_VISIBILITY_VERSION_KEY = 'admin-videolist-columns-version'
@@ -167,6 +170,7 @@ const {
     q: query.q,
     type: query.type,
     status: query.status,
+    collection_id: query.collection_id,
     sort_by: query.sort_by,
     sort_order: query.sort_order,
     columns: columnVisibility.value
@@ -176,6 +180,7 @@ const {
     query.q = next.q
     query.type = next.type
     query.status = next.status
+    query.collection_id = next.collection_id
     query.sort_by = next.sort_by
     query.sort_order = next.sort_order
     query.page = 1
@@ -196,7 +201,7 @@ const detailDrawerSize = computed(() => (viewportWidth.value < 1024 ? '100%' : '
 const isNarrowViewport = computed(() => viewportWidth.value < 1280)
 const batchActionBusy = computed(() => deletingBatch.value || updatingBatch.value)
 const canBatchEditCollections = computed(() => selectedRows.value.length > 0 && selectedRows.value.every((row) => normalizeVideoType(row.type) === 'short'))
-const hasActiveFilters = computed(() => String(query.q || '').trim() !== '' || query.type !== '' || query.status !== '')
+const hasActiveFilters = computed(() => String(query.q || '').trim() !== '' || query.type !== '' || query.status !== '' || query.collection_id !== '')
 const sortMode = computed({
   get: () => query.sort_by === 'duration' ? `duration_${query.sort_order}` : 'default',
   set: (value) => {
@@ -213,6 +218,10 @@ const activeFilterChips = computed(() => {
   const chips = []
   if (query.type) chips.push({ key: 'type', label: '类型', value: typeLabel(query.type) })
   if (query.status) chips.push({ key: 'status', label: '状态', value: statusLabel(query.status) })
+  if (query.collection_id) {
+    const label = filterCollectionOptions.value.find((item) => item.value === query.collection_id)?.label || query.collection_id
+    chips.push({ key: 'collection_id', label: '视频合集', value: label })
+  }
   return chips
 })
 const bulkActions = computed(() => [
@@ -637,11 +646,13 @@ function syncFilterDraftFromQuery() {
   filterDraft.q = query.q
   filterDraft.type = query.type
   filterDraft.status = query.status
+  filterDraft.collection_id = query.collection_id
 }
 
 function openFilterDrawer() {
   syncFilterDraftFromQuery()
   filterDrawerVisible.value = true
+  searchFilterCollections('')
 }
 
 async function refreshSavedView() {
@@ -706,6 +717,7 @@ function applyFilterDrawer() {
   query.q = filterDraft.q
   query.type = filterDraft.type
   query.status = filterDraft.status
+  query.collection_id = filterDraft.collection_id || ''
   query.page = 1
   quickSearch.value = query.q
   filterDrawerVisible.value = false
@@ -717,6 +729,9 @@ function resetFilters() {
   query.q = ''
   query.type = ''
   query.status = ''
+  query.collection_id = ''
+  query.sort_by = ''
+  query.sort_order = ''
   query.page = 1
   quickSearch.value = query.q
   syncFilterDraftFromQuery()
@@ -757,6 +772,25 @@ async function searchActors(keyword = '') {
     actorOptions.value = Array.from(optionMap.values())
   } finally {
     loadingActors.value = false
+  }
+}
+
+async function searchFilterCollections(keyword = '') {
+  const seq = ++filterCollectionsSeq
+  loadingFilterCollections.value = true
+  try {
+    const data = await getAdminCollections({ q: keyword, page: 1, page_size: 50 })
+    if (seq !== filterCollectionsSeq) return
+    const selected = new Set([query.collection_id, filterDraft.collection_id])
+    const options = new Map(filterCollectionOptions.value.filter((item) => selected.has(item.value)).map((item) => [item.value, item]))
+    for (const item of data.items || []) {
+      options.set(item.id, { value: item.id, label: item.name })
+    }
+    filterCollectionOptions.value = Array.from(options.values())
+  } catch (error) {
+    if (seq === filterCollectionsSeq) ElMessage.error(error?.message || '加载视频合集失败')
+  } finally {
+    if (seq === filterCollectionsSeq) loadingFilterCollections.value = false
   }
 }
 
@@ -1477,6 +1511,10 @@ onBeforeUnmount(() => {
             <el-option label="时长从长到短" value="duration_desc" />
           </el-select>
         </template>
+        <template #actions>
+          <el-button :icon="Refresh" @click="resetFilters">重置</el-button>
+          <el-button type="primary" :icon="Search" :loading="listLoading" @click="applyFilters">查询</el-button>
+        </template>
       </Toolbar>
 
       <el-alert v-if="listError" type="error" :closable="false" :title="listError">
@@ -2151,6 +2189,27 @@ onBeforeUnmount(() => {
             <el-option label="短视频" value="short" />
             <el-option label="电影" value="movie" />
             <el-option label="AV" value="av" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="视频合集">
+          <el-select
+            v-model="filterDraft.collection_id"
+            aria-label="按视频合集筛选"
+            filterable
+            remote
+            clearable
+            reserve-keyword
+            placeholder="搜索视频合集"
+            style="width: 100%"
+            :remote-method="searchFilterCollections"
+            :loading="loadingFilterCollections"
+          >
+            <el-option
+              v-for="collection in filterCollectionOptions"
+              :key="collection.value"
+              :label="collection.label"
+              :value="collection.value"
+            />
           </el-select>
         </el-form-item>
         <el-form-item label="状态">

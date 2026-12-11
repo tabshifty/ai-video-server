@@ -21,6 +21,7 @@ export function normalizeVideoViewSnapshot(snapshot, allowedColumns, defaultColu
     q: String(snapshot?.q || ''),
     type: String(snapshot?.type || ''),
     status: String(snapshot?.status || ''),
+    collection_id: String(snapshot?.collection_id || ''),
     sort_by: snapshot?.sort_by === 'duration' && ['asc', 'desc'].includes(snapshot?.sort_order)
       ? 'duration'
       : '',

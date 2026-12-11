@@ -116,17 +116,18 @@ type AdminVideoCollection struct {
 }
 
 type AdminVideoFilter struct {
-	Page      int
-	PageSize  int
-	Keyword   string
-	Type      string
-	Status    string
-	User      string
-	Tag       string
-	StartTime *time.Time
-	EndTime   *time.Time
-	SortBy    string
-	SortOrder string
+	Page         int
+	PageSize     int
+	Keyword      string
+	Type         string
+	Status       string
+	CollectionID *uuid.UUID
+	User         string
+	Tag          string
+	StartTime    *time.Time
+	EndTime      *time.Time
+	SortBy       string
+	SortOrder    string
 }
 
 type AdminBatchVideoPatch struct {

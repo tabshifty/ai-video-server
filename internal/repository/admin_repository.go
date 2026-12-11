@@ -103,7 +103,7 @@ func adminVideoOrderClause(sortBy, sortOrder string) string {
 	return "v.created_at DESC"
 }
 
-func (r *VideoRepository) AdminListVideos(ctx context.Context, f models.AdminVideoFilter) ([]models.AdminVideoListItem, int, error) {
+func adminVideoWhereClause(f models.AdminVideoFilter) (string, []any) {
 	// 短剧集只在短剧管理页维护，不混入视频列表。
 	where := []string{"v.type <> 'drama'"}
 	args := make([]any, 0, 10)
@@ -137,8 +137,14 @@ func (r *VideoRepository) AdminListVideos(ctx context.Context, f models.AdminVid
 	if f.EndTime != nil {
 		where = append(where, "v.created_at <= "+next(*f.EndTime))
 	}
+	if f.CollectionID != nil {
+		where = append(where, "EXISTS (SELECT 1 FROM video_collections vc WHERE vc.video_id=v.id AND vc.collection_id="+next(*f.CollectionID)+")")
+	}
+	return strings.Join(where, " AND "), args
+}
 
-	baseWhere := strings.Join(where, " AND ")
+func (r *VideoRepository) AdminListVideos(ctx context.Context, f models.AdminVideoFilter) ([]models.AdminVideoListItem, int, error) {
+	baseWhere, args := adminVideoWhereClause(f)
 	var total int
 	countSQL := "SELECT COUNT(*) FROM videos v LEFT JOIN users us ON us.id = v.user_id WHERE " + baseWhere
 	if err := r.pool.QueryRow(ctx, countSQL, args...).Scan(&total); err != nil {
