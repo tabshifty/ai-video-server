@@ -5,6 +5,7 @@ import { Delete, EditPen, MagicStick, MoreFilled, Refresh, Setting, Search } fro
 import { useRouter } from 'vue-router'
 import AdminTablePagination from '../components/AdminTablePagination.vue'
 import Layout from '../components/Layout.vue'
+import VideoRotationBatchPanel from '../components/VideoRotationBatchPanel.vue'
 import VideoRotationPanel from '../components/VideoRotationPanel.vue'
 import AdminDrawerHeader from '../components/base/AdminDrawerHeader.vue'
 import BulkActionBar from '../components/base/BulkActionBar.vue'
@@ -29,6 +30,7 @@ import {
   getAdminVideoSubtitles,
   getAdminVideoTags,
   getAdminVideos,
+  getRotationSelection,
   rescanAdminVideoSubtitles,
   retranscodeVideo,
   scrapeSkip,
@@ -101,6 +103,11 @@ const subtitleUploading = ref(false)
 const deletingBatch = ref(false)
 const updatingBatch = ref(false)
 const selectedRows = ref([])
+const rotationBatchPanel = ref(null)
+const rotationSnapshot = ref(null)
+const rotationSnapshotLoading = ref(false)
+let rotationSelectionRequest = 0
+let rotationSelectionFilter = ''
 const selectionAnchorIndex = ref(-1)
 const selectionSyncing = ref(false)
 const shiftKeyPressed = ref(false)
@@ -225,6 +232,7 @@ const activeFilterChips = computed(() => {
   return chips
 })
 const bulkActions = computed(() => [
+  { label: '批量旋转', type: 'primary', disabled: batchActionBusy.value, onClick: openBatchRotation },
   { label: '批量编辑', icon: EditPen, type: 'primary', loading: updatingBatch.value, disabled: batchActionBusy.value, onClick: openBatchEditDrawer },
   { label: '批量删除', icon: Delete, type: 'danger', loading: deletingBatch.value, disabled: batchActionBusy.value, onClick: doBatchDelete },
   { label: '取消选择', icon: MoreFilled, type: 'primary', disabled: batchActionBusy.value, onClick: clearSelection }
@@ -636,6 +644,9 @@ function openStuckScrape() {
 }
 
 function resetQueryIdentity() {
+  if (rotationSelectionFilter && rotationSelectionFilter !== rotationFilterKey()) {
+    clearRotationSnapshot()
+  }
   list.value = []
   total.value = 0
   listError.value = ''
@@ -690,7 +701,8 @@ async function load() {
     list.value = data.items || []
     total.value = data.total_count || 0
     listError.value = ''
-    clearSelection()
+    if (rotationSnapshot.value) syncRotationPageSelection()
+    else clearSelection()
     return true
   } catch (error) {
     if (seq !== loadSeq) {
@@ -1064,6 +1076,68 @@ function clearSelection() {
   tableRef.value?.clearSelection?.()
 }
 
+function rotationFilterKey() {
+  return JSON.stringify([String(query.q || '').trim(), query.type, query.status, query.collection_id])
+}
+
+async function selectRotationFilterResults() {
+  const seq = ++rotationSelectionRequest
+  rotationSelectionFilter = rotationFilterKey()
+  rotationSnapshotLoading.value = true
+  try {
+    const data = await getRotationSelection({ ...query })
+    if (seq !== rotationSelectionRequest) return
+    const members = new Set(data.video_ids || [])
+    if (members.size === 0) {
+      ElMessage.info('当前筛选没有可选择的视频')
+      return
+    }
+    rotationSnapshot.value = { members, selected: new Set(members) }
+    syncRotationPageSelection()
+  } catch (error) {
+    if (seq === rotationSelectionRequest) ElMessage.error(error?.message || '获取筛选结果失败')
+  } finally {
+    if (seq === rotationSelectionRequest) rotationSnapshotLoading.value = false
+  }
+}
+
+function clearRotationSnapshot() {
+  rotationSelectionRequest++
+  rotationSelectionFilter = ''
+  rotationSnapshotLoading.value = false
+  rotationSnapshot.value = null
+  clearSelection()
+}
+
+function rotationRowSelectable(row) {
+  return !rotationSnapshot.value || rotationSnapshot.value.members.has(row.id)
+}
+
+function syncRotationPageSelection() {
+  const { selected } = rotationSnapshot.value
+  applySelectionByIDs(list.value.filter((row) => selected.has(row.id)).map((row) => row.id))
+}
+
+function recordRotationPageSelection(rows) {
+  const snapshot = rotationSnapshot.value
+  if (!snapshot) return
+  const pageSelected = new Set(rows.map((row) => row.id))
+  for (const row of list.value) {
+    if (!snapshot.members.has(row.id)) continue
+    if (pageSelected.has(row.id)) snapshot.selected.add(row.id)
+    else snapshot.selected.delete(row.id)
+  }
+}
+
+function openBatchRotation() {
+  const ids = rotationSnapshot.value ? Array.from(rotationSnapshot.value.selected) : selectedVideoIDs()
+  rotationBatchPanel.value?.openSelection(ids)
+}
+
+function onBatchRotationSubmitted(origin) {
+  if (origin === 'selection') clearRotationSnapshot()
+}
+
 function selectedVideoIDs() {
   return selectedRows.value
     .map((item) => String(item?.id || '').trim())
@@ -1132,20 +1206,23 @@ function onRowSelectionSelect(selection, row) {
     const selectedSet = selectedVideoIDSet()
     for (let index = start; index <= end; index += 1) {
       const targetID = String(list.value[index]?.id || '').trim()
-      if (!targetID) continue
+      if (!targetID || !rotationRowSelectable(list.value[index])) continue
       if (isSelected) {
         selectedSet.add(targetID)
       } else {
         selectedSet.delete(targetID)
       }
     }
+    recordRotationPageSelection(list.value.filter((item) => selectedSet.has(item.id)))
     applySelectionByIDs(Array.from(selectedSet), selectionAnchorIndex.value)
     return
   }
+  recordRotationPageSelection(selection)
   selectionAnchorIndex.value = currentIndex
 }
 
 function onSelectionSelectAll(selection) {
+  recordRotationPageSelection(selection)
   if (Array.isArray(selection) && selection.length > 0) {
     selectionAnchorIndex.value = 0
     selectedRows.value = selection
@@ -1440,6 +1517,7 @@ onMounted(() => {
   load()
 })
 onBeforeUnmount(() => {
+  rotationSelectionRequest++
   window.removeEventListener('resize', updateViewportWidth)
   window.removeEventListener('keydown', updateShiftKeyState)
   window.removeEventListener('keyup', updateShiftKeyState)
@@ -1454,6 +1532,7 @@ onBeforeUnmount(() => {
   <Layout>
     <template #header-actions>
       <div class="video-header-actions">
+        <el-button plain @click="rotationBatchPanel?.openRecent()">最近旋转批次</el-button>
         <el-popover trigger="click" :width="240" :persistent="false" popper-class="video-column-settings-popper">
           <template #reference>
             <el-button :icon="Setting" aria-label="列设置" title="列设置">
@@ -1517,6 +1596,15 @@ onBeforeUnmount(() => {
         </template>
       </Toolbar>
 
+      <div v-if="rotationSnapshot || list.length" class="rotation-selection-actions">
+        <template v-if="rotationSnapshot">
+          <span role="status">批量旋转已选 {{ rotationSnapshot.selected.size }} 项</span>
+          <el-button type="primary" :disabled="!rotationSnapshot.selected.size || listLoading" @click="openBatchRotation">批量旋转</el-button>
+          <el-button @click="clearRotationSnapshot">取消选择</el-button>
+        </template>
+        <el-button v-else plain :disabled="listLoading || batchActionBusy" :loading="rotationSnapshotLoading" @click="selectRotationFilterResults">全选筛选结果</el-button>
+      </div>
+
       <el-alert v-if="listError" type="error" :closable="false" :title="listError">
         <template #default><el-button link type="primary" @click="load">重试</el-button></template>
       </el-alert>
@@ -1543,7 +1631,7 @@ onBeforeUnmount(() => {
             @select="onRowSelectionSelect"
             @select-all="onSelectionSelectAll"
           >
-            <el-table-column type="selection" width="44" />
+            <el-table-column type="selection" width="44" :selectable="rotationRowSelectable" />
             <el-table-column v-if="isColumnVisible('title')" prop="title" label="视频" min-width="260">
               <template #default="{ row }">
                 <div class="video-media-cell">
@@ -1639,8 +1727,12 @@ onBeforeUnmount(() => {
         </div>
       </SectionCard>
 
-      <BulkActionBar :count="selectedRows.length" :actions="bulkActions" />
+      <template v-if="!rotationSnapshot">
+        <BulkActionBar :count="selectedRows.length" :actions="bulkActions" />
+      </template>
     </div>
+
+    <VideoRotationBatchPanel ref="rotationBatchPanel" @submitted="onBatchRotationSubmitted" />
 
     <el-drawer
       v-model="batchEditVisible"
@@ -2235,6 +2327,17 @@ onBeforeUnmount(() => {
 <style scoped>
 .video-list-page {
   padding-bottom: var(--space-1);
+}
+
+.rotation-selection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.rotation-selection-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
 .video-list-pagination-row {

@@ -413,6 +413,8 @@ func runWorker(cfg config.Config, repo *repository.VideoRepository, transSvc *se
 	defer workspaceCancel()
 	go archiveImportSvc.RunWorkspaceReconciler(workspaceCtx)
 	go processor.RunRotationReconciler(workspaceCtx)
+	go processor.RunRotationBatchPreviews(workspaceCtx)
+	go processor.RunRotationBatches(workspaceCtx)
 	if cfg.CloudDownloadEnabled {
 		cloudClient := cloud.NewClient(cfg.CloudBrowserCDP, cfg.CloudBrowserApp)
 		cloudRepo := repository.NewCloudDownloadRepository(pool)

@@ -18,13 +18,22 @@ var ErrVideoMutationBusy = errors.New("视频文件正在处理，请稍后重�
 // LockVideoFiles holds a PostgreSQL session lock through all file operations.
 // The returned release function must always be called.
 func (r *VideoRepository) LockVideoFiles(ctx context.Context, id uuid.UUID) (func(), error) {
+	return r.lockRotationSession(ctx, id, 49349)
+}
+
+// LockRotationBatch keeps concurrent coordinators from advancing the same item.
+func (r *VideoRepository) LockRotationBatch(ctx context.Context, id uuid.UUID) (func(), error) {
+	return r.lockRotationSession(ctx, id, 49350)
+}
+
+func (r *VideoRepository) lockRotationSession(ctx context.Context, id uuid.UUID, namespace int64) (func(), error) {
 	// A dedicated session avoids exhausting the query pool with long encodes.
 	c, err := pgx.ConnectConfig(ctx, r.pool.Config().ConnConfig.Copy())
 	if err != nil {
 		return nil, err
 	}
 	var locked bool
-	if err = c.QueryRow(ctx, "SELECT pg_try_advisory_lock(hashtextextended($1, 49349))", id.String()).Scan(&locked); err != nil || !locked {
+	if err = c.QueryRow(ctx, "SELECT pg_try_advisory_lock(hashtextextended($1, $2))", id.String(), namespace).Scan(&locked); err != nil || !locked {
 		_ = c.Close(context.WithoutCancel(ctx))
 		if err != nil {
 			return nil, err
@@ -35,7 +44,7 @@ func (r *VideoRepository) LockVideoFiles(ctx context.Context, id uuid.UUID) (fun
 		releaseCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var unlocked bool
-		if err := c.QueryRow(releaseCtx, "SELECT pg_advisory_unlock(hashtextextended($1, 49349))", id.String()).Scan(&unlocked); err != nil || !unlocked {
+		if err := c.QueryRow(releaseCtx, "SELECT pg_advisory_unlock(hashtextextended($1, $2))", id.String(), namespace).Scan(&unlocked); err != nil || !unlocked {
 			_ = c.Close(releaseCtx)
 		}
 		_ = c.Close(releaseCtx)
@@ -52,11 +61,34 @@ func scanRotation(row pgx.Row) (models.VideoRotationJob, error) {
 
 // CreateRotation serializes admission with all updates to the video row.
 func (r *VideoRepository) CreateRotation(ctx context.Context, j models.VideoRotationJob) (models.VideoRotationJob, error) {
+	return r.createRotation(ctx, j, uuid.Nil)
+}
+
+// CreateRotationForBatch prevents admission after the batch item has been stopped.
+func (r *VideoRepository) CreateRotationForBatch(ctx context.Context, j models.VideoRotationJob, batchID uuid.UUID) (models.VideoRotationJob, error) {
+	return r.createRotation(ctx, j, batchID)
+}
+
+func (r *VideoRepository) createRotation(ctx context.Context, j models.VideoRotationJob, batchID uuid.UUID) (models.VideoRotationJob, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return j, err
 	}
 	defer tx.Rollback(ctx)
+	if batchID != uuid.Nil {
+		var lockedID uuid.UUID
+		if err := tx.QueryRow(ctx, "SELECT id FROM video_rotation_batches WHERE id=$1 FOR UPDATE", batchID).Scan(&lockedID); err != nil {
+			return j, err
+		}
+		var status string
+		err := tx.QueryRow(ctx, "SELECT status FROM video_rotation_batch_items WHERE batch_id=$1 AND id=$2", batchID, j.ID).Scan(&status)
+		if err != nil {
+			return j, err
+		}
+		if status != "starting" {
+			return j, ErrRotationBatchState
+		}
+	}
 	var path, status string
 	if err = tx.QueryRow(ctx, `SELECT COALESCE(transcoded_path,''),status FROM videos WHERE id=$1 FOR UPDATE`, j.VideoID).Scan(&path, &status); err != nil {
 		return j, err
@@ -119,6 +151,13 @@ func (r *VideoRepository) ActiveRotations(ctx context.Context) ([]models.VideoRo
 func (r *VideoRepository) SetRotationState(ctx context.Context, id uuid.UUID, state string, progress float64, message string) error {
 	_, err := r.pool.Exec(ctx, `UPDATE video_rotation_jobs SET status=$2,progress=$3,error_message=$4,updated_at=NOW() WHERE id=$1`, id, state, progress, message)
 	return err
+}
+
+// StartRotation atomically starts a job unless it has already finished or been stopped.
+func (r *VideoRepository) StartRotation(ctx context.Context, id uuid.UUID) (bool, error) {
+	tag, err := r.pool.Exec(ctx, `UPDATE video_rotation_jobs SET status='running',progress=0,error_message='',updated_at=NOW()
+		WHERE id=$1 AND status IN ('queued','running')`, id)
+	return tag.RowsAffected() == 1, err
 }
 
 // PublishRotation atomically switches pointers and records the cleanup phase.

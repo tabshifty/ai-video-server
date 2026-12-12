@@ -40,6 +40,16 @@ type RotationPlan struct {
 	TemporaryBytes    int64  `json:"temporary_bytes"`
 }
 
+const rotationInputChanged = "视频文件已变化，请重新预检并确认"
+
+// rotationAdmissionError describes an item outcome rather than an infrastructure error.
+type rotationAdmissionError struct {
+	status string
+	msg    string
+}
+
+func (e *rotationAdmissionError) Error() string { return e.msg }
+
 // Preview probes without changing files or queuing work.
 func (s *VideoRotationService) Preview(ctx context.Context, id uuid.UUID, mode string) (RotationPlan, error) {
 	v, err := s.repo.GetVideoByID(ctx, id)
@@ -67,31 +77,43 @@ func (s *VideoRotationService) Preview(ctx context.Context, id uuid.UUID, mode s
 }
 
 func (s *VideoRotationService) probe(ctx context.Context, v models.Video) (ffmpeg.RotationProbe, os.FileInfo, error) {
+	info, err := s.rotationInput(v)
+	if err != nil {
+		return ffmpeg.RotationProbe{}, nil, err
+	}
+	p, err := probeRotationFile(ctx, v.TranscodedPath)
+	return p, info, err
+}
+
+func (s *VideoRotationService) rotationInput(v models.Video) (os.FileInfo, error) {
 	if v.Status != "ready" {
-		return ffmpeg.RotationProbe{}, nil, fmt.Errorf("仅已就绪视频可修正方向")
+		return nil, fmt.Errorf("仅已就绪视频可修正方向")
 	}
 	if SourcePlaybackPathFromMetadata(v.Metadata) != "" {
-		return ffmpeg.RotationProbe{}, nil, fmt.Errorf("杜比视界源暂不支持方向修正")
+		return nil, fmt.Errorf("杜比视界源暂不支持方向修正")
 	}
 	if err := s.ownedPath(v.ID, v.TranscodedPath); err != nil {
-		return ffmpeg.RotationProbe{}, nil, err
+		return nil, err
 	}
 	info, err := os.Stat(v.TranscodedPath)
 	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 {
-		return ffmpeg.RotationProbe{}, nil, fmt.Errorf("当前播放文件不可用")
+		return nil, fmt.Errorf("当前播放文件不可用")
 	}
-	compat, err := ffmpeg.ProbePlaybackCompatibility(ctx, v.TranscodedPath)
+	return info, nil
+}
+
+func probeRotationFile(ctx context.Context, path string) (ffmpeg.RotationProbe, error) {
+	compat, err := ffmpeg.ProbePlaybackCompatibility(ctx, path)
 	if err != nil || !compat.VideoStreamFound {
-		return ffmpeg.RotationProbe{}, nil, fmt.Errorf("无法确认视频兼容性，暂不能修正方向")
+		return ffmpeg.RotationProbe{}, fmt.Errorf("无法确认视频兼容性，暂不能修正方向")
 	}
 	if compat.DolbyVision {
-		return ffmpeg.RotationProbe{}, nil, fmt.Errorf("杜比视界源暂不支持方向修正")
+		return ffmpeg.RotationProbe{}, fmt.Errorf("杜比视界源暂不支持方向修正")
 	}
 	if compat.HDR {
-		return ffmpeg.RotationProbe{}, nil, fmt.Errorf("HDR 视频暂不支持方向修正，以避免画质损失")
+		return ffmpeg.RotationProbe{}, fmt.Errorf("HDR 视频暂不支持方向修正，以避免画质损失")
 	}
-	p, err := ffmpeg.ProbeRotation(ctx, v.TranscodedPath)
-	return p, info, err
+	return ffmpeg.ProbeRotation(ctx, path)
 }
 
 func rotationVersion(v models.Video, info os.FileInfo) string {
@@ -125,6 +147,10 @@ func checkRotationSpace(dir string, required int64) error {
 
 // Submit requires the exact preview version and explicit re-encoding consent.
 func (s *VideoRotationService) Submit(ctx context.Context, id, user, requestID uuid.UUID, angle int, mode, version string, confirmed bool) (models.VideoRotationJob, error) {
+	return s.submit(ctx, id, user, requestID, angle, mode, version, confirmed, uuid.Nil)
+}
+
+func (s *VideoRotationService) submit(ctx context.Context, id, user, requestID uuid.UUID, angle int, mode, version string, confirmed bool, batchID uuid.UUID) (models.VideoRotationJob, error) {
 	if angle != 90 && angle != 180 && angle != 270 {
 		return models.VideoRotationJob{}, fmt.Errorf("仅支持顺时针 90°、180°、逆时针 90°")
 	}
@@ -150,20 +176,35 @@ func (s *VideoRotationService) Submit(ctx context.Context, id, user, requestID u
 	defer unlock()
 	v, err := s.repo.GetVideoByID(ctx, id)
 	if err != nil {
+		if repository.IsNotFound(err) {
+			return models.VideoRotationJob{}, &rotationAdmissionError{status: "skipped", msg: "视频已删除"}
+		}
 		return models.VideoRotationJob{}, err
 	}
-	p, info, err := s.probe(ctx, v)
+	info, err := s.rotationInput(v)
 	if err != nil {
-		return models.VideoRotationJob{}, err
+		return models.VideoRotationJob{}, &rotationAdmissionError{status: "skipped", msg: err.Error()}
 	}
 	if version == "" || version != rotationVersion(v, info) {
-		return models.VideoRotationJob{}, fmt.Errorf("视频文件已变化，请重新预检并确认")
+		return models.VideoRotationJob{}, &rotationAdmissionError{status: "skipped", msg: rotationInputChanged}
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	p, err := probeRotationFile(probeCtx, v.TranscodedPath)
+	if err != nil {
+		if ctx.Err() != nil {
+			return models.VideoRotationJob{}, ctx.Err()
+		}
+		if errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
+			return models.VideoRotationJob{}, &rotationAdmissionError{status: "skipped", msg: "探测超时，无法确认是否支持旋转标记"}
+		}
+		return models.VideoRotationJob{}, &rotationAdmissionError{status: "skipped", msg: err.Error()}
 	}
 	if mode == "lossless" && !p.Lossless {
-		return models.VideoRotationJob{}, fmt.Errorf("该视频需要重新编码，请重新预检并确认")
+		return models.VideoRotationJob{}, &rotationAdmissionError{status: "skipped", msg: "该视频需要重新编码，请重新预检并确认"}
 	}
 	if err = checkRotationSpace(filepath.Dir(v.TranscodedPath), rotationSpaceEstimate(p, info.Size(), mode)); err != nil {
-		return models.VideoRotationJob{}, err
+		return models.VideoRotationJob{}, &rotationAdmissionError{status: "failed", msg: err.Error()}
 	}
 	dir := filepath.Join(s.root, "videos", id.String())
 	dir, err = filepath.Abs(dir)
@@ -171,6 +212,9 @@ func (s *VideoRotationService) Submit(ctx context.Context, id, user, requestID u
 		return models.VideoRotationJob{}, err
 	}
 	j := models.VideoRotationJob{ID: requestID, VideoID: id, RequestedBy: user, Angle: angle, Mode: mode, InputPath: v.TranscodedPath, InputSize: info.Size(), InputMtime: info.ModTime().UnixNano(), OriginalPath: v.OriginalPath, OldThumbnail: v.ThumbnailPath, OutputPath: filepath.Join(dir, "rotation-"+requestID.String()+".mp4"), ThumbnailPath: filepath.Join(dir, "rotation-"+requestID.String()+".jpg")}
+	if batchID != uuid.Nil {
+		return s.repo.CreateRotationForBatch(ctx, j, batchID)
+	}
 	return s.repo.CreateRotation(ctx, j)
 }
 
@@ -195,13 +239,18 @@ func (s *VideoRotationService) Process(ctx context.Context, id uuid.UUID) error 
 	if j.Status == "cleanup" {
 		return s.cleanup(ctx, j)
 	}
-	if err = s.repo.SetRotationState(ctx, id, "running", 0, ""); err != nil {
+	started, err := s.repo.StartRotation(ctx, id)
+	if err != nil || !started {
 		return err
 	}
 	fail := func(cause error) error {
 		stateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		message := "方向修正失败，旧视频已保留；请重新预检后重试。"
+		var admission *rotationAdmissionError
+		if errors.As(cause, &admission) {
+			message = admission.Error()
+		}
 		if ctx.Err() != nil {
 			message = "处理被中断，旧视频已保留；请重新预检后重试。"
 		}
@@ -219,15 +268,19 @@ func (s *VideoRotationService) Process(ctx context.Context, id uuid.UUID) error 
 	if err != nil {
 		return fail(err)
 	}
-	p, info, err := s.probe(ctx, v)
+	info, err := s.rotationInput(v)
 	if err != nil {
 		return fail(err)
 	}
 	if v.TranscodedPath != j.InputPath || info.Size() != j.InputSize || info.ModTime().UnixNano() != j.InputMtime {
-		return fail(fmt.Errorf("输入文件版本已变化"))
+		return fail(&rotationAdmissionError{status: "skipped", msg: rotationInputChanged})
+	}
+	p, err := probeRotationFile(ctx, v.TranscodedPath)
+	if err != nil {
+		return fail(err)
 	}
 	if err = checkRotationSpace(filepath.Dir(j.OutputPath), rotationSpaceEstimate(p, info.Size(), j.Mode)); err != nil {
-		return fail(err)
+		return fail(&rotationAdmissionError{status: "failed", msg: err.Error()})
 	}
 	if err = s.ownedOutput(j); err != nil {
 		return fail(err)

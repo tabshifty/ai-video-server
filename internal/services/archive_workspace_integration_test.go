@@ -23,9 +23,25 @@ import (
 // 仅使用显式指定的本机临时数据库；绝不读取项目 .env 或默认业务 DSN。
 func workspaceIntegrationDB(t *testing.T) *pgxpool.Pool {
 	t.Helper()
-	dsn := os.Getenv("ARCHIVE_WORKSPACE_TEST_DSN")
+	pool := localMigratedTestDB(t, "ARCHIVE_WORKSPACE_TEST_DSN", "archive_workspace_test_")
+	// 新迁移可重复执行，并能在隔离库中完整撤销、重新应用。
+	for _, name := range []string{"0050_empty_collection_cleanup.down.sql", "0047_archive_workspace.up.sql", "0047_archive_workspace.down.sql", "0047_archive_workspace.up.sql", "0050_empty_collection_cleanup.up.sql"} {
+		raw, e := os.ReadFile(filepath.Join("../../migrations", name))
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = pool.Exec(context.Background(), string(raw)); e != nil {
+			t.Fatalf("迁移回滚/重放 %s: %v", name, e)
+		}
+	}
+	return pool
+}
+
+func localMigratedTestDB(t *testing.T, dsnKey, namePrefix string) *pgxpool.Pool {
+	t.Helper()
+	dsn := os.Getenv(dsnKey)
 	if dsn == "" {
-		t.Skip("设置 ARCHIVE_WORKSPACE_TEST_DSN 可运行本机 PostgreSQL 集成测试")
+		t.Skipf("设置 %s 可运行本机 PostgreSQL 集成测试", dsnKey)
 	}
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
@@ -39,7 +55,7 @@ func workspaceIntegrationDB(t *testing.T) *pgxpool.Pool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dbName := "archive_workspace_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	dbName := namePrefix + strings.ReplaceAll(uuid.NewString(), "-", "")
 	if _, err = admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{dbName}.Sanitize()); err != nil {
 		admin.Close()
 		t.Fatal(err)
@@ -66,16 +82,6 @@ func workspaceIntegrationDB(t *testing.T) *pgxpool.Pool {
 		}
 		if _, e = pool.Exec(ctx, strings.TrimPrefix(string(raw), "\ufeff")); e != nil {
 			t.Fatalf("迁移 %s: %v", p, e)
-		}
-	}
-	// 新迁移可重复执行，并能在隔离库中完整撤销、重新应用。
-	for _, name := range []string{"0050_empty_collection_cleanup.down.sql", "0047_archive_workspace.up.sql", "0047_archive_workspace.down.sql", "0047_archive_workspace.up.sql", "0050_empty_collection_cleanup.up.sql"} {
-		raw, e := os.ReadFile(filepath.Join("../../migrations", name))
-		if e != nil {
-			t.Fatal(e)
-		}
-		if _, e = pool.Exec(ctx, string(raw)); e != nil {
-			t.Fatalf("迁移回滚/重放 %s: %v", name, e)
 		}
 	}
 	return pool

@@ -88,14 +88,30 @@ func (a *API) AdminStats(c *gin.Context) {
 }
 
 func (a *API) AdminVideos(c *gin.Context) {
-	page := parsePage(c.Query("page"), 1)
-	pageSize := parsePageSize(c.Query("page_size"), 20)
+	filter, valid := readAdminVideoFilter(c)
+	if !valid {
+		return
+	}
+	items, total, err := a.repo.AdminListVideos(c.Request.Context(), filter)
+	if err != nil {
+		response.Error(c, 1005, err.Error())
+		return
+	}
+	ok(c, gin.H{
+		"items":       items,
+		"total_count": total,
+		"page":        filter.Page,
+		"page_size":   filter.PageSize,
+	})
+}
+
+func readAdminVideoFilter(c *gin.Context) (models.AdminVideoFilter, bool) {
 	var collectionID *uuid.UUID
 	if raw := strings.TrimSpace(c.Query("collection_id")); raw != "" {
 		id, err := uuid.Parse(raw)
 		if err != nil {
 			bad(c, "视频合集ID格式错误")
-			return
+			return models.AdminVideoFilter{}, false
 		}
 		collectionID = &id
 	}
@@ -113,9 +129,9 @@ func (a *API) AdminVideos(c *gin.Context) {
 		}
 	}
 
-	items, total, err := a.repo.AdminListVideos(c.Request.Context(), models.AdminVideoFilter{
-		Page:         page,
-		PageSize:     pageSize,
+	return models.AdminVideoFilter{
+		Page:         parsePage(c.Query("page"), 1),
+		PageSize:     parsePageSize(c.Query("page_size"), 20),
 		Keyword:      c.Query("q"),
 		Type:         c.Query("type"),
 		Status:       c.Query("status"),
@@ -126,17 +142,7 @@ func (a *API) AdminVideos(c *gin.Context) {
 		EndTime:      endTime,
 		SortBy:       c.Query("sort_by"),
 		SortOrder:    c.Query("sort_order"),
-	})
-	if err != nil {
-		response.Error(c, 1005, err.Error())
-		return
-	}
-	ok(c, gin.H{
-		"items":       items,
-		"total_count": total,
-		"page":        page,
-		"page_size":   pageSize,
-	})
+	}, true
 }
 
 func (a *API) AdminPendingDeleteShortVideos(c *gin.Context) {

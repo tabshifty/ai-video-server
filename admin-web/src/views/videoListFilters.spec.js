@@ -12,10 +12,11 @@ const setup = source.match(/<script setup>([\s\S]*?)<\/script>/)[1]
 function createPage() {
   const getAdminVideos = vi.fn().mockResolvedValue({ items: [], total_count: 0 })
   const getAdminCollections = vi.fn().mockResolvedValue({ items: [{ id: 'c1', name: '历史合集', active: false }] })
+  const getRotationSelection = vi.fn()
   const bindings = {
     ...helpers, ...remoteHelpers, computed, nextTick, reactive, ref, useSavedViews,
     onMounted: () => {}, onBeforeUnmount: () => {}, useRouter: () => ({}),
-    getAdminVideos, getAdminCollections,
+    getAdminVideos, getAdminCollections, getRotationSelection,
     EditPen: {}, Delete: {}, MoreFilled: {},
     ElMessage: { error: vi.fn() }
   }
@@ -23,9 +24,11 @@ function createPage() {
     query, quickSearch, filterDraft, filterDrawerVisible, list, total, selectedRows,
     hasActiveFilters, activeFilterChips, applyFilters, applyFilterDrawer, resetFilters,
     openFilterDrawer, syncFilterDraftFromQuery, removeFilter, setPage, saveView, selectVideoView,
+    selectRotationFilterResults, rotationSnapshot, rotationSnapshotLoading, rotationRowSelectable,
+    rotationBatchPanel, openBatchRotation, onRowSelectionSelect, onBatchRotationSubmitted,
     searchFilterCollections, filterCollectionOptions, loadingFilterCollections
   };`)(...Object.values(bindings))
-  return { page, getAdminVideos, getAdminCollections }
+  return { page, getAdminVideos, getAdminCollections, getRotationSelection }
 }
 
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve() }
@@ -119,6 +122,46 @@ describe('视频列表合集筛选行为', () => {
     await page.searchFilterCollections('失败')
     expect(page.loadingFilterCollections.value).toBe(false)
     expect(page.filterCollectionOptions.value.map(item => item.value)).toEqual(['c1'])
+  })
+
+  it('批量旋转跨页保留固定的筛选快照，可排除原成员且不勾选新视频', async () => {
+    const { page, getAdminVideos, getRotationSelection } = createPage()
+    const one = { id: 'v1' }
+    const two = { id: 'v2' }
+    const added = { id: 'new' }
+    Object.assign(page.query, { collection_id: 'c1', q: '筛选词' })
+    page.list.value = [one]
+    getRotationSelection.mockResolvedValueOnce({ video_ids: ['v1', 'v2'] })
+    await page.selectRotationFilterResults()
+    expect(getRotationSelection).toHaveBeenLastCalledWith(expect.objectContaining({ collection_id: 'c1', q: '筛选词' }))
+
+    getAdminVideos.mockResolvedValueOnce({ items: [two, added], total_count: 3 })
+    page.setPage(2)
+    await flush()
+    expect(page.selectedRows.value).toEqual([two])
+    expect(page.rotationRowSelectable(added)).toBe(false)
+    page.onRowSelectionSelect([], two)
+    const openSelection = vi.fn()
+    page.rotationBatchPanel.value = { openSelection }
+    page.openBatchRotation()
+    expect(openSelection).toHaveBeenCalledWith(['v1'])
+    page.onBatchRotationSubmitted('retry')
+    expect(Array.from(page.rotationSnapshot.value.selected)).toEqual(['v1'])
+    page.onBatchRotationSubmitted('selection')
+    expect(page.rotationSnapshot.value).toBeNull()
+  })
+
+  it('更换筛选时丢弃进行中的全选请求', async () => {
+    const { page, getRotationSelection } = createPage()
+    let resolveSnapshot
+    getRotationSelection.mockImplementationOnce(() => new Promise(resolve => { resolveSnapshot = resolve }))
+    page.query.collection_id = 'c1'
+    const request = page.selectRotationFilterResults()
+    page.removeFilter('collection_id')
+    resolveSnapshot({ video_ids: ['old'] })
+    await request
+    expect(page.rotationSnapshot.value).toBeNull()
+    expect(page.rotationSnapshotLoading.value).toBe(false)
   })
 
 })

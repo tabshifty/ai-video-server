@@ -264,6 +264,14 @@ export const getVideoRotation = (id) => request.get(`/admin/videos/${id}/rotatio
 export const previewVideoRotation = (id, mode) => request.post(`/admin/videos/${id}/rotation/preview`, { mode }, { timeout: 45000 })
 export const submitVideoRotation = (id, payload) => request.post(`/admin/videos/${id}/rotation`, payload, { timeout: 60000 })
 
+export const getRotationSelection = (params) => request.get('/admin/video-rotation-selection', { params })
+export const createRotationBatch = (payload) => request.post('/admin/video-rotation-batches', payload)
+export const getRecentRotationBatches = () => request.get('/admin/video-rotation-batches')
+export const getRotationBatch = (id, params) => request.get(`/admin/video-rotation-batches/${id}`, { params })
+export const confirmRotationBatch = (id, angle) => request.post(`/admin/video-rotation-batches/${id}/confirm`, { angle })
+export const discardRotationBatch = (id) => request.delete(`/admin/video-rotation-batches/${id}`)
+export const stopRotationBatch = (id) => request.post(`/admin/video-rotation-batches/${id}/stop`)
+
 export const getAdminDramas = (params) => request.get('/admin/dramas', { params })
 export const createAdminDrama = (payload) => request.post('/admin/dramas', payload)
 export const getAdminDrama = (id) => request.get(`/admin/dramas/${id}`)
