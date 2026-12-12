@@ -102,6 +102,9 @@ func (s *TranscodeService) Process(ctx context.Context, videoID uuid.UUID, input
 	}
 
 	inputProbe, inputProbeErr := ffmpeg.Probe(ctx, sourcePath)
+	if inputProbeErr == nil && inputProbe.AudioTrackCount > 0 && inputProbe.AudioStreamIndex == nil {
+		return TranscodeResult{}, fmt.Errorf("源文件包含音频，但没有可识别编码的音轨，无法保留声音")
+	}
 	sourceDurationSeconds := probeDurationSeconds(inputProbe.Duration)
 	plan := buildTranscodePlan(inputProbe, inputProbeErr, typ)
 	if progressHandler != nil && sourceDurationSeconds > 0 {
@@ -120,6 +123,7 @@ func (s *TranscodeService) Process(ctx context.Context, videoID uuid.UUID, input
 		SourceHeight:      inputProbe.Height,
 		MaxVideoDimension: outputProfile.MaxVideoDimension,
 		SpatialAQ:         outputProfile.SpatialAQ,
+		AudioStreamIndex:  inputProbe.AudioStreamIndex,
 		ProgressHandler: func(progress ffmpeg.TranscodeProgress) {
 			if progressHandler == nil {
 				return

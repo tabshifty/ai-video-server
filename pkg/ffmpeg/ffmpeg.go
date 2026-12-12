@@ -28,6 +28,8 @@ type VideoProbe struct {
 	AudioCodec      string  `json:"audio_codec"`
 	AudioChannels   int     `json:"audio_channels"`
 	AudioTrackCount int     `json:"audio_track_count"`
+	// AudioStreamIndex is relative to audio streams; nil means no recognized codec.
+	AudioStreamIndex *int `json:"-"`
 }
 
 // PlaybackCompatibilityProbe holds playback compatibility attributes from ffprobe.
@@ -64,7 +66,9 @@ type TranscodeOptions struct {
 	SourceHeight      int
 	MaxVideoDimension int
 	SpatialAQ         bool
-	ProgressHandler   func(TranscodeProgress)
+	// AudioStreamIndex selects a probed audio stream; nil retains optional first audio.
+	AudioStreamIndex *int
+	ProgressHandler  func(TranscodeProgress)
 }
 
 type TranscodeProfile string
@@ -95,16 +99,22 @@ func buildTranscodeVideoArgs(inputPath, outputPath string, profile TranscodeProf
 	default:
 		panic(fmt.Sprintf("unsupported transcode profile: %s", profile))
 	}
+	audioMap := "0:a:0?"
+	dropChanged := "-drop_changed:a:0"
+	if options.AudioStreamIndex != nil {
+		audioMap = fmt.Sprintf("0:a:%d", *options.AudioStreamIndex)
+		dropChanged = fmt.Sprintf("-drop_changed:a:%d", *options.AudioStreamIndex)
+	}
 	args := []string{
 		"-y",
 		"-max_error_rate", "1.0",
 		"-fflags", "+discardcorrupt",
 		"-err_detect", "ignore_err",
 		// 丢弃音频参数突变帧，避免损坏的 AAC 触发无法完成的声道重采样。
-		"-drop_changed:a:0", "1",
+		dropChanged, "1",
 		"-i", inputPath,
 		"-map", "0:V:0",
-		"-map", "0:a:0?",
+		"-map", audioMap,
 	}
 	if scaleFilter := buildMaxDimensionScaleFilter(options.SourceWidth, options.SourceHeight, options.MaxVideoDimension); scaleFilter != "" {
 		args = append(args, "-vf", scaleFilter)
@@ -397,11 +407,12 @@ func parseProbeOutput(raw []byte) (VideoProbe, error) {
 				probe.BitrateKbps = parseBitrateKbps(stream.BitRate, payload.Format.BitRate)
 			}
 		case "audio":
+			audioIndex := probe.AudioTrackCount
 			probe.AudioTrackCount++
-			if probe.AudioCodec == "" {
-				probe.AudioCodec = strings.TrimSpace(stream.CodecName)
-			}
-			if probe.AudioChannels == 0 {
+			codec := strings.TrimSpace(strings.ToLower(stream.CodecName))
+			if probe.AudioStreamIndex == nil && codec != "" && codec != "none" && codec != "unknown" {
+				probe.AudioStreamIndex = &audioIndex
+				probe.AudioCodec = codec
 				probe.AudioChannels = stream.Channels
 			}
 		}
