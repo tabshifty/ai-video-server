@@ -150,6 +150,15 @@ func (f *fakeCloudImportRepo) Finish(_ context.Context, _ int64, status string, 
 	return nil
 }
 
+func (f *fakeCloudImportRepo) ReopenArchive(ctx context.Context, previous models.CloudDownloadImport, path string, size int64) (models.CloudDownloadImport, bool, error) {
+	if f.record.Status != models.CloudImportImported || previous.Attempt != f.record.Attempt {
+		return f.record, false, nil
+	}
+	f.record.ArchiveBatchID = nil
+	f.record.SourcePath, f.record.SourceSize = path, size
+	return f.ResetForRetry(ctx, previous.ID)
+}
+
 func (f *fakeCloudImportRepo) ResetForRetry(context.Context, int64) (models.CloudDownloadImport, bool, error) {
 	if f.resetErr != nil {
 		return models.CloudDownloadImport{}, false, f.resetErr
@@ -1416,5 +1425,39 @@ func TestCloudImportPreservesRestoredBatchFile(t *testing.T) {
 	}
 	if _, err := os.Stat(h.source); err != nil || h.repo.createdCount != 0 || len(h.enqueuer.ingestCalls) != 0 {
 		t.Fatalf("补下载触发了入库或清理，文件检查结果为 %v", err)
+	}
+}
+
+func TestCloudArchiveReimportRequiresExplicitCurrentAttempt(t *testing.T) {
+	h := newCloudImportHarness(t)
+	source := h.archiveSource(t)
+	h.repo.record = models.CloudDownloadImport{ID: 9, TaskID: 7, Kind: models.CloudImportKindArchive, Status: models.CloudImportImported, Attempt: 3}
+	h.repo.resetWon = true
+	ctx := context.Background()
+	input := models.CloudDownloadImportInput{Kind: models.CloudImportKindArchive}
+	previous, current := 2, 3
+	for _, version := range []*int{nil, &previous} {
+		input.ReimportArchiveAttempt = version
+		if _, err := h.svc.Create(ctx, 7, input, nil); err != nil || h.repo.resetCalls != 0 {
+			t.Fatalf("普通请求或迟到请求不能重开导入: %v", err)
+		}
+	}
+	input.ReimportArchiveAttempt = &current
+	input.HasPassword = true
+	if _, err := h.svc.Create(ctx, 7, input, nil); !errors.Is(err, models.ErrCloudImportInvalidInput) || h.repo.resetCalls != 0 {
+		t.Fatalf("配置无效时不得重开导入: %v", err)
+	}
+	input.Password = "测试密码"
+	for range 2 {
+		if _, err := h.svc.Create(ctx, 7, input, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(h.enqueuer.ingestCalls) != 1 || h.repo.resetCalls != 1 || h.repo.record.SourcePath != source {
+		t.Fatal("重复提交或源文件路径错误")
+	}
+	call := h.enqueuer.ingestCalls[0]
+	if call.attempt != 4 || call.input.Password != input.Password || call.input.ReimportArchiveAttempt != nil {
+		t.Fatal("重导版本或解压配置错误")
 	}
 }

@@ -169,6 +169,9 @@ export function canRedownloadCloudFile(task) {
 }
 
 export function redownloadNextStep(task) {
+  if (task?.import?.kind === 'archive' && task.import.status === 'imported') {
+    return '补回后可选择“重新导入压缩包”，确认配置后再解压。'
+  }
   if (['imported', 'skipped_existing'].includes(task?.import?.status) || task?.drama_import?.status === 'completed') {
     return '仅补回本地文件，保留原入库记录，不会重复入库。'
   }
@@ -206,6 +209,9 @@ export function resolveCloudImportAction(task, now = Date.now()) {
     // duplicated.
     return isStaleActiveImport(task, now) ? 'retry-import' : 'importing'
   }
+  if (status === 'imported' && task.import.kind === 'archive' && !task.import.archive_batch_id) {
+    return 'reimport-archive'
+  }
   if (status === 'imported') return 'imported'
   if (status === 'skipped_existing') return 'existing'
   if (status === 'failed') return 'retry-import'
@@ -218,6 +224,7 @@ export function importDestination(task) {
   const batchID = String(info?.archive_batch_id || '').trim()
   if (info?.kind === 'archive' && UUID_PATTERN.test(batchID)) return `/toolbox/archive-import/${batchID}`
   const action = resolveCloudImportAction(task)
+  if (action === 'reimport-archive') return cloudArchiveImportPath(task.id) || '/toolbox/archive-import'
   if (action === 'imported') return info?.kind === 'archive' ? '/toolbox/archive-import' : '/videos'
   if (action === 'existing') return '/videos'
   return ''
@@ -228,9 +235,13 @@ export function cloudArchiveImportPath(taskID) {
   return /^[1-9]\d*$/.test(id) ? `/cloud-downloads/${id}/archive-import` : ''
 }
 
-export function cloudArchiveImportState(task) {
+export function cloudArchiveImportState(task, reimportBatchID) {
   const info = task?.import
   if (info?.kind && info.kind !== 'archive') return 'unsupported'
+  if (info?.kind === 'archive' && info.status === 'imported' &&
+      (!info.archive_batch_id || info.archive_batch_id === reimportBatchID)) {
+    return isCloudLocalFileDeleted(task) ? 'local-deleted' : 'reimport'
+  }
   if (info?.archive_batch_id && importDestination(task).startsWith('/toolbox/archive-import/')) return 'workspace'
   if (isCloudLocalFileDeleted(task)) return 'local-deleted'
   if (isImportActive(task)) return 'waiting'

@@ -179,6 +179,32 @@ WHERE id = $1`, id, status, videoID, archiveBatchID, importedAt); err != nil {
 	return nil
 }
 
+// ReopenArchive claims a single new attempt after the batch or its source
+// disappeared. Keep any surviving workspace and its files untouched.
+func (r *CloudDownloadImportRepository) ReopenArchive(ctx context.Context, previous models.CloudDownloadImport, path string, size int64) (models.CloudDownloadImport, bool, error) {
+	tag, err := r.pool.Exec(ctx, `
+UPDATE cloud_download_imports i SET
+    attempt = attempt + 1, status = 'queued', archive_batch_id = NULL,
+    source_path = $4, source_size = $5, error_message = NULL,
+    created_at = now(), started_at = NULL, imported_at = NULL
+WHERE i.id = $1 AND i.attempt = $2 AND i.kind = 'archive' AND i.status = 'imported'
+  AND i.archive_batch_id IS NOT DISTINCT FROM $3::uuid
+  AND EXISTS (SELECT 1 FROM cloud_download_tasks t WHERE t.id = i.task_id
+              AND t.status = 'completed' AND t.local_file_deleted_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM archive_import_batches b WHERE b.id = i.archive_batch_id
+                  AND (b.status IN ('extracting','processing') OR b.processed_entries > 0))
+  AND NOT EXISTS (SELECT 1 FROM archive_import_workspace_jobs j WHERE j.batch_id = i.archive_batch_id
+                  AND j.state IN ('queued','running'))
+  AND NOT EXISTS (SELECT 1 FROM archive_import_files f WHERE f.batch_id = i.archive_batch_id
+                  AND (f.status IN ('ready','existing','processing') OR f.linked_video_id IS NOT NULL OR f.linked_image_id IS NOT NULL))`,
+		previous.ID, previous.Attempt, previous.ArchiveBatchID, path, size)
+	if err != nil {
+		return models.CloudDownloadImport{}, false, fmt.Errorf("重新排队压缩包导入: %w", err)
+	}
+	item, err := r.GetByID(ctx, previous.ID)
+	return item, tag.RowsAffected() > 0, err
+}
+
 // ResetForRetry bumps the attempt and returns the row to queued. The bool is
 // false when a concurrent request already moved the record out of failed.
 func (r *CloudDownloadImportRepository) ResetForRetry(ctx context.Context, id int64) (models.CloudDownloadImport, bool, error) {
@@ -207,7 +233,7 @@ func (r *CloudDownloadImportRepository) ListSummariesByTaskIDs(ctx context.Conte
 		return out, nil
 	}
 	rows, err := r.pool.Query(ctx, `
-SELECT id, task_id, kind, status, video_id, archive_batch_id, COALESCE(error_message, ''), created_at
+SELECT id, task_id, kind, status, video_id, archive_batch_id, attempt, COALESCE(error_message, ''), created_at
 FROM cloud_download_imports
 WHERE task_id = ANY($1)`, taskIDs)
 	if err != nil {
@@ -217,7 +243,7 @@ WHERE task_id = ANY($1)`, taskIDs)
 	for rows.Next() {
 		var taskID int64
 		var item models.CloudDownloadImportSummary
-		if err := rows.Scan(&item.ID, &taskID, &item.Kind, &item.Status, &item.VideoID, &item.ArchiveBatchID, &item.ErrorMessage, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &taskID, &item.Kind, &item.Status, &item.VideoID, &item.ArchiveBatchID, &item.Attempt, &item.ErrorMessage, &item.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan cloud download import summary: %w", err)
 		}
 		out[taskID] = item

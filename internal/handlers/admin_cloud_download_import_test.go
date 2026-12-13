@@ -186,6 +186,7 @@ func TestAdminCloudDownloadImportPassesArchiveFields(t *testing.T) {
 	}}
 	body := `{
 		"kind":"archive",
+		"reimport_archive_attempt":0,
 		"title":"压缩包",
 		"default_description":"说明",
 		"default_tags":["tag"],
@@ -201,6 +202,9 @@ func TestAdminCloudDownloadImportPassesArchiveFields(t *testing.T) {
 	}
 	if fake.gotInput.Kind != models.CloudImportKindArchive || fake.gotInput.Title != "压缩包" {
 		t.Fatalf("input = %+v", fake.gotInput)
+	}
+	if fake.gotInput.ReimportArchiveAttempt == nil || *fake.gotInput.ReimportArchiveAttempt != 0 {
+		t.Fatal("未传递压缩包重导版本")
 	}
 	if !fake.gotInput.HasPassword || fake.gotInput.Password != "secret" {
 		t.Fatalf("password = %+v", fake.gotInput)

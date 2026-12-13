@@ -22,7 +22,7 @@ async function refresh() {
     if (!cloudArchiveImportPath(taskID)) throw new Error('云下载任务标识无效')
     const result = await getCloudDownloadImportTask(taskID)
     if (disposed) return
-    task.value = result; state.value = cloudArchiveImportState(result)
+    task.value = result; state.value = cloudArchiveImportState(result, route.query.reimport)
     if (state.value === 'workspace') {
       navigatingToBatch = true
       try { await router.replace(importDestination(result)) } finally { navigatingToBatch = false }
@@ -41,7 +41,11 @@ async function refresh() {
       preview.value = file
     }
   } catch (error) {
-    if (!disposed) errorText.value = extractApiErrorMessage(error, '读取压缩包导入状态失败')
+    if (!disposed) {
+      errorText.value = (error as { code?: number })?.code === 410
+        ? '本地压缩包已移除，请返回云下载，在“更多操作”中选择“重新下载到本地”，下载完成后再重新导入压缩包。'
+        : extractApiErrorMessage(error, '读取压缩包导入状态失败')
+    }
   } finally {
     refreshing.value = false; loading.value = false
     if (!disposed && waiting.value) timer = setTimeout(() => { void refresh() }, 2000)
@@ -96,7 +100,8 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); window.removeEventList
       <div class="cloud-archive-actions"><el-button :disabled="submitting" @click="router.push('/cloud-downloads')">返回云下载</el-button><el-button :loading="refreshing" :disabled="submitting || dirty" @click="refresh">刷新状态</el-button></div>
     </header>
     <el-alert v-if="errorText" :title="errorText" type="error" :closable="false" show-icon />
-    <el-alert v-if="state === 'local-deleted'" title="该任务的本地文件已被删除，无法再导入媒体库" type="info" :closable="false" show-icon />
+    <el-alert v-if="state === 'local-deleted'" title="请返回云下载，在“更多操作”中选择“重新下载到本地”，下载完成后再导入压缩包。" type="info" :closable="false" show-icon />
+    <el-alert v-else-if="state === 'reimport' && !errorText" title="重新导入会创建新的解压批次，保留原有批次和媒体。若原压缩包仍在，请到原工作台重新解压。" type="info" :closable="false" show-icon />
     <el-alert v-else-if="task?.import?.status === 'failed' && !waiting" :title="task.import.error_message || '上次导入失败，可调整配置后重新提交'" type="warning" :closable="false" show-icon />
     <section v-if="loading || waiting" v-loading="loading || refreshing" class="cloud-archive-status" aria-live="polite">
       <h2>{{ waiting ? '正在创建压缩包批次' : '正在读取压缩包' }}</h2>

@@ -80,6 +80,7 @@ type CloudDownloadImport struct {
 
 // CloudDownloadImportSummary is embedded in the cloud task list response.
 type CloudDownloadImportSummary struct {
+	Attempt        int        `json:"attempt"`
 	ID             int64      `json:"id"`
 	Kind           string     `json:"kind"`
 	Status         string     `json:"status"`
@@ -102,6 +103,9 @@ type CloudDownloadImportPreview struct {
 // HTTP request returns; the archive password is intentionally not persisted
 // in the database.
 type CloudDownloadImportInput struct {
+	// ReimportArchiveAttempt is an explicit precondition for the HTTP request only.
+	ReimportArchiveAttempt *int `json:"-"`
+
 	Kind              string      `json:"kind"`
 	Type              string      `json:"type,omitempty"`
 	SiteCategory      string      `json:"site_category,omitempty"`

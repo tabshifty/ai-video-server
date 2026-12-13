@@ -704,6 +704,10 @@ async function forceRetryTask(row) {
 }
 
 function handleCloudFileDeletionCommand(command, row) {
+  if (command === 'reimport-archive') {
+    router.push({ path: cloudArchiveImportPath(row.id), query: { reimport: row.import.archive_batch_id } })
+    return
+  }
   if (command === 'redownload') {
     redownloadTask(row)
     return
@@ -1206,6 +1210,11 @@ onUnmounted(() => {
                       <el-button v-if="row.import?.kind === 'archive'" size="small" @click="router.push(importDestination(row) || cloudArchiveImportPath(row.id))">继续导入</el-button>
                       <el-button v-else size="small" disabled>导入中</el-button>
                     </template>
+                    <template v-else-if="resolveCloudImportAction(row) === 'reimport-archive'">
+                      <el-button size="small" type="primary" plain @click="router.push(cloudArchiveImportPath(row.id))">
+                        重新导入压缩包
+                      </el-button>
+                    </template>
                     <template v-else-if="resolveCloudImportAction(row) === 'imported'">
                       <el-button link type="success" @click="openImportResult(row)">已导入</el-button>
                     </template>
@@ -1262,6 +1271,12 @@ onUnmounted(() => {
                           </el-dropdown-item>
                           <el-dropdown-item v-else-if="row.drama_import" command="drama-import-progress" :disabled="['queued', 'extracting', 'importing'].includes(row.drama_import.status)">
                             {{ dramaImportLabel(row) }}
+                          </el-dropdown-item>
+                          <el-dropdown-item
+                            v-if="canRedownloadCloudFile(row) && row.import?.kind === 'archive' && row.import.status === 'imported' && row.import.archive_batch_id"
+                            command="reimport-archive"
+                          >
+                            重新导入压缩包
                           </el-dropdown-item>
                           <el-dropdown-item v-if="canRedownloadCloudFile(row)" command="redownload" :disabled="Boolean(retryingId)">
                             重新下载到本地

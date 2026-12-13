@@ -83,6 +83,8 @@ func (a *API) AdminCloudDownloadImport(c *gin.Context) {
 		return
 	}
 	var req struct {
+		ReimportArchiveAttempt *int `json:"reimport_archive_attempt"`
+
 		Kind          string      `json:"kind"`
 		Type          string      `json:"type"`
 		SiteCategory  string      `json:"site_category"`
@@ -125,6 +127,7 @@ func (a *API) AdminCloudDownloadImport(c *gin.Context) {
 		createdBy = &userID
 	}
 	record, err := a.cloudDownloadImport.Create(c.Request.Context(), taskID, models.CloudDownloadImportInput{
+		ReimportArchiveAttempt:    req.ReimportArchiveAttempt,
 		Kind:                      req.Kind,
 		Type:                      req.Type,
 		SiteCategory:              req.SiteCategory,

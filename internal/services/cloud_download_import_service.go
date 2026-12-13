@@ -32,6 +32,7 @@ type cloudDownloadImportRepository interface {
 	SetVideo(ctx context.Context, id int64, videoID uuid.UUID) error
 	SetArchiveBatch(ctx context.Context, id int64, batchID uuid.UUID) error
 	Finish(ctx context.Context, id int64, status string, videoID, archiveBatchID *uuid.UUID, importedAt time.Time) error
+	ReopenArchive(ctx context.Context, previous models.CloudDownloadImport, path string, size int64) (models.CloudDownloadImport, bool, error)
 	ResetForRetry(ctx context.Context, id int64) (models.CloudDownloadImport, bool, error)
 	ListSummariesByTaskIDs(ctx context.Context, taskIDs []int64) (map[int64]models.CloudDownloadImportSummary, error)
 }
@@ -136,7 +137,7 @@ func (s *CloudDownloadImportService) GetImportTask(ctx context.Context, taskID i
 	if err != nil {
 		return models.CloudDownloadTask{}, fmt.Errorf("读取云下载导入状态: %w", err)
 	}
-	task.Import = &models.CloudDownloadImportSummary{ID: record.ID, Kind: record.Kind, Status: record.Status, VideoID: record.VideoID, ArchiveBatchID: record.ArchiveBatchID, ErrorMessage: record.ErrorMessage, CreatedAt: record.CreatedAt}
+	task.Import = &models.CloudDownloadImportSummary{Attempt: record.Attempt, ID: record.ID, Kind: record.Kind, Status: record.Status, VideoID: record.VideoID, ArchiveBatchID: record.ArchiveBatchID, ErrorMessage: record.ErrorMessage, CreatedAt: record.CreatedAt}
 	return task, nil
 }
 
@@ -194,16 +195,36 @@ func (s *CloudDownloadImportService) Create(ctx context.Context, taskID int64, i
 	}
 
 	existing, getErr := s.repo.GetByTaskID(ctx, taskID)
+	reimport := input.ReimportArchiveAttempt
+	if reimport != nil && (!strings.EqualFold(strings.TrimSpace(input.Kind), models.CloudImportKindArchive) || *reimport < 0 || errors.Is(getErr, pgx.ErrNoRows)) {
+		return models.CloudDownloadImport{}, fmt.Errorf("%w: 只能重新导入已有的压缩包任务", models.ErrCloudImportInvalidInput)
+	}
 	if getErr == nil {
 		requestedKind := strings.ToLower(strings.TrimSpace(input.Kind))
 		if requestedKind != "" && requestedKind != strings.TrimSpace(existing.Kind) {
 			return existing, fmt.Errorf("%w: 已存在 %s 类型导入，不能改为 %s", models.ErrCloudImportInvalidInput, existing.Kind, requestedKind)
 		}
-		// Terminal imports return immediately: the download file may already be
-		// gone after success. Active records are allowed through so an explicit
-		// re-submit can repair a lost queue task with the same TaskID (attempt),
-		// which asynq deduplicates without creating a second worker job.
-		if models.CloudImportTerminal(existing.Status) {
+		// 仅显式提交且版本一致的压缩包恢复请求可重开已导入记录。
+		// 普通提交仍复用终态结果，迟到的请求不能重开新批次。
+		if reimport != nil {
+			if existing.Status != models.CloudImportImported || existing.Attempt != *reimport {
+				return existing, nil
+			}
+			if existing.ArchiveBatchID != nil {
+				if s.archive == nil {
+					return existing, errors.New("压缩包导入服务未配置")
+				}
+				batch, err := s.archive.GetBatch(ctx, *existing.ArchiveBatchID)
+				if err != nil {
+					return existing, err
+				}
+				if _, err := os.Stat(batch.OriginalPath); err == nil {
+					return existing, fmt.Errorf("%w: 原压缩包仍在，请进入原批次工作台重新解压", models.ErrCloudImportInvalidInput)
+				} else if !os.IsNotExist(err) {
+					return existing, fmt.Errorf("检查原压缩包失败: %w", err)
+				}
+			}
+		} else if models.CloudImportTerminal(existing.Status) {
 			return existing, nil
 		}
 	} else if !errors.Is(getErr, pgx.ErrNoRows) {
@@ -226,6 +247,20 @@ func (s *CloudDownloadImportService) Create(ctx context.Context, taskID int64, i
 		return models.CloudDownloadImport{}, fmt.Errorf("%w: 文件实际类型为 %s，与请求的 %s 不一致", models.ErrCloudImportInvalidInput, actualKind, normalized.Kind)
 	}
 
+	if reimport != nil {
+		record, won, err := s.repo.ReopenArchive(ctx, existing, sourcePath, info.Size())
+		if err != nil {
+			return existing, err
+		}
+		if !won {
+			if record.Attempt == existing.Attempt && record.Status == models.CloudImportImported {
+				return record, fmt.Errorf("%w: 批次正在处理、已有入库结果或下载状态已变化，请刷新后查看", models.ErrCloudImportInvalidInput)
+			}
+			return record, nil
+		}
+		normalized.ReimportArchiveAttempt = nil
+		return s.enqueueImport(ctx, record, normalized)
+	}
 	if getErr == nil {
 		return s.createForExisting(ctx, existing, normalized)
 	}

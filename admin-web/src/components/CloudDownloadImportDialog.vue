@@ -396,6 +396,9 @@ async function submitImport() {
       return
     }
     payload = buildArchiveImportPayload(archiveForm)
+    if (props.task?.import?.kind === 'archive' && props.task.import.status === 'imported') {
+      payload.reimport_archive_attempt = props.task.import.attempt
+    }
   } else {
     const validation = validateVideoImportForm(videoForm)
     if (validation) {

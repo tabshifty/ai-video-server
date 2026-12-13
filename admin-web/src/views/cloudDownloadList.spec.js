@@ -92,6 +92,12 @@ describe('115 云下载列表页', () => {
     expect(action).toContain('await load()')
   })
 
+  it('已删除批次直接开放重导，保留批次可从更多菜单发起恢复', () => {
+    expect(template).toContain("resolveCloudImportAction(row) === 'reimport-archive'")
+    expect(template).toContain('command="reimport-archive"')
+    expect(script).toContain('query: { reimport: row.import.archive_batch_id }')
+  })
+
   it('失败任务可通过更多菜单删除 115 任务并重新提交', () => {
     expect(template).toContain('删除 115 任务并重新提交')
     expect(template).toContain("command=\"force-retry\"")

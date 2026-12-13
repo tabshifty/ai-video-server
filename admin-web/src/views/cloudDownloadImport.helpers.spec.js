@@ -299,7 +299,18 @@ describe('115 压缩包全屏导入恢复', () => {
     expect(cloudArchiveImportState({ status: 'completed' })).toBe('form')
     expect(cloudArchiveImportState({ import: { kind: 'archive', status: 'failed' } })).toBe('form')
     expect(cloudArchiveImportState({ import: { kind: 'video', status: 'queued' } })).toBe('unsupported')
-    expect(cloudArchiveImportState({ import: { kind: 'archive', status: 'imported' } })).toBe('missing-batch')
+    expect(cloudArchiveImportState({ import: { kind: 'archive', status: 'imported' } })).toBe('reimport')
+  })
+  it('删除批次后重新配置，显式恢复原包时只绕过指定的旧批次', () => {
+    const old = '11111111-1111-4111-8111-111111111111'
+    const task = { status: 'completed', id: 7, import: { status: 'imported', kind: 'archive' } }
+    expect(resolveCloudImportAction(task)).toBe('reimport-archive')
+    expect(redownloadNextStep(task)).toContain('重新导入压缩包')
+    task.import.archive_batch_id = old
+    expect(cloudArchiveImportState(task)).toBe('workspace')
+    expect(cloudArchiveImportState(task, old)).toBe('reimport')
+    task.import.archive_batch_id = '22222222-2222-4222-8222-222222222222'
+    expect(cloudArchiveImportState(task, old)).toBe('workspace')
   })
   it('失效批次 ID 安全回退列表，不能注入路径', () => {
     expect(importDestination({ import: { kind: 'archive', status: 'imported', archive_batch_id: '../../videos' } })).toBe('/toolbox/archive-import')
@@ -326,13 +337,13 @@ describe('补回云下载文件', () => {
   it('已导入、已存在和短剧已导入均可补下载，保留原结果入口', () => {
     for (const [record, action] of [
       [{ import: { status: 'imported', kind: 'video' } }, 'imported'],
-      [{ import: { status: 'imported', kind: 'archive' } }, 'imported'],
+      [{ import: { status: 'imported', kind: 'archive', archive_batch_id: '11111111-1111-4111-8111-111111111111' } }, 'imported'],
       [{ import: { status: 'skipped_existing' } }, 'existing'],
       [{ drama_import: { status: 'completed' } }, 'drama-imported']
     ]) {
       const row = { ...task, ...record, ingest_batch_id: 'batch' }
       expect(canRedownloadCloudFile(row)).toBe(true)
-      expect(redownloadNextStep(row)).toContain('不会重复入库')
+      expect(redownloadNextStep(row)).toContain(record.import?.kind === 'archive' ? '重新导入压缩包' : '不会重复入库')
       expect(resolveCloudImportAction(row)).toBe(action)
       expect(canRedownloadCloudFile({ ...row, file_deletion: { status: 'deleting' } })).toBe(false)
     }
