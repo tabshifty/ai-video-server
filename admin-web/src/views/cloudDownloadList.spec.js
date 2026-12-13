@@ -82,6 +82,16 @@ describe('115 云下载列表页', () => {
     expect(script).toMatch(/handleImportSubmitted[\s\S]*syncPolling\(\)[\s\S]*await load\(\)/)
   })
 
+  it('未入库的已完成任务可单独确认重新下载，不走删除 115 任务接口', () => {
+    expect(template).toContain('v-if="canRedownloadCloudFile(row)" command="redownload"')
+    expect(template).toContain('重新下载到本地')
+    const action = script.slice(script.indexOf('async function redownloadTask'), script.indexOf('async function forceRetryTask'))
+    expect(action).toContain('ElMessageBox.confirm')
+    expect(action).toContain('await redownloadCloudFile(row.id)')
+    expect(action).not.toContain('forceRetryCloudDownload')
+    expect(action).toContain('await load()')
+  })
+
   it('失败任务可通过更多菜单删除 115 任务并重新提交', () => {
     expect(template).toContain('删除 115 任务并重新提交')
     expect(template).toContain("command=\"force-retry\"")

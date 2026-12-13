@@ -38,7 +38,6 @@ func (f *fakeCloudLocalFileService) Delete(_ context.Context, taskID int64, requ
 }
 
 func newCloudLocalFileTestRouter(svc cloudLocalFileDeletionService) *gin.Engine {
-	gin.SetMode(gin.TestMode)
 	api := &API{cloudDownload: &fakeBatchCloudDownloadService{}, cloudLocalFileDeletion: svc}
 	router := gin.New()
 	router.GET("/cloud-downloads/:id/local-file", api.AdminCloudDownloadLocalFilePreview)

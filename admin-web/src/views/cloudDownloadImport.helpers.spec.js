@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   ACTIVE_IMPORT_STATUSES,
+  canRedownloadCloudFile,
   VIDEO_IMPORT_TYPES,
   basenameWithoutExtension,
   buildArchiveImportPayload,
@@ -301,5 +302,26 @@ describe('115 压缩包全屏导入恢复', () => {
   })
   it('失效批次 ID 安全回退列表，不能注入路径', () => {
     expect(importDestination({ import: { kind: 'archive', status: 'imported', archive_batch_id: '../../videos' } })).toBe('/toolbox/archive-import')
+  })
+})
+
+describe('补回未入库的云下载文件', () => {
+  const task = { status: 'completed', local_path: '/downloads/movie.zip' }
+  it('兼容目录外手工误删和管理端删除', () => {
+    expect(canRedownloadCloudFile(task)).toBe(true)
+    expect(canRedownloadCloudFile({ ...task, local_file_deleted_at: '2026-12-13', import: { status: 'failed' } })).toBe(true)
+    for (const status of ['queued', 'imported', 'skipped_existing']) {
+      expect(canRedownloadCloudFile({ ...task, import: { status } })).toBe(false)
+    }
+    expect(canRedownloadCloudFile({ ...task, drama_import: { status: 'completed' } })).toBe(false)
+    expect(canRedownloadCloudFile({ ...task, file_deletion: { status: 'deleting' } })).toBe(false)
+    expect(canRedownloadCloudFile({ ...task, status: 'pending' })).toBe(false)
+  })
+
+  it('补下载期间不提前开放导入，下载失败后可再次重试', () => {
+    const deleted = { local_file_deleted_at: '2026-12-13', import: { status: 'failed' } }
+    expect(resolveCloudImportAction({ ...deleted, status: 'downloading' })).toBe('none')
+    expect(resolveCloudImportAction({ ...deleted, status: 'blocked' })).toBe('retry-download')
+    expect(resolveCloudImportAction({ ...task, import: deleted.import })).toBe('retry-import')
   })
 })

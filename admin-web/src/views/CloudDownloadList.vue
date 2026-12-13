@@ -23,10 +23,12 @@ import {
   listCloudIngestBatches,
   forceRetryCloudDownload,
   previewCloudDownloadImport,
+  redownloadCloudFile,
   retryCloudDownload
 } from '../api/admin'
 import { formatAdminDateTime } from '../utils/dateTime'
 import {
+  canRedownloadCloudFile,
   cloudArchiveImportPath,
   hasActiveImportTasks,
   importDestination,
@@ -647,9 +649,36 @@ function canForceRetry(row) {
 function hasCloudMoreActions(row) {
   return canStartDramaImport(row) ||
     Boolean(row.drama_import) ||
+    canRedownloadCloudFile(row) ||
     canForceRetry(row) ||
     canDeleteLocalFileRow(row) ||
     canDeleteCloudFileRow(row)
+}
+
+async function redownloadTask(row) {
+  if (!row?.id || retryingId.value || !canRedownloadCloudFile(row)) return
+  const nextStep = row.ingest_batch_id
+    ? '补回后将按原入库批配置自动尝试入库。'
+    : '补回后请在列表中手动导入。'
+  try {
+    await ElMessageBox.confirm(
+      `仅在本地文件缺失时重新下载。优先复用 115 云端任务，重新提交链接可能消耗配额。${nextStep}`,
+      '重新下载到本地',
+      { type: 'warning', confirmButtonText: '重新下载', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  retryingId.value = row.id
+  try {
+    await redownloadCloudFile(row.id)
+    ElMessage.success('已提交重新下载')
+    await load()
+  } catch (error) {
+    ElMessage.error(extractErrorMessage(error, '重新下载失败'))
+  } finally {
+    retryingId.value = 0
+  }
 }
 
 async function forceRetryTask(row) {
@@ -676,6 +705,10 @@ async function forceRetryTask(row) {
 }
 
 function handleCloudFileDeletionCommand(command, row) {
+  if (command === 'redownload') {
+    redownloadTask(row)
+    return
+  }
   if (command === 'force-retry') {
     forceRetryTask(row)
     return
@@ -1230,6 +1263,9 @@ onUnmounted(() => {
                           </el-dropdown-item>
                           <el-dropdown-item v-else-if="row.drama_import" command="drama-import-progress" :disabled="['queued', 'extracting', 'importing'].includes(row.drama_import.status)">
                             {{ dramaImportLabel(row) }}
+                          </el-dropdown-item>
+                          <el-dropdown-item v-if="canRedownloadCloudFile(row)" command="redownload" :disabled="Boolean(retryingId)">
+                            重新下载到本地
                           </el-dropdown-item>
                           <el-dropdown-item v-if="canForceRetry(row)" command="force-retry" :disabled="forceRetryingId === row.id">
                             删除 115 任务并重新提交

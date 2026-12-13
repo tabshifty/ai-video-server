@@ -1,6 +1,7 @@
 package cloud
 
 import (
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -34,5 +35,28 @@ func TestDeleteTaskExpressionUsesInfoHash(t *testing.T) {
 	}
 	if !strings.Contains(expr, `body.append('hash[0]', "abc123")`) {
 		t.Fatalf("missing hash[0] parameter: %s", expr)
+	}
+}
+
+func TestTaskListDistinguishesLookupFailureFromEmpty(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("需要 Node.js 执行浏览器脚本")
+	}
+	expr := buildTaskListExpression(0, 1, "abc")
+	script := `
+async function lookup(ok, body) {
+	const fetch = async () => ({ ok, json: async () => body });
+	return ` + expr + `;
+}
+(async () => {
+	for (const args of [[false, {tasks: []}], [true, {state: false, tasks: []}], [true, {}]]) {
+		await require('node:assert').rejects(lookup(...args));
+	}
+	require('node:assert').deepStrictEqual(await lookup(true, {state:true,tasks:[]}), []);
+})().catch(e=>{console.error(e);process.exitCode=1});
+`
+	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v", out, err)
 	}
 }

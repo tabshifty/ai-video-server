@@ -369,8 +369,12 @@ func buildTaskListExpression(stat int, page int, infoHash string) string {
 			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
 			body: body.toString()
 		});
+		if (!r.ok) throw new Error('查询 115 云下载任务失败，HTTP ' + r.status);
 		const j = await r.json();
-		return (j.tasks || []).map(x => ({
+		if (!j || [false, 0, '0', 'false'].includes(j.state) || !Array.isArray(j.tasks)) {
+			throw new Error('115 云下载任务列表异常');
+		}
+		return j.tasks.map(x => ({
 			info_hash: String(x.info_hash || '').toLowerCase(),
 			name: String(x.name || ''),
 			size: Number(x.size) || 0,

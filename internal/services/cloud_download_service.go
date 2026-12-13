@@ -42,8 +42,8 @@ type cloudDownloadRepository interface {
 	SetReady(ctx context.Context, id int64, pickCode, cloudFileID, cloudParentID, cloudUserID string, cloudFileCategory int) error
 	SetLocalPath(ctx context.Context, id int64, localPath string) error
 	BumpRetry(ctx context.Context, id int64) (bool, error)
-	ClaimDownloadTrigger(ctx context.Context, id int64) (bool, error)
-	ClearDownloadTrigger(ctx context.Context, id int64) error
+	ReopenDownload(ctx context.Context, id int64, retryCount int) (bool, error)
+	ClaimDownloadTrigger(ctx context.Context, id int64, previous *time.Time) (bool, error)
 	ListUnfinished(ctx context.Context, limit int) ([]models.CloudDownloadTask, error)
 }
 
@@ -264,7 +264,7 @@ func (s *CloudDownloadService) submit(ctx context.Context, postID *uuid.UUID, ra
 		// Fresh row or a pending row whose enqueue was lost; schedule it.
 	case task.Status == models.CloudDownloadFailed || task.Status == models.CloudDownloadBlocked:
 		// A new user action is also an explicit retry: reset the attempt so
-		// the worker starts from submit and clears the old trigger marker.
+		// the worker rechecks 115 while preserving any native transfer.
 		bumped, err := s.repo.BumpRetry(ctx, task.ID)
 		if err != nil {
 			return task, created, err
@@ -481,7 +481,6 @@ func summarizeCloudDownloadBatch(items []models.CloudDownloadBatchItem) models.C
 	return summary
 }
 
-// Retry resets a failed/blocked task and schedules it again.
 // ForceRetry deletes the finished 115 task and submits the original link
 // again. It exists for tasks whose cloud file disappeared: a plain retry keeps
 // the existing 115 task and can never recreate the download.
@@ -513,6 +512,40 @@ func (s *CloudDownloadService) ForceRetry(ctx context.Context, id int64) (models
 	return s.Retry(ctx, id)
 }
 
+// Redownload restores missing local staging without deleting the 115 task.
+func (s *CloudDownloadService) Redownload(ctx context.Context, id int64) (models.CloudDownloadTask, error) {
+	task, err := s.repo.GetByID(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return task, models.ErrCloudDownloadNotFound
+	}
+	if err != nil {
+		return task, err
+	}
+	if task.Status != models.CloudDownloadCompleted {
+		return task, models.ErrCloudDownloadNotRetryable
+	}
+	if task.LocalPath != "" {
+		local, err := resolveManagedLocalPath(s.downloadDir, task.LocalPath)
+		if err != nil {
+			return task, err
+		}
+		if _, err := os.Stat(local); err == nil {
+			return task, models.ErrCloudLocalFileExists
+		} else if !os.IsNotExist(err) {
+			return task, fmt.Errorf("检查下载文件失败: %w", err)
+		}
+	}
+	won, err := s.repo.ReopenDownload(ctx, id, task.RetryCount)
+	if err != nil {
+		return task, err
+	}
+	if !won {
+		return task, models.ErrCloudDownloadNotRetryable
+	}
+	return s.enqueueRetry(ctx, id, true)
+}
+
+// Retry resets a failed/blocked task and schedules it again.
 func (s *CloudDownloadService) Retry(ctx context.Context, id int64) (models.CloudDownloadTask, error) {
 	task, err := s.repo.GetByID(ctx, id)
 	if err != nil {
@@ -528,6 +561,10 @@ func (s *CloudDownloadService) Retry(ctx context.Context, id int64) (models.Clou
 	if err != nil {
 		return models.CloudDownloadTask{}, err
 	}
+	return s.enqueueRetry(ctx, id, bumped)
+}
+
+func (s *CloudDownloadService) enqueueRetry(ctx context.Context, id int64, bumped bool) (models.CloudDownloadTask, error) {
 	updated, err := s.repo.GetByID(ctx, id)
 	if err != nil {
 		return models.CloudDownloadTask{}, err
@@ -767,23 +804,33 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 	}
 	defer session.Close()
 
-	quota, quotaErr := session.Quota(ctx)
-	if quotaErr == nil && quota.Known && quota.SurplusKnown && quota.Surplus <= 0 &&
-		(task.Status == models.CloudDownloadPending || task.Status == models.CloudDownloadSubmitting) {
-		return s.block(ctx, id, models.CloudBlockedQuotaExhausted, "115 云下载配额已用尽")
-	}
-
 	// submitting means an earlier attempt was interrupted somewhere between
 	// SetStatus and the 115 response. A retried pending row can also still be
 	// present on 115 after a manual retry. Ask 115 first: if the task is
 	// already there (finished included), continue with waiting; otherwise
 	// submit. A fresh pending row skips the lookup and relies on 10008.
+	var existing *cloud.Task
 	submitNeeded := task.Status == models.CloudDownloadPending
 	if task.Status == models.CloudDownloadSubmitting ||
 		(task.Status == models.CloudDownloadPending && task.RetryCount > 0) {
-		existing, findErr := session.FindTask(ctx, task.InfoHash)
-		if findErr != nil {
-			return findErr // transient: retry the lookup on the next attempt
+		existing, err = session.FindTask(ctx, task.InfoHash)
+		if err != nil {
+			return err // transient: retry the lookup on the next attempt
+		}
+		submitNeeded = existing == nil || cloudTaskUnusable(existing)
+	}
+	if submitNeeded {
+		// A local transfer can outlive the 115 task. Only trust an exact
+		// name and byte count when the server no longer has the metadata.
+		if task.DownloadTriggeredAt != nil && task.DeclaredName != "" && task.DeclaredSize != nil && *task.DeclaredSize > 0 && task.LocalPath == "" {
+			target := localDownloadTarget{name: task.DeclaredName, size: task.DeclaredSize, strictSize: true, exactName: true}
+			if _, _, found := findDownloadedFile(s.downloadDir, target.name, "", target.size); found {
+				return s.finishLocalDownload(ctx, id, target, nil)
+			}
+		}
+		quota, quotaErr := session.Quota(ctx)
+		if quotaErr == nil && quota.Known && quota.SurplusKnown && quota.Surplus <= 0 {
+			return s.block(ctx, id, models.CloudBlockedQuotaExhausted, "115 云下载配额已用尽")
 		}
 		if cloudTaskUnusable(existing) {
 			// 115 keeps failed tasks forever and add_task_urls returns 10008
@@ -793,11 +840,7 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 			if err := session.DeleteTaskByHash(ctx, task.InfoHash); err != nil {
 				return err
 			}
-			existing = nil
 		}
-		submitNeeded = existing == nil
-	}
-	if submitNeeded {
 		if err := s.repo.SetStatus(ctx, id, models.CloudDownloadSubmitting, "", ""); err != nil {
 			return err
 		}
@@ -833,24 +876,28 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 		}
 	}
 
-	cloudTask, err := session.WaitForTask(ctx, task.InfoHash, s.pollInterval, func(progress cloud.Task) {
-		if progress.Percent > 0 {
-			_ = s.repo.SetProgress(ctx, id, progress.Percent, progress.StatusText)
-		}
-	})
+	cloudTask := existing
+	if submitNeeded || cloudTask == nil || !cloudTask.Finished() || cloudTask.PickCode == "" {
+		cloudTask, err = session.WaitForTask(ctx, task.InfoHash, s.pollInterval, func(progress cloud.Task) {
+			if progress.Percent > 0 {
+				_ = s.repo.SetProgress(ctx, id, progress.Percent, progress.StatusText)
+			}
+		})
+	}
 	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		if ctx.Err() != nil {
 			return s.block(ctx, id, models.CloudBlockedNeedsAttention, "等待 115 云下载超时")
 		}
 		if cloudTaskUnusable(cloudTask) {
 			return s.fail(ctx, id, fmt.Sprintf("115 \u4e91\u7aef\u79bb\u7ebf\u4e0b\u8f7d\u5931\u8d25\uff08%s\uff09\uff1a\u6e90\u6587\u4ef6\u65e0\u53ef\u7528\u8282\u70b9\u6216\u5df2\u88ab\u5220\u9664\uff0c\u8bf7\u66f4\u6362\u8d44\u6e90", cloudTask.StatusText))
 		}
-		return s.fail(ctx, id, fmt.Sprintf("115 云下载失败: %v", err))
+		// A failed read is inconclusive. Let the queue retry the lookup.
+		return fmt.Errorf("查询 115 云下载进度失败: %w", err)
 	}
 	if cloudTask == nil || cloudTask.PickCode == "" {
-		return s.fail(ctx, id, "115 未返回 pick_code")
+		return errors.New("115 未返回 pick_code")
 	}
-	s.logInfo("115 cloud task finished", "task_id", id, "cloud_status", cloudTask.Status, "pick_code", cloudTask.PickCode)
+	s.logInfo("115 cloud task finished", "task_id", id, "cloud_status", cloudTask.Status)
 	if err := s.repo.SetReady(ctx, id, cloudTask.PickCode, cloudTask.DeleteFileID, cloudTask.WPPathID, state.UserID, cloudTask.FileCategory); err != nil {
 		return err
 	}
@@ -859,65 +906,50 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 	if name == "" {
 		name = task.DeclaredName
 	}
+	// When restoring a deleted duplicate, request its recorded basename instead
+	// of adopting a different task's original file in the shared directory.
+	if task.LocalPath != "" {
+		name = filepath.Base(task.LocalPath)
+		if clean := stripBrowserDownloadSuffix(name); clean != "" {
+			name = clean
+		}
+	}
 	if name == "" {
 		return s.fail(ctx, id, "115 未返回文件名")
 	}
-
-	stem := strings.TrimSuffix(name, filepath.Ext(name))
-
-	// Claim the one-shot trigger. A redelivered job or a second worker sees
-	// the marker and only waits for the already-started download.
-	claimed, err := s.repo.ClaimDownloadTrigger(ctx, id)
+	target := localDownloadTarget{
+		name:       name,
+		size:       expectedDownloadSize(cloudTask, task.DeclaredSize),
+		strictSize: cloudTask.Size > 0,
+		exactName:  task.LocalPath != "",
+	}
+	claimed, err := s.claimLocalDownload(ctx, task, target)
 	if err != nil {
 		return err
 	}
-	// A worker can die after claiming the trigger but before the native
-	// downloader creates a file. Once the previous trigger is older than the
-	// start timeout and no matching local file exists, release the claim and
-	// try once more instead of waiting forever or failing a recoverable task.
-	triggerTimeout := s.fileStartTimeout
-	if triggerTimeout <= 0 {
-		triggerTimeout = 5 * time.Minute
-	}
-	if !claimed && task.DownloadTriggeredAt != nil &&
-		time.Since(*task.DownloadTriggeredAt) >= triggerTimeout &&
-		!downloadFilePresent(s.downloadDir, name, stem) {
-		clearCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		clearErr := s.repo.ClearDownloadTrigger(clearCtx, id)
-		cancel()
-		if clearErr != nil {
-			return clearErr
-		}
-		claimed, err = s.repo.ClaimDownloadTrigger(ctx, id)
-		if err != nil {
-			return err
-		}
-		if claimed {
-			s.logWarn("cloud download reclaimed stale trigger", "task_id", id)
-		}
-	}
-	if claimed {
-		if err := s.repo.SetStatus(ctx, id, models.CloudDownloadDownloading, "", ""); err != nil {
-			return err
-		}
-		if err := session.CreateDownloadTask(ctx, name, cloudTask.PickCode); err != nil {
-			clearCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			_ = s.repo.ClearDownloadTrigger(clearCtx, id)
-			cancel()
-			return s.fail(ctx, id, fmt.Sprintf("触发本地下载失败: %v", err))
-		}
-		s.logInfo("cloud download trigger sent", "task_id", id, "name", name)
-	} else if err := s.repo.SetStatus(ctx, id, models.CloudDownloadDownloading, "", ""); err != nil {
+	if err := s.repo.SetStatus(ctx, id, models.CloudDownloadDownloading, "", ""); err != nil {
 		return err
 	}
+	var triggerErr error
+	if claimed {
+		// The native bridge may accept the request and lose the CDP response.
+		// Let the file start deadline decide before reporting failure.
+		triggerErr = session.CreateDownloadTask(ctx, name, cloudTask.PickCode)
+		if triggerErr != nil {
+			s.logWarn("cloud download trigger response lost", "task_id", id, "error", triggerErr)
+		}
+	}
 
-	expectedSize := expectedDownloadSize(cloudTask, task.DeclaredSize)
-	path, err := s.waitForFile(ctx, name, expectedSize)
+	return s.finishLocalDownload(ctx, id, target, triggerErr)
+}
+
+func (s *CloudDownloadService) finishLocalDownload(ctx context.Context, id int64, target localDownloadTarget, triggerErr error) error {
+	path, err := s.waitForFile(ctx, target)
 	if err != nil {
 		if errors.Is(err, ErrDownloadNotStarted) {
-			clearCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			_ = s.repo.ClearDownloadTrigger(clearCtx, id)
-			cancel()
+			if triggerErr != nil {
+				return s.fail(ctx, id, fmt.Sprintf("触发本地下载失败: %v", triggerErr))
+			}
 			return s.fail(ctx, id, "本地下载未开始：115 下载器没有创建文件，云盘文件可能已被删除或文件名过长，请重试或重新提交")
 		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -980,15 +1012,66 @@ func cloudTaskUnusable(task *cloud.Task) bool {
 	}
 }
 
+type localDownloadTarget struct {
+	name       string
+	size       *int64
+	strictSize bool
+	exactName  bool
+}
+
+// A restored task already knows its local basename. Other numbered copies
+// may belong to different tasks even when they have the same size.
+func (t localDownloadTarget) duplicateStem() string {
+	if t.exactName {
+		return ""
+	}
+	return strings.TrimSuffix(t.name, filepath.Ext(t.name))
+}
+
+// claimLocalDownload keeps a recent claim even before a file appears.
+// Older jobs may have cleared their claim after losing the bridge response.
+// In both cases waitForFile still verifies stability before completion.
+func (s *CloudDownloadService) claimLocalDownload(ctx context.Context, task models.CloudDownloadTask, target localDownloadTarget) (bool, error) {
+	previous := task.DownloadTriggeredAt
+	if previous != nil && time.Since(*previous) < s.downloadStartTimeout() {
+		return false, nil
+	}
+	if previous != nil || task.RetryCount > 0 {
+		stem := target.duplicateStem()
+		if target.size != nil && *target.size > 0 || previous != nil {
+			if _, _, found := findDownloadedFile(s.downloadDir, target.name, stem, target.size); found {
+				return false, nil
+			}
+		}
+		// A recently changing partial file may belong to an attempt whose
+		// trigger marker was cleared by an older worker.
+		if (previous != nil || (task.PickCode != "" && task.LocalPath == "")) &&
+			downloadFilePresent(s.downloadDir, target.name, stem, time.Now().Add(-s.downloadStartTimeout())) {
+			return false, nil
+		}
+	}
+	// Compare the exact old timestamp in one UPDATE, so two workers cannot
+	// both clear a stale claim and send a new request.
+	return s.repo.ClaimDownloadTrigger(ctx, task.ID, previous)
+}
+
+func (s *CloudDownloadService) downloadStartTimeout() time.Duration {
+	if s.fileStartTimeout > 0 {
+		return s.fileStartTimeout
+	}
+	return 5 * time.Minute
+}
+
 // waitForFile polls the download directory until a stable, complete file
 // appears. The file must keep the same size and mtime for one poll interval so
 // a downloader that writes directly to the final name cannot be mistaken for a
 // finished file.
-func (s *CloudDownloadService) waitForFile(ctx context.Context, name string, wantSize *int64) (string, error) {
+func (s *CloudDownloadService) waitForFile(ctx context.Context, target localDownloadTarget) (string, error) {
 	if err := os.MkdirAll(s.downloadDir, 0o755); err != nil {
 		return "", fmt.Errorf("create download dir: %w", err)
 	}
-	stem := strings.TrimSuffix(name, filepath.Ext(name))
+	name, wantSize := target.name, target.size
+	stem := target.duplicateStem()
 	interval := s.filePollInterval
 	if interval <= 0 {
 		interval = 5 * time.Second
@@ -998,11 +1081,7 @@ func (s *CloudDownloadService) waitForFile(ctx context.Context, name string, wan
 		waitTimeout = 5 * time.Hour
 	}
 	deadline := time.Now().Add(waitTimeout)
-	startTimeout := s.fileStartTimeout
-	if startTimeout <= 0 {
-		startTimeout = 5 * time.Minute
-	}
-	startDeadline := time.Now().Add(startTimeout)
+	startDeadline := time.Now().Add(s.downloadStartTimeout())
 	mismatchGrace := s.fileSizeMismatchGrace
 	if mismatchGrace <= 0 {
 		mismatchGrace = cloudDownloadSizeMismatchGrace
@@ -1017,12 +1096,12 @@ func (s *CloudDownloadService) waitForFile(ctx context.Context, name string, wan
 	firstSeen := make(map[string]time.Time)
 
 	for {
-		if !started && downloadFilePresent(s.downloadDir, name, stem) {
+		if !started && downloadFilePresent(s.downloadDir, name, stem, time.Time{}) {
 			started = true
 		}
 		path, info, ok := findDownloadedFile(s.downloadDir, name, stem, wantSize)
 		sizeMatched := ok
-		if !ok {
+		if !ok && !target.strictSize {
 			// Old ed2k posts often contain a placeholder size such as 86 bytes.
 			// A stable, non-partial local file is still the real download; refusing
 			// it forever would monopolize a cloud worker for hours.
@@ -1103,7 +1182,7 @@ func (s *CloudDownloadService) startHeartbeat(ctx context.Context, id int64) fun
 
 // downloadFilePresent reports whether the downloader created any file (final
 // or its own partial naming) for the expected name.
-func downloadFilePresent(dir, name, stem string) bool {
+func downloadFilePresent(dir, name, stem string, since time.Time) bool {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return false
@@ -1113,13 +1192,21 @@ func downloadFilePresent(dir, name, stem string) bool {
 		if entry.IsDir() {
 			continue
 		}
-		fileName := entry.Name()
-		baseName := fileName
-		if stripped := stripBrowserDownloadSuffix(fileName); stripped != "" {
+		baseName := entry.Name()
+		if isPartialDownloadName(baseName) {
+			if strings.EqualFold(filepath.Ext(baseName), ".cfg") {
+				continue
+			}
+			baseName = strings.TrimSuffix(baseName, filepath.Ext(baseName))
+		}
+		if stripped := stripBrowserDownloadSuffix(baseName); stripped != "" {
 			baseName = stripped
 		}
 		if downloadNamesEqual(baseName, name) || isDuplicateDownloadName(baseName, stem, extension) {
-			return true
+			info, err := entry.Info()
+			if err == nil && info.Mode().IsRegular() && !info.ModTime().Before(since) {
+				return true
+			}
 		}
 	}
 	return false
@@ -1203,7 +1290,7 @@ func findDownloadedFile(dir, name, stem string, wantSize *int64) (string, os.Fil
 			continue
 		}
 		info, err := entry.Info()
-		if err != nil || info.Size() == 0 {
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 			continue
 		}
 		if wantSize != nil && *wantSize > 0 && info.Size() != *wantSize {
@@ -1223,13 +1310,20 @@ func findDownloadedFile(dir, name, stem string, wantSize *int64) (string, os.Fil
 	return "", nil, false
 }
 
+var duplicateNumber = regexp.MustCompile(`^\([0-9]+\)$`)
+
 func isDuplicateDownloadName(fileName, stem, extension string) bool {
-	normalized := normalizeDownloadName(fileName)
-	prefix := normalizeDownloadName(stem) + "("
-	if !strings.HasPrefix(normalized, prefix) {
+	if stem == "" {
 		return false
 	}
-	return strings.EqualFold(filepath.Ext(normalized), normalizeDownloadName(extension))
+	normalized := normalizeDownloadName(fileName)
+	prefix := normalizeDownloadName(stem)
+	ext := filepath.Ext(normalized)
+	base := strings.TrimSuffix(normalized, ext)
+	if !strings.HasPrefix(base, prefix) || !duplicateNumber.MatchString(base[len(prefix):]) {
+		return false
+	}
+	return strings.EqualFold(ext, normalizeDownloadName(extension))
 }
 
 // finalizeDownloadedFile renames a 115Browser download to its clean name once

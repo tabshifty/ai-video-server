@@ -351,6 +351,8 @@ func (r *CloudDownloadRepository) SetLocalPath(ctx context.Context, id int64, lo
 	_, err := r.pool.Exec(ctx, `
 UPDATE cloud_download_tasks SET
     local_path = NULLIF($2, ''),
+    local_file_deleted_at = NULL,
+    local_file_deleted_by = NULL,
     status = $3,
     finished_at = now(),
     updated_at = now()
@@ -363,30 +365,17 @@ WHERE id = $1`, id, localPath, models.CloudDownloadCompleted)
 
 // ClaimDownloadTrigger atomically claims the one-shot native download trigger.
 // A redelivered or concurrent job that loses the claim must not trigger again.
-func (r *CloudDownloadRepository) ClaimDownloadTrigger(ctx context.Context, id int64) (bool, error) {
+func (r *CloudDownloadRepository) ClaimDownloadTrigger(ctx context.Context, id int64, previous *time.Time) (bool, error) {
 	tag, err := r.pool.Exec(ctx, `
 UPDATE cloud_download_tasks SET
     download_triggered_at = now(),
     updated_at = now()
-WHERE id = $1 AND download_triggered_at IS NULL`, id)
+WHERE id = $1 AND status = 'ready'
+  AND download_triggered_at IS NOT DISTINCT FROM $2::timestamptz`, id, previous)
 	if err != nil {
 		return false, fmt.Errorf("claim cloud download trigger: %w", err)
 	}
 	return tag.RowsAffected() > 0, nil
-}
-
-// ClearDownloadTrigger removes the claim after the trigger call itself failed,
-// so a retry can attempt the trigger again.
-func (r *CloudDownloadRepository) ClearDownloadTrigger(ctx context.Context, id int64) error {
-	_, err := r.pool.Exec(ctx, `
-UPDATE cloud_download_tasks SET
-    download_triggered_at = NULL,
-    updated_at = now()
-WHERE id = $1`, id)
-	if err != nil {
-		return fmt.Errorf("clear cloud download trigger: %w", err)
-	}
-	return nil
 }
 
 // ListUnfinished returns tasks that may still need a worker job. Used by the
@@ -432,11 +421,29 @@ UPDATE cloud_download_tasks SET
     blocked_reason = NULL,
     error_message = NULL,
     finished_at = NULL,
-    download_triggered_at = NULL,
     updated_at = now()
 WHERE id = $1 AND status IN ('failed', 'blocked')`, id)
 	if err != nil {
 		return false, fmt.Errorf("retry cloud download: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// ReopenDownload starts a new local transfer only for the completed attempt
+// inspected by the admin. Preserve the original path and deletion audit until
+// SetLocalPath confirms the file is back.
+func (r *CloudDownloadRepository) ReopenDownload(ctx context.Context, id int64, retryCount int) (bool, error) {
+	tag, err := r.pool.Exec(ctx, `
+UPDATE cloud_download_tasks SET
+    retry_count = retry_count + 1, status = 'pending',
+    download_triggered_at = NULL, finished_at = NULL,
+    blocked_reason = NULL, error_message = NULL, updated_at = now()
+WHERE id = $1 AND status = 'completed' AND retry_count = $2
+  AND NOT EXISTS (SELECT 1 FROM cloud_download_imports WHERE task_id = $1 AND status <> 'failed')
+  AND NOT EXISTS (SELECT 1 FROM drama_import_batches WHERE cloud_task_id = $1 AND status <> 'failed')
+  AND NOT EXISTS (SELECT 1 FROM cloud_download_file_deletions WHERE task_id = $1 AND status = 'deleting')`, id, retryCount)
+	if err != nil {
+		return false, fmt.Errorf("reopen cloud download: %w", err)
 	}
 	return tag.RowsAffected() > 0, nil
 }

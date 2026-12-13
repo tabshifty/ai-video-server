@@ -22,6 +22,7 @@ type cloudDownloadService interface {
 	SubmitBatch(ctx context.Context, links []string, createdBy *uuid.UUID) (models.CloudDownloadBatchResult, error)
 	SubmitIngestBatch(ctx context.Context, input models.CloudIngestBatchInput, createdBy *uuid.UUID) (models.CloudIngestBatch, models.CloudDownloadBatchResult, error)
 	Retry(ctx context.Context, id int64) (models.CloudDownloadTask, error)
+	Redownload(ctx context.Context, id int64) (models.CloudDownloadTask, error)
 	ForceRetry(ctx context.Context, id int64) (models.CloudDownloadTask, error)
 	List(ctx context.Context, status string, page, pageSize int) ([]models.CloudDownloadTask, int, error)
 	ListByBatch(ctx context.Context, status string, batchID uuid.UUID, page, pageSize int) ([]models.CloudDownloadTask, int, error)
@@ -206,6 +207,33 @@ func (a *API) AdminCloudDownloadForceRetry(c *gin.Context) {
 		return
 	}
 	ok(c, gin.H{"task": task})
+}
+
+// AdminCloudDownloadRedownload restores missing local staging for an unimported task.
+func (a *API) AdminCloudDownloadRedownload(c *gin.Context) {
+	if !a.requireCloudDownload(c) {
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		response.Error(c, 400, "任务 id 无效")
+		return
+	}
+	task, err := a.cloudDownload.Redownload(c.Request.Context(), id)
+	switch {
+	case errors.Is(err, models.ErrCloudDownloadNotFound):
+		response.Error(c, 404, "云下载任务不存在")
+	case errors.Is(err, models.ErrCloudDownloadNotRetryable):
+		response.Error(c, 409, "任务状态已变化、正在清理或已进入入库流程，请刷新列表")
+	case errors.Is(err, models.ErrCloudLocalFileExists):
+		response.Error(c, 409, err.Error())
+	case errors.Is(err, models.ErrCloudLocalFileUnavailable):
+		response.Error(c, 409, "原文件路径不在下载目录内，请检查下载目录配置")
+	case err != nil:
+		response.Error(c, 500, err.Error())
+	default:
+		ok(c, gin.H{"task": task})
+	}
 }
 
 // AdminCloudDownloadRetry requeues a failed or blocked task.

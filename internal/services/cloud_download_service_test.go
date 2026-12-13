@@ -32,9 +32,7 @@ type fakeCloudRepo struct {
 	bumpRetryDenied   bool
 	triggerClaims     int
 	triggerClaimed    bool
-	triggerAfterClear bool
 	triggerHook       func()
-	clearTriggerCalls int
 	unfinished        []models.CloudDownloadTask
 	statusByHash      map[string]models.CloudDownloadStatus
 	statusErr         error
@@ -133,6 +131,8 @@ func (f *fakeCloudRepo) SetReady(_ context.Context, _ int64, pickCode, cloudFile
 
 func (f *fakeCloudRepo) SetLocalPath(_ context.Context, _ int64, localPath string) error {
 	f.localPaths = append(f.localPaths, localPath)
+	f.task.LocalFileDeletedAt = nil
+	f.task.LocalFileDeletedBy = nil
 	f.task.LocalPath = localPath
 	f.task.Status = models.CloudDownloadCompleted
 	return nil
@@ -150,27 +150,25 @@ func (f *fakeCloudRepo) BumpRetry(_ context.Context, _ int64) (bool, error) {
 	f.task.BlockedReason = ""
 	f.task.ErrorMessage = ""
 	f.task.FinishedAt = nil
-	f.task.DownloadTriggeredAt = nil
 	return true, nil
 }
 
-func (f *fakeCloudRepo) ClaimDownloadTrigger(_ context.Context, _ int64) (bool, error) {
+func (f *fakeCloudRepo) ReopenDownload(ctx context.Context, id int64, retryCount int) (bool, error) {
+	if f.task.Status != models.CloudDownloadCompleted || f.task.RetryCount != retryCount {
+		return false, nil
+	}
+	f.task.DownloadTriggeredAt = nil
+	return f.BumpRetry(ctx, id)
+}
+
+func (f *fakeCloudRepo) ClaimDownloadTrigger(_ context.Context, _ int64, previous *time.Time) (bool, error) {
 	f.triggerClaims++
-	if !f.triggerClaimed {
+	if !f.triggerClaimed || previous != f.task.DownloadTriggeredAt {
 		return false, nil
 	}
 	now := time.Now()
 	f.task.DownloadTriggeredAt = &now
 	return true, nil
-}
-
-func (f *fakeCloudRepo) ClearDownloadTrigger(_ context.Context, _ int64) error {
-	f.clearTriggerCalls++
-	f.task.DownloadTriggeredAt = nil
-	if f.triggerAfterClear {
-		f.triggerClaimed = true
-	}
-	return nil
 }
 
 func (f *fakeCloudRepo) Touch(_ context.Context, _ int64) error {
@@ -591,7 +589,7 @@ func TestProcessReclaimsStaleTriggerWhenDownloadNeverStarted(t *testing.T) {
 			DeclaredSize:        int64Ptr(5),
 			DownloadTriggeredAt: &oldTrigger,
 		},
-		triggerAfterClear: true,
+		triggerClaimed: true,
 	}
 	session := &fakeCloudSession{
 		quota: cloud.Quota{Known: true, Surplus: 10},
@@ -616,8 +614,8 @@ func TestProcessReclaimsStaleTriggerWhenDownloadNeverStarted(t *testing.T) {
 	if err := svc.Process(context.Background(), 21); err != nil {
 		t.Fatalf("Process returned error: %v", err)
 	}
-	if repo.clearTriggerCalls != 1 {
-		t.Fatalf("ClearDownloadTrigger calls = %d, want 1", repo.clearTriggerCalls)
+	if repo.triggerClaims != 1 {
+		t.Fatalf("trigger claims = %d, want 1", repo.triggerClaims)
 	}
 	if session.triggered != 1 {
 		t.Fatalf("download triggers = %d, want 1", session.triggered)
@@ -1316,5 +1314,132 @@ func TestFindDownloadedFileSkips115BrowserSidecar(t *testing.T) {
 
 	if _, _, ok := findDownloadedFile(dir, "movie.zip", "movie", int64Ptr(5)); ok {
 		t.Fatalf("browser sidecar must not be treated as the downloaded media")
+	}
+}
+
+func TestProcessRecoversExistingLocalDownload(t *testing.T) {
+	for _, tc := range []struct {
+		name, file string
+		quota      int64
+	}{
+		{"已有完整文件", "movie.zip", 1},
+		{"浏览器后缀", "movie.zip.115chrome_54_0", 1},
+		{"配额耗尽仍可继续", "movie (1).zip", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeDownloadFile(t, dir, tc.file, 5)
+			repo := &fakeCloudRepo{task: models.CloudDownloadTask{ID: 1, Status: models.CloudDownloadPending, RetryCount: 1}, triggerClaimed: true}
+			finished := &cloud.Task{Name: "movie.zip", Status: "finished", Size: 5, PickCode: "pc"}
+			session := &fakeCloudSession{findTask: finished, waitTask: finished, quota: cloud.Quota{Known: true, SurplusKnown: true, Surplus: tc.quota}}
+			svc := newCloudTestService(repo, session, &fakeCloudEnqueuer{}, dir)
+			if err := svc.Process(context.Background(), 1); err != nil {
+				t.Fatal(err)
+			}
+			if session.triggered != 0 || session.submitted != 0 || repo.task.Status != models.CloudDownloadCompleted || repo.task.LocalPath == "" {
+				t.Fatalf("trigger=%d submit=%d status=%s path=%s", session.triggered, session.submitted, repo.task.Status, repo.task.LocalPath)
+			}
+		})
+	}
+}
+
+func TestProcessTriggerResponseLostAfterDownload(t *testing.T) {
+	dir := t.TempDir()
+	repo := &fakeCloudRepo{task: models.CloudDownloadTask{ID: 1, Status: models.CloudDownloadReady}, triggerClaimed: true}
+	session := &fakeCloudSession{waitTask: &cloud.Task{Name: "movie.zip", Status: "finished", Size: 5, PickCode: "pc"},
+		triggerHook: func() { writeDownloadFile(t, dir, "movie.zip", 5) }, triggerErr: context.DeadlineExceeded}
+	svc := newCloudTestService(repo, session, &fakeCloudEnqueuer{}, dir)
+	if err := svc.Process(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if repo.task.Status != models.CloudDownloadCompleted || session.triggered != 1 {
+		t.Fatalf("status=%s triggered=%d", repo.task.Status, session.triggered)
+	}
+}
+
+func TestRedownloadRestoresDeletedStaging(t *testing.T) {
+	for _, recorded := range []bool{false, true} {
+		t.Run(fmt.Sprintf("recorded=%v", recorded), func(t *testing.T) {
+			ctx := context.Background()
+			dir := t.TempDir()
+			now := time.Now()
+			batch := uuid.New()
+			repo := &fakeCloudRepo{task: models.CloudDownloadTask{ID: 9, Status: models.CloudDownloadCompleted, LocalPath: filepath.Join(dir, "movie (1).zip"), IngestBatchID: &batch, DownloadTriggeredAt: &now}, triggerClaimed: true}
+			if recorded {
+				repo.task.LocalFileDeletedAt = &now
+			}
+			writeDownloadFile(t, dir, "movie.zip", 5)
+			writeDownloadFile(t, dir, "movie (1) (1).zip", 5)
+			finished := &cloud.Task{Name: "movie.zip", Size: 5, PickCode: "pc", Status: "finished"}
+			session := &fakeCloudSession{findTask: finished, waitTask: finished}
+			session.triggerHook = func() { writeDownloadFile(t, dir, session.triggeredName, 5) }
+			enq := &fakeCloudEnqueuer{}
+			svc := newCloudTestService(repo, session, enq, dir)
+			importer := &fakeBatchAutoImporter{}
+			svc.SetBatchAutoImporter(importer)
+			pending, err := svc.Redownload(ctx, 9)
+			if err != nil || pending.Status != models.CloudDownloadPending || pending.DownloadTriggeredAt != nil || len(enq.retrys) != 1 || enq.retrys[0] != 1 {
+				t.Fatalf("pending=%+v queue=%v err=%v", pending, enq.retrys, err)
+			}
+			if _, err := svc.Redownload(ctx, 9); !errors.Is(err, models.ErrCloudDownloadNotRetryable) || len(enq.ids) != 1 {
+				t.Fatalf("duplicate reopen: %v %v", err, enq.ids)
+			}
+			if err := svc.Process(ctx, 9); err != nil {
+				t.Fatal(err)
+			}
+			if session.triggered != 1 || session.submitted != 0 || session.deleteCalls != 0 || session.triggeredName != "movie (1).zip" {
+				t.Fatalf("session=%+v", session)
+			}
+			if repo.task.Status != models.CloudDownloadCompleted || repo.task.LocalFileDeletedAt != nil || repo.task.IngestBatchID != &batch || len(importer.taskIDs) != 1 || importer.taskIDs[0] != 9 {
+				t.Fatalf("task=%+v imported=%v", repo.task, importer.taskIDs)
+			}
+			if _, err := svc.Redownload(ctx, 9); !errors.Is(err, models.ErrCloudLocalFileExists) || len(enq.ids) != 1 {
+				t.Fatalf("existing file: %v %v", err, enq.ids)
+			}
+		})
+	}
+}
+
+func TestWaitForDownloadRejectsIncompleteCloudFile(t *testing.T) {
+	dir := t.TempDir()
+	writeDownloadFile(t, dir, "movie.zip.115chrome_1_0", 3)
+	svc := newWaitFileTestService(dir)
+	svc.fileWaitTimeout = 50 * time.Millisecond
+	if path, err := svc.waitForFile(context.Background(), localDownloadTarget{name: "movie.zip", size: int64Ptr(5), strictSize: true}); err == nil || errors.Is(err, ErrDownloadNotStarted) {
+		t.Fatalf("path=%s err=%v", path, err)
+	}
+}
+
+func TestRetryRecoversCompletedFileAfterCloudTaskDisappears(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+	now := time.Now()
+	writeDownloadFile(t, dir, "movie.zip", 5)
+	repo := &fakeCloudRepo{task: models.CloudDownloadTask{
+		ID: 1, Status: models.CloudDownloadFailed, DownloadTriggeredAt: &now,
+		DeclaredName: "movie.zip", DeclaredSize: int64Ptr(5),
+	}}
+	session := &fakeCloudSession{}
+	svc := newCloudTestService(repo, session, &fakeCloudEnqueuer{}, dir)
+	if _, err := svc.Retry(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Process(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	if session.submitted != 0 || session.triggered != 0 || repo.task.Status != models.CloudDownloadCompleted {
+		t.Fatalf("submit=%d trigger=%d status=%s", session.submitted, session.triggered, repo.task.Status)
+	}
+}
+
+func TestTransientCloudLookupDoesNotFailOrResubmit(t *testing.T) {
+	repo := &fakeCloudRepo{task: models.CloudDownloadTask{ID: 1, Status: models.CloudDownloadQueued}}
+	session := &fakeCloudSession{waitErr: context.DeadlineExceeded}
+	svc := newCloudTestService(repo, session, &fakeCloudEnqueuer{}, t.TempDir())
+	if err := svc.Process(context.Background(), 1); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err=%v", err)
+	}
+	if repo.task.Status != models.CloudDownloadQueued || session.submitted != 0 || session.triggered != 0 {
+		t.Fatalf("unexpected status=%s submit=%d trigger=%d", repo.task.Status, session.submitted, session.triggered)
 	}
 }

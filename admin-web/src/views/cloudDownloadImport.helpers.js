@@ -160,7 +160,17 @@ export function hasActiveImportTasks(tasks) {
   return Array.isArray(tasks) && tasks.some((task) => isImportActive(task))
 }
 
+// 文件也可能在下载目录中被手动移除，实际是否存在由服务端再次检查。
+export function canRedownloadCloudFile(task) {
+  return task?.status === 'completed' &&
+    (!task.import || task.import.status === 'failed') &&
+    (!task.drama_import || task.drama_import.status === 'failed') &&
+    task.file_deletion?.status !== 'deleting'
+}
+
 export function resolveCloudImportAction(task, now = Date.now()) {
+  if (task?.status === 'failed' || task?.status === 'blocked') return 'retry-download'
+  if (task?.status && task.status !== 'completed') return 'none'
   const dramaStatus = String(task?.drama_import?.status || '')
   if (dramaStatus) {
     if (dramaStatus === 'queued' || dramaStatus === 'extracting' || dramaStatus === 'importing') return 'drama-importing'
@@ -177,7 +187,6 @@ export function resolveCloudImportAction(task, now = Date.now()) {
     if (task?.status === 'completed') {
       return String(task?.local_path || '').trim() ? 'import' : 'missing'
     }
-    if (task?.status === 'failed' || task?.status === 'blocked') return 'retry-download'
     return 'none'
   }
   const status = String(task.import.status || '')

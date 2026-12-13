@@ -44,7 +44,6 @@ func (f *fakeCloudImportService) Create(_ context.Context, taskID int64, input m
 }
 
 func newCloudImportTestRouter(importSvc cloudDownloadImportService) *gin.Engine {
-	gin.SetMode(gin.TestMode)
 	api := &API{cloudDownload: &fakeBatchCloudDownloadService{}, cloudDownloadImport: importSvc}
 	router := gin.New()
 	router.GET("/cloud-downloads/:id/import", api.AdminCloudDownloadImportTask)
@@ -268,7 +267,6 @@ func TestAdminCloudDownloadImportRejectsInvalidJSONAndID(t *testing.T) {
 func TestCloudDownloadImportRoutesAreRegistered(t *testing.T) {
 	t.Parallel()
 
-	gin.SetMode(gin.TestMode)
 	api := &API{
 		cloudDownload:       &fakeBatchCloudDownloadService{},
 		cloudDownloadImport: &fakeCloudImportService{},
@@ -294,7 +292,6 @@ func TestCloudDownloadImportRoutesAreRegistered(t *testing.T) {
 func TestAdminCloudDownloadImportReturns503WhenDisabled(t *testing.T) {
 	t.Parallel()
 
-	gin.SetMode(gin.TestMode)
 	api := &API{cloudDownload: &fakeBatchCloudDownloadService{}}
 	router := gin.New()
 	router.GET("/cloud-downloads/:id/import", api.AdminCloudDownloadImportTask)

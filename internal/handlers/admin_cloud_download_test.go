@@ -41,6 +41,10 @@ func (f *fakeBatchCloudDownloadService) Retry(context.Context, int64) (models.Cl
 	return models.CloudDownloadTask{}, nil
 }
 
+func (f *fakeBatchCloudDownloadService) Redownload(_ context.Context, id int64) (models.CloudDownloadTask, error) {
+	return models.CloudDownloadTask{ID: id, Status: models.CloudDownloadPending}, f.err
+}
+
 func (f *fakeBatchCloudDownloadService) ForceRetry(context.Context, int64) (models.CloudDownloadTask, error) {
 	return models.CloudDownloadTask{}, f.err
 }
@@ -274,5 +278,34 @@ func TestAdminCloudDownloadIngestBatchCreateRejectsEmptyLinks(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), `"code":400`) {
 		t.Fatalf("want business code 400, got %s", rec.Body.String())
+	}
+}
+
+func TestAdminCloudDownloadRedownload(t *testing.T) {
+	for _, tc := range []struct {
+		id   string
+		err  error
+		code int
+	}{
+		{"0", nil, 400},
+		{"17", models.ErrCloudDownloadNotFound, 404},
+		{"17", models.ErrCloudDownloadNotRetryable, 409},
+		{"17", models.ErrCloudLocalFileExists, 409},
+		{"17", nil, 0},
+	} {
+		api := &API{cloudDownload: &fakeBatchCloudDownloadService{err: tc.err}}
+		router := gin.New()
+		router.POST("/:id/redownload", api.AdminCloudDownloadRedownload)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/"+tc.id+"/redownload", nil))
+		var envelope struct {
+			Code int `json:"code"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil || envelope.Code != tc.code {
+			t.Fatalf("id=%s error=%v status=%d body=%s", tc.id, tc.err, rec.Code, rec.Body.String())
+		}
+		if tc.code == 0 && !strings.Contains(rec.Body.String(), `"id":17`) {
+			t.Fatal(rec.Body.String())
+		}
 	}
 }

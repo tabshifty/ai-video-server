@@ -28,7 +28,7 @@ func TestWaitForFileFailsFastWhenDownloadNeverStarts(t *testing.T) {
 	t.Parallel()
 
 	svc := newWaitFileTestService(t.TempDir())
-	_, err := svc.waitForFile(context.Background(), "www.98T.la@mack721.rar", nil)
+	_, err := svc.waitForFile(context.Background(), localDownloadTarget{name: "www.98T.la@mack721.rar"})
 	if !errors.Is(err, ErrDownloadNotStarted) {
 		t.Fatalf("err = %v, want ErrDownloadNotStarted", err)
 	}
@@ -43,7 +43,7 @@ func TestWaitForFileDetectsPartialDownloadAsStarted(t *testing.T) {
 	if err := os.WriteFile(partial, []byte("partial"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, err := svc.waitForFile(context.Background(), "www.98T.la@mack721.rar", nil)
+	_, err := svc.waitForFile(context.Background(), localDownloadTarget{name: "www.98T.la@mack721.rar"})
 	if errors.Is(err, ErrDownloadNotStarted) {
 		t.Fatalf("partial file must count as started, got %v", err)
 	}
@@ -58,7 +58,7 @@ func TestWaitForFileReturnsStableFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := newWaitFileTestService(dir)
-	path, err := svc.waitForFile(context.Background(), name, nil)
+	path, err := svc.waitForFile(context.Background(), localDownloadTarget{name: name})
 	if err != nil {
 		t.Fatalf("waitForFile: %v", err)
 	}
@@ -77,7 +77,7 @@ func TestWaitForFileAcceptsStableFileWhenDeclaredSizeIsWrong(t *testing.T) {
 	}
 	svc := newWaitFileTestService(dir)
 	wantSize := int64(86)
-	path, err := svc.waitForFile(context.Background(), name, &wantSize)
+	path, err := svc.waitForFile(context.Background(), localDownloadTarget{name: name, size: &wantSize})
 	if err != nil {
 		t.Fatalf("waitForFile: %v", err)
 	}

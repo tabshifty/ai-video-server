@@ -32,7 +32,6 @@ func (f *fakeCloudFileDeletionService) DeleteCloudFile(_ context.Context, taskID
 }
 
 func newCloudFileDeletionTestRouter(svc cloudFileDeletionService) *gin.Engine {
-	gin.SetMode(gin.TestMode)
 	api := &API{cloudDownload: &fakeBatchCloudDownloadService{}, cloudFileDeletion: svc}
 	router := gin.New()
 	router.POST("/cloud-downloads/:id/cloud-file/delete", api.AdminCloudDownloadDeleteCloudFile)
@@ -130,7 +129,6 @@ func TestAdminCloudDeleteFileMapsErrors(t *testing.T) {
 func TestCloudFileDeletionRouteIsRegistered(t *testing.T) {
 	t.Parallel()
 
-	gin.SetMode(gin.TestMode)
 	api := &API{
 		cloudDownload:     &fakeBatchCloudDownloadService{},
 		cloudFileDeletion: &fakeCloudFileDeletionService{},
@@ -158,7 +156,6 @@ func TestAdminCloudDeleteFileReturns503WhenDisabled(t *testing.T) {
 }
 
 func newCloudFileDeletionBatchTestRouter(svc cloudFileDeletionService) *gin.Engine {
-	gin.SetMode(gin.TestMode)
 	api := &API{cloudDownload: &fakeBatchCloudDownloadService{}, cloudFileDeletion: svc}
 	router := gin.New()
 	router.POST("/cloud-downloads/batch/cloud-file-delete", api.AdminCloudDownloadBatchDeleteCloudFile)
@@ -291,7 +288,6 @@ func TestAdminCloudBatchDeleteFileReturns503WhenDisabled(t *testing.T) {
 func TestCloudFileDeletionBatchRouteIsRegistered(t *testing.T) {
 	t.Parallel()
 
-	gin.SetMode(gin.TestMode)
 	api := &API{
 		cloudDownload:     &fakeBatchCloudDownloadService{},
 		cloudFileDeletion: &fakeCloudFileDeletionService{},

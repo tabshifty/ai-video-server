@@ -68,6 +68,7 @@ import {
   pauseAdminTelegramSource,
   getCloudDownloadImportTask,
   previewCloudDownloadImport,
+  redownloadCloudFile,
   publishAdminTVAppRelease,
   processAdminArchiveImportBatch,
   processAdminArchiveImportFile,
@@ -650,6 +651,11 @@ describe('cloud download import apis', () => {
   beforeEach(() => {
     post.mockReset()
     post.mockResolvedValue({ ok: true })
+  })
+
+  it('补回本地文件使用独立接口', async () => {
+    await redownloadCloudFile(42)
+    expect(post).toHaveBeenCalledWith('/admin/cloud-downloads/42/redownload')
   })
 
   it('previews the selected cloud download task import type', async () => {
