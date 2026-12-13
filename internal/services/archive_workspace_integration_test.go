@@ -577,3 +577,63 @@ func TestArchiveWorkspacePostgresLifecycle(t *testing.T) {
 		t.Fatal("往返后标题丢失")
 	}
 }
+
+func TestArchiveWorkspaceWhitespaceGroupSave(t *testing.T) {
+	pool := workspaceIntegrationDB(t)
+	ctx := context.Background()
+	svc := &ArchiveImportService{db: pool}
+	batch := uuid.New()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO archive_import_batches(id,title,original_filename,archive_format,original_path,status,workspace_generation) VALUES($1,'图片','图片.zip','zip','图片.zip','ready',true)`, batch)
+	names := map[string]string{}
+	for _, name := range []string{" (1).webp", " (2).webp", " (3).webp"} {
+		id := uuid.New()
+		names[id.String()] = name
+		exec(`INSERT INTO archive_import_files(id,batch_id,relative_path,file_path,entry_type,media_kind) VALUES($1,$2,$3,$3,'file','image')`, id, batch, name)
+	}
+	r, err := svc.GetArchiveWorkspace(ctx, batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, name := range names {
+		f := r.Draft.Files[id]
+		if f.Name != strings.TrimSpace(name) {
+			t.Errorf("初始虚拟名 %q", f.Name)
+		}
+		f.Name = name
+		r.Draft.Files[id] = f
+	}
+	raw, err := json.Marshal(r.Draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(`UPDATE archive_import_workspaces SET draft=$2 WHERE batch_id=$1`, batch, raw)
+	old, err := svc.GetArchiveWorkspace(ctx, batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, name := range names {
+		if old.Draft.Files[id].Name != strings.TrimSpace(name) {
+			t.Errorf("旧草稿未清理 %q", name)
+		}
+	}
+	r.Draft.Groups = append(r.Draft.Groups, ArchiveWorkspaceGroup{ID: uuid.NewString(), Name: "新增图片组"})
+	saved, err := svc.SaveArchiveWorkspace(ctx, batch, ArchiveWorkspaceSave{Version: r.Version, Draft: r.Draft})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Version != r.Version+1 || len(saved.Files) != 3 {
+		t.Fatal("工作区保存异常")
+	}
+	for _, file := range saved.Files {
+		id := file.ID.String()
+		if file.RelativePath != names[id] || saved.Draft.Files[id].Name != strings.TrimSpace(names[id]) {
+			t.Fatal("原路径或虚拟文件名错误")
+		}
+	}
+}

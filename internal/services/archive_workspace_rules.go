@@ -208,6 +208,7 @@ func newArchiveWorkspace(b models.ArchiveImportBatch, files []models.ArchiveImpo
 		}
 		d.Files[f.ID.String()] = node
 	}
+	normalizeWorkspaceNames(&d)
 	if fresh {
 		generateWorkspaceDirectoryGroups(&d, files, true)
 	} else {
@@ -295,8 +296,40 @@ func workspaceMedia(f models.ArchiveImportFileListItem) bool {
 func workspaceSuccess(f models.ArchiveImportFileListItem) bool {
 	return f.Status == "ready" || f.Status == "existing"
 }
-func workspaceValidName(s string) bool {
-	return s != "" && s == strings.TrimSpace(s) && s != "." && s != ".." && !strings.ContainsAny(s, "/\\\x00\r\n") && utf8.RuneCountInString(s) <= 200
+
+// 只清理虚拟名称，保留源路径、目录标识和成员关系。换行仍交给校验拒绝。
+func normalizeWorkspaceNames(d *ArchiveWorkspaceDraft) {
+	trim := func(name string) string {
+		if strings.ContainsAny(name, "\r\n") {
+			return name
+		}
+		return strings.TrimSpace(name)
+	}
+	for i := range d.Directories {
+		d.Directories[i].Name = trim(d.Directories[i].Name)
+	}
+	for id, f := range d.Files {
+		if name := trim(f.Name); name != f.Name {
+			f.Name = name
+			d.Files[id] = f
+		}
+	}
+}
+
+func workspaceNameError(name string) string {
+	switch {
+	case strings.TrimSpace(name) == "":
+		return "名称不能为空"
+	case name == "." || name == "..":
+		return "名称不能是 . 或 .."
+	case strings.ContainsAny(name, "/\\\x00\r\n"):
+		return "名称不能包含路径分隔符、空字符或换行"
+	case name != strings.TrimSpace(name):
+		return "名称首尾不能有空白"
+	case utf8.RuneCountInString(name) > 200:
+		return "名称不能超过 200 个字符"
+	}
+	return ""
 }
 
 func validateWorkspaceConfig(c ArchiveWorkspaceConfig) error {
@@ -372,19 +405,22 @@ func validateWorkspace(d, old ArchiveWorkspaceDraft, files []models.ArchiveImpor
 		}
 	}
 	dirs := map[string]ArchiveWorkspaceDirectory{}
-	names = map[string]bool{}
+	entries := map[string]string{}
 	for _, dir := range d.Directories {
-		if dir.ID == "" || !workspaceValidName(dir.Name) {
-			return fmt.Errorf("目录名称或标识无效")
+		if dir.ID == "" {
+			return fmt.Errorf("目录标识不能为空")
+		}
+		if reason := workspaceNameError(dir.Name); reason != "" {
+			return fmt.Errorf("目录「%s」的%s", dir.Name, reason)
 		}
 		if _, ok := dirs[dir.ID]; ok {
 			return fmt.Errorf("目录标识重复")
 		}
 		key := dir.ParentID + "/" + strings.ToLower(dir.Name)
-		if names[key] {
-			return fmt.Errorf("同目录名称重复")
+		if _, exists := entries[key]; exists {
+			return fmt.Errorf("同目录名称重复，请修改目录「%s」", dir.Name)
 		}
-		names[key] = true
+		entries[key] = dir.Name
 		dirs[dir.ID] = dir
 	}
 	for id := range dirs {
@@ -406,8 +442,11 @@ func validateWorkspace(d, old ArchiveWorkspaceDraft, files []models.ArchiveImpor
 		expected++
 		id := file.ID.String()
 		f, ok := d.Files[id]
-		if !ok || !workspaceValidName(f.Name) {
-			return fmt.Errorf("源文件不能删除且必须有有效名称")
+		if !ok {
+			return fmt.Errorf("工作区缺少源文件「%s」，请刷新后重试", file.RelativePath)
+		}
+		if reason := workspaceNameError(f.Name); reason != "" {
+			return fmt.Errorf("源文件「%s」的虚拟%s", file.RelativePath, reason)
 		}
 		if f.DirectoryID != "" {
 			if _, ok := dirs[f.DirectoryID]; !ok {
@@ -420,10 +459,10 @@ func validateWorkspace(d, old ArchiveWorkspaceDraft, files []models.ArchiveImpor
 			}
 		}
 		key := f.DirectoryID + "/" + strings.ToLower(f.Name)
-		if names[key] {
-			return fmt.Errorf("同目录下文件或目录不能重名")
+		if other, exists := entries[key]; exists {
+			return fmt.Errorf("「%s」与「%s」在同一目录下重名，请修改其中一个虚拟名称", other, file.RelativePath)
 		}
-		names[key] = true
+		entries[key] = file.RelativePath
 		if err := validateWorkspaceConfig(f.Config); err != nil {
 			return err
 		}

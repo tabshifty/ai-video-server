@@ -79,8 +79,11 @@ func readWorkspace(ctx context.Context, tx pgx.Tx, id uuid.UUID) (ArchiveWorkspa
 		return ArchiveWorkspaceDraft{}, 0, err
 	}
 	var draft ArchiveWorkspaceDraft
-	err = json.Unmarshal(raw, &draft)
-	return draft, version, err
+	if err := json.Unmarshal(raw, &draft); err != nil {
+		return ArchiveWorkspaceDraft{}, 0, err
+	}
+	normalizeWorkspaceNames(&draft)
+	return draft, version, nil
 }
 
 // GetArchiveWorkspace lazily adapts old batches without recreating their groups or overrides.
@@ -250,6 +253,7 @@ func (s *ArchiveImportService) SaveArchiveWorkspace(ctx context.Context, id uuid
 	if err != nil {
 		return ArchiveWorkspaceResponse{}, err
 	}
+	normalizeWorkspaceNames(&in.Draft)
 	if err = validateWorkspace(in.Draft, old, files, active); err != nil {
 		return ArchiveWorkspaceResponse{}, err
 	}

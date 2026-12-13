@@ -2,6 +2,7 @@ package services
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -144,5 +145,33 @@ func TestArchiveWorkspaceFileTitleOverridesFilenameMode(t *testing.T) {
 	got, err := resolveWorkspaceFile(d, id.String(), "video")
 	if err != nil || got.Title != title {
 		t.Fatalf("文件标题优先级错误: %+v %v", got, err)
+	}
+}
+
+func TestArchiveWorkspaceVirtualNames(t *testing.T) {
+	id := uuid.New()
+	files := []models.ArchiveImportFileListItem{
+		{ID: id, RelativePath: " 相册 /　图 片.webp ", EntryType: "file", MediaKind: "image"},
+		{ID: uuid.New(), RelativePath: " 相册 /其他.webp", EntryType: "file", MediaKind: "image"},
+	}
+	old := newArchiveWorkspace(models.ArchiveImportBatch{}, files, nil, true)
+	if old.Directories[0].Name != "相册" || old.Files[id.String()].Name != "图 片.webp" {
+		t.Fatal("应仅清理首尾空白")
+	}
+	for _, tc := range []struct{ name, want string }{
+		{"  ", "名称不能为空"}, {" 其他.WEBP ", "重名"}, {"../图.webp", "路径分隔符"}, {"图.webp\n", "换行"}, {strings.Repeat("图", 201), "200 个字符"}, {"", "缺少源文件"},
+	} {
+		d := newArchiveWorkspace(models.ArchiveImportBatch{}, files, nil, true)
+		f := d.Files[id.String()]
+		f.Name = tc.name
+		d.Files[id.String()] = f
+		if tc.name == "" {
+			delete(d.Files, id.String())
+		}
+		normalizeWorkspaceNames(&d)
+		err := validateWorkspace(d, old, files, nil)
+		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), files[0].RelativePath) {
+			t.Fatalf("预期指出源文件和%s，得到 %v", tc.want, err)
+		}
 	}
 }
