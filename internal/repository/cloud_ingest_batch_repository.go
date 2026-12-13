@@ -71,7 +71,9 @@ INSERT INTO cloud_ingest_batches
     (title_mode, uniform_title, video_type, site_category, description,
      tags, collection_ids, actor_ids, actor_names, image_collection_id,
      forced_count, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+VALUES ($1, $2, $3, $4, $5,
+        COALESCE($6, '{}'::text[]), COALESCE($7, '{}'::uuid[]),
+        COALESCE($8, '{}'::uuid[]), COALESCE($9, '{}'::text[]), $10, $11, $12)
 RETURNING`+cloudIngestBatchColumns,
 		batch.TitleMode, batch.UniformTitle, batch.VideoType, batch.SiteCategory,
 		batch.Description, batch.Tags, batch.CollectionIDs, batch.ActorIDs,
