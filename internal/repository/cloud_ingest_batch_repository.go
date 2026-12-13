@@ -188,6 +188,16 @@ LIMIT $1`, limit)
 	return summaries, rows.Err()
 }
 
+// HasImportedTask protects restored staging from automatic import and cleanup,
+// including tasks that were imported as a drama after a failed video import.
+func (r *CloudIngestBatchRepository) HasImportedTask(ctx context.Context, taskID int64) (bool, error) {
+	var imported bool
+	err := r.pool.QueryRow(ctx, `
+SELECT EXISTS (SELECT 1 FROM cloud_download_imports WHERE task_id = $1 AND status IN ('imported', 'skipped_existing'))
+    OR EXISTS (SELECT 1 FROM drama_import_batches WHERE cloud_task_id = $1 AND status = 'completed')`, taskID).Scan(&imported)
+	return imported, err
+}
+
 // ListAwaitingAutoImport returns completed batch members whose import is
 // missing or stuck, so a lost wakeup can be repaired. "Stuck" means a
 // non-terminal import whose only timestamp is older than staleImportAfter;
@@ -204,6 +214,7 @@ WHERE t.ingest_batch_id IS NOT NULL
   AND t.status = 'completed'
   AND COALESCE(t.local_path, '') <> ''
   AND t.local_file_deleted_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM drama_import_batches d WHERE d.cloud_task_id = t.id AND d.status = 'completed')
   AND (
         i.id IS NULL
      OR (i.status IN ('queued', 'hashing', 'copying', 'creating')

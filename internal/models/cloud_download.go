@@ -58,7 +58,7 @@ var (
 	// ErrCloudDownloadNotRetryable means the task is not in a manual retry state.
 	ErrCloudDownloadNotRetryable = errors.New("cloud: download task is not retryable")
 	// ErrCloudLocalFileExists prevents an unnecessary second local copy.
-	ErrCloudLocalFileExists = errors.New("本地文件仍在，请直接入库或重试导入")
+	ErrCloudLocalFileExists = errors.New("本地文件仍在，无需重新下载")
 	// ErrCloudLocalFileNotFound means the local-file request targets no task.
 	ErrCloudLocalFileNotFound = errors.New("cloud: local file task not found")
 	// ErrCloudLocalFileNotCompleted means only a completed download may be

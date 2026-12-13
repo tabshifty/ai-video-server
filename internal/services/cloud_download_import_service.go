@@ -61,6 +61,7 @@ type cloudImportArchiveService interface {
 
 // cloudIngestBatchLookup reads the batch ingest preset for auto-import.
 type cloudIngestBatchLookup interface {
+	HasImportedTask(ctx context.Context, taskID int64) (bool, error)
 	GetByID(ctx context.Context, id uuid.UUID) (models.CloudIngestBatch, error)
 }
 
@@ -961,6 +962,13 @@ func (s *CloudDownloadImportService) AutoImportFromBatch(ctx context.Context, ta
 	}
 	if s.batchRepo == nil {
 		return errors.New("入库批未配置")
+	}
+	imported, err := s.batchRepo.HasImportedTask(ctx, taskID)
+	if err != nil {
+		return fmt.Errorf("检查云下载入库结果: %w", err)
+	}
+	if imported {
+		return nil
 	}
 	batch, err := s.batchRepo.GetByID(ctx, *task.IngestBatchID)
 	if err != nil {

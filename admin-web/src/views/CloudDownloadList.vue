@@ -32,6 +32,7 @@ import {
   cloudArchiveImportPath,
   hasActiveImportTasks,
   importDestination,
+  redownloadNextStep,
   resolveCloudImportAction
 } from './cloudDownloadImport.helpers'
 import {
@@ -657,9 +658,7 @@ function hasCloudMoreActions(row) {
 
 async function redownloadTask(row) {
   if (!row?.id || retryingId.value || !canRedownloadCloudFile(row)) return
-  const nextStep = row.ingest_batch_id
-    ? '补回后将按原入库批配置自动尝试入库。'
-    : '补回后请在列表中手动导入。'
+  const nextStep = redownloadNextStep(row)
   try {
     await ElMessageBox.confirm(
       `仅在本地文件缺失时重新下载。优先复用 115 云端任务，重新提交链接可能消耗配额。${nextStep}`,

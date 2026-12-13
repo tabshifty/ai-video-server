@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   ACTIVE_IMPORT_STATUSES,
   canRedownloadCloudFile,
+  redownloadNextStep,
   VIDEO_IMPORT_TYPES,
   basenameWithoutExtension,
   buildArchiveImportPayload,
@@ -305,17 +306,36 @@ describe('115 压缩包全屏导入恢复', () => {
   })
 })
 
-describe('补回未入库的云下载文件', () => {
+describe('补回云下载文件', () => {
   const task = { status: 'completed', local_path: '/downloads/movie.zip' }
   it('兼容目录外手工误删和管理端删除', () => {
     expect(canRedownloadCloudFile(task)).toBe(true)
+    expect(redownloadNextStep(task)).toContain('手动导入')
+    expect(redownloadNextStep({ ...task, ingest_batch_id: 'batch' })).toContain('自动尝试入库')
     expect(canRedownloadCloudFile({ ...task, local_file_deleted_at: '2026-12-13', import: { status: 'failed' } })).toBe(true)
-    for (const status of ['queued', 'imported', 'skipped_existing']) {
+    for (const status of ACTIVE_IMPORT_STATUSES) {
       expect(canRedownloadCloudFile({ ...task, import: { status } })).toBe(false)
     }
-    expect(canRedownloadCloudFile({ ...task, drama_import: { status: 'completed' } })).toBe(false)
+    for (const status of ['queued', 'extracting', 'importing', 'partial']) {
+      expect(canRedownloadCloudFile({ ...task, drama_import: { status } })).toBe(false)
+    }
     expect(canRedownloadCloudFile({ ...task, file_deletion: { status: 'deleting' } })).toBe(false)
     expect(canRedownloadCloudFile({ ...task, status: 'pending' })).toBe(false)
+  })
+
+  it('已导入、已存在和短剧已导入均可补下载，保留原结果入口', () => {
+    for (const [record, action] of [
+      [{ import: { status: 'imported', kind: 'video' } }, 'imported'],
+      [{ import: { status: 'imported', kind: 'archive' } }, 'imported'],
+      [{ import: { status: 'skipped_existing' } }, 'existing'],
+      [{ drama_import: { status: 'completed' } }, 'drama-imported']
+    ]) {
+      const row = { ...task, ...record, ingest_batch_id: 'batch' }
+      expect(canRedownloadCloudFile(row)).toBe(true)
+      expect(redownloadNextStep(row)).toContain('不会重复入库')
+      expect(resolveCloudImportAction(row)).toBe(action)
+      expect(canRedownloadCloudFile({ ...row, file_deletion: { status: 'deleting' } })).toBe(false)
+    }
   })
 
   it('补下载期间不提前开放导入，下载失败后可再次重试', () => {

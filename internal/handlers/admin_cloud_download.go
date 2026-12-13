@@ -209,7 +209,7 @@ func (a *API) AdminCloudDownloadForceRetry(c *gin.Context) {
 	ok(c, gin.H{"task": task})
 }
 
-// AdminCloudDownloadRedownload restores missing local staging for an unimported task.
+// AdminCloudDownloadRedownload restores missing local staging without resetting imports.
 func (a *API) AdminCloudDownloadRedownload(c *gin.Context) {
 	if !a.requireCloudDownload(c) {
 		return
@@ -224,7 +224,7 @@ func (a *API) AdminCloudDownloadRedownload(c *gin.Context) {
 	case errors.Is(err, models.ErrCloudDownloadNotFound):
 		response.Error(c, 404, "云下载任务不存在")
 	case errors.Is(err, models.ErrCloudDownloadNotRetryable):
-		response.Error(c, 409, "任务状态已变化、正在清理或已进入入库流程，请刷新列表")
+		response.Error(c, 409, "任务状态已变化、正在清理或导入尚未结束，请刷新列表")
 	case errors.Is(err, models.ErrCloudLocalFileExists):
 		response.Error(c, 409, err.Error())
 	case errors.Is(err, models.ErrCloudLocalFileUnavailable):

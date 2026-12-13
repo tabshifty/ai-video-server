@@ -163,9 +163,18 @@ export function hasActiveImportTasks(tasks) {
 // 文件也可能在下载目录中被手动移除，实际是否存在由服务端再次检查。
 export function canRedownloadCloudFile(task) {
   return task?.status === 'completed' &&
-    (!task.import || task.import.status === 'failed') &&
-    (!task.drama_import || task.drama_import.status === 'failed') &&
+    (!task.import || ['failed', 'imported', 'skipped_existing'].includes(task.import.status)) &&
+    (!task.drama_import || ['failed', 'completed'].includes(task.drama_import.status)) &&
     task.file_deletion?.status !== 'deleting'
+}
+
+export function redownloadNextStep(task) {
+  if (['imported', 'skipped_existing'].includes(task?.import?.status) || task?.drama_import?.status === 'completed') {
+    return '仅补回本地文件，保留原入库记录，不会重复入库。'
+  }
+  return task?.ingest_batch_id
+    ? '补回后将按原入库批配置自动尝试入库。'
+    : '补回后请在列表中手动导入。'
 }
 
 export function resolveCloudImportAction(task, now = Date.now()) {

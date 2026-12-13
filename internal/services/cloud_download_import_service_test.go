@@ -1395,3 +1395,26 @@ func TestAutoImportFailureMarksActiveRecordFailed(t *testing.T) {
 		t.Fatalf("status = %s, want failed", h.repo.record.Status)
 	}
 }
+
+type restoredCloudBatchLookup struct{}
+
+func (restoredCloudBatchLookup) HasImportedTask(context.Context, int64) (bool, error) {
+	return true, nil
+}
+
+func (restoredCloudBatchLookup) GetByID(context.Context, uuid.UUID) (models.CloudIngestBatch, error) {
+	return models.CloudIngestBatch{}, errors.New("已入库任务不应再次读取入库配置")
+}
+
+func TestCloudImportPreservesRestoredBatchFile(t *testing.T) {
+	h := newCloudImportHarness(t)
+	batch := uuid.New()
+	h.tasks.task.IngestBatchID = &batch
+	h.svc.SetIngestBatchRepository(restoredCloudBatchLookup{})
+	if err := h.svc.AutoImportFromBatch(context.Background(), h.tasks.task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(h.source); err != nil || h.repo.createdCount != 0 || len(h.enqueuer.ingestCalls) != 0 {
+		t.Fatalf("补下载触发了入库或清理，文件检查结果为 %v", err)
+	}
+}

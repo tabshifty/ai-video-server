@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestCloudDownloadRetryAndReopen(t *testing.T) {
@@ -16,57 +16,73 @@ func TestCloudDownloadRetryAndReopen(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	conn, err := pgx.Connect(ctx, dsn)
+	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close(ctx)
-	tx, err := conn.Begin(ctx)
+	cfg.MaxConns = 1
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback(ctx)
-	_, err = tx.Exec(ctx, `
+	defer pool.Close()
+	_, err = pool.Exec(ctx, `
 CREATE TEMP TABLE cloud_download_tasks (
- id bigint PRIMARY KEY, status text, retry_count int DEFAULT 0, blocked_reason text, error_message text,
+ id bigint PRIMARY KEY, ingest_batch_id uuid DEFAULT gen_random_uuid(), status text, retry_count int DEFAULT 0, blocked_reason text, error_message text,
  local_path text, local_file_deleted_at timestamptz DEFAULT now(), local_file_deleted_by uuid DEFAULT gen_random_uuid(),
  download_triggered_at timestamptz DEFAULT now()-interval '1 hour', finished_at timestamptz, updated_at timestamptz
 );
-CREATE TEMP TABLE cloud_download_imports(task_id bigint, status text);
+CREATE TEMP TABLE cloud_download_imports(id bigserial, task_id bigint, status text, started_at timestamptz, created_at timestamptz);
 CREATE TEMP TABLE drama_import_batches(cloud_task_id bigint, status text);
 CREATE TEMP TABLE cloud_download_file_deletions(task_id bigint, status text);
-INSERT INTO cloud_download_tasks(id,status) SELECT id,'completed' FROM generate_series(1,7) id;
-INSERT INTO cloud_download_imports VALUES(1,'failed'), (2,'imported'), (3,'queued'), (4,'skipped_existing');
-INSERT INTO drama_import_batches VALUES(5,'importing');
+INSERT INTO cloud_download_tasks(id,status) SELECT id,'completed' FROM generate_series(1,9) id;
+INSERT INTO cloud_download_imports(task_id,status) VALUES(1,'failed'), (2,'imported'), (3,'queued'), (4,'skipped_existing');
+INSERT INTO drama_import_batches VALUES(5,'importing'), (8,'completed'), (9,'partial');
 INSERT INTO cloud_download_file_deletions VALUES(6,'deleting');
 UPDATE cloud_download_tasks SET status='failed' WHERE id=7;`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	repo := NewCloudDownloadRepositoryWithTx(tx)
+	repo := NewCloudDownloadRepository(pool)
 	for _, tc := range []struct {
 		id  int64
 		won bool
-	}{{1, true}, {1, false}, {2, false}, {3, false}, {4, false}, {5, false}, {6, false}, {7, false}} {
+	}{{1, true}, {1, false}, {2, true}, {3, false}, {4, true}, {5, false}, {6, false}, {7, false}, {8, true}, {9, false}} {
 		if won, err := repo.ReopenDownload(ctx, tc.id, 0); err != nil || won != tc.won {
 			t.Fatalf("reopen %d: won=%v err=%v", tc.id, won, err)
 		}
 	}
 	var ok bool
-	if err := tx.QueryRow(ctx, `SELECT retry_count=1 AND status='pending' AND download_triggered_at IS NULL AND local_file_deleted_at IS NOT NULL FROM cloud_download_tasks WHERE id=1`).Scan(&ok); err != nil || !ok {
+	if err := pool.QueryRow(ctx, `SELECT retry_count=1 AND status='pending' AND download_triggered_at IS NULL AND local_file_deleted_at IS NOT NULL FROM cloud_download_tasks WHERE id=1`).Scan(&ok); err != nil || !ok {
 		t.Fatalf("reopen state: %v %v", ok, err)
 	}
 	if err := repo.SetLocalPath(ctx, 1, "movie.zip"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tx.QueryRow(ctx, `SELECT status='completed' AND local_file_deleted_at IS NULL AND local_file_deleted_by IS NULL FROM cloud_download_tasks WHERE id=1`).Scan(&ok); err != nil || !ok {
+	if err := pool.QueryRow(ctx, `SELECT status='completed' AND local_file_deleted_at IS NULL AND local_file_deleted_by IS NULL FROM cloud_download_tasks WHERE id=1`).Scan(&ok); err != nil || !ok {
 		t.Fatalf("completion: %v %v", ok, err)
+	}
+	batches := NewCloudIngestBatchRepository(pool)
+	for _, id := range []int64{2, 4, 8} {
+		if err := repo.SetLocalPath(ctx, id, "restored.zip"); err != nil {
+			t.Fatal(err)
+		}
+		imported, err := batches.HasImportedTask(ctx, id)
+		if err != nil || !imported {
+			t.Fatalf("task %d lost import after restore: %v", id, err)
+		}
+	}
+	if imported, err := batches.HasImportedTask(ctx, 1); err != nil || imported {
+		t.Fatalf("failed import must remain retryable: %v", err)
+	}
+	if ids, err := batches.ListAwaitingAutoImport(ctx, 10); err != nil || len(ids) != 0 {
+		t.Fatalf("restored tasks scheduled for import: %v %v", ids, err)
 	}
 	if won, err := repo.BumpRetry(ctx, 7); err != nil || !won {
 		t.Fatalf("retry: %v %v", won, err)
 	}
 	var previous time.Time
-	if err := tx.QueryRow(ctx, `UPDATE cloud_download_tasks SET status='ready' WHERE id=7 RETURNING download_triggered_at`).Scan(&previous); err != nil {
+	if err := pool.QueryRow(ctx, `UPDATE cloud_download_tasks SET status='ready' WHERE id=7 RETURNING download_triggered_at`).Scan(&previous); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []bool{true, false} {

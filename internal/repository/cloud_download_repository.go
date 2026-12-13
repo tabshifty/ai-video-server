@@ -439,8 +439,8 @@ UPDATE cloud_download_tasks SET
     download_triggered_at = NULL, finished_at = NULL,
     blocked_reason = NULL, error_message = NULL, updated_at = now()
 WHERE id = $1 AND status = 'completed' AND retry_count = $2
-  AND NOT EXISTS (SELECT 1 FROM cloud_download_imports WHERE task_id = $1 AND status <> 'failed')
-  AND NOT EXISTS (SELECT 1 FROM drama_import_batches WHERE cloud_task_id = $1 AND status <> 'failed')
+  AND NOT EXISTS (SELECT 1 FROM cloud_download_imports WHERE task_id = $1 AND status NOT IN ('failed','imported','skipped_existing'))
+  AND NOT EXISTS (SELECT 1 FROM drama_import_batches WHERE cloud_task_id = $1 AND status NOT IN ('failed','completed'))
   AND NOT EXISTS (SELECT 1 FROM cloud_download_file_deletions WHERE task_id = $1 AND status = 'deleting')`, id, retryCount)
 	if err != nil {
 		return false, fmt.Errorf("reopen cloud download: %w", err)
