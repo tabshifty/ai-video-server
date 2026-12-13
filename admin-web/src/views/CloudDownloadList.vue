@@ -33,6 +33,7 @@ import {
   hasActiveImportTasks,
   importDestination,
   redownloadNextStep,
+  resolveDownloadProgress,
   resolveCloudImportAction
 } from './cloudDownloadImport.helpers'
 import {
@@ -65,8 +66,8 @@ const STATUS_META = {
   pending: { label: '排队中', type: 'info' },
   submitting: { label: '提交中', type: 'info' },
   queued: { label: '115下载中', type: 'warning' },
-  ready: { label: '待下载', type: 'warning' },
-  downloading: { label: '下载中', type: 'warning' },
+  ready: { label: '等待本地下载', type: 'warning' },
+  downloading: { label: '本地下载中', type: 'warning' },
   completed: { label: '已完成', type: 'success' },
   failed: { label: '失败', type: 'danger' },
   blocked: { label: '需处理', type: 'danger' }
@@ -385,25 +386,6 @@ function formatBytes(bytes) {
 
 function formatDateTime(value) {
   return formatAdminDateTime(value, '--')
-}
-
-function resolveProgress(row) {
-  if (row?.progress_percent === null || row?.progress_percent === undefined || row?.progress_percent === '') {
-    return row?.status === 'completed' ? 100 : 0
-  }
-  const value = Number(row.progress_percent)
-  if (!Number.isFinite(value)) {
-    return row?.status === 'completed' ? 100 : 0
-  }
-  if (value < 0) return 0
-  if (value > 100) return 100
-  return Number(value.toFixed(2))
-}
-
-function progressStatus(row) {
-  if (row.status === 'failed') return 'exception'
-  if (row.status === 'completed') return 'success'
-  return ''
 }
 
 async function retryTask(row) {
@@ -1134,7 +1116,7 @@ onUnmounted(() => {
                     <el-tag v-if="row.blocked_reason" size="small" effect="plain" type="danger">
                       {{ blockedReasonLabel(row.blocked_reason) }}
                     </el-tag>
-                    <el-tag v-if="row.local_file_deleted_at" size="small" effect="plain" type="info">
+                    <el-tag v-if="row.status === 'completed' && row.local_file_deleted_at" size="small" effect="plain" type="info">
                       本地已删除
                     </el-tag>
                     <el-tooltip
@@ -1160,10 +1142,13 @@ onUnmounted(() => {
               <el-table-column label="进度" min-width="150">
                 <template #default="{ row }">
                   <el-progress
+                    v-if="resolveDownloadProgress(row) !== null"
                     :stroke-width="6"
-                    :percentage="resolveProgress(row)"
-                    :status="progressStatus(row)"
+                    :percentage="resolveDownloadProgress(row)"
+                    :status="row.status === 'completed' ? 'success' : ''"
                   />
+                  <span v-else-if="row.status === 'downloading'">正在写入本地文件</span>
+                  <span v-else>—</span>
                 </template>
               </el-table-column>
               <el-table-column label="创建时间" width="160">

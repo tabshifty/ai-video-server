@@ -248,3 +248,11 @@ export function cloudArchiveImportState(task, reimportBatchID) {
   if (info?.status === 'imported') return 'missing-batch'
   return 'form'
 }
+
+// 115 的百分比只描述云端进度，本地传输没有可用的百分比。
+export function resolveDownloadProgress(row) {
+  if (row.status === 'completed') return 100
+  if (row.status !== 'queued' || row.progress_percent == null) return null
+  const percent = Number(Number(row.progress_percent).toFixed(2))
+  return percent >= 0 && percent < 100 ? percent : null
+}

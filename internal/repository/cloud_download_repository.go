@@ -437,6 +437,7 @@ func (r *CloudDownloadRepository) ReopenDownload(ctx context.Context, id int64, 
 UPDATE cloud_download_tasks SET
     retry_count = retry_count + 1, status = 'pending',
     download_triggered_at = NULL, finished_at = NULL,
+    progress_percent = NULL, progress_updated_at = NULL, cloud_status = NULL,
     blocked_reason = NULL, error_message = NULL, updated_at = now()
 WHERE id = $1 AND status = 'completed' AND retry_count = $2
   AND NOT EXISTS (SELECT 1 FROM cloud_download_imports WHERE task_id = $1 AND status NOT IN ('failed','imported','skipped_existing'))

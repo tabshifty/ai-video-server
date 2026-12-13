@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  resolveDownloadProgress,
   ACTIVE_IMPORT_STATUSES,
   canRedownloadCloudFile,
   redownloadNextStep,
@@ -355,4 +356,12 @@ describe('补回云下载文件', () => {
     expect(resolveCloudImportAction({ ...deleted, status: 'blocked' })).toBe('retry-download')
     expect(resolveCloudImportAction({ ...task, import: deleted.import })).toBe('retry-import')
   })
+})
+
+it('云端进度不能表示本地下载已完成', () => {
+  for (const status of ['pending', 'submitting', 'queued', 'ready', 'downloading', 'blocked', 'failed']) {
+    expect(resolveDownloadProgress({ status, progress_percent: 100 })).toBeNull()
+  }
+  expect(resolveDownloadProgress({ status: 'queued', progress_percent: 42 })).toBe(42)
+  expect(resolveDownloadProgress({ status: 'completed' })).toBe(100)
 })

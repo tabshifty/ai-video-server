@@ -11,8 +11,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -823,7 +825,7 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 		// A local transfer can outlive the 115 task. Only trust an exact
 		// name and byte count when the server no longer has the metadata.
 		if task.DownloadTriggeredAt != nil && task.DeclaredName != "" && task.DeclaredSize != nil && *task.DeclaredSize > 0 && task.LocalPath == "" {
-			target := localDownloadTarget{name: task.DeclaredName, size: task.DeclaredSize, strictSize: true, exactName: true}
+			target := localDownloadTarget{name: local115Name(task.DeclaredName, task.ID), size: task.DeclaredSize, strictSize: true, exactName: true}
 			if _, _, found := findDownloadedFile(s.downloadDir, target.name, "", target.size); found {
 				return s.finishLocalDownload(ctx, id, target, nil)
 			}
@@ -917,6 +919,7 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 	if name == "" {
 		return s.fail(ctx, id, "115 未返回文件名")
 	}
+	name = local115Name(name, task.ID)
 	target := localDownloadTarget{
 		name:       name,
 		size:       expectedDownloadSize(cloudTask, task.DeclaredSize),
@@ -950,7 +953,7 @@ func (s *CloudDownloadService) finishLocalDownload(ctx context.Context, id int64
 			if triggerErr != nil {
 				return s.fail(ctx, id, fmt.Sprintf("触发本地下载失败: %v", triggerErr))
 			}
-			return s.fail(ctx, id, "本地下载未开始：115 下载器没有创建文件，云盘文件可能已被删除或文件名过长，请重试或重新提交")
+			return s.fail(ctx, id, "本地下载未开始：下载目录中未发现匹配文件，请检查 115 浏览器的传输列表和保存目录")
 		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return s.block(ctx, id, models.CloudBlockedNeedsAttention, "等待本地文件落盘超时")
@@ -1127,6 +1130,9 @@ func (s *CloudDownloadService) waitForFile(ctx context.Context, target localDown
 				}
 				return finalPath, nil
 			}
+		} else {
+			clear(seen)
+			clear(firstSeen)
 		}
 		if !started && time.Now().After(startDeadline) {
 			return "", ErrDownloadNotStarted
@@ -1260,6 +1266,30 @@ func downloadNamesEqual(left, right string) bool {
 	return stripDownloadNameNoise(left) == stripDownloadNameNoise(right)
 }
 
+// 为浏览器的临时后缀和下载记录预留空间，保留扩展名并用任务编号区分同名前缀。
+func local115Name(name string, id int64) string {
+	const limit = 160
+	if len(name) <= limit {
+		return name
+	}
+	ext := filepath.Ext(name)
+	if len(ext) > 32 {
+		ext = ""
+	}
+	suffix := fmt.Sprintf("-%d%s", id, ext)
+	prefix := name[:limit-len(suffix)]
+	for len(prefix) > 0 && !utf8.ValidString(prefix) {
+		prefix = prefix[:len(prefix)-1]
+	}
+	return prefix + suffix
+}
+
+// 下载器可能先写文件末尾，逻辑长度达到目标时中间仍有大量未写入区间。
+func sparseDownload(info os.FileInfo) bool {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && stat.Blocks*512 < info.Size()
+}
+
 // findDownloadedFile returns a completed download for the declared name. It
 // accepts the exact name, the "<stem> (n).ext" duplicate the native downloader
 // creates, and 115Browser's "<name>.115chrome_<task>_<seq>" file. Partial files
@@ -1270,6 +1300,19 @@ func findDownloadedFile(dir, name, stem string, wantSize *int64) (string, os.Fil
 		return "", nil, false
 	}
 	extension := filepath.Ext(name)
+	// 同名的正式文件也可能是之前误改名留下的半成品。
+	active := make(map[string]bool)
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".cfg") {
+			continue
+		}
+		temp := strings.TrimSuffix(entry.Name(), ".cfg")
+		if base := stripBrowserDownloadSuffix(temp); base != "" {
+			if _, err := os.Lstat(filepath.Join(dir, temp)); !os.IsNotExist(err) {
+				active[normalizeDownloadName(base)] = true
+			}
+		}
+	}
 	var duplicatePath string
 	var duplicateInfo os.FileInfo
 	for _, entry := range entries {
@@ -1289,8 +1332,11 @@ func findDownloadedFile(dir, name, stem string, wantSize *int64) (string, os.Fil
 		if !exact && !duplicate {
 			continue
 		}
+		if active[normalizeDownloadName(baseName)] {
+			continue
+		}
 		info, err := entry.Info()
-		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || sparseDownload(info) {
 			continue
 		}
 		if wantSize != nil && *wantSize > 0 && info.Size() != *wantSize {
@@ -1336,7 +1382,7 @@ func finalizeDownloadedFile(path string, info os.FileInfo) (string, error) {
 	}
 	target := filepath.Join(filepath.Dir(path), cleanName)
 	if existing, err := os.Stat(target); err == nil {
-		if existing.Mode().IsRegular() && info != nil && existing.Size() == info.Size() {
+		if existing.Mode().IsRegular() && info != nil && existing.Size() == info.Size() && !sparseDownload(existing) {
 			return target, nil
 		}
 		return path, fmt.Errorf("target %q already exists", cleanName)

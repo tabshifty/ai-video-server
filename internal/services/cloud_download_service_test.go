@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -1311,9 +1313,23 @@ func TestFinalizeDownloadedFilePrefersExistingCleanFile(t *testing.T) {
 func TestFindDownloadedFileSkips115BrowserSidecar(t *testing.T) {
 	dir := t.TempDir()
 	writeDownloadFile(t, dir, "movie.zip.115chrome_1_0.cfg", 5)
+	writeDownloadFile(t, dir, "movie.zip.115chrome_1_0", 5)
 
 	if _, _, ok := findDownloadedFile(dir, "movie.zip", "movie", int64Ptr(5)); ok {
-		t.Fatalf("browser sidecar must not be treated as the downloaded media")
+		t.Fatal("文件仍带下载记录，不能判定完成")
+	}
+	svc := newWaitFileTestService(dir)
+	svc.fileWaitTimeout = 50 * time.Millisecond
+	target := localDownloadTarget{name: "movie.zip", size: int64Ptr(5), strictSize: true}
+	if path, err := svc.waitForFile(context.Background(), target); err == nil || errors.Is(err, ErrDownloadNotStarted) {
+		t.Fatalf("下载仍在进行，path=%s err=%v", path, err)
+	}
+	if err := os.Remove(filepath.Join(dir, "movie.zip.115chrome_1_0.cfg")); err != nil {
+		t.Fatal(err)
+	}
+	svc.fileWaitTimeout = time.Second
+	if path, err := svc.waitForFile(context.Background(), target); err != nil || path != filepath.Join(dir, "movie.zip") {
+		t.Fatalf("下载记录清除后未正常落盘，path=%s err=%v", path, err)
 	}
 }
 
@@ -1441,5 +1457,45 @@ func TestTransientCloudLookupDoesNotFailOrResubmit(t *testing.T) {
 	}
 	if repo.task.Status != models.CloudDownloadQueued || session.submitted != 0 || session.triggered != 0 {
 		t.Fatalf("unexpected status=%s submit=%d trigger=%d", repo.task.Status, session.submitted, session.triggered)
+	}
+}
+
+func TestDownloadRejectsActiveSiblingAndSparseFile(t *testing.T) {
+	dir := t.TempDir()
+	name := "movie.zip"
+	writeDownloadFile(t, dir, name, 5)
+	writeDownloadFile(t, dir, name+".115chrome_1_0", 3)
+	writeDownloadFile(t, dir, name+".115chrome_1_0.cfg", 1)
+	if _, _, ok := findDownloadedFile(dir, name, "movie", int64Ptr(5)); ok {
+		t.Error("同名下载仍在写入")
+	}
+	sparse := filepath.Join(dir, "other.zip")
+	writeDownloadFile(t, dir, "other.zip", 1)
+	if err := os.Truncate(sparse, 8<<20); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := findDownloadedFile(dir, "other.zip", "other", int64Ptr(8<<20)); ok {
+		t.Error("稀疏文件被当作成品")
+	}
+}
+
+func TestDownloadShortensLongLocalName(t *testing.T) {
+	dir := t.TempDir()
+	name := strings.Repeat("超长中文名", 20) + ".zip"
+	repo := &fakeCloudRepo{task: models.CloudDownloadTask{ID: 42, Status: models.CloudDownloadReady}, triggerClaimed: true}
+	session := &fakeCloudSession{waitTask: &cloud.Task{Name: name, Status: "finished", Size: 5, PickCode: "pc"}}
+	session.triggerHook = func() {
+		n := session.triggeredName
+		if len(n) > 160 || !utf8.ValidString(n) || !strings.HasSuffix(n, "-42.zip") {
+			t.Fatalf("下载文件名不符合预期，字节数 %d", len(n))
+		}
+		writeDownloadFile(t, dir, n+".115chrome_54_0", 5)
+	}
+	svc := newCloudTestService(repo, session, &fakeCloudEnqueuer{}, dir)
+	if err := svc.Process(context.Background(), 42); err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(repo.task.LocalPath) != session.triggeredName {
+		t.Fatal("短文件名未正确落盘")
 	}
 }

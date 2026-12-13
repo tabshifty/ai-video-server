@@ -29,6 +29,7 @@ func TestCloudDownloadRetryAndReopen(t *testing.T) {
 	_, err = pool.Exec(ctx, `
 CREATE TEMP TABLE cloud_download_tasks (
  id bigint PRIMARY KEY, ingest_batch_id uuid DEFAULT gen_random_uuid(), status text, retry_count int DEFAULT 0, blocked_reason text, error_message text,
+ progress_percent double precision DEFAULT 100, progress_updated_at timestamptz DEFAULT now(), cloud_status text DEFAULT 'finished',
  local_path text, local_file_deleted_at timestamptz DEFAULT now(), local_file_deleted_by uuid DEFAULT gen_random_uuid(),
  download_triggered_at timestamptz DEFAULT now()-interval '1 hour', finished_at timestamptz, updated_at timestamptz
 );
@@ -53,7 +54,7 @@ UPDATE cloud_download_tasks SET status='failed' WHERE id=7;`)
 		}
 	}
 	var ok bool
-	if err := pool.QueryRow(ctx, `SELECT retry_count=1 AND status='pending' AND download_triggered_at IS NULL AND local_file_deleted_at IS NOT NULL FROM cloud_download_tasks WHERE id=1`).Scan(&ok); err != nil || !ok {
+	if err := pool.QueryRow(ctx, `SELECT retry_count=1 AND status='pending' AND progress_percent IS NULL AND progress_updated_at IS NULL AND cloud_status IS NULL AND download_triggered_at IS NULL AND local_file_deleted_at IS NOT NULL FROM cloud_download_tasks WHERE id=1`).Scan(&ok); err != nil || !ok {
 		t.Fatalf("reopen state: %v %v", ok, err)
 	}
 	if err := repo.SetLocalPath(ctx, 1, "movie.zip"); err != nil {
