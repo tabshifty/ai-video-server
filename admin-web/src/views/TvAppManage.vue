@@ -186,6 +186,11 @@ function applyResult(result) {
   data.page_size = Number(result?.page_size || query.page_size)
 }
 
+function applyFilters() {
+  query.page = 1
+  load()
+}
+
 async function load() {
   const request = buildTVAppReleaseRequest({
     query,
@@ -384,20 +389,20 @@ onMounted(() => {
             { label: 'TV 端', value: 'android_tv' },
             { label: '手机端', value: 'android_phone' }
           ]" @update:modelValue="changeClientType" />
-          <el-input v-model="query.q" aria-label="安装包版本筛选" clearable :placeholder="clientMeta.supportsAbi ? '搜索版本号 / versionName / 时间' : '搜索版本号 / versionName / 时间'" style="width: 240px" @keyup.enter="load" />
-          <el-select v-model="query.status" aria-label="安装包状态筛选" clearable placeholder="状态" style="width: 180px" @change="load">
+          <el-input v-model="query.q" aria-label="安装包版本筛选" clearable placeholder="版本号、名称或时间" style="width: 220px" @clear="applyFilters" @keyup.enter="applyFilters" />
+          <el-select v-model="query.status" aria-label="安装包状态筛选" clearable placeholder="状态" style="width: 154px" @change="applyFilters">
             <el-option label="草稿" value="draft" />
             <el-option v-if="clientMeta.supportsAbi" label="已发布-完整" value="published_complete" />
             <el-option v-if="clientMeta.supportsAbi" label="已发布-缺少 ABI" value="published_missing_abi" />
             <el-option v-else label="已发布" value="published_complete" />
             <el-option label="已下线" value="offline" />
           </el-select>
-          <el-select v-if="clientMeta.supportsAbi" v-model="query.abi_completeness" aria-label="ABI 完整性筛选" clearable placeholder="ABI 完整性" style="width: 180px" @change="load">
+          <el-select v-if="clientMeta.supportsAbi" v-model="query.abi_completeness" aria-label="ABI 完整性筛选" clearable placeholder="ABI 完整性" style="width: 154px" @change="applyFilters">
             <el-option label="完整" value="complete" />
             <el-option label="缺少 ABI" value="missing" />
             <el-option label="空记录" value="empty" />
           </el-select>
-          <el-switch v-model="query.current_published" aria-label="家庭可见筛选" active-text="只看家庭可见" inactive-text="查看全部" @change="load" />
+          <el-switch v-model="query.current_published" aria-label="家庭可见筛选" active-text="只看家庭可见" inactive-text="查看全部" @change="applyFilters" />
         </template>
       </Toolbar>
 

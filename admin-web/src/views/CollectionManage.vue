@@ -102,18 +102,30 @@ function buildPayloadFromForm() {
   }
 }
 
+function applyFilters() {
+  query.page = 1
+  load()
+}
+
+let loadSequence = 0
+
 async function load() {
+  const sequence = ++loadSequence
   loadError.value = ''
   loading.value = true
   try {
     const data = await getAdminCollections(buildListParams())
+    if (sequence !== loadSequence) return
     list.value = data.items || []
     total.value = data.total_count || 0
   } catch (error) {
+    if (sequence !== loadSequence) return
     loadError.value = extractErrorMessage(error, '加载合集列表失败')
   } finally {
-    loaded.value = true
-    loading.value = false
+    if (sequence === loadSequence) {
+      loaded.value = true
+      loading.value = false
+    }
   }
 }
 
@@ -218,8 +230,8 @@ function onCleanupCompleted() {
 
       <Toolbar>
         <template #filters>
-          <el-input v-model="query.q" class="toolbar-search" aria-label="合集名称筛选" placeholder="按合集名称搜索" clearable @keyup.enter="load" />
-          <el-select v-model="query.active" class="toolbar-select" aria-label="合集状态筛选" clearable placeholder="状态筛选">
+          <el-input v-model="query.q" class="toolbar-search" aria-label="合集名称筛选" placeholder="按合集名称搜索" clearable @clear="applyFilters" @keyup.enter="applyFilters" />
+          <el-select v-model="query.active" class="toolbar-select" aria-label="合集状态筛选" clearable placeholder="状态筛选" @change="applyFilters">
             <el-option label="全部状态" value="" />
             <el-option label="仅启用" value="1" />
             <el-option label="仅停用" value="0" />
@@ -227,7 +239,7 @@ function onCleanupCompleted() {
         </template>
         <template #actions>
           <el-tag effect="plain">共 {{ total }} 个合集</el-tag>
-          <el-button :loading="loading" @click="load">查询</el-button>
+          <el-button :loading="loading" @click="applyFilters">查询</el-button>
           <el-button @click="resetFilters">重置</el-button>
         </template>
       </Toolbar>
@@ -255,10 +267,10 @@ function onCleanupCompleted() {
           <div class="table-wrap">
             <el-table v-loading="loading" :data="list" border>
               <el-table-column prop="name" label="合集名称" min-width="160" show-overflow-tooltip />
-              <el-table-column prop="description" label="简介" min-width="200" show-overflow-tooltip />
-              <el-table-column prop="cover_url" label="封面地址" min-width="180" show-overflow-tooltip />
-              <el-table-column prop="sort_order" label="排序" width="80" />
-              <el-table-column label="状态" width="88">
+              <el-table-column prop="description" label="简介" min-width="106" show-overflow-tooltip />
+              <el-table-column prop="cover_url" label="封面地址" min-width="130" show-overflow-tooltip />
+              <el-table-column prop="sort_order" label="排序" width="56" show-overflow-tooltip />
+              <el-table-column label="状态" width="76">
                 <template #default="{ row }">
                   <StatusIndicator :label="row.active ? '启用' : '停用'" :tone="row.active ? 'success' : 'warning'" />
                 </template>
@@ -266,10 +278,10 @@ function onCleanupCompleted() {
               <el-table-column label="更新时间" width="160">
                 <template #default="{ row }">{{ formatDateTime(row.updated_at) }}</template>
               </el-table-column>
-              <el-table-column label="操作" width="170">
+              <el-table-column label="操作" fixed="right" width="120">
                 <template #default="{ row }">
-                  <el-button size="small" @click="openEdit(row)">编辑</el-button>
-                  <el-button size="small" type="danger" @click="doDelete(row)">删除</el-button>
+                  <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+                  <el-button link type="danger" @click="doDelete(row)">删除</el-button>
                 </template>
               </el-table-column>
             </el-table>

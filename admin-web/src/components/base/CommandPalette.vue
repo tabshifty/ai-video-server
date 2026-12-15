@@ -12,7 +12,7 @@ const visible = ref(false)
 const query = ref('')
 const activeIndex = ref(0)
 const inputRef = ref(null)
-const panelRef = ref(null)
+const resultsRef = ref(null)
 let previouslyFocusedElement = null
 
 function isTypingInEditableTarget(target) {
@@ -27,6 +27,7 @@ const results = computed(() => searchMenuItems(query.value))
 
 watch(results, () => {
   activeIndex.value = 0
+  resultsRef.value?.scrollTo({ top: 0 })
 })
 
 function open() {
@@ -59,6 +60,7 @@ function close() {
 function move(delta) {
   if (!results.value.length) return
   activeIndex.value = (activeIndex.value + delta + results.value.length) % results.value.length
+  resultsRef.value?.children[activeIndex.value]?.scrollIntoView({ block: 'nearest' })
 }
 
 function select(item = results.value[activeIndex.value]) {
@@ -68,6 +70,7 @@ function select(item = results.value[activeIndex.value]) {
 }
 
 function onPanelKeydown(event) {
+  if (event.isComposing) return
   if (event.key === 'ArrowDown') {
     event.preventDefault()
     move(1)
@@ -78,33 +81,18 @@ function onPanelKeydown(event) {
     move(-1)
     return
   }
-  if (event.key === 'Enter' && !event.isComposing) {
+  if (event.key === 'Enter') {
     event.preventDefault()
     select()
     return
   }
-  if (event.key === 'Tab') {
-    // focus trap：Tab / Shift+Tab 在 panel 内部循环，不允许逃逸到底层页面
-    const focusables = panelRef.value?.querySelectorAll(
-      'input, button:not([disabled]), [tabindex]:not([tabindex="-1"])'
-    )
-    if (!focusables || focusables.length === 0) return
-    const first = focusables[0]
-    const last = focusables[focusables.length - 1]
-    const activeEl = typeof document !== 'undefined' ? document.activeElement : null
-    if (event.shiftKey && activeEl === first) {
-      event.preventDefault()
-      last.focus()
-    } else if (!event.shiftKey && activeEl === last) {
-      event.preventDefault()
-      first.focus()
-    }
-  }
+  // 焦点留在输入框，方向键选择列表项，避免 Tab 与回车选中不同的页面。
+  if (event.key === 'Tab') event.preventDefault()
 }
 
 function onGlobalKeydown(event) {
   // Esc 关 palette 提到 document 级，保证 backdrop 焦点 / 任意子节点焦点状态下都能关闭
-  if (event.key === 'Escape' && visible.value) {
+  if (event.key === 'Escape' && visible.value && !event.isComposing) {
     event.preventDefault()
     close()
     return
@@ -132,8 +120,8 @@ onUnmounted(() => {
   <teleport to="body">
     <transition name="command-palette">
       <div v-if="visible" class="command-palette" role="dialog" aria-modal="true" aria-label="命令面板">
-        <button class="command-palette__backdrop" type="button" aria-label="关闭命令面板" @click="close" />
-        <section ref="panelRef" class="command-palette__panel" @keydown="onPanelKeydown">
+        <button class="command-palette__backdrop" tabindex="-1" type="button" aria-label="关闭命令面板" @click="close" />
+        <section class="command-palette__panel" @keydown="onPanelKeydown">
           <label class="command-palette__search">
             <el-icon><Search /></el-icon>
             <input
@@ -141,21 +129,29 @@ onUnmounted(() => {
               v-model="query"
               class="command-palette__input"
               type="search"
+              role="combobox"
+              aria-label="搜索管理页面"
+              aria-controls="command-results"
+              aria-expanded="true"
+              :aria-activedescendant="results.length ? 'command-' + activeIndex : undefined"
               placeholder="搜索页面、输入拼音首字母或路径"
               autocomplete="off"
             />
             <kbd>Esc</kbd>
           </label>
-          <div class="command-palette__list" role="listbox">
+          <div id="command-results" ref="resultsRef" class="command-palette__list" role="listbox" aria-label="匹配页面">
             <button
               v-for="(item, index) in results"
               :key="item.path"
+              :id="'command-' + index"
               class="command-palette__item"
+              tabindex="-1"
+              @mousedown.prevent
               :class="{ 'is-active': index === activeIndex }"
               type="button"
               role="option"
               :aria-selected="index === activeIndex"
-              @mouseenter="activeIndex = index"
+              @mousemove="activeIndex = index"
               @click="select(item)"
             >
               <span>
@@ -165,6 +161,8 @@ onUnmounted(() => {
               <el-icon><ArrowRight /></el-icon>
             </button>
           </div>
+          <p v-if="!results.length" class="command-palette__empty" role="status">未找到页面，请换个关键词</p>
+          <footer class="command-palette__hint">↑ ↓ 选择　回车进入　Esc 关闭</footer>
         </section>
       </div>
     </transition>
@@ -234,7 +232,7 @@ onUnmounted(() => {
 
 .command-palette__list {
   display: grid;
-  max-height: 26.25rem;
+  max-height: min(26.25rem, 60dvh);
   padding: var(--space-2);
   overflow: auto;
   overscroll-behavior: contain;
@@ -255,9 +253,21 @@ onUnmounted(() => {
   cursor: pointer;
 }
 
-.command-palette__item.is-active,
-.command-palette__item:hover {
-  background: var(--bg-surface-strong);
+.command-palette__hint,
+.command-palette__empty {
+  padding: var(--space-3) var(--space-4);
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.command-palette__hint {
+  border-top: 1px solid var(--line-soft);
+  font-size: var(--text-caption);
+}
+
+.command-palette__item.is-active {
+  color: var(--primary-text);
+  background: var(--primary-soft);
 }
 
 .command-palette__item strong,

@@ -1,16 +1,19 @@
 <script setup>
 import { reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { returnPath } from '../router/historyBase'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import PageHeader from '../components/base/PageHeader.vue'
 import { useAuthStore } from '../stores/auth'
 
+const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const loading = ref(false)
 const form = reactive({ username: '', password: '' })
 
 async function submit() {
+  if (loading.value) return
   loading.value = true
   try {
     await auth.login(form)
@@ -20,7 +23,7 @@ async function submit() {
       return
     }
     ElMessage.success('登录成功')
-    router.push('/dashboard')
+    await router.replace(returnPath(route.query.redirect, router.resolve))
   } catch (e) {
     ElMessage.error(e.message || '登录失败')
   } finally {
@@ -49,7 +52,7 @@ async function submit() {
         <el-form-item label="密码">
           <el-input v-model="form.password" type="password" show-password autocomplete="current-password" />
         </el-form-item>
-        <el-button type="primary" :loading="loading" class="login-btn" @click="submit">登录</el-button>
+        <el-button type="primary" :loading="loading" class="login-btn" native-type="submit">登录</el-button>
       </el-form>
     </section>
   </main>
@@ -62,8 +65,9 @@ async function submit() {
   min-width: 0;
   display: grid;
   align-items: center;
-  justify-content: center;
   overflow-x: clip;
+  justify-items: center;
+  grid-template-columns: minmax(0, 1fr);
   padding: var(--space-6);
   background: var(--bg-canvas);
 }

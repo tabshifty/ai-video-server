@@ -35,7 +35,7 @@ defineProps({
 </script>
 
 <template>
-  <section class="metric-strip" :aria-label="ariaLabel">
+  <section class="metric-strip" :class="{ 'metric-strip--five': items.length === 5 }" :aria-label="ariaLabel">
     <div
       v-for="item in items"
       :key="item.key || item.label"
@@ -43,10 +43,11 @@ defineProps({
       :class="`metric-strip__item--${METRIC_TONES.has(item.tone) ? item.tone : 'neutral'}`"
     >
       <div class="metric-strip__label">
-        <span>{{ item.label }}</span>
+        <span :title="item.label">{{ item.label }}</span>
+        <slot name="icon" :item="item" />
         <em v-if="item.scope">{{ item.scope }}</em>
       </div>
-      <strong class="metric-strip__value tabular-num">{{ item.value }}</strong>
+      <strong class="metric-strip__value tabular-num" :title="String(item.value)">{{ item.value }}</strong>
     </div>
   </section>
 </template>
@@ -55,13 +56,15 @@ defineProps({
 .metric-strip {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  border-block: 1px solid var(--line-soft);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-md);
   background: var(--bg-surface);
 }
 
 .metric-strip__item {
+  container-type: inline-size;
   min-width: 0;
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-4);
   border-right: 1px solid var(--line-soft);
 }
 
@@ -76,7 +79,7 @@ defineProps({
 .metric-strip__label {
   display: flex;
   min-width: 0;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
   color: var(--text-muted);
@@ -88,7 +91,9 @@ defineProps({
 .metric-strip__label em,
 .metric-strip__value {
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .metric-strip__label em {
@@ -100,7 +105,7 @@ defineProps({
   display: block;
   margin-top: var(--space-1);
   color: var(--text-primary);
-  font-size: var(--text-kpi);
+  font-size: clamp(18px, 16cqi, var(--text-kpi));
   line-height: var(--leading-kpi);
   font-weight: 600;
 }
@@ -119,6 +124,25 @@ defineProps({
 
 .metric-strip__item--info .metric-strip__value {
   color: var(--info-600);
+}
+
+@media (min-width: 64rem) {
+  .metric-strip--five {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  .metric-strip--five .metric-strip__item {
+    padding: var(--space-3);
+  }
+
+  .metric-strip--five .metric-strip__item:not(:last-child) {
+    border-right: 1px solid var(--line-soft);
+  }
+
+  .metric-strip--five .metric-strip__value {
+    font-size: clamp(16px, 21cqi, var(--text-h1));
+    line-height: var(--leading-h1);
+  }
 }
 
 @media (max-width: 63.9375rem) {

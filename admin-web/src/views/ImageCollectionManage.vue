@@ -150,17 +150,27 @@ function captureFormSnapshot() {
   }
 }
 
+function applyFilters() {
+  query.page = 1
+  load()
+}
+
+let loadSequence = 0
+
 async function load() {
+  const sequence = ++loadSequence
   loadError.value = ''
   loading.value = true
   try {
     const data = await getAdminImageCollections(buildListParams())
+    if (sequence !== loadSequence) return
     list.value = data.items || []
     total.value = data.total_count || 0
   } catch (error) {
+    if (sequence !== loadSequence) return
     loadError.value = extractErrorMessage(error, '加载图片合集列表失败')
   } finally {
-    loading.value = false
+    if (sequence === loadSequence) loading.value = false
   }
 }
 
@@ -490,8 +500,8 @@ onBeforeUnmount(() => {
     <div class="page-shell image-collection-page" data-density="compact">
       <Toolbar dense>
         <template #filters>
-          <el-input v-model="query.q" class="collection-search" aria-label="图片合集名称筛选" placeholder="按图片合集名称搜索" clearable @keyup.enter="load" />
-          <el-select v-model="query.active" class="collection-status" aria-label="图片合集状态筛选" clearable placeholder="状态筛选">
+          <el-input v-model="query.q" class="collection-search" aria-label="图片合集名称筛选" placeholder="按图片合集名称搜索" clearable @clear="applyFilters" @keyup.enter="applyFilters" />
+          <el-select v-model="query.active" class="collection-status" aria-label="图片合集状态筛选" clearable placeholder="状态筛选" @change="applyFilters">
             <el-option label="全部状态" value="" />
             <el-option label="仅启用" value="1" />
             <el-option label="仅停用" value="0" />
@@ -499,7 +509,7 @@ onBeforeUnmount(() => {
         </template>
         <template #actions>
           <el-tag effect="plain">共 {{ total }} 个合集</el-tag>
-          <el-button :icon="Search" :loading="loading" @click="load">查询</el-button>
+          <el-button :icon="Search" :loading="loading" @click="applyFilters">查询</el-button>
           <el-button @click="resetFilters">重置</el-button>
         </template>
       </Toolbar>
@@ -526,17 +536,17 @@ onBeforeUnmount(() => {
           <div class="table-wrap">
             <el-table v-loading="loading" class="image-collection-table" :data="list" border>
               <el-table-column prop="name" label="图片合集名称" min-width="160" show-overflow-tooltip />
-              <el-table-column prop="description" label="简介" min-width="200" show-overflow-tooltip />
-              <el-table-column label="封面" min-width="180">
+              <el-table-column prop="description" label="简介" min-width="106" show-overflow-tooltip />
+              <el-table-column label="封面" min-width="130">
                 <template #default="{ row }">
                   <div class="cover-cell">
                     <el-tag v-if="row.cover_image_id" type="success" size="small">已绑定图片封面</el-tag>
-                    <span class="cover-text">{{ row.cover_url || '-' }}</span>
+                    <span class="cover-text" :title="row.cover_url">{{ row.cover_url || '-' }}</span>
                   </div>
                 </template>
               </el-table-column>
-              <el-table-column prop="sort_order" label="排序" width="80" />
-              <el-table-column label="状态" width="88">
+              <el-table-column prop="sort_order" label="排序" width="56" show-overflow-tooltip />
+              <el-table-column label="状态" width="76">
                 <template #default="{ row }">
                   <StatusIndicator :label="row.active ? '启用' : '停用'" :tone="row.active ? 'success' : 'warning'" />
                 </template>
@@ -544,11 +554,11 @@ onBeforeUnmount(() => {
               <el-table-column label="更新时间" width="160">
                 <template #default="{ row }">{{ formatDateTime(row.updated_at) }}</template>
               </el-table-column>
-              <el-table-column label="操作" width="240">
+              <el-table-column label="操作" fixed="right" width="180">
                 <template #default="{ row }">
-                  <el-button size="small" type="primary" plain @click="openImageDrawer(row)">查看图片</el-button>
-                  <el-button size="small" @click="openEdit(row)">编辑</el-button>
-                  <el-button size="small" type="danger" @click="doDelete(row)">删除</el-button>
+                  <el-button link type="primary" @click="openImageDrawer(row)">查看图片</el-button>
+                  <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+                  <el-button link type="danger" @click="doDelete(row)">删除</el-button>
                 </template>
               </el-table-column>
             </el-table>

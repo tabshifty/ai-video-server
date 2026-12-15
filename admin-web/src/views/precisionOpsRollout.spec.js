@@ -283,7 +283,7 @@ describe('Precision Ops 第一阶段 rollout', () => {
       expect(template).toContain(`v-model="form.${model}"`)
     }
     expect(style).toMatch(/\.scrape-filter-form\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\);/s)
-    expect(style).toMatch(/@media \(max-width: 1024px\)[\s\S]*?\.scrape-filter-form\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/)
+    expect(style).toMatch(/@media \(max-width: 63\.9375rem\)[\s\S]*?\.scrape-filter-form\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/)
     expect(style).toMatch(/@media \(max-width: 768px\)[\s\S]*?\.scrape-filter-form\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/)
     expect(style).not.toContain('var(--text-on-inverse,')
   })
@@ -641,7 +641,9 @@ describe('Precision Ops 第一阶段 rollout', () => {
       } else {
         expect(toolbar).toContain('<el-input')
         expect(toolbar).toContain('<el-select')
-        expect(toolbar).toContain('@click="load">查询</el-button>')
+        expect(toolbar).toContain('@click="applyFilters">查询</el-button>')
+        expect(toolbar).toContain('@keyup.enter="applyFilters"')
+        expect(readView(file)).toMatch(/function applyFilters\(\) \{\s*query.page = 1\s*load\(\)/)
         expect(toolbar).toContain('@click="resetFilters">重置</el-button>')
       }
     })
@@ -908,9 +910,11 @@ describe('Precision Ops 第二阶段集成门禁', () => {
     expect(findRule(actorStyle, '.actor-aliases:focus-visible')).toContain('outline: 2px solid var(--line-focus)')
     expect(readView('CollectionManage.vue')).toContain('prop="name" label="合集名称" min-width="160" show-overflow-tooltip')
     expect(readView('ImageCollectionManage.vue')).toContain('prop="name" label="图片合集名称" min-width="160" show-overflow-tooltip')
-    expect(pendingStyle).toMatch(
-      /\.pending-delete-detail__copy h2\s*\{[^}]*display:\s*-webkit-box;[^}]*overflow:\s*hidden;[^}]*-webkit-box-orient:\s*vertical;[^}]*-webkit-line-clamp:\s*2;/s
-    )
+    expect(pending).toContain(':title="activeTitle"')
+    for (const selector of ['.pending-delete-detail__copy h2', '.pending-delete-item__copy strong']) {
+      expect(findRule(pendingStyle, selector)).toContain('text-overflow: ellipsis')
+      expect(findRule(pendingStyle, selector)).toContain('white-space: nowrap')
+    }
     const mediumStart = pendingStyle.indexOf('@media (min-width: 64rem) and (max-width: 74.9375rem)')
     const mediumStyle = mediumStart >= 0 ? pendingStyle.slice(mediumStart, pendingStyle.indexOf('@media', mediumStart + 1)) : ''
     expect(mediumStart).toBeGreaterThan(-1)

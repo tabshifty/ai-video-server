@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { computed, nextTick, reactive, ref } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
+import { formatAdminDateTime } from '../utils/dateTime'
 import * as helpers from './videoList.helpers'
 import * as remoteHelpers from './videoUpload.remote'
 import { useSavedViews } from '../components/base/useSavedViews'
@@ -14,13 +15,14 @@ function createPage() {
   const getAdminCollections = vi.fn().mockResolvedValue({ items: [{ id: 'c1', name: '历史合集', active: false }] })
   const getRotationSelection = vi.fn()
   const bindings = {
-    ...helpers, ...remoteHelpers, computed, nextTick, reactive, ref, useSavedViews,
+    ...helpers, ...remoteHelpers, formatAdminDateTime, computed, nextTick, reactive, ref, useSavedViews,
     onMounted: () => {}, onBeforeUnmount: () => {}, useRouter: () => ({}),
     getAdminVideos, getAdminCollections, getRotationSelection,
     EditPen: {}, Delete: {}, MoreFilled: {},
     ElMessage: { error: vi.fn() }
   }
   const page = new Function(...Object.keys(bindings), `${setup}\nreturn {
+    videoPageWidth, columnVisibility, isColumnVisible, mediaMeta,
     query, quickSearch, filterDraft, filterDrawerVisible, list, total, selectedRows,
     hasActiveFilters, activeFilterChips, applyFilters, applyFilterDrawer, resetFilters,
     openFilterDrawer, syncFilterDraftFromQuery, removeFilter, setPage, saveView, selectVideoView,
@@ -164,4 +166,31 @@ describe('视频列表合集筛选行为', () => {
     expect(page.rotationSnapshotLoading.value).toBe(false)
   })
 
+})
+
+describe('视频列表按内容宽度分配列', () => {
+  it('侧栏展开时将次要信息移入标题区，恢复宽度后回到独立列', () => {
+    const { page } = createPage()
+    page.list.value = [{ id: 'v1', upload_user: '测试用户', file_size: 1048576 }]
+    const original = [...page.columnVisibility.value]
+    page.videoPageWidth.value = 752
+    expect(page.isColumnVisible('size')).toBe(false)
+    expect(page.isColumnVisible('upload_user')).toBe(false)
+    expect(page.mediaMeta.value.get('v1')).toContain('测试用户')
+    page.videoPageWidth.value = 1008
+    expect(page.isColumnVisible('size')).toBe(true)
+    expect(page.isColumnVisible('created_at')).toBe(false)
+    page.videoPageWidth.value = 1168
+    expect(page.isColumnVisible('created_at')).toBe(true)
+    expect(page.mediaMeta.value.get('v1')).toBe('')
+    expect(page.columnVisibility.value).toEqual(original)
+  })
+
+  it('用户关闭标题列后不再自动收起上传用户与时间', () => {
+    const { page } = createPage()
+    page.videoPageWidth.value = 752
+    page.columnVisibility.value = ['upload_user', 'created_at', 'operations']
+    expect(page.isColumnVisible('upload_user')).toBe(true)
+    expect(page.isColumnVisible('created_at')).toBe(true)
+  })
 })

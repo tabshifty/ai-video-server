@@ -49,6 +49,7 @@ defineProps({
 }
 
 .bulk-action-bar__copy {
+  white-space: nowrap;
   color: var(--text-secondary);
   font-size: var(--text-small);
 }
@@ -60,7 +61,14 @@ defineProps({
 
 .bulk-action-bar__actions {
   display: inline-flex;
+  overflow-x: auto;
+  padding: var(--space-1);
   gap: var(--space-2);
+}
+
+.bulk-action-bar__actions :deep(.el-button) {
+  flex: none;
+  margin-left: 0;
 }
 
 .bulk-action-enter-active,

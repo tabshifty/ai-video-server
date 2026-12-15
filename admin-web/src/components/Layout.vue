@@ -6,6 +6,7 @@ import {
   Avatar,
   Connection,
   DataAnalysis,
+  Delete,
   Expand,
   Files,
   Film,
@@ -43,6 +44,7 @@ import {
 } from './adminShellPreferences'
 
 const SIDEBAR_COLLAPSE_KEY = 'admin-sidebar-collapsed'
+const COMPACT_COLLAPSE_KEY = 'admin-sidebar-compact-collapsed'
 const RECENT_ROUTES_KEY = 'admin-recent-routes-v1'
 const NAV_GROUPS_KEY = 'admin-nav-groups-v1'
 const DRAWER_BREAKPOINT = 1024
@@ -55,6 +57,7 @@ const iconMap = {
   Avatar,
   Connection,
   DataAnalysis,
+  Delete,
   Files,
   Film,
   Link,
@@ -73,9 +76,11 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const mobileNavVisible = ref(false)
-const shellContentRef = ref(null)
 const mainContentRef = ref(null)
-const userCollapsed = ref(readStoredCollapsed())
+const navRef = ref(null)
+const userCollapsed = ref(readStoredCollapsed(SIDEBAR_COLLAPSE_KEY, false))
+const compactCollapsed = ref(readStoredCollapsed(COMPACT_COLLAPSE_KEY, true))
+const shortcut = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform || '') ? '⌘K' : 'Ctrl K'
 const viewportWidth = ref(readViewportWidth())
 const recentRoutePaths = ref(readStoredRecentRoutes())
 const expandedGroupKeys = ref(readStoredExpandedGroups())
@@ -89,24 +94,23 @@ const activeGroupKey = computed(() => matchedNavItem.value?.groupKey || '')
 const pageTitle = computed(() => matchedNavItem.value?.title || route.meta?.title || '管理后台')
 const pageGroupLabel = computed(() => matchedNavItem.value?.groupLabel || '管理后台')
 const recentNavItems = computed(() => recentRoutePaths.value
+  .filter((path) => path !== route.path)
   .map((path) => findAdminNavItemByPath(path))
   .filter(Boolean))
 const showShellPageHeader = computed(() => !route.meta?.hideShellPageHeader)
 const isDrawerMode = computed(() => viewportWidth.value < DRAWER_BREAKPOINT)
-const isAutoCollapsed = computed(() => viewportWidth.value < COLLAPSE_BREAKPOINT)
-const isSidebarCollapsed = computed(() => !isDrawerMode.value && (userCollapsed.value || isAutoCollapsed.value))
+const isCompactDesktop = computed(() => viewportWidth.value < COLLAPSE_BREAKPOINT)
+const isSidebarCollapsed = computed(() => !isDrawerMode.value && (isCompactDesktop.value ? compactCollapsed.value : userCollapsed.value))
 const profileName = computed(() => profile.value.username || 'Admin')
 const profileRole = computed(() => profile.value.role || auth.role || 'admin')
 const profileInitial = computed(() => profileName.value.trim().slice(0, 1).toUpperCase() || 'A')
 
-function readStoredCollapsed() {
-  if (typeof window === 'undefined') return false
+function readStoredCollapsed(key, fallback) {
   try {
-    return window.localStorage.getItem(SIDEBAR_COLLAPSE_KEY) === '1'
+    const value = window.localStorage.getItem(key)
+    return value === '1' || (value !== '0' && fallback)
   } catch (_) {
-    // Safari Private Mode / 企业策略禁用 storage 时 localStorage 抛 SecurityError；
-    // 静默返回默认展开形态，避免 Layout 在 setup 阶段抛出导致整页白屏
-    return false
+    return fallback
   }
 }
 
@@ -152,17 +156,13 @@ function isActive(item) {
 
 function updateViewportWidth() {
   viewportWidth.value = readViewportWidth()
+  if (!isDrawerMode.value) closeMobileNav()
 }
 
 function toggleSidebar() {
-  userCollapsed.value = !userCollapsed.value
-  if (typeof window === 'undefined') return
-  try {
-    window.localStorage.setItem(SIDEBAR_COLLAPSE_KEY, userCollapsed.value ? '1' : '0')
-  } catch (_) {
-    // 隐私模式 / 配额溢出时 setItem 抛 SecurityError 或 QuotaExceededError；
-    // 本次会话内偏好仍生效，仅放弃持久化，不影响点击交互
-  }
+  const preference = isCompactDesktop.value ? compactCollapsed : userCollapsed
+  preference.value = !isSidebarCollapsed.value
+  persistShellPreference(isCompactDesktop.value ? COMPACT_COLLAPSE_KEY : SIDEBAR_COLLAPSE_KEY, preference.value ? '1' : '0')
 }
 
 function isGroupExpanded(key) {
@@ -185,7 +185,7 @@ function openMobileNav() {
 }
 
 function onSkipLinkClick() {
-  shellContentRef.value?.scrollTo({ top: 0, behavior: 'auto' })
+  window.scrollTo({ top: 0, behavior: 'auto' })
   mainContentRef.value?.focus({ preventScroll: true })
 }
 
@@ -248,6 +248,7 @@ watch(mobileNavVisible, (visible) => {
 onMounted(() => {
   updateViewportWidth()
   loadProfile()
+  navRef.value?.querySelector('.nav-link.is-active')?.scrollIntoView({ block: 'nearest' })
   window.addEventListener('resize', updateViewportWidth)
   // 部分 Android 浏览器横竖屏切换只发 orientationchange 不同步触发 resize，
   // 不监听会让 drawer 阈值（< 1024px）在转屏后滞留旧值
@@ -286,6 +287,7 @@ onUnmounted(() => {
         </div>
         <el-button
           class="collapse-button"
+          :aria-expanded="!isSidebarCollapsed"
           text
           :aria-label="isSidebarCollapsed ? '展开侧栏' : '折叠侧栏'"
           :title="isSidebarCollapsed ? '展开侧栏' : '折叠侧栏'"
@@ -295,7 +297,7 @@ onUnmounted(() => {
         </el-button>
       </div>
 
-      <nav class="nav-groups" aria-label="分组导航">
+      <nav class="nav-groups" ref="navRef" aria-label="分组导航">
         <section v-if="recentNavItems.length" class="nav-group nav-group--recent" aria-label="最近访问">
           <div v-if="!isSidebarCollapsed" class="nav-group__label">最近访问</div>
           <div class="nav-group__items">
@@ -373,7 +375,7 @@ onUnmounted(() => {
 
       <el-popover placement="top-start" trigger="click" popper-class="admin-profile-popper" :width="220">
         <template #reference>
-          <button class="profile-chip" type="button">
+          <button class="profile-chip" type="button" :aria-label="`账户菜单，${profileName}`">
             <span class="profile-chip__avatar">{{ profileInitial }}</span>
             <span class="profile-chip__copy">
               <strong>{{ profileName }}</strong>
@@ -383,7 +385,7 @@ onUnmounted(() => {
         </template>
         <div class="profile-panel">
           <div class="profile-panel__name">{{ profileName }}</div>
-          <div class="profile-panel__role">admin</div>
+          <div class="profile-panel__role">{{ profileRole }}</div>
           <el-button class="profile-panel__logout" type="danger" text :icon="SwitchButton" @click="onLogout">
             退出登录
           </el-button>
@@ -391,7 +393,7 @@ onUnmounted(() => {
       </el-popover>
     </aside>
 
-    <section ref="shellContentRef" class="shell-content">
+    <section class="shell-content">
       <header class="shell-header">
         <div class="shell-header__left">
           <el-button
@@ -405,7 +407,7 @@ onUnmounted(() => {
           <div v-if="showShellPageHeader" class="workspace-identity">
             <span class="workspace-identity__crumb">{{ pageGroupLabel }}</span>
             <span class="workspace-identity__divider" aria-hidden="true">›</span>
-            <h1>{{ pageTitle }}</h1>
+            <h1 :title="pageTitle">{{ pageTitle }}</h1>
           </div>
         </div>
         <button
@@ -417,7 +419,7 @@ onUnmounted(() => {
         >
           <el-icon><Search /></el-icon>
           <span>快速跳转</span>
-          <kbd>⌘K</kbd>
+          <kbd>{{ shortcut }}</kbd>
         </button>
         <div v-if="$slots['header-actions']" class="shell-header__actions">
           <slot name="header-actions" />
@@ -495,6 +497,7 @@ onUnmounted(() => {
           </div>
         </section>
       </nav>
+      <el-button class="drawer-logout" text type="danger" :icon="SwitchButton" @click="onLogout">退出登录</el-button>
     </el-drawer>
 
     <CommandPalette />
@@ -506,7 +509,7 @@ onUnmounted(() => {
   --shell-current-sidebar-width: var(--admin-sidebar-width);
   min-height: 100vh;
   min-height: 100dvh;
-  background: var(--bg-canvas);
+  background: var(--bg-surface-muted);
 }
 
 .admin-shell.is-collapsed {
@@ -528,7 +531,7 @@ onUnmounted(() => {
   color: var(--text-primary);
   background: var(--bg-surface);
   box-shadow: var(--shadow-sm);
-  transform: translateY(calc(-1 * var(--space-12)));
+  transform: translateY(calc(-100% - var(--space-6)));
   transition: transform var(--motion-duration-base) var(--motion-easing-standard);
 }
 
@@ -542,6 +545,7 @@ onUnmounted(() => {
   z-index: 60;
   display: grid;
   width: var(--shell-current-sidebar-width);
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   border-right: 1px solid var(--line-soft);
   background: var(--bg-sidebar);
@@ -557,7 +561,9 @@ onUnmounted(() => {
   min-width: 0;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-4) var(--space-3);
+  min-height: var(--admin-header-height);
+  padding: var(--space-3);
+  border-bottom: 1px solid var(--line-soft);
 }
 
 /* 品牌标记是侧栏里唯一的 Rausch 色块，其余表面保持白底墨字 */
@@ -644,17 +650,19 @@ onUnmounted(() => {
 .nav-groups {
   min-width: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   padding: var(--space-1) var(--space-2) var(--space-4);
 }
 
 .nav-group {
   display: grid;
   gap: var(--space-1);
-  margin-top: var(--space-4);
+  margin-top: var(--space-2);
 }
 
 .nav-group + .nav-group {
-  padding-top: var(--space-3);
+  padding-top: var(--space-2);
   border-top: 1px solid color-mix(in srgb, var(--line-soft) 70%, transparent);
 }
 
@@ -745,15 +753,30 @@ button.drawer-nav__label:hover {
   background: var(--bg-sidebar-hover);
 }
 
+.nav-link__label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.nav-link .el-icon,
+.drawer-nav__link .el-icon {
+  flex: none;
+  font-size: 17px;
+}
+
+.admin-shell.is-collapsed .nav-group--recent {
+  display: none;
+}
+
 .nav-link {
   position: relative;
 }
 
-/* 当前项沿用产品标签页的“墨色 + 下划线”语汇，换成侧栏的左侧强调条 */
 .nav-link.is-active,
 .drawer-nav__link.is-active {
-  color: var(--text-primary);
-  background: var(--bg-surface-strong);
+  color: var(--primary-text);
+  background: var(--primary-soft);
   font-weight: 600;
 }
 
@@ -763,13 +786,14 @@ button.drawer-nav__label:hover {
   inset-inline-start: 0;
   width: 2px;
   border-radius: var(--radius-full);
-  background: var(--ink);
+  background: var(--primary-text);
   content: '';
 }
 
 .profile-chip {
   display: flex;
   width: calc(100% - var(--space-4));
+  text-align: left;
   min-width: 0;
   align-items: center;
   gap: var(--space-3);
@@ -881,6 +905,8 @@ button.drawer-nav__label:hover {
 /* 全局搜索沿用设计指导的胶囊搜索形态：胶囊描边 + 右侧快捷键小胶囊 */
 .command-trigger {
   display: inline-flex;
+  white-space: nowrap;
+  flex: none;
   min-height: calc(var(--space-8) + var(--space-2));
   align-items: center;
   gap: var(--space-2);
@@ -911,14 +937,21 @@ button.drawer-nav__label:hover {
 .shell-header__actions {
   display: flex;
   min-width: 0;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  max-width: 60%;
+  overflow-x: auto;
+  scrollbar-width: thin;
   align-items: center;
   gap: var(--space-2);
+  padding-block: var(--space-1);
 }
 
 .shell-header__actions :deep(.el-button) {
   min-height: calc(var(--space-8) + var(--space-1));
-  padding-inline: var(--space-4);
+  padding-inline: var(--space-3);
+  margin-left: 0;
+  text-decoration: none;
+  flex: none;
 }
 
 .shell-main {
@@ -987,7 +1020,12 @@ button.drawer-nav__label,
   gap: var(--space-2);
 }
 
+.drawer-logout {
+  margin: var(--space-4);
+}
+
 :global(.admin-profile-popper .profile-panel__name) {
+  overflow-wrap: anywhere;
   color: var(--text-primary);
   font-weight: 600;
 }
@@ -1042,6 +1080,10 @@ button.drawer-nav__label,
   .shell-header {
     gap: var(--space-2);
     padding: 0 var(--space-3);
+  }
+
+  .shell-header__actions {
+    max-width: 45%;
   }
 
   .shell-header__left {

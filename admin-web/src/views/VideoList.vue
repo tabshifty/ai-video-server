@@ -205,7 +205,13 @@ const retagTypeOptions = [
 ]
 const manualStatusOptions = getManualVideoStatusOptions()
 const detailDrawerSize = computed(() => (viewportWidth.value < 1024 ? '100%' : '560px'))
-const isNarrowViewport = computed(() => viewportWidth.value < 1280)
+const videoPageRef = ref(null)
+const videoPageWidth = ref(0)
+let pageObserver
+// 全列最小宽度 1088px，另为卡片内边距和边框保留 44px。
+const isNarrowViewport = computed(() => videoPageWidth.value
+  ? videoPageWidth.value < 1132
+  : viewportWidth.value < 1280)
 const batchActionBusy = computed(() => deletingBatch.value || updatingBatch.value)
 const canBatchEditCollections = computed(() => selectedRows.value.length > 0 && selectedRows.value.every((row) => normalizeVideoType(row.type) === 'short'))
 const hasActiveFilters = computed(() => String(query.q || '').trim() !== '' || query.type !== '' || query.status !== '' || query.collection_id !== '')
@@ -286,7 +292,8 @@ function onColumnVisibilityChange(next) {
 
 function isColumnVisible(key) {
   if (!columnVisibility.value.includes(key)) return false
-  if (!isNarrowViewport.value) return true
+  if (!isNarrowViewport.value || !columnVisibility.value.includes('title')) return true
+  if (videoPageWidth.value && videoPageWidth.value < 844 && key === 'size') return false
   const column = ALL_COLUMNS.find((item) => item.key === key)
   return !column?.secondary
 }
@@ -298,9 +305,12 @@ function mediaMetaSegments(row) {
   if (!isColumnVisible('type')) segments.push(typeLabel(row.type))
   if (!isColumnVisible('duration')) segments.push(formatVideoDuration(row.duration_seconds))
   if (!isColumnVisible('size')) segments.push(formatFileSize(row.file_size))
+  if (!isColumnVisible('upload_user') && columnVisibility.value.includes('upload_user')) segments.push(row.upload_user)
   if (!isColumnVisible('created_at')) segments.push(formatDateTime(row.created_at))
   return segments.filter(Boolean)
 }
+
+const mediaMeta = computed(() => new Map(list.value.map(row => [row.id, mediaMetaSegments(row).join(' · ')])))
 
 function removeFilter(key) {
   query[key] = ''
@@ -1510,6 +1520,12 @@ async function removeSubtitle(row) {
 }
 
 onMounted(() => {
+  if (typeof ResizeObserver === 'function') {
+    pageObserver = new ResizeObserver(([entry]) => {
+      videoPageWidth.value = entry.contentRect.width
+    })
+    pageObserver.observe(videoPageRef.value)
+  }
   window.addEventListener('resize', updateViewportWidth)
   window.addEventListener('keydown', updateShiftKeyState)
   window.addEventListener('keyup', updateShiftKeyState)
@@ -1517,6 +1533,7 @@ onMounted(() => {
   load()
 })
 onBeforeUnmount(() => {
+  pageObserver?.disconnect()
   rotationSelectionRequest++
   window.removeEventListener('resize', updateViewportWidth)
   window.removeEventListener('keydown', updateShiftKeyState)
@@ -1556,7 +1573,7 @@ onBeforeUnmount(() => {
       </div>
     </template>
 
-    <div class="page-shell video-list-page" data-density="compact">
+    <div class="page-shell video-list-page" data-density="compact" ref="videoPageRef">
       <SavedViewTabs
         :items="availableViews"
         :active-id="activeViewId"
@@ -1580,9 +1597,6 @@ onBeforeUnmount(() => {
             @keyup.enter="applyFilters"
             @clear="applyFilters"
           />
-          <el-tag v-for="chip in activeFilterChips" :key="chip.key" closable @close="removeFilter(chip.key)">
-            {{ chip.label }}：{{ chip.value }}
-          </el-tag>
           <el-button plain @click="openFilterDrawer">更多筛选</el-button>
           <el-select v-model="sortMode" aria-label="视频列表排序" style="width: 176px" @change="applySort">
             <el-option label="默认排序" value="default" />
@@ -1596,13 +1610,22 @@ onBeforeUnmount(() => {
         </template>
       </Toolbar>
 
-      <div v-if="rotationSnapshot || list.length" class="rotation-selection-actions">
+      <div v-if="rotationSnapshot || list.length || activeFilterChips.length" class="rotation-selection-actions">
+        <el-tag
+          v-for="chip in activeFilterChips"
+          :key="chip.key"
+          :title="`${chip.label}：${chip.value}`"
+          closable
+          @close="removeFilter(chip.key)"
+        >
+          {{ chip.label }}：{{ chip.value }}
+        </el-tag>
         <template v-if="rotationSnapshot">
           <span role="status">批量旋转已选 {{ rotationSnapshot.selected.size }} 项</span>
           <el-button type="primary" :disabled="!rotationSnapshot.selected.size || listLoading" @click="openBatchRotation">批量旋转</el-button>
           <el-button @click="clearRotationSnapshot">取消选择</el-button>
         </template>
-        <el-button v-else plain :disabled="listLoading || batchActionBusy" :loading="rotationSnapshotLoading" @click="selectRotationFilterResults">全选筛选结果</el-button>
+        <el-button v-else-if="list.length" plain :disabled="listLoading || batchActionBusy" :loading="rotationSnapshotLoading" @click="selectRotationFilterResults">全选筛选结果</el-button>
       </div>
 
       <el-alert v-if="listError" type="error" :closable="false" :title="listError">
@@ -1656,8 +1679,8 @@ onBeforeUnmount(() => {
                   </div>
                   <div class="video-media-copy">
                     <span class="video-media-title" :title="row.title || '未命名视频'">{{ row.title || '未命名视频' }}</span>
-                    <span v-if="mediaMetaSegments(row).length" class="video-media-meta">
-                      {{ mediaMetaSegments(row).join(' · ') }}
+                    <span v-if="mediaMeta.get(row.id)" class="video-media-meta" :title="mediaMeta.get(row.id)">
+                      {{ mediaMeta.get(row.id) }}
                     </span>
                   </div>
                 </div>
@@ -1673,10 +1696,10 @@ onBeforeUnmount(() => {
                 <StatusIndicator :label="statusLabel(row.status)" :tone="videoStatusTone(row.status)" />
               </template>
             </el-table-column>
-            <el-table-column v-if="isColumnVisible('duration')" prop="duration_seconds" label="时长" width="108">
+            <el-table-column v-if="isColumnVisible('duration')" prop="duration_seconds" label="时长" width="96" show-overflow-tooltip>
               <template #default="{ row }">{{ formatVideoDuration(row.duration_seconds) }}</template>
             </el-table-column>
-            <el-table-column v-if="isColumnVisible('size')" label="大小" width="100">
+            <el-table-column v-if="isColumnVisible('size')" label="大小" width="100" show-overflow-tooltip>
               <template #default="{ row }">{{ formatFileSize(row.file_size) }}</template>
             </el-table-column>
             <el-table-column v-if="isColumnVisible('upload_user')" prop="upload_user" label="上传用户" width="112" show-overflow-tooltip />
@@ -2326,21 +2349,38 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .video-list-page {
+  --gap-page: var(--space-3);
   padding-bottom: var(--space-1);
 }
 
 .rotation-selection-actions {
   display: flex;
-  flex-wrap: wrap;
+  overflow-x: auto;
+  white-space: nowrap;
   align-items: center;
   gap: var(--space-2);
+}
+
+.rotation-selection-actions :deep(.el-tag) {
+  min-width: 0;
+  max-width: 20rem;
+}
+
+.rotation-selection-actions :deep(.el-tag__content) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rotation-selection-actions :deep(.el-button) {
+  flex: none;
 }
 
 .rotation-selection-actions :deep(.el-button + .el-button) {
   margin-left: 0;
 }
 
-.video-list-pagination-row {
+#app .video-list-pagination-row {
+  flex-wrap: nowrap;
   margin-top: var(--space-3);
 }
 
@@ -2359,7 +2399,7 @@ onBeforeUnmount(() => {
 }
 
 .video-header-actions {
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: var(--space-2);
 }
 

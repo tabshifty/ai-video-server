@@ -306,6 +306,7 @@ onBeforeUnmount(() => {
                 v-for="(item, index) in items"
                 :key="item.id"
                 class="pending-delete-item"
+                :title="item.title || '未命名短视频'"
                 :class="{ 'is-active': index === currentIndex }"
                 :aria-current="index === currentIndex ? 'true' : undefined"
                 type="button"
@@ -380,7 +381,7 @@ onBeforeUnmount(() => {
 
             <section class="pending-delete-detail">
               <div class="pending-delete-detail__copy">
-                <h2>{{ activeTitle }}</h2>
+                <h2 :title="activeTitle">{{ activeTitle }}</h2>
                 <div class="pending-delete-detail__facts">
                   <span>时长 {{ formatShortVideoDuration(currentDetail?.duration_seconds) }}</span>
                   <span>{{ dimensionText(currentDetail) }}</span>
@@ -559,7 +560,7 @@ onBeforeUnmount(() => {
 }
 
 .pending-delete-item__copy strong {
-  display: -webkit-box;
+  display: block;
   width: 100%;
   min-width: 0;
   overflow: hidden;
@@ -567,8 +568,8 @@ onBeforeUnmount(() => {
   font-size: var(--text-small);
   font-weight: 600;
   line-height: var(--leading-small);
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .pending-delete-queue__empty {
@@ -588,6 +589,7 @@ onBeforeUnmount(() => {
 
 .pending-delete-player-panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 0;
   grid-template-rows: minmax(0, 1fr) auto;
   overflow: hidden;
@@ -646,18 +648,19 @@ onBeforeUnmount(() => {
 
 .pending-delete-detail__copy {
   min-width: 0;
+  max-width: 100%;
 }
 
 .pending-delete-detail__copy h2 {
-  display: -webkit-box;
+  display: block;
   margin: 0;
   overflow: hidden;
   color: var(--text-primary);
   font-size: var(--text-h1);
   line-height: var(--leading-h1);
   font-weight: 600;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .pending-delete-detail__facts {
@@ -683,6 +686,11 @@ onBeforeUnmount(() => {
   justify-content: flex-end;
   gap: var(--space-2);
   flex-wrap: nowrap;
+}
+
+.pending-delete-detail__controls :deep(.el-button) {
+  margin-left: 0;
+  padding-inline: var(--space-2);
 }
 
 @media (min-width: 64rem) and (max-width: 74.9375rem) {

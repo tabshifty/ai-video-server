@@ -60,6 +60,8 @@ const expanded = ref(props.defaultExpanded)
 <style scoped>
 .section-card {
   position: relative;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: var(--space-4);
   padding: var(--space-5) var(--space-6);
@@ -98,6 +100,9 @@ const expanded = ref(props.defaultExpanded)
 }
 
 .section-card__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--text-primary);
   font-size: var(--text-h2);
   line-height: var(--leading-h2);
@@ -113,6 +118,8 @@ const expanded = ref(props.defaultExpanded)
 
 .section-card__actions {
   display: inline-flex;
+  min-width: 0;
+  overflow-x: auto;
   margin-left: auto;
   gap: var(--space-2);
 }

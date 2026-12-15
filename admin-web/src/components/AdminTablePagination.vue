@@ -116,6 +116,7 @@ onUpdated(syncPaginationNavigationHints)
     <el-pagination
       ref="paginationRef"
       :current-page="currentPage"
+      :pager-count="5"
       :page-size="pageSize"
       :page-sizes="pageSizes"
       :layout="paginationLayout"
@@ -133,9 +134,11 @@ onUpdated(syncPaginationNavigationHints)
         aria-label="跳转页码"
         inputmode="numeric"
         :disabled="jumpDisabled"
+        @focus="$event.target.select()"
         @keyup.enter="submitJump"
         @blur="resetJumpInput"
       />
+      <span class="admin-table-pagination__pages">/ {{ Math.max(1, Math.ceil(total / pageSize)) }}</span>
       <el-button :disabled="jumpDisabled" @click="submitJump">跳转</el-button>
     </div>
   </div>
@@ -144,15 +147,20 @@ onUpdated(syncPaginationNavigationHints)
 <style scoped>
 .admin-table-pagination {
   display: flex;
-  justify-content: flex-end;
+  justify-content: safe flex-end;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
+  container-type: inline-size;
+  min-width: 0;
+  overflow-x: auto;
+  gap: var(--space-2);
+  font-variant-numeric: tabular-nums;
   width: 100%;
 }
 
 .admin-table-pagination__jump {
   display: inline-flex;
+  flex: none;
+  white-space: nowrap;
   align-items: center;
   gap: 8px;
 }
@@ -164,7 +172,54 @@ onUpdated(syncPaginationNavigationHints)
 }
 
 .admin-table-pagination__input {
-  width: 88px;
+  width: 72px;
+}
+
+.admin-table-pagination__pages {
+  display: none;
+}
+
+.admin-table-pagination :deep(.el-pagination) {
+  flex: none;
+}
+
+.admin-table-pagination :deep(.el-select) {
+  width: 108px;
+}
+
+/* 侧栏队列和分栏列表按自身宽度收起数字页签，仍能输入任意页码。 */
+@container (max-width: 700px) {
+  .admin-table-pagination :deep(.el-pager),
+  .admin-table-pagination__label {
+    display: none;
+  }
+
+  .admin-table-pagination__pages {
+    display: inline;
+    color: var(--text-muted);
+  }
+}
+
+@container (max-width: 400px) {
+  .admin-table-pagination :deep(.el-select) {
+    width: 94px;
+  }
+
+  .admin-table-pagination :deep(.el-pagination > *) {
+    margin-left: 0;
+  }
+
+  .admin-table-pagination__jump {
+    gap: var(--space-1);
+  }
+
+  .admin-table-pagination__input {
+    width: 52px;
+  }
+
+  .admin-table-pagination__jump :deep(.el-button) {
+    padding-inline: var(--space-2);
+  }
 }
 
 @media (max-width: 63.9375rem) {

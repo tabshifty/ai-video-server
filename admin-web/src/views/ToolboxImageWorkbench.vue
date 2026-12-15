@@ -1474,6 +1474,10 @@ function formatLibraryItemMeta(item) {
   line-height: var(--leading-small);
 }
 
+.param-grid :deep(.el-input-number) {
+  width: 100%;
+}
+
 .param-grid__wide {
   grid-column: 1 / -1;
 }

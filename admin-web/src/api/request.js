@@ -1,3 +1,4 @@
+import { loginURL } from '../router/historyBase'
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
 
@@ -20,18 +21,11 @@ function isAuthPayloadError(code, msg) {
 function handleAuthExpired(message) {
   localStorage.removeItem('admin_token')
   localStorage.removeItem('admin_user_role')
-  if (location.pathname === '/login') {
-    return
-  }
-  if (authRedirecting) {
-    return
-  }
+  const url = loginURL(location, import.meta.env.BASE_URL)
+  if (!url || authRedirecting) return
   authRedirecting = true
   ElMessage.error(message || '登录状态已失效，请重新登录')
-  const redirect = encodeURIComponent(location.pathname + location.search)
-  setTimeout(() => {
-    location.replace(`/login?redirect=${redirect}`)
-  }, 100)
+  setTimeout(() => location.replace(url), 100)
 }
 
 request.interceptors.request.use((config) => {

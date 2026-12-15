@@ -74,7 +74,7 @@ const router = createRouter({
 router.beforeEach((to) => {
   const auth = useAuthStore()
   if (to.meta.public) return true
-  if (!auth.isAuthed) return '/login'
+  if (!auth.isAuthed) return { path: '/login', query: { redirect: to.fullPath } }
   if (!auth.isAdmin) {
     auth.logout()
     return '/login'

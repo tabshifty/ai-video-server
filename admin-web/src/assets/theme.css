@@ -184,7 +184,7 @@
   --shadow-soft: var(--shadow-tier);
   --shadow-mid: var(--shadow-tier);
   --shadow-hover: var(--shadow-tier);
-  --gap-page: var(--space-5);
+  --gap-page: var(--space-4);
   --gap-section: var(--space-4);
   --bg-page: var(--bg-canvas);
   --bg-panel: var(--bg-surface);
@@ -409,6 +409,10 @@ select {
   gap: var(--gap-page);
 }
 
+#app :where(.page, .page-shell, .page-section) > * {
+  min-width: 0;
+}
+
 #app :where(.page-header, .section-head) {
   display: flex;
   align-items: center;
@@ -560,6 +564,10 @@ select {
 /* 只用横向发丝线分隔，纵向网格线不参与表达结构 */
 .table-wrap .el-table .el-table__cell {
   border-right-color: transparent;
+}
+
+.table-wrap .el-table th .cell {
+  white-space: nowrap;
 }
 
 .table-wrap .el-table th.el-table__cell {

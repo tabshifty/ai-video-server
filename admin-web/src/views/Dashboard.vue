@@ -1,7 +1,7 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as echarts from 'echarts'
-import { Refresh } from '@element-plus/icons-vue'
+import { ArrowRight, Film, FolderOpened, List, Picture, Refresh, Upload, User } from '@element-plus/icons-vue'
 import Layout from '../components/Layout.vue'
 import SectionCard from '../components/base/SectionCard.vue'
 import EmptyState from '../components/base/EmptyState.vue'
@@ -13,7 +13,10 @@ const stats = ref(null)
 const loading = ref(false)
 const errorMessage = ref('')
 const chartRef = ref(null)
+const metricIcons = { today: Upload, queue: List, disk: FolderOpened, users: User }
+const actionIcons = { '/upload': Upload, '/tasks': List, '/videos': Film, '/images': Picture }
 let chart = null
+let chartObserver
 
 const trendPoints = computed(() => {
   const points = stats.value?.weekly_upload_trend
@@ -64,27 +67,19 @@ function prefersReducedMotion() {
 
 function renderChart() {
   const chartDom = chartRef.value
-  if (!chartDom) {
-    if (chart) {
-      chart.dispose()
-      chart = null
-    }
-    return
+  if (chart && chart.getDom() !== chartDom) {
+    disposeChart()
   }
-  if (chart && chart.getDom && chart.getDom() !== chartDom) {
-    chart.dispose()
-    chart = null
-  }
-  if (!trendPoints.value.length) {
-    if (chart) {
-      chart.clear()
-    }
-    return
-  }
+  if (!chartDom || !trendPoints.value.length) return
 
   if (!chart) {
-    chart = echarts.init(chartRef.value)
-    window.addEventListener('resize', handleResize)
+    chart = echarts.init(chartDom)
+    if (typeof ResizeObserver === 'function') {
+      chartObserver = new ResizeObserver(handleResize)
+      chartObserver.observe(chartDom)
+    } else {
+      window.addEventListener('resize', handleResize)
+    }
   }
 
   const primary = resolveColor('--primary')
@@ -94,8 +89,8 @@ function renderChart() {
 
   chart.setOption({
     animation: !prefersReducedMotion(),
-    grid: { left: 36, right: 18, top: 30, bottom: 24 },
-    tooltip: { trigger: 'axis' },
+    grid: { left: 8, right: 16, top: 18, bottom: 8, containLabel: true },
+    tooltip: { trigger: 'axis', confine: true },
     xAxis: {
       type: 'category',
       data: trendPoints.value.map((item) => item.day),
@@ -132,8 +127,6 @@ async function load() {
   try {
     const nextStats = await getAdminStats()
     stats.value = nextStats
-    await nextTick()
-    renderChart()
   } catch (error) {
     errorMessage.value = error?.message || '加载仪表盘失败'
   } finally {
@@ -147,16 +140,17 @@ function handleResize() {
 
 onMounted(load)
 
-watch([chartRef, trendPoints], async () => {
-  await nextTick()
-  renderChart()
-})
+watch([chartRef, trendPoints], renderChart, { flush: 'post' })
 
-onBeforeUnmount(() => {
+function disposeChart() {
+  chartObserver?.disconnect()
+  chartObserver = undefined
   window.removeEventListener('resize', handleResize)
   chart?.dispose()
   chart = null
-})
+}
+
+onBeforeUnmount(disposeChart)
 </script>
 
 <template>
@@ -176,14 +170,17 @@ onBeforeUnmount(() => {
       </div>
 
       <template v-else-if="stats">
-        <MetricStrip :items="metricGroups.runtime" aria-label="运行摘要" />
+        <MetricStrip :items="metricGroups.runtime" aria-label="运行摘要">
+          <template #icon="{ item }">
+            <el-icon class="runtime-icon" aria-hidden="true"><component :is="metricIcons[item.key]" /></el-icon>
+          </template>
+        </MetricStrip>
 
         <div class="dashboard-workspace">
           <div class="dashboard-workspace__main">
             <section class="dashboard-section" aria-label="内容库存">
               <div class="dashboard-section__head">
                 <h2>内容库存</h2>
-                <span>按内容类型统计，用于判断库存结构</span>
               </div>
               <MetricStrip :items="metricGroups.inventory" aria-label="内容库存" />
             </section>
@@ -209,14 +206,15 @@ onBeforeUnmount(() => {
           <nav class="dashboard-quick-actions" aria-label="常用入口">
             <div class="dashboard-quick-actions__head">
               <h2>常用入口</h2>
-              <span>高频维护动作</span>
             </div>
             <RouterLink
               v-for="item in dashboardQuickActions"
               :key="item.path"
               :to="item.path"
             >
+              <el-icon aria-hidden="true"><component :is="actionIcons[item.path]" /></el-icon>
               {{ item.label }}
+              <el-icon class="quick-arrow" aria-hidden="true"><ArrowRight /></el-icon>
             </RouterLink>
           </nav>
         </div>
@@ -286,19 +284,24 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
-.dashboard-section__head span,
-.dashboard-quick-actions__head span {
+.runtime-icon {
+  color: var(--primary-text);
+  font-size: 18px;
+}
+
+.quick-arrow {
+  margin-left: auto;
   color: var(--text-muted);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
 }
 
 .dashboard-quick-actions {
   align-self: start;
   display: grid;
   gap: var(--space-1);
-  padding: var(--space-3) 0 var(--space-3) var(--space-4);
-  border-left: 1px solid var(--line-soft);
+  padding: var(--space-4);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
 }
 
 .dashboard-quick-actions__head {
@@ -309,11 +312,12 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   min-width: 0;
-  min-height: var(--space-8);
+  min-height: 44px;
+  gap: var(--space-3);
   padding: var(--space-2);
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
-  font-size: var(--text-small);
+  font-size: var(--text-body);
   line-height: var(--leading-small);
   overflow-wrap: anywhere;
   text-decoration: none;
@@ -322,8 +326,8 @@ onBeforeUnmount(() => {
 }
 
 .dashboard-quick-actions a:hover {
-  color: var(--text-primary);
-  background: var(--bg-surface-strong);
+  color: var(--primary-text);
+  background: var(--primary-soft);
 }
 
 .dashboard-quick-actions a:focus-visible {
@@ -341,10 +345,11 @@ onBeforeUnmount(() => {
   }
 
   .dashboard-quick-actions {
-    padding-top: var(--space-4);
-    padding-left: 0;
-    border-top: 1px solid var(--line-soft);
-    border-left: 0;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dashboard-quick-actions__head {
+    grid-column: 1 / -1;
   }
 
   .dashboard-quick-actions a {

@@ -253,7 +253,7 @@ async function doSave() {
     <div class="page-shell scrape-preview-page" data-density="form">
       <Toolbar class="scrape-filter-toolbar">
         <template #filters>
-          <el-form inline class="scrape-filter-form">
+          <el-form label-position="top" class="scrape-filter-form">
             <el-form-item label="视频ID">
               <el-input v-model="form.video_id" :disabled="previewLoading || saveLoading" @keyup.enter="doPreview" />
             </el-form-item>
@@ -432,24 +432,6 @@ async function doSave() {
   width: 100%;
 }
 
-/* 内联筛选条的宽度由字段语义决定：年份/类型只需窄列，标题需要长列，
-   否则百分比宽度会塌成几十像素，年份输入框被箭头挤满。 */
-.scrape-filter-form :deep(.el-form-item:nth-child(1) .el-input) {
-  width: 11rem;
-}
-
-.scrape-filter-form :deep(.el-form-item:nth-child(2) .el-input) {
-  width: 16rem;
-}
-
-.scrape-filter-form :deep(.el-form-item:nth-child(3) .el-input-number) {
-  width: 8rem;
-}
-
-.scrape-filter-form :deep(.el-form-item:nth-child(4) .el-select) {
-  width: 8rem;
-}
-
 /* 数字输入在表单里保持左对齐，与文本输入一致 */
 .scrape-preview-page :deep(.el-input-number .el-input__inner) {
   text-align: left;
@@ -570,7 +552,7 @@ async function doSave() {
   line-height: 1.5;
 }
 
-@media (max-width: 1024px) {
+@media (max-width: 63.9375rem) {
   .scrape-filter-form {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

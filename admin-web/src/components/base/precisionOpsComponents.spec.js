@@ -138,16 +138,17 @@ describe('Precision Ops base components', () => {
     expect(statusStyle).toContain('.status-indicator--danger')
   })
 
-  it('wraps long visible status labels without overflowing', () => {
+  it('状态标识保持单行，悬停可读完整内容', () => {
     const rootRule = findRule(statusStyle, '.status-indicator')
     const labelRule = findRule(statusStyle, '.status-indicator__label')
 
     expect(statusTemplate).toContain('class="status-indicator__label"')
     expect(rootRule).toContain('max-width: 100%')
     expect(rootRule).toContain('min-width: 0')
-    expect(statusStyle).not.toContain('white-space: nowrap')
+    expect(statusTemplate).toContain(':title="label"')
+    expect(labelRule).toContain('white-space: nowrap')
     expect(labelRule).toContain('min-width: 0')
-    expect(labelRule).toContain('overflow-wrap: anywhere')
+    expect(labelRule).toContain('text-overflow: ellipsis')
   })
 
   it('compiles SavedViewTabs and exposes the complete shared command surface', () => {

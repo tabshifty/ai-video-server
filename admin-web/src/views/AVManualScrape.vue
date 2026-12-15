@@ -251,7 +251,7 @@ async function doSave() {
     <div class="page-shell av-manual-scrape-page" data-density="form">
       <Toolbar class="av-filter-toolbar">
         <template #filters>
-          <el-form inline class="av-filter-form">
+          <el-form label-position="top" class="av-filter-form">
             <el-form-item label="视频 ID">
               <el-input v-model="form.video_id" :disabled="previewLoading || saveLoading" @keyup.enter="doPreview" />
             </el-form-item>
@@ -459,7 +459,7 @@ async function doSave() {
 
 .av-filter-form {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) repeat(2, minmax(0, 1.2fr)) max-content;
   gap: var(--space-2);
   width: 100%;
 }
@@ -629,7 +629,7 @@ async function doSave() {
   }
 }
 
-@media (max-width: 1024px) {
+@media (max-width: 63.9375rem) {
   .av-filter-form {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

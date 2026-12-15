@@ -133,18 +133,30 @@ function buildListParams() {
   return params
 }
 
+function applyFilters() {
+  query.page = 1
+  load()
+}
+
+let loadSequence = 0
+
 async function load() {
+  const sequence = ++loadSequence
   loadError.value = ''
   loading.value = true
   try {
     const data = await getAdminActors(buildListParams())
+    if (sequence !== loadSequence) return
     list.value = data.items || []
     total.value = data.total_count || 0
   } catch (error) {
+    if (sequence !== loadSequence) return
     loadError.value = extractErrorMessage(error, '加载演员列表失败')
   } finally {
-    loaded.value = true
-    loading.value = false
+    if (sequence === loadSequence) {
+      loaded.value = true
+      loading.value = false
+    }
   }
 }
 
@@ -368,8 +380,8 @@ onMounted(load)
 
       <Toolbar>
         <template #filters>
-          <el-input v-model="query.q" class="toolbar-search" aria-label="演员姓名筛选" placeholder="按演员姓名搜索" clearable @keyup.enter="load" />
-          <el-select v-model="query.active" class="toolbar-select" aria-label="演员状态筛选" clearable placeholder="状态筛选">
+          <el-input v-model="query.q" class="toolbar-search" aria-label="演员姓名筛选" placeholder="按演员姓名搜索" clearable @clear="applyFilters" @keyup.enter="applyFilters" />
+          <el-select v-model="query.active" class="toolbar-select" aria-label="演员状态筛选" clearable placeholder="状态筛选" @change="applyFilters">
             <el-option label="全部状态" value="" />
             <el-option label="仅启用" value="1" />
             <el-option label="仅停用" value="0" />
@@ -377,7 +389,7 @@ onMounted(load)
         </template>
         <template #actions>
           <el-tag effect="plain">共 {{ total }} 位演员</el-tag>
-          <el-button :loading="loading" @click="load">查询</el-button>
+          <el-button :loading="loading" @click="applyFilters">查询</el-button>
           <el-button @click="resetFilters">重置</el-button>
         </template>
       </Toolbar>
@@ -405,7 +417,7 @@ onMounted(load)
           <div class="table-wrap">
             <el-table v-loading="loading" :data="list" border>
               <el-table-column prop="name" label="演员姓名" min-width="150" show-overflow-tooltip />
-              <el-table-column prop="aliases" label="别名" min-width="180">
+              <el-table-column prop="aliases" label="别名" min-width="100">
                 <template #default="{ row }">
                   <el-tooltip :content="actorAliases(row)" placement="top">
                     <span class="actor-aliases" tabindex="0" :aria-label="`演员别名：${actorAliases(row)}`">
@@ -415,11 +427,11 @@ onMounted(load)
                 </template>
               </el-table-column>
               <el-table-column prop="gender" label="性别" width="72" />
-              <el-table-column prop="country" label="国家/地区" width="110" />
-              <el-table-column prop="source" label="来源" width="84">
+              <el-table-column prop="country" label="国家/地区" width="90" show-overflow-tooltip />
+              <el-table-column prop="source" label="来源" width="80" show-overflow-tooltip>
                 <template #default="{ row }">{{ sourceLabel(row.source) }}</template>
               </el-table-column>
-              <el-table-column prop="active" label="状态" width="88">
+              <el-table-column prop="active" label="状态" width="76">
                 <template #default="{ row }">
                   <StatusIndicator :label="buildStatusLabel(row)" :tone="row.active ? 'success' : 'warning'" />
                 </template>
@@ -427,10 +439,10 @@ onMounted(load)
               <el-table-column label="更新时间" width="160">
                 <template #default="{ row }">{{ formatDateTime(row.updated_at) }}</template>
               </el-table-column>
-              <el-table-column label="操作" width="200">
+              <el-table-column label="操作" fixed="right" width="120">
                 <template #default="{ row }">
-                  <el-button size="small" @click="openEdit(row)">编辑</el-button>
-                  <el-button size="small" @click="toggleActive(row)">{{ row.active ? '停用' : '启用' }}</el-button>
+                  <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+                  <el-button link type="primary" @click="toggleActive(row)">{{ row.active ? '停用' : '启用' }}</el-button>
                 </template>
               </el-table-column>
             </el-table>

@@ -199,3 +199,10 @@ function unrelatedWrite(key, value) {
     expect(layout).not.toContain("'管理员工作台'")
   })
 })
+
+it('窄桌面保留独立的手动折叠偏好，最近访问排除当前页', () => {
+  expect(layout).toContain('admin-sidebar-compact-collapsed')
+  expect(findFunctionBlock('toggleSidebar')).toContain('!isSidebarCollapsed.value')
+  expect(layout).toContain('path !== route.path')
+  expect(layout).toContain(':aria-expanded="!isSidebarCollapsed"')
+})

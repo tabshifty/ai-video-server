@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { resolveRouterHistoryBase } from './historyBase'
+import { loginURL, returnPath, resolveRouterHistoryBase } from './historyBase'
 
 describe('resolveRouterHistoryBase', () => {
   it('保留 Vite 生产构建的 /admin/ 基路径', () => {
@@ -138,5 +138,23 @@ describe('resolveRouterHistoryBase', () => {
       expect(route).toContain(expected)
       expect(route).not.toContain('hideShellPageHeader')
     })
+  })
+})
+
+describe('登录后返回管理页面', () => {
+  it('在部署目录下跳转并保留查询与锚点', () => {
+    const current = { pathname: '/admin/videos', search: '?q=abc&page=3', hash: '#list' }
+    expect(loginURL(current, '/admin/')).toBe('/admin/login?redirect=%2Fvideos%3Fq%3Dabc%26page%3D3%23list')
+    expect(loginURL({ ...current, pathname: '/videos' }, '/')).toBe('/login?redirect=%2Fvideos%3Fq%3Dabc%26page%3D3%23list')
+    expect(loginURL({ pathname: '/admin/login' }, '/admin/')).toBeNull()
+  })
+
+  it('仅返回已注册的内部管理页面', () => {
+    const resolve = path => ({ matched: path.startsWith('/videos') ? [{}] : [], meta: {} })
+    expect(returnPath('/videos?q=abc#list', resolve)).toBe('/videos?q=abc#list')
+    for (const path of ['//example.com', 'https://example.com', '/login', '/missing', ['/videos'], undefined]) {
+      expect(returnPath(path, resolve)).toBe('/dashboard')
+    }
+    expect(returnPath('/login', () => ({ matched: [{}], meta: { public: true } }))).toBe('/dashboard')
   })
 })

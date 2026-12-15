@@ -307,7 +307,7 @@ onMounted(loadEntries)
         <template v-else>
           <div class="table-wrap">
             <el-table v-loading="loading" :data="list" border>
-              <el-table-column prop="name" label="名称" min-width="120" />
+              <el-table-column prop="name" label="名称" min-width="120" show-overflow-tooltip />
               <el-table-column prop="account" label="账号" min-width="130" show-overflow-tooltip />
               <el-table-column label="网址" min-width="150" show-overflow-tooltip>
                 <template #default="{ row }">

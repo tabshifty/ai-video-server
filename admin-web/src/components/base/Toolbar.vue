@@ -21,6 +21,7 @@ defineProps({
 <style scoped>
 .admin-toolbar {
   display: flex;
+  min-width: 0;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
@@ -41,7 +42,50 @@ defineProps({
   flex-wrap: wrap;
 }
 
+.admin-toolbar__filters {
+  flex: 1 1 auto;
+}
+
 .admin-toolbar__actions {
   margin-left: auto;
+}
+
+.admin-toolbar :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+@media (min-width: 64rem) {
+  .admin-toolbar,
+  .admin-toolbar__filters,
+  .admin-toolbar__actions {
+    flex-wrap: nowrap;
+  }
+
+  .admin-toolbar__filters,
+  .admin-toolbar__actions {
+    overflow-x: auto;
+    scrollbar-width: thin;
+    padding-block: var(--space-1);
+  }
+
+  .admin-toolbar__actions,
+  .admin-toolbar :deep(.el-switch),
+  .admin-toolbar :deep(.el-button) {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .admin-toolbar__actions {
+    max-width: 100%;
+  }
+
+  .admin-toolbar__filters :deep(.el-input),
+  .admin-toolbar__filters :deep(.el-select) {
+    min-width: 0;
+  }
+
+  .admin-toolbar {
+    padding-block: 0;
+  }
 }
 </style>

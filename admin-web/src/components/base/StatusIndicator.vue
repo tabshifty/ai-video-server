@@ -23,6 +23,7 @@ defineProps({
     class="status-indicator"
     :class="`status-indicator--${STATUS_TONES.has(tone) ? tone : 'neutral'}`"
     :aria-label="label"
+    :title="label"
   >
     <el-icon v-if="icon" aria-hidden="true"><component :is="icon" /></el-icon>
     <span v-else class="status-indicator__dot" aria-hidden="true" />
@@ -60,8 +61,9 @@ defineProps({
 
 .status-indicator__label {
   min-width: 0;
-  overflow-wrap: anywhere;
-  white-space: normal;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .status-indicator--success {

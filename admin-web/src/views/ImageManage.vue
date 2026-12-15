@@ -1201,17 +1201,17 @@ onBeforeUnmount(() => {
                 <StatusIndicator :label="statusLabel(row.status)" :tone="row.status === 'failed' ? 'danger' : 'success'" />
               </template>
             </el-table-column>
-            <el-table-column label="启用" width="88">
+            <el-table-column label="启用" width="64">
               <template #default="{ row }">{{ row.active ? '是' : '否' }}</template>
             </el-table-column>
-            <el-table-column prop="stored_mime" label="格式" width="104" />
-            <el-table-column label="尺寸" width="120">
+            <el-table-column prop="stored_mime" label="格式" width="92" show-overflow-tooltip />
+            <el-table-column label="尺寸" width="100" show-overflow-tooltip>
               <template #default="{ row }">{{ row.width || 0 }} × {{ row.height || 0 }}</template>
             </el-table-column>
-            <el-table-column label="文件大小" width="120">
+            <el-table-column label="文件大小" width="96" show-overflow-tooltip>
               <template #default="{ row }">{{ formatFileSize(row.file_size) }}</template>
             </el-table-column>
-            <el-table-column label="上传时间" width="168">
+            <el-table-column label="上传时间" width="160">
               <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
             </el-table-column>
             <el-table-column label="操作" width="108" fixed="right">
