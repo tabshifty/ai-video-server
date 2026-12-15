@@ -256,7 +256,8 @@ const operationsColumn = extractElement(
   '</el-table-column>'
 )
 const quickSearchInput = template.match(/<el-input\b(?=[^>]*v-model="quickSearch")[^>]*>/)?.[0] || ''
-const videoCoverImage = template.match(/<el-image\b(?=[^>]*class="video-cover-image")[^>]*>/)?.[0] || ''
+const coverSource = readFileSync(new URL('../components/VideoPreviewCover.vue', import.meta.url), 'utf8')
+const videoCoverImage = coverSource.match(/<el-image\b(?=[^>]*class="video-cover-image")[^>]*>/)?.[0] || ''
 const detailTagSelect = template.match(/<el-form-item label="标签">[\s\S]*?<\/el-form-item>/)?.[0] || ''
 
 describe('视频资源集合页', () => {
@@ -501,7 +502,7 @@ async function load() {
   })
 
   it('在视频列表左下侧提供复用当前查询条件的刷新按钮', () => {
-    expect(script).toContain("import { Delete, EditPen, MagicStick, MoreFilled, Refresh, Setting, Search } from '@element-plus/icons-vue'")
+    expect(script).toContain("import { Delete, EditPen, Grid, List, MagicStick, MoreFilled, Refresh, Setting, Search, VideoPlay } from '@element-plus/icons-vue'")
     expect(template).toContain('<div class="toolbar-row video-list-pagination-row">')
     expect(template).toMatch(/<el-button\b(?=[^>]*:icon="Refresh")(?=[^>]*:loading="listLoading")(?=[^>]*@click="load")(?=[^>]*aria-label="刷新视频列表")(?=[^>]*title="刷新视频列表")[^>]*>\s*刷新\s*<\/el-button>/)
     expect(template).toContain('<AdminTablePagination')
@@ -548,7 +549,8 @@ async function load() {
   })
 
   it('详情常驻且低频行操作进入可访问菜单并保留删除确认', () => {
-    expect(operationsColumn).toContain('width="108"')
+    expect(operationsColumn).toContain(`:width="isColumnVisible('title') ? 108 : 136"`)
+    expect(operationsColumn).toContain(`v-if="!isColumnVisible('title')" link :icon="VideoPlay"`)
     expect(operationsColumn).toContain('fixed="right"')
     expect(operationsColumn).toMatch(/<el-button\b[^>]*link[^>]*@click="showDetail\(row\)"[^>]*>编辑<\/el-button>/)
     expect(operationsColumn).toContain('<el-dropdown')
@@ -601,12 +603,13 @@ async function load() {
     expect(template).toContain('<StatusIndicator')
     expect(template).toContain('width="44"')
     expect(template).toContain('show-overflow-tooltip')
-    expect(findRule(style, '.video-cover-cell')).toContain('width: 72px')
-    expect(findRule(style, '.video-cover-cell')).toContain('height: 40px')
-    expect(findRule(style, '.video-cover-image')).toContain('width: 72px')
-    expect(findRule(style, '.video-cover-image')).toContain('height: 40px')
-    expect(findRule(style, '.video-cover-placeholder')).toContain('width: 72px')
-    expect(findRule(style, '.video-cover-placeholder')).toContain('height: 40px')
+    expect(findRule(coverSource, '.video-cover-cell')).toContain('width: 72px')
+    expect(findRule(coverSource, '.video-cover-cell')).toContain('height: 40px')
+    expect(coverSource).toContain('aspect-ratio: 16 / 9')
+    expect(coverSource).toContain('fit="cover"')
+    expect(template.match(/<VideoPreviewCover\b/g)).toHaveLength(2)
+    expect(template).toContain('@preview="openPreview(row)"')
+    expect(template).toContain('<VideoQuickPreview v-if="preview"')
     expect(style).toContain('color-mix(')
     expect(style).not.toMatch(/#[0-9a-f]{3,8}\b/i)
     expect(style).not.toMatch(/rgba?\(\s*\d/i)
@@ -659,7 +662,7 @@ async function load() {
   })
 
   it('详情按职责分区，切换标签不卸载表单以保留未保存输入', () => {
-    const tabs = template.match(/<el-tabs v-model="detailTab" class="detail-tabs">[\s\S]*?<\/el-tabs>/)?.[0] || ''
+    const tabs = template.match(/<el-tabs v-model="detailTab" class="detail-tabs"[^>]*>[\s\S]*?<\/el-tabs>/)?.[0] || ''
 
     expect(tabs).not.toBe('')
     for (const label of ['基本信息', '文件与播放', '字幕']) {

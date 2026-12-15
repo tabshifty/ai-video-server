@@ -135,7 +135,8 @@ export function buildStuckScrapeRoute(video) {
 export function getVideoThumbnailURL(video) {
   const videoID = toText(video?.id)
   if (!videoID) return ''
-  const match = toText(video?.thumbnail_path).match(/rotation-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jpg$/i)
+  if (video?.coverRevision) return `/api/v1/videos/${videoID}/thumbnail?v=${video.coverRevision}`
+  const match = toText(video?.thumbnail_path || video?.thumbnail).match(/rotation-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jpg$/i)
   return `/api/v1/videos/${videoID}/thumbnail${match ? `?v=${match[1]}` : ''}`
 }
 
@@ -244,4 +245,27 @@ function parseReleaseYear(value) {
     return 0
   }
   return toPositiveInt(match[1])
+}
+
+export function formatFileSize(value) {
+  const bytes = Number(value)
+  if (!Number.isFinite(bytes) || bytes <= 0) return '--'
+  if (bytes < 1024) return `${bytes} B`
+  const units = ['KiB', 'MiB', 'GiB', 'TiB']
+  let size = bytes / 1024
+  let unitIndex = 0
+  while (size >= 1024 && unitIndex < units.length - 1) {
+    size /= 1024
+    unitIndex += 1
+  }
+  return `${size.toFixed(size >= 100 ? 0 : 1)} ${units[unitIndex]}`
+}
+
+export function typeLabel(type) {
+  const map = {
+    short: '短视频',
+    movie: '电影',
+    av: 'AV'
+  }
+  return map[type] || type || '-'
 }

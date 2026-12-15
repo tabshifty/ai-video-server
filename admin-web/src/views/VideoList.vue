@@ -1,8 +1,10 @@
 ﻿<script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, EditPen, MagicStick, MoreFilled, Refresh, Setting, Search } from '@element-plus/icons-vue'
+import { Delete, EditPen, Grid, List, MagicStick, MoreFilled, Refresh, Setting, Search, VideoPlay } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
+import VideoPreviewCover from '../components/VideoPreviewCover.vue'
+import VideoQuickPreview from '../components/VideoQuickPreview.vue'
 import AdminTablePagination from '../components/AdminTablePagination.vue'
 import Layout from '../components/Layout.vue'
 import VideoRotationBatchPanel from '../components/VideoRotationBatchPanel.vue'
@@ -49,14 +51,14 @@ import {
   getManualVideoStatusOptions,
   getManualVideoStatusValue,
   getVideoStatusMeta,
-  getVideoThumbnailPlaceholder,
   getVideoThumbnailURL,
   formatVideoDuration,
+  formatFileSize,
+  typeLabel,
   isStaleDetailRequest,
   nextDetailRequestToken,
   normalizeVideoViewSnapshot,
   teardownPreviewPlayer,
-  shouldShowVideoThumbnail,
   shouldShowStuckScrapeAction,
   buildStuckScrapeRoute,
   subtitleUploadAccept
@@ -138,6 +140,55 @@ const router = useRouter()
 
 const query = reactive({ page: 1, page_size: 20, q: '', type: '', status: '', collection_id: '', sort_by: '', sort_order: '' })
 const quickSearch = ref(query.q)
+const gridMode = ref(false)
+const hoverPreview = ref(false)
+const preview = ref(null)
+const selectedIDs = computed(() => selectedVideoIDSet())
+const selectableRows = computed(() => list.value.filter(rotationRowSelectable))
+
+function setViewOption(key, enabled) {
+  if (key === 'grid') {
+    gridMode.value = enabled
+    if (!enabled) applySelectionByIDs(selectedVideoIDs(), selectionAnchorIndex.value)
+  } else {
+    hoverPreview.value = enabled
+  }
+  try {
+    localStorage.setItem('admin-video-' + key, enabled ? '1' : '0')
+  } catch { /* 禁用存储时仍可切换 */ }
+}
+
+function selectGridRow(row) {
+  const selection = selectedIDs.value.has(row.id)
+    ? selectedRows.value.filter(item => item.id !== row.id)
+    : [...selectedRows.value, row]
+  onSelectionChange(selection)
+  onRowSelectionSelect(selection, row)
+}
+
+function openPreview(row) {
+  if (listLoading.value || !canPreviewVideoStatus(row.status)) return
+  const index = findRowIndexByID(row.id)
+  if (index < 0) return
+  preview.value = {
+    filters: { ...query },
+    start: { page: query.page, size: query.page_size, total: total.value, rows: [...list.value], index }
+  }
+}
+
+function closePreview(editRow) {
+  preview.value = null
+  if (editRow) showDetail(editRow)
+}
+
+function syncPreviewCover(row) {
+  const item = list.value.find(item => item.id === row.id)
+  if (item) {
+    item.thumbnail_path = row.thumbnail_path
+    item.coverRevision = row.coverRevision
+  }
+}
+
 const filterDraft = reactive({ q: query.q, type: query.type, status: query.status, collection_id: query.collection_id })
 const SAVED_VIEWS_KEY = 'admin-videolist-saved-views-v1'
 const COLUMN_VISIBILITY_KEY = 'admin-videolist-columns'
@@ -417,29 +468,6 @@ function statusLabel(status) {
 
 function formatDateTime(value) {
   return formatAdminDateTime(value, '--')
-}
-
-function formatFileSize(value) {
-  const bytes = Number(value)
-  if (!Number.isFinite(bytes) || bytes <= 0) return '--'
-  if (bytes < 1024) return `${bytes} B`
-  const units = ['KiB', 'MiB', 'GiB', 'TiB']
-  let size = bytes / 1024
-  let unitIndex = 0
-  while (size >= 1024 && unitIndex < units.length - 1) {
-    size /= 1024
-    unitIndex += 1
-  }
-  return `${size.toFixed(size >= 100 ? 0 : 1)} ${units[unitIndex]}`
-}
-
-function typeLabel(type) {
-  const map = {
-    short: '短视频',
-    movie: '电影',
-    av: 'AV'
-  }
-  return map[type] || type || '-'
 }
 
 function selectedVideoIDSet() {
@@ -893,11 +921,18 @@ async function showDetail(row) {
   detailRequestToken.value = requestToken
   handleDetailClose({ invalidateToken: false })
   resetDetailState({ invalidateToken: false })
-  const data = await getAdminVideoDetail(row.id)
+  let data
+  try {
+    data = await getAdminVideoDetail(row.id)
+  } catch (error) {
+    if (detailRequestToken.value === requestToken) ElMessage.error(error?.message || '加载视频详情失败')
+    return
+  }
   if (isStaleDetailRequest(detailRequestToken.value, requestToken)) {
     return
   }
   detail.value = data
+  detail.value.coverRevision = row.coverRevision
   detailTab.value = 'basic'
   detail.value.actor_tokens = (detail.value.actors || []).map((actor) => actor.id)
   detail.value.collection_ids = (detail.value.collections || []).map((collection) => collection.id)
@@ -913,7 +948,7 @@ async function showDetail(row) {
   captureDetailSnapshot()
   detailVisible.value = true
   loadTagSuggestions('')
-  await Promise.all([
+  const results = await Promise.allSettled([
     searchActors(''),
     searchCollections(''),
     searchImageCollections(''),
@@ -922,8 +957,15 @@ async function showDetail(row) {
   if (isStaleDetailRequest(detailRequestToken.value, requestToken) || detail.value?.id !== row.id) {
     return
   }
-  if (canPreviewVideoStatus(detail.value?.status)) {
-    await refreshPlayURL(requestToken)
+  if (results.some(result => result.status === 'rejected')) ElMessage.warning('部分编辑选项加载失败')
+}
+
+function onDetailTabChange(tab) {
+  if (tab !== 'playback') {
+    previewPlayerRef.value?.pause()
+  } else if (!loadingPlayURL.value && canPreviewVideoStatus(detail.value?.status)
+    && (!playURL.value || playExpiresAt.value * 1000 <= Date.now())) {
+    refreshPlayURL()
   }
 }
 
@@ -967,8 +1009,10 @@ async function refreshPlayURL(expectedToken = detailRequestToken.value) {
     }
     playURL.value = data.signed_url || ''
     playExpiresAt.value = Number(data.expires_at || 0)
+  } catch (error) {
+    if (detailRequestToken.value === expectedToken) ElMessage.error(error?.message || '获取播放地址失败')
   } finally {
-    loadingPlayURL.value = false
+    if (detailRequestToken.value === expectedToken) loadingPlayURL.value = false
   }
 }
 
@@ -985,6 +1029,8 @@ function resetDetailState({ invalidateToken = true } = {}) {
     detailRequestToken.value = nextDetailRequestToken(detailRequestToken.value)
   }
   detail.value = null
+  loadingPlayURL.value = false
+  capturingThumbnail.value = false
   detailTab.value = 'basic'
   playURL.value = ''
   playExpiresAt.value = 0
@@ -1044,17 +1090,27 @@ async function captureCurrentFrameThumbnail() {
     return
   }
 
+  const target = detail.value
+  const token = detailRequestToken.value
   capturingThumbnail.value = true
   try {
-    const data = await captureAdminVideoThumbnail(detail.value.id, { time_seconds: currentTime })
-    detail.value.thumbnail_path = data.thumbnail_path || detail.value.thumbnail_path
+    const data = await captureAdminVideoThumbnail(target.id, { time_seconds: currentTime })
+    target.thumbnail_path = data.thumbnail_path || target.thumbnail_path
+    target.coverRevision = Date.now()
+    syncPreviewCover(target)
+    if (token !== detailRequestToken.value) return
+    const baseline = JSON.parse(detailSnapshot.value || '{}')
+    if (baseline.id === target.id) {
+      baseline.thumbnail_path = target.thumbnail_path
+      detailSnapshot.value = JSON.stringify(baseline)
+    }
     const usedSeconds = Number(data?.captured_at_seconds)
     const displaySeconds = Number.isFinite(usedSeconds) ? usedSeconds : currentTime
     ElMessage.success(`已截取 ${displaySeconds.toFixed(2)} 秒画面并更新封面`)
   } catch (error) {
     ElMessage.error(error?.message || '截帧更新封面失败')
   } finally {
-    capturingThumbnail.value = false
+    if (token === detailRequestToken.value) capturingThumbnail.value = false
   }
 }
 
@@ -1066,7 +1122,9 @@ async function doDelete(row) {
   })
   await deleteAdminVideo(row.id)
   ElMessage.success('删除成功')
+  const keep = preview.value ? selectedVideoIDs().filter(id => id !== row.id) : []
   await reloadAfterDeletion(1)
+  if (keep.length && !rotationSnapshot.value) applySelectionByIDs(keep)
 }
 
 function onSelectionChange(rows) {
@@ -1520,6 +1578,10 @@ async function removeSubtitle(row) {
 }
 
 onMounted(() => {
+  try {
+    gridMode.value = localStorage.getItem('admin-video-grid') === '1'
+    hoverPreview.value = localStorage.getItem('admin-video-hover') === '1'
+  } catch { /* 默认列表模式 */ }
   if (typeof ResizeObserver === 'function') {
     pageObserver = new ResizeObserver(([entry]) => {
       videoPageWidth.value = entry.contentRect.width
@@ -1610,7 +1672,11 @@ onBeforeUnmount(() => {
         </template>
       </Toolbar>
 
-      <div v-if="rotationSnapshot || list.length || activeFilterChips.length" class="rotation-selection-actions">
+      <div class="rotation-selection-actions">
+        <el-checkbox v-if="gridMode && selectableRows.length" aria-label="全选本页视频"
+          :model-value="selectedRows.length === selectableRows.length"
+          :indeterminate="selectedRows.length > 0 && selectedRows.length < selectableRows.length"
+          @change="checked => onSelectionSelectAll(checked ? [...selectableRows] : [])">本页</el-checkbox>
         <el-tag
           v-for="chip in activeFilterChips"
           :key="chip.key"
@@ -1626,6 +1692,17 @@ onBeforeUnmount(() => {
           <el-button @click="clearRotationSnapshot">取消选择</el-button>
         </template>
         <el-button v-else-if="list.length" plain :disabled="listLoading || batchActionBusy" :loading="rotationSnapshotLoading" @click="selectRotationFilterResults">全选筛选结果</el-button>
+        <div class="preview-options">
+          <el-switch :model-value="hoverPreview" active-text="悬停预览" aria-label="悬停预览"
+            @change="setViewOption('hover', $event)" />
+          <el-segmented :model-value="gridMode ? 'grid' : 'list'" aria-label="视频显示方式"
+            :options="[{ label: '列表', value: 'list' }, { label: '网格', value: 'grid' }]"
+            @change="setViewOption('grid', $event === 'grid')">
+            <template #default="{ item }">
+              <span class="mode-label"><el-icon><component :is="item.value === 'grid' ? Grid : List" /></el-icon>{{ item.label }}</span>
+            </template>
+          </el-segmented>
+        </div>
       </div>
 
       <el-alert v-if="listError" type="error" :closable="false" :title="listError">
@@ -1644,6 +1721,31 @@ onBeforeUnmount(() => {
             <el-button @click="resetFilters">清除筛选</el-button>
           </template>
         </EmptyState>
+        <section v-else-if="gridMode" class="video-grid" aria-label="视频网格">
+          <article v-for="row in list" :key="row.id" class="grid-video" :class="{ 'is-selected': selectedIDs.has(row.id) }">
+            <VideoPreviewCover grid :row="row" :hover="hoverPreview && !preview" @preview="openPreview(row)" />
+            <el-checkbox class="grid-check" :model-value="selectedIDs.has(row.id)" :disabled="!rotationRowSelectable(row)"
+              :aria-label="'选择视频：' + row.title" @change="selectGridRow(row)" />
+            <div class="grid-copy">
+              <button class="video-media-title" :disabled="!canPreviewVideoStatus(row.status)" :title="row.title"
+                @click="openPreview(row)">{{ row.title || '未命名视频' }}</button>
+              <div class="grid-meta">
+                <StatusIndicator :label="statusLabel(row.status)" :tone="videoStatusTone(row.status)" />
+                <span>{{ typeLabel(row.type) }}</span>
+                <el-button link type="primary" @click="showDetail(row)">编辑</el-button>
+                <el-dropdown trigger="click" @command="command => handleVideoRowAction(command, row)">
+                  <el-button :icon="MoreFilled" circle aria-label="更多视频操作" />
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item command="retranscode">重新转码</el-dropdown-item>
+                      <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+              </div>
+            </div>
+          </article>
+        </section>
         <div v-else class="table-wrap has-media-rows">
           <el-table
             ref="tableRef"
@@ -1658,27 +1760,10 @@ onBeforeUnmount(() => {
             <el-table-column v-if="isColumnVisible('title')" prop="title" label="视频" min-width="260">
               <template #default="{ row }">
                 <div class="video-media-cell">
-                  <div class="video-cover-cell">
-                    <el-image
-                      v-if="shouldShowVideoThumbnail(row)"
-                      :src="getVideoThumbnailURL(row)"
-                      :alt="`${row.title || row.id} 封面`"
-                      :preview-src-list="[getVideoThumbnailURL(row)]"
-                      fit="cover"
-                      preview-teleported
-                      class="video-cover-image"
-                    >
-                      <template #placeholder>
-                        <div class="video-cover-placeholder video-cover-placeholder--loading">加载中</div>
-                      </template>
-                      <template #error>
-                        <div class="video-cover-placeholder">暂无封面</div>
-                      </template>
-                    </el-image>
-                    <div v-else class="video-cover-placeholder">{{ getVideoThumbnailPlaceholder(row) }}</div>
-                  </div>
+                  <VideoPreviewCover :row="row" :hover="hoverPreview && !preview" @preview="openPreview(row)" />
                   <div class="video-media-copy">
-                    <span class="video-media-title" :title="row.title || '未命名视频'">{{ row.title || '未命名视频' }}</span>
+                    <button class="video-media-title" :disabled="!canPreviewVideoStatus(row.status)"
+                      :title="row.title || '未命名视频'" @click="openPreview(row)">{{ row.title || '未命名视频' }}</button>
                     <span v-if="mediaMeta.get(row.id)" class="video-media-meta" :title="mediaMeta.get(row.id)">
                       {{ mediaMeta.get(row.id) }}
                     </span>
@@ -1706,9 +1791,11 @@ onBeforeUnmount(() => {
             <el-table-column v-if="isColumnVisible('created_at')" label="上传时间" width="176">
               <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
             </el-table-column>
-            <el-table-column v-if="isColumnVisible('operations')" label="操作" width="108" fixed="right">
+            <el-table-column v-if="isColumnVisible('operations')" label="操作" :width="isColumnVisible('title') ? 108 : 136" fixed="right">
               <template #default="{ row }">
                 <div class="video-row-actions">
+                  <el-button v-if="!isColumnVisible('title')" link :icon="VideoPlay" aria-label="播放预览"
+                    :disabled="!canPreviewVideoStatus(row.status)" @click="openPreview(row)" />
                   <el-button link type="primary" @click="showDetail(row)">编辑</el-button>
                   <el-dropdown
                     trigger="click"
@@ -1754,6 +1841,9 @@ onBeforeUnmount(() => {
         <BulkActionBar :count="selectedRows.length" :actions="bulkActions" />
       </template>
     </div>
+
+    <VideoQuickPreview v-if="preview" :start="preview.start" :filters="preview.filters"
+      :remove="doDelete" @cover="syncPreviewCover" @close="closePreview" />
 
     <VideoRotationBatchPanel ref="rotationBatchPanel" @submitted="onBatchRotationSubmitted" />
 
@@ -1914,7 +2004,7 @@ onBeforeUnmount(() => {
       </div>
 
       <el-form v-if="detail" label-width="90px" class="detail-drawer-form">
-        <el-tabs v-model="detailTab" class="detail-tabs">
+        <el-tabs v-model="detailTab" class="detail-tabs" @tab-change="onDetailTabChange">
         <el-tab-pane label="基本信息" name="basic">
         <SectionCard dense>
         <el-form-item v-if="detail.type === 'av' && detail.status === 'av_scrape_pending'" label="待确认">
@@ -2133,7 +2223,7 @@ onBeforeUnmount(() => {
                 size="small"
                 :loading="loadingPlayURL"
                 :disabled="!canPreviewVideoStatus(detail.status)"
-                @click="refreshPlayURL"
+                @click="refreshPlayURL()"
               >
                 刷新播放链接
               </el-button>
@@ -2516,7 +2606,55 @@ onBeforeUnmount(() => {
   gap: 2px;
 }
 
+.preview-options, .mode-label, .grid-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.preview-options { margin-left: auto; flex: none; gap: var(--space-4); }
+.mode-label { gap: var(--space-1); }
+.video-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(208px, (100% - 80px) / 6)), 1fr));
+  gap: var(--space-4);
+}
+
+.grid-video {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+
+.grid-video:hover { border-color: var(--line-strong); }
+.grid-video.is-selected { border-color: var(--ink); background: var(--bg-surface-strong); }
+.grid-check {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+}
+
+.grid-copy { display: grid; grid-template-columns: minmax(0, 1fr); padding: var(--space-3); gap: var(--space-1); }
+.grid-meta { color: var(--text-muted); font-size: var(--text-caption); white-space: nowrap; }
+.grid-meta > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.grid-meta > .el-button { margin-left: auto; }
+
 .video-media-title {
+  min-width: 0;
+  text-align: left;
+  padding: 0;
+  background: transparent;
+  border: 0;
   overflow: hidden;
   color: var(--text-primary);
   font-size: var(--text-body);
@@ -2525,6 +2663,10 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.video-media-title:enabled { cursor: pointer; }
+.video-media-title:enabled:hover { color: var(--primary-text); }
+.video-media-title:focus-visible { outline: 2px solid var(--line-focus); outline-offset: -2px; }
 
 .video-media-meta {
   overflow: hidden;
@@ -2557,49 +2699,6 @@ onBeforeUnmount(() => {
 
 .play-preview {
   width: 100%;
-}
-
-.video-cover-cell {
-  width: 72px;
-  height: 40px;
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.video-cover-image {
-  width: 72px;
-  height: 40px;
-  border-radius: var(--radius-md);
-  overflow: hidden;
-  border: 1px solid var(--line-soft);
-  background: var(--bg-surface-muted);
-  cursor: zoom-in;
-}
-
-.video-cover-image :deep(.el-image__inner) {
-  object-fit: cover;
-}
-
-.video-cover-placeholder {
-  width: 72px;
-  height: 40px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-md);
-  border: 1px dashed var(--line-soft);
-  background: var(--bg-surface-muted);
-  color: var(--text-muted);
-  font-size: var(--text-caption);
-  line-height: 1.2;
-  text-align: center;
-}
-
-.video-cover-placeholder--loading {
-  color: var(--el-text-color-regular);
 }
 
 .scrape-pending-panel {

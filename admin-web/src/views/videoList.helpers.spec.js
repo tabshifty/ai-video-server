@@ -325,6 +325,13 @@ describe('videoList helpers', () => {
     expect(shouldShowVideoThumbnail({ id: 'video-1', status: 'processing' })).toBe(false)
   })
 
+  it('旋转后采用任务版本，手动截帧后优先刷新封面', () => {
+    const version = '12345678-abcd-1234-5678-123456789abc'
+    const row = { id: 'v1', thumbnail: 'rotation-' + version + '.jpg' }
+    expect(getVideoThumbnailURL(row)).toBe('/api/v1/videos/v1/thumbnail?v=' + version)
+    expect(getVideoThumbnailURL({ ...row, coverRevision: 123 })).toBe('/api/v1/videos/v1/thumbnail?v=123')
+  })
+
   it('returns a placeholder label for the thumbnail cell', () => {
     expect(getVideoThumbnailPlaceholder({ id: 'video-1', status: 'ready' })).toBe('暂无封面')
     expect(getVideoThumbnailPlaceholder({ id: 'video-1', status: 'processing' })).toBe('未就绪')

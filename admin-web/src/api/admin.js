@@ -1,11 +1,11 @@
 import request from './request'
 
 export const getAdminStats = () => request.get('/admin/stats')
-export const getAdminVideos = (params) => request.get('/admin/videos', { params })
+export const getAdminVideos = (params, signal) => request.get('/admin/videos', { params, signal })
 export const getAdminPendingDeleteShorts = (params) => request.get('/admin/short-videos/pending-delete', { params })
 export const getAdminVideoTags = (params) => request.get('/admin/video-tags', { params })
 export const getAdminPopularVideoTags = (params) => request.get('/admin/video-tags/popular', { params })
-export const getAdminVideoDetail = (id) => request.get(`/admin/videos/${id}`)
+export const getAdminVideoDetail = (id, signal) => request.get(`/admin/videos/${id}`, { signal })
 export const getAdminVideoSubtitles = (id) => request.get(`/admin/videos/${id}/subtitles`)
 export const uploadAdminVideoSubtitle = (id, formData) =>
   request.post(`/admin/videos/${id}/subtitles/upload`, formData, {
@@ -19,7 +19,7 @@ export const deleteAdminVideoSubtitle = (id, subtitleId) =>
   request.delete(`/admin/videos/${id}/subtitles/${subtitleId}`, {
     timeout: 0
   })
-export const getAdminVideoPlayURL = (id) => request.get(`/admin/videos/${id}/play-url`)
+export const getAdminVideoPlayURL = (id, signal) => request.get(`/admin/videos/${id}/play-url`, { signal })
 export const markAdminShortVideoPendingDelete = (id) => request.post(`/admin/videos/${id}/pending-delete`)
 export const keepAdminPendingDeleteShort = (id) => request.post(`/admin/videos/${id}/pending-delete/keep`)
 export const captureAdminVideoThumbnail = (id, payload) => request.post(`/admin/videos/${id}/thumbnail/capture`, payload)

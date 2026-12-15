@@ -23,6 +23,7 @@ function createPage() {
   }
   const page = new Function(...Object.keys(bindings), `${setup}\nreturn {
     videoPageWidth, columnVisibility, isColumnVisible, mediaMeta,
+    gridMode, setViewOption, selectGridRow, openPreview, closePreview, preview,
     query, quickSearch, filterDraft, filterDrawerVisible, list, total, selectedRows,
     hasActiveFilters, activeFilterChips, applyFilters, applyFilterDrawer, resetFilters,
     openFilterDrawer, syncFilterDraftFromQuery, removeFilter, setPage, saveView, selectVideoView,
@@ -34,6 +35,39 @@ function createPage() {
 }
 
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve() }
+
+describe('快速预览与网格选择', () => {
+  it('只打开可播放项，独立保存筛选、排序和分页，关闭时保留勾选', () => {
+    const { page, getAdminVideos } = createPage()
+    Object.assign(page.query, { page: 2, q: '测试', sort_by: 'duration', sort_order: 'desc' })
+    page.total.value = 22
+    page.list.value = [{ id: 'a', status: 'processing' }, { id: 'b', status: 'ready' }]
+    page.selectGridRow(page.list.value[0])
+    page.openPreview(page.list.value[0])
+    expect(page.preview.value).toBeNull()
+    page.openPreview(page.list.value[1])
+    expect(page.preview.value.filters).toEqual(page.query)
+    expect(page.preview.value.start).toMatchObject({ page: 2, size: 20, index: 1, total: 22 })
+    page.preview.value.filters.page++
+    page.closePreview()
+    expect(page.query.page).toBe(2)
+    expect(page.selectedRows.value).toEqual([page.list.value[0]])
+    expect(getAdminVideos).not.toHaveBeenCalled()
+  })
+
+  it('切换显示方式沿用当前选择，网格可取消单项', async () => {
+    const { page } = createPage()
+    page.list.value = [{ id: 'a' }, { id: 'b' }]
+    page.selectedRows.value = [page.list.value[1]]
+    page.setViewOption('grid', true)
+    page.selectGridRow(page.list.value[0])
+    page.selectGridRow(page.list.value[1])
+    page.setViewOption('grid', false)
+    await nextTick()
+    expect(page.gridMode.value).toBe(false)
+    expect(page.selectedRows.value).toEqual([page.list.value[0]])
+  })
+})
 
 describe('视频列表合集筛选行为', () => {
   it('抽屉取消不改变查询，应用合集后组合查询并回到第一页', async () => {
