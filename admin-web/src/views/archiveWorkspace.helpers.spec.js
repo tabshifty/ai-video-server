@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { descendantIDs, selectedWorkspaceFiles, importableWorkspaceFiles, resolveWorkspaceValues, summarizeWorkspaceImport, newWorkspaceID, directoryBreadcrumbs } from './archiveWorkspace.helpers'
+import { descendantIDs, selectedWorkspaceFiles, importableWorkspaceFiles, resolveWorkspaceValues, summarizeWorkspaceImport, newWorkspaceID, directoryBreadcrumbs, workspaceTree, flattenWorkspaceTree, workspaceGroupStatuses } from './archiveWorkspace.helpers'
 
 const draft = {
   directories: [{ id: 'a', parent_id: '', name: '甲' }, { id: 'b', parent_id: 'a', name: '乙' }],
@@ -86,4 +86,30 @@ it('混合组只选择视频也必须补齐组内图片目标', () => {
  const d = desktopDraft(); d.groups[0].config.image_collection_ids = []
  const result = summarizeWorkspaceImport({ draft: d, files, jobs: [], effective: { v: resolveWorkspaceValues(d, 'v', 'video') } }, ['v'])
  expect(result.missingImageCollections).toBe(1)
+})
+
+describe('大批次工作台', () => {
+  it('逆序深层目录按路径展示，折叠不影响递归选择', () => {
+    const directories = Array.from({ length: 10000 }, (_, i) => ({
+      id: String(i + 1), parent_id: i ? String(i) : '', name: String(i)
+    })).reverse()
+    const tree = workspaceTree(directories)
+    expect(flattenWorkspaceTree(tree, new Set()).at(-1)).toMatchObject({ id: '10000', depth: 10000 })
+    expect(flattenWorkspaceTree(tree, new Set(['1']))).toHaveLength(2)
+    const d = { directories, files: { v: { directory_id: '10000' } } }
+    expect(selectedWorkspaceFiles(d, files, [], ['1', '9999'])).toEqual(['v'])
+  })
+
+  it('批量统计保留处理中、失败、补关联和排除状态', () => {
+    const d = desktopDraft()
+    d.files.i.group_id = 'b'
+    const data = { draft: d, files: [{ ...files[0], status: 'ready' }, files[1]], jobs: [{ file_id: 'i', state: 'failed' }] }
+    const states = workspaceGroupStatuses(data)
+    expect(states.get('a')).toBe('待补充关联')
+    expect(states.get('b')).toBe('有失败')
+    d.files.i.excluded = true
+    expect(workspaceGroupStatuses(data).get('b')).toBe('空分组')
+    data.jobs = [{ file_id: 'v', state: 'running', snapshot: { group_id: 'b' } }]
+    expect(workspaceGroupStatuses(data).get('b')).toBe('处理中')
+  })
 })

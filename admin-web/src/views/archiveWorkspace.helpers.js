@@ -2,16 +2,33 @@ export const MAIN_GROUP = 'main'
 export const cloneWorkspace = (value) => JSON.parse(JSON.stringify(value))
 export const fileTitle = (name) => String(name || '').replace(/\.[^.]*$/, '').replace(/www\.98T\.la@/gi, '').replace(/\s+/g, ' ').trim()
 
-export function descendantIDs(nodes, id, parentField = 'parent_id') {
-  const found = new Set([id])
-  let changed = true
-  while (changed) {
-    changed = false
-    for (const node of nodes || []) {
-      if (found.has(node[parentField]) && !found.has(node.id)) { found.add(node.id); changed = true }
-    }
+export function descendantIDs(nodes, roots) {
+  const children = new Map()
+  for (const node of nodes || []) {
+    if (!children.has(node.parent_id)) children.set(node.parent_id, [])
+    children.get(node.parent_id).push(node.id)
+  }
+  // Set 迭代会访问新加入的成员，同时避免重复遍历重叠目录。
+  const found = new Set(Array.isArray(roots) ? roots : [roots])
+  for (const id of found) {
+    for (const child of children.get(id) || []) found.add(child)
   }
   return found
+}
+
+export function flattenWorkspaceTree(tree, collapsed) {
+  const stack = tree.map(node => ({ node, depth: 0 })).reverse()
+  const rows = []
+  while (stack.length) {
+    const { node, depth } = stack.pop()
+    const expanded = !collapsed.has(node.id)
+    rows.push({ id: node.id, label: node.label, depth, expanded, hasChildren: !!node.children.length })
+    if (!expanded) continue
+    for (let i = node.children.length - 1; i >= 0; i--) {
+      stack.push({ node: node.children[i], depth: depth + 1 })
+    }
+  }
+  return rows
 }
 
 export function workspaceTree(nodes, rootID = '', rootLabel = '全部文件') {
@@ -34,43 +51,68 @@ export function directoryBreadcrumbs(directories, currentID) {
   while (id && byID.has(id) && !seen.has(id)) {
     seen.add(id)
     const directory = byID.get(id)
-    path.unshift({ id: directory.id, name: directory.name })
+    path.push({ id: directory.id, name: directory.name })
     id = directory.parent_id
   }
-  return [{ id: '', name: '根目录' }, ...path]
+  return [{ id: '', name: '根目录' }, ...path.reverse()]
 }
 
 export function selectedWorkspaceFiles(draft, files, ids = [], directoryIDs = []) {
+  if (!ids.length && !directoryIDs.length) return []
   const selected = new Set(ids)
-  const directories = new Set()
-  for (const id of directoryIDs) for (const child of descendantIDs(draft.directories, id)) directories.add(child)
+  const directories = directoryIDs.length ? descendantIDs(draft.directories, directoryIDs) : new Set()
   return (files || []).filter((f) => draft.files[f.id] && (selected.has(f.id) || directories.has(draft.files[f.id].directory_id))).map((f) => f.id)
 }
 
-export function importableWorkspaceFiles(data, ids) {
-  const active = new Set((data.jobs || []).filter((j) => ['queued', 'running'].includes(j.state)).map((j) => j.file_id))
-  const byID = new Map((data.files || []).map((f) => [f.id, f]))
+export function workspaceJobIndex(data) {
+  const jobs = new Map()
+  const active = new Set()
+  const busyGroups = new Set()
+  const lockedGroups = new Set()
+  for (const job of data.jobs || []) {
+    jobs.set(job.file_id, job)
+    if (job.state !== 'queued' && job.state !== 'running') continue
+    active.add(job.file_id)
+    const group = data.draft.files[job.file_id]?.group_id
+    const snapshot = job.snapshot?.group_id || group
+    busyGroups.add(snapshot)
+    if (snapshot) lockedGroups.add(snapshot)
+    if (group) lockedGroups.add(group)
+  }
+  return { jobs, active, busyGroups, lockedGroups }
+}
+
+function importIndex(data) {
+  return {
+    ...workspaceJobIndex(data),
+    sources: new Map(data.files.map(f => [f.id, f])),
+    groups: new Map(data.draft.groups.map(g => [g.id, g]))
+  }
+}
+
+export function importableWorkspaceFiles(data, ids, index = importIndex(data)) {
+  const { active, busyGroups, jobs, sources, groups } = index
   return [...new Set(ids)].filter((id) => {
-    const f = byID.get(id), node = data.draft.files[id]
+    const f = sources.get(id), node = data.draft.files[id]
     if (!f || !node || node.excluded || !['video', 'image'].includes(f.media_kind) || active.has(id)) return false
     if (data.draft.layout_version >= 2) {
-      if (!node.group_id || !data.draft.groups.some((g) => g.id === node.group_id)) return false
-      if ((data.jobs || []).some((j) => ['queued', 'running'].includes(j.state) && (j.snapshot?.group_id || data.draft.files[j.file_id]?.group_id) === node.group_id)) return false
+      if (!node.group_id || !groups.has(node.group_id) || busyGroups.has(node.group_id)) return false
       if (['pending', 'failed'].includes(f.status)) return true
-      const job = (data.jobs || []).find((j) => j.file_id === id)
+      const job = jobs.get(id)
       if (job?.state === 'failed') return true
-      return ['ready', 'existing'].includes(f.status) && !workspaceRelationsApplied(job?.state === 'completed' ? job.snapshot : null, resolveWorkspaceValues(data.draft, id, f.media_kind))
+      return ['ready', 'existing'].includes(f.status) && !workspaceRelationsApplied(job?.state === 'completed' ? job.snapshot : null, resolveWorkspaceValues(data.draft, id, f.media_kind, groups))
     }
     return ['pending', 'failed'].includes(f.status)
   })
 }
 
 export function summarizeWorkspaceImport(data, ids) {
-  const selected = importableWorkspaceFiles(data, ids)
+  const index = importIndex(data)
+  const selected = importableWorkspaceFiles(data, ids, index)
   const summary = { ids: selected, videos: 0, images: 0, missingVideoCollections: 0, missingImageCollections: 0, missingVideoImageCollections: 0, emptyTitles: [] }
-  const byID = new Map(data.files.map((f) => [f.id, f]))
   for (const id of selected) {
-    const f = byID.get(id), values = data.effective[id] || {}
+    const f = index.sources.get(id)
+    const values = data.effective?.[id] || resolveWorkspaceValues(data.draft, id, f.media_kind, index.groups)
     if (!['ready', 'existing'].includes(f.status) && !String(values.title || '').trim()) summary.emptyTitles.push(data.draft.files[id].name)
     if (f.media_kind === 'video') {
       summary.videos++
@@ -86,7 +128,7 @@ export function summarizeWorkspaceImport(data, ids) {
     for (const f of data.files) {
       const node = data.draft.files[f.id]
       if (!node || node.excluded || !groups.has(node.group_id)) continue
-      const values = resolveWorkspaceValues(data.draft, f.id, f.media_kind)
+      const values = resolveWorkspaceValues(data.draft, f.id, f.media_kind, index.groups)
       if (f.media_kind === 'video' && !values.video_collection_ids.length) summary.missingVideoCollections = Math.max(1, summary.missingVideoCollections)
       if (f.media_kind === 'image' && !values.image_collection_ids.length) summary.missingImageCollections = Math.max(1, summary.missingImageCollections)
     }
@@ -94,8 +136,8 @@ export function summarizeWorkspaceImport(data, ids) {
   return summary
 }
 
-export function resolveWorkspaceValues(draft, fileID, kind) {
-  const file = draft.files[fileID], byID = new Map(draft.groups.map((g) => [g.id, g]))
+export function resolveWorkspaceValues(draft, fileID, kind, byID = new Map(draft.groups.map(g => [g.id, g]))) {
+  const file = draft.files[fileID]
   const chain = [], seen = new Set()
   let id = file?.group_id || (draft.layout_version >= 2 ? '' : MAIN_GROUP)
   while (id && byID.has(id) && !seen.has(id)) { seen.add(id); const group = byID.get(id); chain.unshift(group); id = group.parent_id }
@@ -128,13 +170,21 @@ export function workspaceRelationsApplied(have, want) {
   return !!have?.group_relations && ['video_collection_ids', 'image_collection_ids'].every((key) => (want[key] || []).every((id) => (have[key] || []).includes(id)))
 }
 
-export function workspaceGroupStatus(data, groupID) {
-  const ids = Object.keys(data.draft.files).filter((id) => data.draft.files[id].group_id === groupID && !data.draft.files[id].excluded && ['video', 'image'].includes(data.files.find((f) => f.id === id)?.media_kind))
-  if ((data.jobs || []).some((j) => ['queued', 'running'].includes(j.state) && (j.snapshot?.group_id || data.draft.files[j.file_id]?.group_id) === groupID)) return '处理中'
-  if (!ids.length) return '空分组'
-  const relevant = (data.jobs || []).filter((j) => ids.includes(j.file_id))
-  if (relevant.some((j) => j.state === 'failed')) return '有失败'
-  const pending = importableWorkspaceFiles(data, ids)
-  if (!pending.length) return '已完成'
-  return pending.some((id) => ['ready', 'existing'].includes(data.files.find((f) => f.id === id)?.status)) ? '待补充关联' : '待入库'
+export function workspaceGroupStatuses(data) {
+  const index = importIndex(data)
+  const states = new Map(data.draft.groups.map(g => [g.id, '空分组']))
+  const pending = new Set(importableWorkspaceFiles(data, Object.keys(data.draft.files), index))
+  for (const file of data.files) {
+    const node = data.draft.files[file.id]
+    if (!node?.group_id || node.excluded || !['video', 'image'].includes(file.media_kind)) continue
+    const group = node.group_id
+    const state = states.get(group)
+    if (state === '有失败') continue
+    if (index.jobs.get(file.id)?.state === 'failed') states.set(group, '有失败')
+    else if (pending.has(file.id) && state !== '待补充关联') {
+      states.set(group, ['ready', 'existing'].includes(file.status) ? '待补充关联' : '待入库')
+    } else if (state === '空分组') states.set(group, '已完成')
+  }
+  for (const id of index.busyGroups) states.set(id, '处理中')
+  return states
 }

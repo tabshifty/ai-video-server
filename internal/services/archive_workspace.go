@@ -187,11 +187,12 @@ func (s *ArchiveImportService) workspaceResponse(ctx context.Context, id uuid.UU
 	if err = rows.Err(); err != nil {
 		return r, err
 	}
+	groupIndex := workspaceGroupsByID(draft)
 	for _, f := range r.Files {
 		if f.EntryType == "directory" {
 			continue
 		}
-		v, e := resolveWorkspaceFile(draft, f.ID.String(), f.MediaKind)
+		v, e := resolveWorkspaceFileWithGroups(draft, groupIndex, f.ID.String(), f.MediaKind)
 		if e != nil {
 			return r, e
 		}
@@ -350,6 +351,8 @@ func (s *ArchiveImportService) SubmitArchiveWorkspace(ctx context.Context, id uu
 	if err = s.validateWorkspaceCollections(ctx, draft); err != nil {
 		return ArchiveWorkspaceResponse{}, err
 	}
+	groupIndex := workspaceGroupsByID(draft)
+	lockedGroups := workspaceLockedGroups(draft, active)
 	selectedGroups := map[string]bool{}
 	for _, fid := range ids {
 		selectedGroups[draft.Files[fid.String()].GroupID] = true
@@ -359,7 +362,7 @@ func (s *ArchiveImportService) SubmitArchiveWorkspace(ctx context.Context, id uu
 		if !workspaceMedia(member) || node.Excluded || !selectedGroups[node.GroupID] || node.GroupID == "" {
 			continue
 		}
-		v, e := resolveWorkspaceFile(draft, member.ID.String(), member.MediaKind)
+		v, e := resolveWorkspaceFileWithGroups(draft, groupIndex, member.ID.String(), member.MediaKind)
 		if e != nil {
 			return ArchiveWorkspaceResponse{}, e
 		}
@@ -379,12 +382,10 @@ func (s *ArchiveImportService) SubmitArchiveWorkspace(ctx context.Context, id uu
 		if node.Excluded || active[fileID.String()] || f.Status == "processing" {
 			continue
 		}
-		for fid := range active {
-			if draft.Files[fid].GroupID == node.GroupID && node.GroupID != "" {
-				return ArchiveWorkspaceResponse{}, fmt.Errorf("分组正在入库，请等待结束后重试")
-			}
+		if lockedGroups[node.GroupID] {
+			return ArchiveWorkspaceResponse{}, fmt.Errorf("分组正在入库，请等待结束后重试")
 		}
-		v, e := resolveWorkspaceFile(draft, fileID.String(), f.MediaKind)
+		v, e := resolveWorkspaceFileWithGroups(draft, groupIndex, fileID.String(), f.MediaKind)
 		if e != nil {
 			return ArchiveWorkspaceResponse{}, e
 		}

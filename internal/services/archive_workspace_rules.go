@@ -95,14 +95,22 @@ func applyWorkspaceConfig(v *ArchiveWorkspaceValues, c ArchiveWorkspaceConfig) {
 	}
 }
 
-func resolveWorkspaceFile(d ArchiveWorkspaceDraft, id, kind string) (ArchiveWorkspaceValues, error) {
-	f, ok := d.Files[id]
-	if !ok {
-		return ArchiveWorkspaceValues{}, fmt.Errorf("文件不在当前工作区")
-	}
+func workspaceGroupsByID(d ArchiveWorkspaceDraft) map[string]ArchiveWorkspaceGroup {
 	groups := make(map[string]ArchiveWorkspaceGroup, len(d.Groups))
 	for _, g := range d.Groups {
 		groups[g.ID] = g
+	}
+	return groups
+}
+
+func resolveWorkspaceFile(d ArchiveWorkspaceDraft, id, kind string) (ArchiveWorkspaceValues, error) {
+	return resolveWorkspaceFileWithGroups(d, workspaceGroupsByID(d), id, kind)
+}
+
+func resolveWorkspaceFileWithGroups(d ArchiveWorkspaceDraft, groups map[string]ArchiveWorkspaceGroup, id, kind string) (ArchiveWorkspaceValues, error) {
+	f, ok := d.Files[id]
+	if !ok {
+		return ArchiveWorkspaceValues{}, fmt.Errorf("文件不在当前工作区")
 	}
 	groupID := f.GroupID
 	if groupID == "" && d.LayoutVersion < 2 {
@@ -210,14 +218,10 @@ func newArchiveWorkspace(b models.ArchiveImportBatch, files []models.ArchiveImpo
 	}
 	normalizeWorkspaceNames(&d)
 	if fresh {
-		generateWorkspaceDirectoryGroups(&d, files, true)
-	} else {
-		for _, g := range oldGroups {
-			d.Groups = append(d.Groups, ArchiveWorkspaceGroup{ID: g.ID.String(), ParentID: archiveWorkspaceMain, Name: g.Name, Config: ArchiveWorkspaceConfig{Title: g.Title, Description: g.Description, Tags: workspaceSlicePointer(g.Tags), VideoType: g.VideoType, VideoCollectionIDs: workspaceSlicePointer(g.VideoCollectionIDs), ImageCollectionIDs: workspaceSlicePointer(g.ImageCollectionIDs)}})
-		}
-	}
-	if fresh {
 		return freshDesktopWorkspace(d, files)
+	}
+	for _, g := range oldGroups {
+		d.Groups = append(d.Groups, ArchiveWorkspaceGroup{ID: g.ID.String(), ParentID: archiveWorkspaceMain, Name: g.Name, Config: ArchiveWorkspaceConfig{Title: g.Title, Description: g.Description, Tags: workspaceSlicePointer(g.Tags), VideoType: g.VideoType, VideoCollectionIDs: workspaceSlicePointer(g.VideoCollectionIDs), ImageCollectionIDs: workspaceSlicePointer(g.ImageCollectionIDs)}})
 	}
 	return flattenWorkspace(d, files)
 }
@@ -423,17 +427,23 @@ func validateWorkspace(d, old ArchiveWorkspaceDraft, files []models.ArchiveImpor
 		entries[key] = dir.Name
 		dirs[dir.ID] = dir
 	}
-	for id := range dirs {
-		seen := map[string]bool{}
-		for id != "" {
+	// 同一次遍历遇到已访问的目录表示环，其他遍历访问过的路径已校验到根目录。
+	visited := make(map[string]string, len(dirs))
+	for start := range dirs {
+		for id := start; id != ""; {
 			dir, ok := dirs[id]
-			if !ok || seen[id] {
+			if !ok || visited[id] == start {
 				return fmt.Errorf("目录层级无效或存在循环")
 			}
-			seen[id] = true
+			if visited[id] != "" {
+				break
+			}
+			visited[id] = start
 			id = dir.ParentID
 		}
 	}
+	lockedGroups := workspaceLockedGroups(old, active)
+	var oldDirs map[string]ArchiveWorkspaceDirectory
 	expected := 0
 	for _, file := range files {
 		if file.EntryType == "directory" {
@@ -474,20 +484,18 @@ func validateWorkspace(d, old ArchiveWorkspaceDraft, files []models.ArchiveImpor
 			if workspaceSuccess(file) && (prev.Excluded != f.Excluded || !reflect.DeepEqual(prev.Config, f.Config)) {
 				return fmt.Errorf("已入库文件不能修改入库内容或排除资格")
 			}
-			lockedGroup := func(gid string) bool {
-				for fid, af := range old.Files {
-					if af.GroupID == gid && gid != "" && active[fid] {
-						return true
+			if active[id] || file.Status == "processing" {
+				if oldDirs == nil {
+					oldDirs = make(map[string]ArchiveWorkspaceDirectory, len(old.Directories))
+					for _, dir := range old.Directories {
+						oldDirs[dir.ID] = dir
 					}
 				}
-				return false
-			}
-			if active[id] || file.Status == "processing" {
-				if !reflect.DeepEqual(prev, f) || workspaceLogicalPath(old, id) != workspaceLogicalPath(d, id) {
+				if !reflect.DeepEqual(prev, f) || workspaceLogicalPath(oldDirs, prev) != workspaceLogicalPath(dirs, f) {
 					return fmt.Errorf("处理中文件不能修改")
 				}
 			}
-			if (lockedGroup(prev.GroupID) || lockedGroup(f.GroupID)) && prev.GroupID != f.GroupID {
+			if (lockedGroups[prev.GroupID] || lockedGroups[f.GroupID]) && prev.GroupID != f.GroupID {
 				return fmt.Errorf("执行中的分组不能增删成员")
 			}
 		} else if workspaceSuccess(file) || active[id] || file.Status == "processing" {
@@ -498,13 +506,7 @@ func validateWorkspace(d, old ArchiveWorkspaceDraft, files []models.ArchiveImpor
 		}
 	}
 	for _, g := range old.Groups {
-		locked := false
-		for fid, f := range old.Files {
-			if f.GroupID == g.ID && active[fid] {
-				locked = true
-			}
-		}
-		if locked && !reflect.DeepEqual(g, groups[g.ID]) {
+		if lockedGroups[g.ID] && !reflect.DeepEqual(g, groups[g.ID]) {
 			return fmt.Errorf("执行中的分组不能编辑或删除")
 		}
 	}
@@ -520,13 +522,19 @@ func validateWorkspace(d, old ArchiveWorkspaceDraft, files []models.ArchiveImpor
 func workspaceValidGroupName(s string) bool {
 	return s != "" && s == strings.TrimSpace(s) && !strings.ContainsAny(s, "\x00\r\n") && utf8.RuneCountInString(s) <= 2000
 }
-func workspaceLogicalPath(d ArchiveWorkspaceDraft, id string) string {
-	f := d.Files[id]
-	parts := []string{f.Name}
-	dirs := map[string]ArchiveWorkspaceDirectory{}
-	for _, dir := range d.Directories {
-		dirs[dir.ID] = dir
+
+func workspaceLockedGroups(d ArchiveWorkspaceDraft, active map[string]bool) map[string]bool {
+	locked := make(map[string]bool)
+	for id, running := range active {
+		if group := d.Files[id].GroupID; running && group != "" {
+			locked[group] = true
+		}
 	}
+	return locked
+}
+
+func workspaceLogicalPath(dirs map[string]ArchiveWorkspaceDirectory, f ArchiveWorkspaceFile) string {
+	parts := []string{f.Name}
 	seen := map[string]bool{}
 	for cur := f.DirectoryID; cur != "" && !seen[cur]; {
 		seen[cur] = true

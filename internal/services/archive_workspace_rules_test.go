@@ -2,6 +2,7 @@ package services
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -172,6 +173,25 @@ func TestArchiveWorkspaceVirtualNames(t *testing.T) {
 		err := validateWorkspace(d, old, files, nil)
 		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), files[0].RelativePath) {
 			t.Fatalf("预期指出源文件和%s，得到 %v", tc.want, err)
+		}
+	}
+}
+
+func TestArchiveWorkspaceDeepDirectoryValidation(t *testing.T) {
+	d := ArchiveWorkspaceDraft{LayoutVersion: 2}
+	parent := ""
+	for i := 0; i < 10000; i++ {
+		id := strconv.Itoa(i)
+		d.Directories = append(d.Directories, ArchiveWorkspaceDirectory{ID: id, ParentID: parent, Name: id})
+		parent = id
+	}
+	if err := validateWorkspace(d, d, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{parent, "missing"} {
+		d.Directories[0].ParentID = invalid
+		if err := validateWorkspace(d, d, nil, nil); err == nil {
+			t.Fatalf("未识别无效父目录 %s", invalid)
 		}
 	}
 }

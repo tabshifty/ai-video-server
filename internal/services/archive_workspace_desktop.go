@@ -102,7 +102,7 @@ func flattenWorkspace(old ArchiveWorkspaceDraft, files []models.ArchiveImportFil
 	for _, g := range old.Groups {
 		temp := old
 		temp.Files = map[string]ArchiveWorkspaceFile{"config": {GroupID: g.ID}}
-		v, err := resolveWorkspaceFile(temp, "config", "video")
+		v, err := resolveWorkspaceFileWithGroups(temp, byID, "config", "video")
 		if err != nil {
 			continue
 		}
@@ -154,7 +154,7 @@ func flattenWorkspace(old ArchiveWorkspaceDraft, files []models.ArchiveImportFil
 			f.GroupID = ungrouped
 		}
 		if f.Config.VideoCollectionIDs != nil || f.Config.ImageCollectionIDs != nil {
-			v, err := resolveWorkspaceFile(old, id, source.MediaKind)
+			v, err := resolveWorkspaceFileWithGroups(old, byID, id, source.MediaKind)
 			if err == nil {
 				var base ArchiveWorkspaceGroup
 				for _, g := range d.Groups {
