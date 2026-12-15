@@ -427,7 +427,7 @@ async function submitImport() {
   <CloudImportFrame
     :inline="inline"
     :model-value="modelValue"
-    :title="dialogTitle"
+    :title="inline ? '' : dialogTitle"
     width="min(94vw, 760px)"
     destroy-on-close
     data-density="form"
@@ -436,7 +436,7 @@ async function submitImport() {
     @closed="handleClosed"
   >
     <div class="cloud-import-dialog" :inert="submitting || quickCollectionSaving">
-      <p class="cloud-import-dialog__lead">文件已下载到本地，提交后由后台导入媒体库，不会重新上传文件。</p>
+      <p class="cloud-import-dialog__lead">{{ kind === 'archive' ? '以下配置用于主分组，解压后可在工作台继续调整。' : '文件已下载到本地，提交后由后台导入媒体库，不会重新上传文件。' }}</p>
       <div class="cloud-import-file">
         <span class="cloud-import-file__name">{{ fileName }}</span>
         <span class="cloud-import-file__meta">

@@ -65,11 +65,11 @@ const shellViews = [
   'DramaManage.vue', 'DramaDetail.vue'
 ]
 const standalonePageViews = [
-  'ArchiveImportWorkspace.vue', 'CloudArchiveImport.vue',
+  'ArchiveImportWorkspace.vue',
   'Login.vue', 'ToolboxArchiveImport.vue', 'ToolboxChinaMap.vue', 'ToolboxEd2k.vue',
   'ToolboxImageWorkbench.vue', 'ToolboxOrphanFiles.vue', 'ToolboxPasswordVault.vue'
 ]
-const componentViews = ['ImageWorkbenchMaskEditor.vue']
+const componentViews = ['CloudArchiveImport.vue', 'ImageWorkbenchMaskEditor.vue']
 
 const crudViews = [
   {

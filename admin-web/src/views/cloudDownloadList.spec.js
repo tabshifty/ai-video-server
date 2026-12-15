@@ -31,11 +31,15 @@ describe('115 云下载列表页', () => {
     expect(script).toContain('retryCloudDownload(row.id)')
   })
 
-  it('完成任务按类型进入压缩包全屏配置或视频弹窗', () => {
+  it('完成任务按类型在当前列表打开压缩包或视频弹窗', () => {
     expect(script).toContain('previewCloudDownloadImport(row.id)')
     expect(script).toContain("preview.kind !== 'video' && preview.kind !== 'archive'")
     expect(script).toContain('importDialogVisible.value = true')
-    expect(script).toContain('router.push(cloudArchiveImportPath(row.id))')
+    expect(script).not.toContain('cloudArchiveImportPath')
+    expect(script).toContain('openArchiveImport(row, preview)')
+    expect(template).toContain('<CloudArchiveImport')
+    expect(template).toContain('@closed="closeArchiveImport"')
+    expect(template).toContain('@click="openArchiveImport(row)">继续导入')
     expect(script).toContain("row.import?.kind === 'archive'")
     expect(template).toContain('入媒体库')
     expect(template).toContain(':loading="previewingImportId === row.id"')
@@ -95,7 +99,7 @@ describe('115 云下载列表页', () => {
   it('已删除批次直接开放重导，保留批次可从更多菜单发起恢复', () => {
     expect(template).toContain("resolveCloudImportAction(row) === 'reimport-archive'")
     expect(template).toContain('command="reimport-archive"')
-    expect(script).toContain('query: { reimport: row.import.archive_batch_id }')
+    expect(script).toContain('openArchiveImport(row, null, row.import.archive_batch_id)')
   })
 
   it('失败任务可通过更多菜单删除 115 任务并重新提交', () => {

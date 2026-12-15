@@ -11,6 +11,7 @@ import SectionCard from '../components/base/SectionCard.vue'
 import StatusIndicator from '../components/base/StatusIndicator.vue'
 import Toolbar from '../components/base/Toolbar.vue'
 import CloudDownloadImportDialog from '../components/CloudDownloadImportDialog.vue'
+import CloudArchiveImport from './CloudArchiveImport.vue'
 import DramaImportDialog from '../components/DramaImportDialog.vue'
 import {
   deleteCloudDownloadCloudFile,
@@ -29,7 +30,6 @@ import {
 import { formatAdminDateTime } from '../utils/dateTime'
 import {
   canRedownloadCloudFile,
-  cloudArchiveImportPath,
   hasActiveImportTasks,
   importDestination,
   redownloadNextStep,
@@ -97,6 +97,7 @@ const browserStateError = ref('')
 const retryingId = ref(0)
 const previewingImportId = ref(0)
 const importDialogVisible = ref(false)
+const archiveImport = ref(null)
 const dramaImportVisible = ref(false)
 const dramaImportTask = ref(null)
 const forceRetryingId = ref(0)
@@ -402,15 +403,33 @@ async function retryTask(row) {
   }
 }
 
+function openArchiveImport(row, initialPreview = null, reimportBatchId = '') {
+  const destination = !reimportBatchId && row.import?.archive_batch_id && importDestination(row)
+  if (destination) {
+    router.push(destination)
+    return
+  }
+  archiveImport.value = { taskId: String(row.id), initialPreview, reimportBatchId }
+}
+
+function closeArchiveImport() {
+  archiveImport.value = null
+  if (route.name === 'CloudArchiveImport') {
+    const { reimport, ...query } = route.query
+    router.replace({ name: 'CloudDownloadList', query })
+  }
+}
+
 async function startImport(row) {
   if (!row?.id || previewingImportId.value) return
   previewingImportId.value = row.id
   try {
     if (row.import?.kind === 'archive') {
-      await router.push(importDestination(row) || cloudArchiveImportPath(row.id))
+      openArchiveImport(row)
       return
     }
     const preview = await previewCloudDownloadImport(row.id)
+    if (disposed || archiveImport.value) return
     if (!preview || (preview.kind !== 'video' && preview.kind !== 'archive')) {
       ElMessage.error('该文件类型不支持入媒体库')
       return
@@ -421,7 +440,7 @@ async function startImport(row) {
       return
     }
     if (preview.kind === 'archive') {
-      await router.push(cloudArchiveImportPath(row.id))
+      openArchiveImport(row, preview)
       return
     }
     importTask.value = row
@@ -687,7 +706,7 @@ async function forceRetryTask(row) {
 
 function handleCloudFileDeletionCommand(command, row) {
   if (command === 'reimport-archive') {
-    router.push({ path: cloudArchiveImportPath(row.id), query: { reimport: row.import.archive_batch_id } })
+    openArchiveImport(row, null, row.import.archive_batch_id)
     return
   }
   if (command === 'redownload') {
@@ -892,6 +911,9 @@ function openQrDialog() {
 }
 
 onMounted(() => {
+  if (route.name === 'CloudArchiveImport') {
+    openArchiveImport({ id: route.params.id }, null, String(route.query.reimport || ''))
+  }
   const fromRoute = applyRouteBatchQuery()
   if (fromRoute) {
     query.page = 1
@@ -1192,11 +1214,11 @@ onUnmounted(() => {
                       <span class="cloud-empty-action">文件不存在</span>
                     </template>
                     <template v-else-if="resolveCloudImportAction(row) === 'importing'">
-                      <el-button v-if="row.import?.kind === 'archive'" size="small" @click="router.push(importDestination(row) || cloudArchiveImportPath(row.id))">继续导入</el-button>
+                      <el-button v-if="row.import?.kind === 'archive'" size="small" @click="openArchiveImport(row)">继续导入</el-button>
                       <el-button v-else size="small" disabled>导入中</el-button>
                     </template>
                     <template v-else-if="resolveCloudImportAction(row) === 'reimport-archive'">
-                      <el-button size="small" type="primary" plain @click="router.push(cloudArchiveImportPath(row.id))">
+                      <el-button size="small" type="primary" plain @click="openArchiveImport(row)">
                         重新导入压缩包
                       </el-button>
                     </template>
@@ -1335,6 +1357,12 @@ onUnmounted(() => {
     </el-dialog>
 
     <DramaImportDialog v-model:visible="dramaImportVisible" :task="dramaImportTask" @imported="load({ silent: true })" />
+    <CloudArchiveImport
+      v-if="archiveImport"
+      v-bind="archiveImport"
+      @submitted="load({ silent: true })"
+      @closed="closeArchiveImport"
+    />
     <CloudDownloadImportDialog
       v-model="importDialogVisible"
       :task="importTask"
