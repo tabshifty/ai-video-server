@@ -1,5 +1,13 @@
 # plan.md
 
+## 2026-12-17 16:04 +0800 视频硬件压缩规格本地发布
+- docs/wayfinder/tickets/video-hardware-compression.md 标记为 ready-for-agent。列明免转码与兼容转换、硬编试压、主播放文件安全切换及失败恢复规则，以真实片源校准体积、质量和速度目标。
+- 已检查票据标签、七节规格、19 条用户故事、UTF-8 和 plan.md 的历史内容。仅更新文档，无需构建或运行应用测试，未发起公开议题或推送。
+
+## 2026-12-17 16:03 +0800 视频硬件压缩规格整理方案
+- 根据媒体存储空间优先、转码音轨映射策略、主播放文件大小和杜比视界安全播放约定，整理 docs/wayfinder/tickets/video-hardware-compression.md，以现有视频转码任务为验收入口。
+- 范围为本地规格票据和 plan.md。待检查票据标签、模板完整性、测试依据和中文编码，不执行功能开发或重压媒体。
+
 ## 2026-12-17 09:42 +0800 论坛单帖批量入库与排版验收
 - 提交范围为管理端 ForumPostList、ForumIngestDialog、CloudIngestBatchDialog、forumIngest.helpers 及相关测试，Go 云下载和入库批模型、仓储、服务与测试，CONTEXT.md、ADR 0040、plan.md。保留既有未跟踪目录 docs/examples/。
 - 管理端 73 个文件共 974 项测试通过，生产构建通过，保留既有大分包提示。临时 PostgreSQL 验证受限帖、排除帖、普通导入和短剧导入状态。Go 全量测试、go vet 及云下载服务与仓储定向竞态检测通过。本机无 golangci-lint。
