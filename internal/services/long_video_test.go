@@ -156,3 +156,30 @@ func TestAdaptiveLongVideoRetry(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestCompatibilityRateLimit(t *testing.T) {
+	svc := NewTranscodeService(t.TempDir())
+	for _, tc := range []struct {
+		duration, fps float64
+		source, limit int
+	}{
+		{3575, 30, 4361, 2550},
+		{3575, 60, 12000, 2550},
+		{3600, 30, 12000, 2300},
+		{1800, 30, 2000, 1750},
+		{1800, 30, 1200, 1050},
+		{1800, 30, 0, 2550},
+		{60, 60, 20000, 3200},
+	} {
+		p := longSource()
+		p.Codec, p.Duration, p.FPS, p.BitrateKbps = "hevc", tc.duration, tc.fps, tc.source
+		d, e := svc.chooseCompression(p, "short", false)
+		if e != nil || d.compatible || d.opts.VideoBitrateKbps <= 0 || d.opts.VideoBitrateKbps > tc.limit {
+			t.Errorf("%+v 兼容档目标 %d, %v", tc, d.opts.VideoBitrateKbps, e)
+			continue
+		}
+		if tc.duration >= 300 && (d.retryLimit != tc.limit || d.trialRates[len(d.trialRates)-1] != tc.limit || d.retryRate([]float64{50}) != tc.limit) {
+			t.Errorf("%+v 试压 %v 上限 %d", tc, d.trialRates, d.retryLimit)
+		}
+	}
+}

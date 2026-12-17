@@ -14,7 +14,7 @@ function fileSize(bytes) {
 export function compressionRows(result) {
   if (!result?.mode) return []
   const { input_bytes: input, output_bytes: output, samples } = result
-  const mode = result.playback_fallback ? '高码率兼容版' : modes[result.mode] || '未知'
+  const mode = result.playback_fallback ? '兼容播放版' : modes[result.mode] || '未知'
   const change = input - output
   let savings = '未知'
   if (Number.isFinite(input) && input > 0 && Number.isFinite(output) && output > 0) {

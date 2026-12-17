@@ -419,7 +419,7 @@ func TestMain10SDRPlaybackPolicy(t *testing.T) {
 	svc.Legacy = false
 	src.Width, src.Height, src.Duration, src.BitrateKbps, src.AudioKbps = 1280, 720, 4911.46, 1997, 125
 	d, err = svc.chooseCompression(src, "short", false)
-	if err != nil || d.opts.CopyVideo || d.opts.VideoBitrateKbps != 650 || d.retryLimit != 1350 {
+	if err != nil || d.opts.CopyVideo || d.opts.VideoBitrateKbps != 650 || d.retryLimit != 1100 {
 		t.Fatal("81 分钟片源未进入节省空间策略", d, err)
 	}
 	src.Compatibility.ColorTransfer = "smpte2084"
@@ -533,11 +533,8 @@ esac
 			if err != nil || len(files) != 2 {
 				t.Fatal(err, files)
 			}
-			want := "5000k\n"
-			if mode == "recheck" {
-				want = "1600k\n5000k\n"
-			}
-			if mode == "pass" {
+			want := "2550k\n"
+			if mode == "pass" || mode == "recheck" {
 				want = "1600k\n"
 			}
 			rates, _ := os.ReadFile(os.Getenv("LOG"))
@@ -546,10 +543,7 @@ esac
 			if string(rates) != want || m["mode"] != "compatibility" || m["codec"] != "h264" || m["playback_fallback"] != (mode != "pass") {
 				t.Fatal(string(rates), m)
 			}
-			if mode == "recheck" && len(q.Rejected) == 0 {
-				t.Fatal("未记录压缩版复验失败")
-			}
-			if mode == "low" && (len(q.Final) != 3 || acceptable(q.Final)) {
+			if (mode == "low" || mode == "recheck") && (len(q.Final) != 3 || acceptable(q.Final)) {
 				t.Fatal("兼容版真实分数应保留", q)
 			}
 		})

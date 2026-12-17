@@ -16,7 +16,7 @@ describe('视频压缩结果', () => {
   })
   it('必要兼容版如实展示低于 90 分的复验结果和体积增加', () => {
     const rows = compressionRows({ mode: 'compatibility', playback_fallback: true, codec: 'h264', input_bytes: 1024, output_bytes: 1536, samples: { final: [78, 88] } })
-    expect(rows).toContainEqual(['实际处理', '高码率兼容版 · H264'])
+    expect(rows).toContainEqual(['实际处理', '兼容播放版 · H264'])
     expect(rows).toContainEqual(['空间变化', '增加 512 B（50.0%）'])
     expect(rows).toContainEqual(['成片复验', '最低 78.0 · 平均 83.0'])
   })

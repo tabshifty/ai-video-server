@@ -163,11 +163,14 @@ func (s *TranscodeService) chooseCompression(p ffmpeg.VideoProbe, typ string, ex
 		return d, nil
 	}
 	rate := normal
-	if p.FPS > 40 || p.BitrateKbps > normal*4 {
+	if d.compatible && (p.FPS > 40 || p.BitrateKbps > normal*4) {
 		rate = high
 	}
 	if p.FPS <= 40 && p.BitrateKbps > 0 && p.BitrateKbps < normal {
 		rate = low
+	}
+	if !d.compatible && p.BitrateKbps > 0 {
+		rate = min(rate, max(50, videoRateBudget(p)))
 	}
 	if d.compatible && (existing || p.BitrateKbps <= normal || !savesEnough(int64(p.BitrateKbps), int64(rate))) {
 		d.copyStream(p, "已有兼容视频流，避免重复压缩")
@@ -350,14 +353,7 @@ func (s *TranscodeService) prepare(ctx context.Context, id uuid.UUID, input, typ
 		}
 		// 只允许画质评分触发兼容回退。编码、格式、音轨、色彩和解码错误始终阻止发布。
 		if err == nil && !d.opts.CopyVideo && d.samples != nil {
-			var retry bool
-			retry, err = d.verifyOrFallback(ctx, input, dst, src)
-			if retry {
-				if e := os.Remove(dst); e != nil {
-					return result, e
-				}
-				continue
-			}
+			err = d.verifyOrFallback(ctx, input, dst)
 		}
 		if ctx.Err() != nil {
 			return result, ctx.Err()
