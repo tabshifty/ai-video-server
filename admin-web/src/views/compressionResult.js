@@ -37,3 +37,10 @@ export function compressionRows(result) {
     ['选择原因', result.reason || '未知']
   ]
 }
+
+export function storageMessage(estimate) {
+  const { input_bytes: input, min_saving: min, max_saving: max, codec, rates_kbps: rates } = estimate
+  const range = min === max ? formatFileSize(max) : `${formatFileSize(min)}～${formatFileSize(max)}`
+  const extra = estimate.max_retry_kbps > rates.at(-1) ? `，复杂画面补试最高 ${estimate.max_retry_kbps} kbps` : ''
+  return `主文件 ${formatFileSize(input)}，按 ${codec.toUpperCase()} ${rates.join(' / ')} kbps 试压${extra}，达标时预计可节省 ${range}。后台处理期间仍可播放。仅在各段 VMAF 复验均不低于 90 且实际节省至少 10% 时替换并清理旧文件，否则保留原文件。`
+}

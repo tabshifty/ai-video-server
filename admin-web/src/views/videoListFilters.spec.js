@@ -10,7 +10,7 @@ const source = readFileSync(new URL('./VideoList.vue', import.meta.url), 'utf8')
 const setup = source.match(/<script setup>([\s\S]*?)<\/script>/)[1]
   .replace(/^import\s[\s\S]*?from ['"][^'"]+['"]\n/gm, '')
 
-function createPage() {
+function createPage(overrides = {}) {
   const getAdminVideos = vi.fn().mockResolvedValue({ items: [], total_count: 0 })
   const getAdminCollections = vi.fn().mockResolvedValue({ items: [{ id: 'c1', name: '历史合集', active: false }] })
   const getRotationSelection = vi.fn()
@@ -19,10 +19,10 @@ function createPage() {
     onMounted: () => {}, onBeforeUnmount: () => {}, useRouter: () => ({}),
     getAdminVideos, getAdminCollections, getRotationSelection,
     EditPen: {}, Delete: {}, MoreFilled: {},
-    ElMessage: { error: vi.fn() }
+    ElMessage: { error: vi.fn(), warning: vi.fn(), success: vi.fn() }, ...overrides
   }
   const page = new Function(...Object.keys(bindings), `${setup}\nreturn {
-    videoPageWidth, columnVisibility, isColumnVisible, mediaMeta,
+    requestOptimization, sortMode, videoPageWidth, columnVisibility, isColumnVisible, mediaMeta,
     gridMode, setViewOption, selectGridRow, openPreview, closePreview, preview,
     query, quickSearch, filterDraft, filterDrawerVisible, list, total, selectedRows,
     hasActiveFilters, activeFilterChips, applyFilters, applyFilterDrawer, resetFilters,
@@ -226,5 +226,21 @@ describe('视频列表按内容宽度分配列', () => {
     page.columnVisibility.value = ['upload_user', 'created_at', 'operations']
     expect(page.isColumnVisible('upload_user')).toBe(true)
     expect(page.isColumnVisible('created_at')).toBe(true)
+  })
+})
+
+describe('长视频单条优化', () => {
+  it('只提交确认过的版本，取消时不排队', async () => {
+    const previewStorage = vi.fn().mockResolvedValue({ revision: 'v1' })
+    const optimizeStorage = vi.fn().mockResolvedValue({})
+    const confirm = vi.fn().mockRejectedValueOnce('cancel').mockResolvedValueOnce('confirm')
+    const { page } = createPage({ previewStorage, optimizeStorage, storageMessage: () => '预估', ElMessageBox: { confirm } })
+    page.sortMode.value = 'storage'
+    expect(page.query).toMatchObject({ sort_by: 'storage', sort_order: 'desc' })
+    await page.requestOptimization({ id: 'abc' })
+    expect(optimizeStorage).not.toHaveBeenCalled()
+    await page.requestOptimization({ id: 'abc' })
+    expect(previewStorage).toHaveBeenCalledTimes(2)
+    expect(optimizeStorage).toHaveBeenCalledExactlyOnceWith('abc', 'v1')
   })
 })

@@ -261,3 +261,12 @@ func functionSourceForTest(t *testing.T, source, signature string) string {
 	}
 	return source[start : start+len(signature)+next]
 }
+
+func TestStorageOrderUsesOnlyPlaybackSize(t *testing.T) {
+	clause := adminVideoOrderClause("storage", "desc")
+	for _, part := range []string{"duration_seconds >= 1800", "transcoded_file_size >= 1073741824", "500000", "transcoded_file_size DESC NULLS LAST", "v.id ASC"} {
+		if !strings.Contains(clause, part) {
+			t.Fatalf("缺少 %s，实际 %s", part, clause)
+		}
+	}
+}

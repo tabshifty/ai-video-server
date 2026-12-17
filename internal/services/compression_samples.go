@@ -50,10 +50,7 @@ func (d *compressionDecision) sample(ctx context.Context, input, base string, p 
 	defer func() { q.Elapsed = time.Since(started).Milliseconds() }()
 	q.Starts = ffmpeg.DifficultWindows(ctx, input, q.Starts, p.Duration, q.Length)
 	q.UHD = classifyResolutionTier(p.Width, p.Height) == resolutionTier4K
-	low, normal, high := rateRange(p.Width, p.Height, d.profile.PlaybackCodec == "hevc", p.FPS)
-	if p.FPS > 40 || p.BitrateKbps > normal*4 {
-		low = normal
-	}
+	_, _, high := rateRange(p.Width, p.Height, d.profile.PlaybackCodec == "hevc", p.FPS)
 	fallback := func(err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -67,11 +64,15 @@ func (d *compressionDecision) sample(ctx context.Context, input, base string, p 
 		d.reason = err.Error() + "，使用兼容转换档"
 		return nil
 	}
-	for _, k := range []int{low, high} {
+	for i, k := range d.trialRates {
+		if i == 1 {
+			k = d.retryRate(q.Trials[0].Scores)
+		}
 		trial := sampleTrial{Rate: k}
 		for _, at := range q.Starts {
 			size, score, err := d.tryClip(ctx, input, base+".sample.mp4", at, k)
 			if err != nil {
+				d.retryable = true
 				return fallback(err)
 			}
 			trial.Bytes += size
@@ -80,7 +81,7 @@ func (d *compressionDecision) sample(ctx context.Context, input, base string, p 
 		q.Trials = append(q.Trials, trial)
 		if acceptable(trial.Scores) {
 			d.setRate(k)
-			d.reason = "样段画质达标"
+			d.reason = fmt.Sprintf("长视频按时长试压，%d kbps 档画质达标", k)
 			return nil
 		}
 	}

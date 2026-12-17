@@ -35,12 +35,13 @@ const (
 
 // TranscodePayload carries identifiers for worker-side processing.
 type TranscodePayload struct {
-	RotationJobID string `json:"rotation_job_id,omitempty"`
-	VideoID       string `json:"video_id"`
-	InputPath     string `json:"input_path"`
-	OutputDir     string `json:"output_dir"`
-	TargetFormat  string `json:"target_format"`
-	Force         bool   `json:"force,omitempty"`
+	OptimizeRevision string `json:"optimize_revision,omitempty"`
+	RotationJobID    string `json:"rotation_job_id,omitempty"`
+	VideoID          string `json:"video_id"`
+	InputPath        string `json:"input_path"`
+	OutputDir        string `json:"output_dir"`
+	TargetFormat     string `json:"target_format"`
+	Force            bool   `json:"force,omitempty"`
 }
 
 // Enqueuer wraps asynq client operations.
@@ -83,6 +84,9 @@ func (e *Enqueuer) EnqueueTranscode(payloadIn TranscodePayload) error {
 		return fmt.Errorf("marshal transcode payload: %w", err)
 	}
 	options := buildTranscodeTaskOptions(e.queue, e.transcodeTaskTimeout)
+	if payloadIn.OptimizeRevision != "" {
+		options = append(options, asynq.Unique(e.transcodeTaskTimeout))
+	}
 	if payloadIn.RotationJobID != "" {
 		options = append(options, asynq.Unique(30*time.Second))
 	}
@@ -188,7 +192,25 @@ func (p *Processor) HandleTranscode(ctx context.Context, task *asynq.Task) error
 	if err != nil {
 		return err
 	}
-	if video.Status == "ready" {
+	optimizing := payload.OptimizeRevision != ""
+	var estimate services.StorageEstimate
+	if optimizing {
+		if video.Status != "ready" {
+			return nil
+		}
+		if err = p.resumeCleanup(ctx, video); err != nil {
+			return err
+		}
+		estimate, err = p.trans.PreviewStorage(ctx, video)
+		if err != nil || estimate.Revision != payload.OptimizeRevision {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			p.logger.Info("跳过过期或不再适合优化的文件", "video_id", videoID, "error", err)
+			return nil
+		}
+		payload.InputPath = video.TranscodedPath
+	} else if video.Status == "ready" {
 		return p.resumeCleanup(ctx, video)
 	}
 	if video.Status == "pending_delete" {
@@ -203,20 +225,16 @@ func (p *Processor) HandleTranscode(ctx context.Context, task *asynq.Task) error
 	}
 
 	started := time.Now()
-	sourcePlaybackProbe, sourcePlaybackProbeErr := services.ProbePlaybackCompatibility(ctx, inputPath)
-	if sourcePlaybackProbeErr != nil {
-		p.logger.Warn("source playback compatibility probe failed", "video_id", videoID, "input_path", inputPath, "error", sourcePlaybackProbeErr)
-	}
-
 	jobID, err := p.repo.InsertTranscodingJob(ctx, videoID, video.UserID, "running")
 	if err != nil {
 		return err
 	}
-	if err = p.repo.UpdateVideoStatus(ctx, videoID, "processing"); err != nil {
-		p.failPrepared(ctx, video, jobID, err)
-		return err
+	if !optimizing {
+		if err = p.repo.UpdateVideoStatus(ctx, videoID, "processing"); err != nil {
+			p.failPrepared(ctx, video, jobID, err)
+			return err
+		}
 	}
-
 	var (
 		lastProgressUpdated time.Time
 		lastProcessed       = -1
@@ -253,6 +271,13 @@ func (p *Processor) HandleTranscode(ctx context.Context, task *asynq.Task) error
 		lastProgressUpdated = now
 	}
 
+	if optimizing {
+		return p.optimizeStorage(ctx, video, estimate, jobID, started, progressHandler)
+	}
+	sourcePlaybackProbe, sourcePlaybackProbeErr := services.ProbePlaybackCompatibility(ctx, inputPath)
+	if sourcePlaybackProbeErr != nil {
+		p.logger.Warn("source playback compatibility probe failed", "video_id", videoID, "input_path", inputPath, "error", sourcePlaybackProbeErr)
+	}
 	if shouldPreserveEpisodeDolbyVisionSource(video.Type, sourcePlaybackProbe, sourcePlaybackProbeErr) {
 		result, directCopyErr := p.processEpisodeDolbyVisionDirectCopy(ctx, video, inputPath, sourcePlaybackProbe)
 		if directCopyErr != nil {

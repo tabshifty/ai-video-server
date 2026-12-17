@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { compressionRows } from './compressionResult'
+import { normalizeVideoViewSnapshot } from './videoList.helpers'
+import { compressionRows, storageMessage } from './compressionResult'
 
 describe('视频压缩结果', () => {
   it('历史任务无数据时不显示为零收益', () => {
@@ -26,5 +27,20 @@ describe('视频压缩结果', () => {
     expect(rows).toContainEqual(['输入 → 输出', '2.0 KiB（2,048 字节） → 1.0 KiB（1,024 字节）'])
     expect(rows).toContainEqual(['试压档位', '未测'])
     expect(rows).toContainEqual(['选择原因', reason])
+  })
+})
+
+
+describe('长视频空间优化', () => {
+  it('保存大文件优先排序并标注试压失败时的结果', () => {
+    expect(normalizeVideoViewSnapshot({ sort_by: 'storage', sort_order: 'desc' }, [], [])).toMatchObject({ sort_by: 'storage', sort_order: 'desc' })
+    const text = storageMessage({ input_bytes: 2147483648, min_saving: 536870912, max_saving: 1073741824, codec: 'hevc', rates_kbps: [1200, 2000] })
+    expect(text).toContain('512 MiB～1.0 GiB')
+    expect(text).toContain('HEVC')
+    expect(text).toContain('保留原文件')
+    expect(text).toContain('10%')
+  })
+  it('单档预估只显示一个节省值', () => {
+    expect(storageMessage({ input_bytes: 2048, min_saving: 512, max_saving: 512, codec: 'h264', rates_kbps: [1350] })).not.toContain('～')
   })
 })

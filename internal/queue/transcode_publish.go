@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/hibiken/asynq"
 	"video-server/internal/models"
+	"video-server/internal/repository"
 	"video-server/internal/services"
 )
 
@@ -128,4 +130,66 @@ func (p *Processor) failPrepared(ctx context.Context, v models.Video, job int64,
 		return
 	}
 	p.finalizeTranscodeFailure(recovery, v.ID, job, cause.Error())
+}
+
+// 优化期间继续读取旧文件。只有成功替换的旧主文件进入清理清单。
+func (p *Processor) optimizeStorage(ctx context.Context, v models.Video, estimate services.StorageEstimate, job int64, started time.Time, progress func(services.TranscodeProgress)) (err error) {
+	var candidate string
+	defer func() {
+		if err == nil {
+			return
+		}
+		recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if candidate != "" {
+			current, e := p.repo.GetVideoByID(recovery, v.ID)
+			if e != nil || current.TranscodedPath == candidate {
+				return
+			}
+			_ = os.Remove(candidate)
+		}
+		if e := p.repo.FinishTranscodingJob(recovery, job, "failed", err.Error()); e != nil {
+			p.logger.Error("记录空间优化失败", "error", e)
+		}
+	}()
+	result, err := p.trans.OptimizeStorage(ctx, v, estimate, progress)
+	if err != nil {
+		return err
+	}
+	changed := result.TranscodedPath != v.TranscodedPath
+	if changed {
+		candidate = result.TranscodedPath
+	}
+	current, err := p.trans.PreviewStorage(ctx, v)
+	if err != nil || current.Revision != estimate.Revision {
+		return fmt.Errorf("原文件发生变化或无法复核，已停止优化")
+	}
+	summary := result.Metadata["compression"].(map[string]any)
+	summary["job_id"] = job
+	summary["elapsed_ms"] = time.Since(started).Milliseconds()
+	var cleanup []retiredFile
+	if changed {
+		cleanup = p.retiredFiles(models.Video{ID: v.ID, TranscodedPath: v.TranscodedPath}, result.TranscodedPath, "")
+		if len(cleanup) != 1 {
+			return fmt.Errorf("无法确认旧主文件归属，取消优化")
+		}
+		result.Metadata["transcode_cleanup"] = cleanup
+	}
+	size, err := services.RequiredRegularFileSize(result.TranscodedPath)
+	if err != nil {
+		return err
+	}
+	if size != summary["output_bytes"] {
+		return fmt.Errorf("成片大小变化，取消优化")
+	}
+	if err = p.repo.PublishStorageOptimization(ctx, v, job, result.TranscodedPath, size, result.Metadata); err != nil {
+		if err == repository.ErrSharedPlayback {
+			return fmt.Errorf("%w: %v", asynq.SkipRetry, err)
+		}
+		return err
+	}
+	if changed {
+		return p.cleanupRetired(ctx, v.ID, result.TranscodedPath, cleanup, started)
+	}
+	return nil
 }

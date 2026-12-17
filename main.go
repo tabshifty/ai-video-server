@@ -316,6 +316,7 @@ func runServer(cfg config.Config, pool *pgxpool.Pool, repo *repository.VideoRepo
 		},
 		passwordVaultCipher,
 	)
+	api.SetTranscodeService(transSvc)
 	var telegramForumDownload *forumdownload.Service
 	if cfg.CloudDownloadEnabled {
 		cloudClient := cloud.NewClient(cfg.CloudBrowserCDP, cfg.CloudBrowserApp)

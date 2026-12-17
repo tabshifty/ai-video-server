@@ -35,6 +35,8 @@ export const batchDeleteAdminVideos = (payload) =>
   request.post('/admin/videos/batch-delete', payload, {
     timeout: 0
   })
+export const previewStorage = id => request.get(`/admin/videos/${id}/storage-optimization`)
+export const optimizeStorage = (id, revision) => request.post(`/admin/videos/${id}/storage-optimization`, { revision })
 export const retranscodeVideo = (id) => request.post(`/admin/videos/${id}/retranscode`)
 export const getAdminIPTVPlaylist = () => request.get('/admin/iptv/playlist')
 export const uploadAdminIPTVPlaylist = (formData) =>

@@ -14,6 +14,8 @@ export function getVideoStatusMeta(status) {
 
 export function normalizeVideoViewSnapshot(snapshot, allowedColumns, defaultColumns) {
   const allowed = new Set(allowedColumns)
+  const storage = snapshot?.sort_by === 'storage' && snapshot?.sort_order === 'desc'
+  const duration = snapshot?.sort_by === 'duration' && ['asc', 'desc'].includes(snapshot?.sort_order)
   const requested = Array.isArray(snapshot?.columns) ? snapshot.columns : defaultColumns
   const columns = requested.filter((key, index) => allowed.has(key) && requested.indexOf(key) === index)
   if (allowed.has('operations') && !columns.includes('operations')) columns.push('operations')
@@ -22,12 +24,8 @@ export function normalizeVideoViewSnapshot(snapshot, allowedColumns, defaultColu
     type: String(snapshot?.type || ''),
     status: String(snapshot?.status || ''),
     collection_id: String(snapshot?.collection_id || ''),
-    sort_by: snapshot?.sort_by === 'duration' && ['asc', 'desc'].includes(snapshot?.sort_order)
-      ? 'duration'
-      : '',
-    sort_order: snapshot?.sort_by === 'duration' && ['asc', 'desc'].includes(snapshot?.sort_order)
-      ? snapshot.sort_order
-      : '',
+    sort_by: storage || duration ? snapshot.sort_by : '',
+    sort_order: storage || duration ? snapshot.sort_order : '',
     columns: columns.length > 0 ? columns : [...defaultColumns]
   }
 }

@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -89,6 +90,9 @@ type compressionDecision struct {
 	compatible bool
 	reason     string
 	samples    *qualitySamples
+	trialRates []int
+	retryLimit int
+	retryable  bool
 }
 
 func (s *TranscodeService) chooseCompression(p ffmpeg.VideoProbe, typ string, existing bool) (compressionDecision, error) {
@@ -137,6 +141,16 @@ func (s *TranscodeService) chooseCompression(p ffmpeg.VideoProbe, typ string, ex
 		return d, nil
 	}
 	low, normal, high := rateRange(w, h, hevc, p.FPS)
+	if p.Duration >= 300 {
+		d.trialRates, d.retryLimit = longVideoRates(p, low, normal, high, d.compatible)
+		if d.compatible && (existing || len(d.trialRates) == 0) {
+			d.copyStream(p, "已有兼容视频流，避免重复压缩或预计收益不足")
+			return d, nil
+		}
+		d.setRate(d.trialRates[0])
+		d.reason = "按长视频时长分档试压"
+		return d, nil
+	}
 	rate := normal
 	if p.FPS > 40 || p.BitrateKbps > normal*4 {
 		rate = high
@@ -213,6 +227,10 @@ func (s *TranscodeService) Process(ctx context.Context, id uuid.UUID, input, typ
 }
 
 func (s *TranscodeService) Prepare(ctx context.Context, id uuid.UUID, input, typ string, existing bool, progress func(TranscodeProgress)) (result TranscodeResult, err error) {
+	return s.prepare(ctx, id, input, typ, existing, nil, progress)
+}
+
+func (s *TranscodeService) prepare(ctx context.Context, id uuid.UUID, input, typ string, existing bool, optimization *StorageEstimate, progress func(TranscodeProgress)) (result TranscodeResult, err error) {
 	started := time.Now()
 	dir := filepath.Join(s.storageRoot, "videos", id.String())
 	if err = os.MkdirAll(dir, 0755); err != nil {
@@ -239,6 +257,15 @@ func (s *TranscodeService) Prepare(ctx context.Context, id uuid.UUID, input, typ
 	size, err := RequiredRegularFileSize(input)
 	if err != nil {
 		return result, err
+	}
+	if optimization != nil {
+		estimate, e := s.storageEstimate(src, typ, size)
+		if e != nil {
+			return result, e
+		}
+		if estimate.RetryLimit != optimization.RetryLimit || !slices.Equal(estimate.Rates, optimization.Rates) || estimate.Codec != optimization.Codec || size != optimization.InputBytes {
+			return result, fmt.Errorf("视频或策略已更新，请重新预估")
+		}
 	}
 	d, err := s.chooseCompression(src, typ, existing)
 	if err != nil {
@@ -267,6 +294,14 @@ func (s *TranscodeService) Prepare(ctx context.Context, id uuid.UUID, input, typ
 	var bytes int64
 	var encode time.Duration
 	for {
+		if optimization != nil && d.opts.CopyVideo {
+			// 存量优化失败时保留原路径与所有附件，避免重写大文件。
+			return TranscodeResult{TranscodedPath: input, Metadata: map[string]any{"compression": map[string]any{
+				"mode": "reuse", "reason": d.reason, "codec": src.Codec, "samples": d.samples, "retryable": d.retryable,
+				"input_bytes": size, "output_bytes": size, "saved_bytes": int64(0), "saved_percent": 0,
+				"encode_ms": encode.Milliseconds(),
+			}}}, nil
+		}
 		if d.plan.Mode == "remux" && reusableMP4(src) {
 			d.plan.Mode = "reuse"
 			// 外部导入文件可能被原地修改，禁止与其共享可写的文件内容。
@@ -307,10 +342,12 @@ func (s *TranscodeService) Prepare(ctx context.Context, id uuid.UUID, input, typ
 		if !d.opts.CopyVideo && !s.Legacy && d.compatible && (err != nil || !savesEnough(size, bytes)) {
 			reason := "实际节省不足 10%，保留兼容视频流"
 			if err != nil {
+				d.retryable = true
 				reason = "硬编或输出校验失败，保留兼容视频流"
 			}
 			if d.samples != nil {
 				if len(d.samples.Final) > 0 && !acceptable(d.samples.Final) {
+					d.retryable = false
 					reason = "成片画质复验低于 90，保留兼容视频流"
 				}
 				d.samples.Rejected = d.samples.Final
@@ -328,14 +365,18 @@ func (s *TranscodeService) Prepare(ctx context.Context, id uuid.UUID, input, typ
 		}
 		break
 	}
-	if err = ffmpeg.Thumbnail(ctx, dst, thumb); err != nil {
-		return result, err
-	}
-	if _, err = RequiredRegularFileSize(thumb); err != nil {
-		return result, err
-	}
-	if err = syncRotationFile(thumb); err != nil {
-		return result, err
+	if optimization == nil {
+		if err = ffmpeg.Thumbnail(ctx, dst, thumb); err != nil {
+			return result, err
+		}
+		if _, err = RequiredRegularFileSize(thumb); err != nil {
+			return result, err
+		}
+		if err = syncRotationFile(thumb); err != nil {
+			return result, err
+		}
+	} else {
+		thumb = ""
 	}
 	if err = syncRotationFile(dst); err != nil {
 		return result, err

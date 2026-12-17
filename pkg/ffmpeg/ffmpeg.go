@@ -25,6 +25,7 @@ type VideoProbe struct {
 	Format        string
 	MajorBrand    string
 	VideoTracks   int
+	OtherTracks   int
 	AudioKbps     int
 	VideoDuration float64
 	AudioDuration float64
@@ -484,6 +485,7 @@ func parseProbeOutput(raw []byte) (VideoProbe, error) {
 				probe.AudioChannels = stream.Channels
 			}
 		default:
+			probe.OtherTracks++
 			remaining = 0
 		}
 	}

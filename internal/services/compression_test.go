@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"video-server/internal/models"
 	"video-server/pkg/ffmpeg"
 )
 
@@ -268,7 +270,7 @@ func TestSampleQualityFallback(t *testing.T) {
 case " $* " in
   *" -read_intervals "*) echo '{}';exit ;;
 esac
-echo '{"streams":[{"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p","width":1280,"height":720,"bit_rate":"5000000"}],"format":{"duration":"3600","format_name":"mp4","tags":{"major_brand":"isom"}}}'
+echo '{"streams":[{"codec_type":"video","codec_name":"h264","avg_frame_rate":"30/1","pix_fmt":"yuv420p","width":1280,"height":720,"bit_rate":"5000000"}],"format":{"duration":"3600","format_name":"mp4","tags":{"major_brand":"isom"}}}'
 `
 			tool := `#!/bin/sh
 for last do :; done
@@ -280,7 +282,7 @@ case " $* " in
       *) score=93 ;;
     esac
     case "$MODE:$*" in
-      retry:*sample.mp4*) read -r k < "$CAPTURE.rate"; if [ "$k" = "950k" ]; then score=88; fi ;;
+      retry:*sample.mp4*) read -r k < "$CAPTURE.rate"; if [ "$k" = "650k" ]; then score=88; fi ;;
       recheck:*sample.mp4*) score=94 ;;
     esac
     echo "VMAF score: $score" ;;
@@ -315,6 +317,43 @@ esac
 			if e != nil || len(files) != 2 {
 				t.Fatal(files, e)
 			}
+			if mode == "retry" {
+				return
+			}
+			// 模拟已有 1 小时主文件，仅申请稀疏文件空间。失败不能重封装或换路径。
+			if e = os.Truncate(r.TranscodedPath, 2250000000); e != nil {
+				t.Fatal(e)
+			}
+			st, e := os.Stat(r.TranscodedPath)
+			if e != nil {
+				t.Fatal(e)
+			}
+			v := models.Video{ID: id, Type: "short", Status: "ready", TranscodedPath: r.TranscodedPath}
+			svc := NewTranscodeService(root)
+			estimate, e := svc.PreviewStorage(context.Background(), v)
+			if e != nil {
+				t.Fatal(e)
+			}
+			kept, e := svc.OptimizeStorage(context.Background(), v, estimate, nil)
+			if e != nil || kept.TranscodedPath != v.TranscodedPath || kept.Metadata["compression"].(map[string]any)["mode"] != "reuse" {
+				t.Fatal(kept, e)
+			}
+			v.Metadata, e = json.Marshal(kept.Metadata)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if _, e = svc.PreviewStorage(context.Background(), v); (e == nil) != (mode == "unavailable") {
+				t.Fatalf("只应允许暂时无法评分的任务再次预估 %s %v", mode, e)
+			}
+			after, e := os.Stat(kept.TranscodedPath)
+			if e != nil || !os.SameFile(st, after) || st.Size() != after.Size() {
+				t.Fatal(e, after)
+			}
+			files, e = os.ReadDir(filepath.Dir(v.TranscodedPath))
+			if e != nil || len(files) != 2 {
+				t.Fatal(files, e)
+			}
+
 		})
 	}
 }

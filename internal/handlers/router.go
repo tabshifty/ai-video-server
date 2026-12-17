@@ -63,6 +63,7 @@ type orphanFileScanRepository interface {
 
 // API bundles all HTTP handlers.
 type API struct {
+	transcode              *services.TranscodeService
 	repo                   *repository.VideoRepository
 	dramaPlaybackRepo      dramaPlaybackRepository
 	orphanFileScanRepo     orphanFileScanRepository
@@ -296,6 +297,8 @@ func (a *API) Register(r *gin.Engine) {
 			admin.PUT("/videos/:id", a.AdminUpdateVideo)
 			admin.DELETE("/videos/:id", a.AdminDeleteVideo)
 			admin.POST("/videos/:id/retranscode", a.AdminRetranscodeVideo)
+			admin.GET("/videos/:id/storage-optimization", a.AdminStorageOptimization)
+			admin.POST("/videos/:id/storage-optimization", a.AdminStorageOptimization)
 			admin.GET("/videos/:id/rotation", a.AdminVideoRotation)
 			admin.POST("/videos/:id/rotation/preview", a.AdminPreviewVideoRotation)
 			admin.POST("/videos/:id/rotation", a.AdminSubmitVideoRotation)

@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'v
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, EditPen, Grid, List, MagicStick, MoreFilled, Refresh, Setting, Search, VideoPlay } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
+import { storageMessage } from './compressionResult'
 import CompressionResult from '../components/CompressionResult.vue'
 import VideoPreviewCover from '../components/VideoPreviewCover.vue'
 import VideoQuickPreview from '../components/VideoQuickPreview.vue'
@@ -35,6 +36,8 @@ import {
   getAdminVideos,
   getRotationSelection,
   rescanAdminVideoSubtitles,
+  previewStorage,
+  optimizeStorage,
   retranscodeVideo,
   scrapeSkip,
   updateAdminVideo,
@@ -268,9 +271,12 @@ const batchActionBusy = computed(() => deletingBatch.value || updatingBatch.valu
 const canBatchEditCollections = computed(() => selectedRows.value.length > 0 && selectedRows.value.every((row) => normalizeVideoType(row.type) === 'short'))
 const hasActiveFilters = computed(() => String(query.q || '').trim() !== '' || query.type !== '' || query.status !== '' || query.collection_id !== '')
 const sortMode = computed({
-  get: () => query.sort_by === 'duration' ? `duration_${query.sort_order}` : 'default',
+  get: () => query.sort_by === 'storage' ? 'storage' : query.sort_by === 'duration' ? `duration_${query.sort_order}` : 'default',
   set: (value) => {
-    if (value === 'duration_asc' || value === 'duration_desc') {
+    if (value === 'storage') {
+      query.sort_by = 'storage'
+      query.sort_order = 'desc'
+    } else if (value === 'duration_asc' || value === 'duration_desc') {
       query.sort_by = 'duration'
       query.sort_order = value.slice('duration_'.length)
     } else {
@@ -1410,7 +1416,30 @@ async function doRetranscode(row) {
   await load()
 }
 
+const estimatingVideo = ref('')
+async function requestOptimization(row) {
+  if (estimatingVideo.value) return
+  const { id, title } = row
+  estimatingVideo.value = id
+  try {
+    const estimate = await previewStorage(id)
+    await ElMessageBox.confirm(storageMessage(estimate), `优化「${title || '长视频'}」`, {
+      confirmButtonText: '试压并按条件替换', cancelButtonText: '取消', type: 'warning'
+    })
+    await optimizeStorage(id, estimate.revision)
+    ElMessage.success('已加入后台队列，可在任务监控查看结果')
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') ElMessage.warning(error?.message || '空间优化失败')
+  } finally {
+    estimatingVideo.value = ''
+  }
+}
+
 function handleVideoRowAction(command, row) {
+  if (command === 'storage') {
+    requestOptimization(row)
+    return true
+  }
   if (command === 'retranscode') {
     doRetranscode(row).catch((error) => {
       if (error === 'cancel' || error === 'close') return
@@ -1663,6 +1692,7 @@ onBeforeUnmount(() => {
           <el-button plain @click="openFilterDrawer">更多筛选</el-button>
           <el-select v-model="sortMode" aria-label="视频列表排序" style="width: 176px" @change="applySort">
             <el-option label="默认排序" value="default" />
+            <el-option label="长视频大文件优先" value="storage" />
             <el-option label="时长从短到长" value="duration_asc" />
             <el-option label="时长从长到短" value="duration_desc" />
           </el-select>
@@ -1673,6 +1703,9 @@ onBeforeUnmount(() => {
         </template>
       </Toolbar>
 
+      <p v-if="sortMode === 'storage'" class="storage-hint">
+        优先显示时长至少 30 分钟、主文件至少 1 GiB 且平均码率至少 4 Mbps 的视频。点“更多视频操作”中的“预估节省空间”可单条试压。
+      </p>
       <div class="rotation-selection-actions">
         <el-checkbox v-if="gridMode && selectableRows.length" aria-label="全选本页视频"
           :model-value="selectedRows.length === selectableRows.length"
@@ -1738,6 +1771,7 @@ onBeforeUnmount(() => {
                   <el-button :icon="MoreFilled" circle aria-label="更多视频操作" />
                   <template #dropdown>
                     <el-dropdown-menu>
+                      <el-dropdown-item v-if="row.status === 'ready' && row.duration_seconds >= 1800" command="storage" :disabled="!!estimatingVideo">预估节省空间</el-dropdown-item>
                       <el-dropdown-item command="retranscode">重新转码</el-dropdown-item>
                       <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
                     </el-dropdown-menu>
@@ -1806,6 +1840,7 @@ onBeforeUnmount(() => {
                     <el-button :icon="MoreFilled" circle aria-label="更多视频操作" title="更多视频操作" />
                     <template #dropdown>
                       <el-dropdown-menu>
+                        <el-dropdown-item v-if="row.status === 'ready' && row.duration_seconds >= 1800" command="storage" :disabled="!!estimatingVideo">预估节省空间</el-dropdown-item>
                         <el-dropdown-item command="retranscode">重新转码</el-dropdown-item>
                         <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
                       </el-dropdown-menu>
@@ -2194,6 +2229,9 @@ onBeforeUnmount(() => {
           </el-form-item>
           <el-form-item label="转码后大小">
             {{ formatFileSize(detail.transcoded_file_size) }}
+          </el-form-item>
+          <el-form-item v-if="detail.status === 'ready' && detail.duration_seconds >= 1800" label="空间优化">
+            <el-button plain :loading="estimatingVideo === detail.id" :disabled="!!estimatingVideo" @click="requestOptimization(detail)">预估节省空间</el-button>
           </el-form-item>
           <el-form-item v-if="detail.metadata?.compression?.mode" label="最近转码">
             <CompressionResult :result="detail.metadata.compression" />
@@ -2633,6 +2671,7 @@ onBeforeUnmount(() => {
   background: var(--bg-surface);
 }
 
+.storage-hint { margin: 0; font-size: 13px; line-height: 1.6; color: var(--el-text-color-secondary); }
 .grid-video:hover { border-color: var(--line-strong); }
 .grid-video.is-selected { border-color: var(--ink); background: var(--bg-surface-strong); }
 .grid-check {

@@ -175,3 +175,97 @@ func TestTranscodePublish(t *testing.T) {
 		t.Fatal(n, e)
 	}
 }
+
+// 以短 GOP 循环组成半小时正片，走真实预估、排队处理、硬编和数据库发布。
+func TestStorageOptimization(t *testing.T) {
+	if os.Getenv("TEST_VIDEO_HARDWARE") != "1" {
+		t.Skip("需启用硬编对照测试")
+	}
+	pool := transcodeTestDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	id, user := uuid.New(), uuid.New()
+	root := t.TempDir()
+	dir := filepath.Join(root, "videos", id.String())
+	if e := os.MkdirAll(dir, 0755); e != nil {
+		t.Fatal(e)
+	}
+	seed, src := filepath.Join(root, "seed.mp4"), filepath.Join(dir, "video-avc.mp4")
+	run := func(args ...string) {
+		t.Helper()
+		if b, e := exec.CommandContext(ctx, "ffmpeg", append([]string{"-v", "error"}, args...)...).CombinedOutput(); e != nil {
+			t.Fatal(e, string(b))
+		}
+	}
+	run("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10", "-t", "5", "-c:v", "libx264", "-preset", "ultrafast", "-g", "1", "-crf", "0", seed)
+	run("-stream_loop", "359", "-i", seed, "-c", "copy", src)
+	if _, e := pool.Exec(ctx, "INSERT INTO users(id,username,email,password_hash) VALUES($1,'u','u@test.com','x')", user); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := pool.Exec(ctx, `INSERT INTO videos(id,user_id,title,type,status,transcoded_path,thumbnail_path,duration_seconds,metadata) VALUES($1,$2,'测试','movie','ready',$3,'custom.jpg',1800,'{"note":"保留","thumbnail_source":"manual"}')`, id, user, src); e != nil {
+		t.Fatal(e)
+	}
+	repo := repository.NewVideoRepository(pool)
+	svc := services.NewTranscodeService(root)
+	processor := NewProcessor(repo, svc, nil, nil, nil, slog.Default(), root)
+	v, e := repo.GetVideoByID(ctx, id)
+	if e != nil {
+		t.Fatal(e)
+	}
+	estimate, e := svc.PreviewStorage(ctx, v)
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Log("预估", estimate)
+	// 播放路径写入后再模拟任务更新失败，整个事务必须回滚。
+	if e = repo.PublishStorageOptimization(ctx, v, 999999, "other.mp4", 123, map[string]any{"note": "错误"}); e == nil {
+		t.Fatal("未回滚无效任务")
+	}
+	reverted, e := repo.GetVideoByID(ctx, id)
+	if e != nil || reverted.TranscodedPath != src || !strings.Contains(string(reverted.Metadata), "保留") {
+		t.Fatal(reverted, e)
+	}
+
+	other := uuid.New()
+	if _, e = pool.Exec(ctx, `INSERT INTO videos(id,user_id,title,type,status,original_path) VALUES($1,$2,'共享','short','uploaded',$3)`, other, user, src); e != nil {
+		t.Fatal(e)
+	}
+	if e = repo.PublishStorageOptimization(ctx, v, 999999, "other.mp4", 123, map[string]any{"note": "错误"}); e != repository.ErrSharedPlayback {
+		t.Fatal("未拦截仍被引用的旧主文件", e)
+	}
+	if _, e = pool.Exec(ctx, "DELETE FROM videos WHERE id=$1", other); e != nil {
+		t.Fatal(e)
+	}
+	makeTask := func(key string) *asynq.Task {
+		b, _ := json.Marshal(TranscodePayload{VideoID: id.String(), OptimizeRevision: key})
+		return asynq.NewTask(TypeVideoTranscode, b)
+	}
+	task := makeTask(estimate.Revision)
+	if e = processor.HandleTranscode(ctx, makeTask("stale")); e != nil {
+		t.Fatal(e)
+	}
+	if e = processor.HandleTranscode(ctx, task); e != nil {
+		t.Fatal(e)
+	}
+	after, e := repo.GetVideoByID(ctx, id)
+	if e != nil || after.Status != "ready" || after.ThumbnailPath != "custom.jpg" || !strings.Contains(string(after.Metadata), "保留") {
+		t.Fatal(after, e)
+	}
+	t.Log(string(after.Metadata))
+	if after.TranscodedPath == src {
+		t.Fatal("测试样本未压缩")
+	}
+	if _, e = os.Stat(src); !os.IsNotExist(e) {
+		t.Fatal("未清理旧主文件", e)
+	}
+	if st, e := os.Stat(after.TranscodedPath); e != nil || st.Size() > estimate.InputBytes*9/10 {
+		t.Fatal(st, e)
+	}
+	if e = processor.HandleTranscode(ctx, task); e != nil {
+		t.Fatal(e)
+	}
+	var n int
+	if e = pool.QueryRow(ctx, "SELECT count(*) FROM transcoding_jobs WHERE status='success'").Scan(&n); e != nil || n != 1 {
+		t.Fatal(n, e)
+	}
+}

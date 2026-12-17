@@ -92,6 +92,12 @@ ORDER BY day ASC
 }
 
 func adminVideoOrderClause(sortBy, sortOrder string) string {
+	if sortBy == "storage" && sortOrder == "desc" {
+		// 仅以已记录的主文件大小排序，缺失值留待按需探测，不能用上传源大小估算。
+		return `CASE WHEN v.status='ready' AND v.duration_seconds >= 1800 THEN
+            CASE WHEN v.transcoded_file_size >= 1073741824 AND v.transcoded_file_size >= v.duration_seconds::bigint * 500000 THEN 0 ELSE 1 END
+            ELSE 2 END, v.transcoded_file_size DESC NULLS LAST, v.id ASC`
+	}
 	if strings.TrimSpace(strings.ToLower(sortBy)) == "duration" {
 		switch strings.TrimSpace(strings.ToLower(sortOrder)) {
 		case "asc":

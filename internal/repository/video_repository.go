@@ -479,8 +479,49 @@ WHERE id=$1 AND status<>'pending_delete'`, videoID, transcodedPath, thumbPath, t
 	if tag.RowsAffected() != 1 {
 		return fmt.Errorf("视频已删除或待删除")
 	}
+	return commitTranscode(ctx, tx, jobID, videoID)
+}
+
+// PublishStorageOptimization 保持视频可播放，只合并本次处理结果，保留封面及同期编辑的信息。
+func (r *VideoRepository) PublishStorageOptimization(ctx context.Context, v models.Video, jobID int64, path string, size int64, patch map[string]any) error {
+	raw, err := json.Marshal(patch)
+	if err != nil {
+		return err
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx))
+	tag, err := tx.Exec(ctx, `
+UPDATE videos SET transcoded_path=$2, transcoded_file_size=$3,
+    metadata=COALESCE(metadata,'{}'::jsonb) || $4::jsonb, updated_at=NOW(),
+    original_path=CASE WHEN original_path=$5 AND $2<>$5 THEN '' ELSE original_path END
+WHERE id=$1 AND status='ready' AND transcoded_path=$5 AND type=$6 AND $3::bigint>0`, v.ID, path, size, raw, v.TranscodedPath, v.Type)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("播放文件或状态已改变，取消优化")
+	}
+	if path != v.TranscodedPath {
+		// 在事务内按切换后的引用复查。旧文件仍被使用时发布新文件只会增加占用。
+		var used bool
+		if err = tx.QueryRow(ctx, transcodeReferencedSQL, v.TranscodedPath, v.ID).Scan(&used); err != nil {
+			return err
+		}
+		if used {
+			return ErrSharedPlayback
+		}
+	}
+	return commitTranscode(ctx, tx, jobID, v.ID)
+}
+
+var ErrSharedPlayback = errors.New("旧主文件仍有其他引用，已取消空间优化")
+
+func commitTranscode(ctx context.Context, tx pgx.Tx, jobID int64, videoID uuid.UUID) error {
 	if jobID > 0 {
-		tag, err = tx.Exec(ctx, finishJobSQL+" AND video_id=$4 AND status='running'", jobID, "success", "", videoID)
+		tag, err := tx.Exec(ctx, finishJobSQL+" AND video_id=$4 AND status='running'", jobID, "success", "", videoID)
 		if err != nil {
 			return err
 		}
@@ -498,12 +539,14 @@ func (r *VideoRepository) ClearTranscodeCleanup(ctx context.Context, id uuid.UUI
 	return err
 }
 
-func (r *VideoRepository) TranscodeReferenced(ctx context.Context, id uuid.UUID, path string) (bool, error) {
-	var used bool
-	err := r.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM videos WHERE original_path=$1 OR transcoded_path=$1 OR thumbnail_path=$1 OR
+const transcodeReferencedSQL = `SELECT EXISTS (SELECT 1 FROM videos WHERE original_path=$1 OR transcoded_path=$1 OR thumbnail_path=$1 OR
   strpos((CASE WHEN id=$2 THEN metadata-'transcode_cleanup' ELSE metadata END)::text,$1)>0)
  OR EXISTS (SELECT 1 FROM video_subtitles WHERE stored_path=$1)
- OR EXISTS (SELECT 1 FROM images WHERE original_path=$1 OR stored_path=$1)`, path, id).Scan(&used)
+ OR EXISTS (SELECT 1 FROM images WHERE original_path=$1 OR stored_path=$1)`
+
+func (r *VideoRepository) TranscodeReferenced(ctx context.Context, id uuid.UUID, path string) (bool, error) {
+	var used bool
+	err := r.pool.QueryRow(ctx, transcodeReferencedSQL, path, id).Scan(&used)
 	return used, err
 }
 
