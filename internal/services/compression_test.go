@@ -317,3 +317,33 @@ esac
 		})
 	}
 }
+
+func TestPortraitMP4WithCover(t *testing.T) {
+	if _, e := exec.LookPath("ffmpeg"); e != nil {
+		t.Skip(e)
+	}
+	root := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		if b, e := exec.Command("ffmpeg", append([]string{"-v", "error"}, args...)...).CombinedOutput(); e != nil {
+			t.Fatal(e, string(b))
+		}
+	}
+	src, rotated, covered, cover := filepath.Join(root, "input.mp4"), filepath.Join(root, "rotated.mp4"), filepath.Join(root, "covered.mp4"), filepath.Join(root, "cover.jpg")
+	run("-f", "lavfi", "-i", "color=size=320x180:rate=24", "-t", "1", "-c:v", "libx264", src)
+	run("-display_rotation", "90", "-i", src, "-c", "copy", rotated)
+	run("-f", "lavfi", "-i", "color=size=64x64", "-frames:v", "1", cover)
+	run("-i", rotated, "-i", cover, "-map", "0:V:0", "-map", "1:v:0", "-c", "copy", "-disposition:v:1", "attached_pic", covered)
+	for _, path := range []string{rotated, covered} {
+		r, e := NewTranscodeService(root).Process(context.Background(), uuid.New(), path, "short", nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if r.Width != 180 || r.Height != 320 {
+			t.Fatalf("显示尺寸错误 %dx%d", r.Width, r.Height)
+		}
+		if path == covered && r.Metadata["transcode_mode"] != "remux" {
+			t.Fatal("未移除封面流")
+		}
+	}
+}

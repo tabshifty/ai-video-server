@@ -99,12 +99,8 @@ func resolveProbeFields(probe ffmpeg.VideoProbe, probeErr error, plan transcodeP
 	if probe.Duration > 0 {
 		duration = int(math.Round(probe.Duration))
 	}
-	if probe.Width > 0 {
-		width = probe.Width
-	}
-	if probe.Height > 0 {
-		height = probe.Height
-	}
+	width, height = displaySize(probe)
+	width, height = max(width, 0), max(height, 0)
 	if codec := strings.TrimSpace(probe.Codec); codec != "" {
 		metadata["codec"] = codec
 	}
