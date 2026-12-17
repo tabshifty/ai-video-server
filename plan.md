@@ -1,5 +1,13 @@
 # plan.md
 
+## 2026-12-17 19:10 +0800 区分 10bit SDR 与 HDR 的播放限制
+- internal/services/compression.go、compression_test.go 分开报告已确认 BT.709 的 HEVC 10bit SDR、HDR、其他高位深或广色域。用本次任务参数复现后通过回归，默认播放能力边界不变。
+- go vet、Go 全量与开启硬件的 SDR、PQ、HLG 定向测试通过。部署机原片全程读取成功，首中尾可解出画面与声音。隔离临时目录启用短视频 HEVC 复用，服务输出与输入均为 687650660 字节，SHA-256 一致。未改线上数据及配置。
+
+## 2026-12-17 19:08 +0800 排查短视频 HEVC Main 10 兼容性提示
+- 部署机任务 40389 为 HEVC Main 10、BT.709 SDR，原视频流约 2.07 Mbps。短视频的 HEVC 未开放，原错误把位深与 HDR 混在一起。三个 3 秒 AVC 试压样本在 1.75 与 3.2 Mbps 均有画质不达标的窗口。
+- 先在 internal/services/compression_test.go 复现并在 compression.go 分开给出 SDR 与 HDR 的处理原因，保持真实 HDR、杜比视界和未知色彩保护。按授权决定是否复用原画。
+
 ## 2026-12-17 16:55 +0800 复核竖屏尺寸并记录 07、10 的实测边界
 - internal/services/transcode.go 与 compression_test.go 统一按显示尺寸写库，带旋转矩阵及附图样本通过。新增 compression_compare_test.go 隔离样本对照入口，docs/视频硬件压缩验收.md 记录参数、计时范围、放行条件与回退方法。更新 .scratch/video-hardware-compression/issues 下十张票据，未实测的验收条件保持未勾选。
 - Apple M2 两路短片组合计节省 13.38%，5 分钟动静混合合成片单列节省 76.23%。短片总体及 1080p 并发速度未达初始目标。无真实片库副本和已连接的目标终端，未开放额外 HEVC 类型，未改生产配置。

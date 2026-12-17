@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -345,5 +346,26 @@ func TestPortraitMP4WithCover(t *testing.T) {
 		if path == covered && r.Metadata["transcode_mode"] != "remux" {
 			t.Fatal("未移除封面流")
 		}
+	}
+}
+
+func TestMain10SDRPlaybackPolicy(t *testing.T) {
+	svc := NewTranscodeService(t.TempDir())
+	src := ffmpeg.VideoProbe{Codec: "hevc", Width: 1920, Height: 1080, Duration: 2554.112, FPS: 29.97, BitrateKbps: 2074, Format: "mov,mp4,m4a,3gp,3g2,mj2", MajorBrand: "mp42", VideoTracks: 1, AudioTrackCount: 1, AudioCodec: "aac", AudioChannels: 2, AudioKbps: 72,
+		Compatibility: ffmpeg.PlaybackCompatibilityProbe{VideoStreamFound: true, Profile: "Main 10", CodecTag: "hvc1", PixelFormat: "yuv420p10le", ColorPrimaries: "bt709", ColorTransfer: "bt709", ColorSpace: "bt709"}}
+	_, err := svc.chooseCompression(src, "short", false)
+	if err == nil || !strings.Contains(err.Error(), "HEVC 10bit SDR") || !strings.Contains(err.Error(), "短视频") || strings.Contains(err.Error(), "HDR") {
+		t.Fatalf("应说明实际的 SDR 兼容限制，得到 %v", err)
+	}
+	svc.ExtraHEVC = map[string]bool{"short": true}
+	d, err := svc.chooseCompression(src, "short", false)
+	if err != nil || !d.opts.CopyVideo || !d.opts.CopyAudio || !reusableMP4(src) {
+		t.Fatal(d, err)
+	}
+	src.Compatibility.ColorTransfer = "smpte2084"
+	src.Compatibility.HDR = true
+	svc.ExtraHEVC = nil
+	if _, err := svc.chooseCompression(src, "short", false); err == nil || !strings.Contains(err.Error(), "HDR") {
+		t.Fatal(err)
 	}
 }

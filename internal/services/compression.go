@@ -116,7 +116,17 @@ func (s *TranscodeService) chooseCompression(p ffmpeg.VideoProbe, typ string, ex
 			return d, fmt.Errorf("高位深或广色域片源缺少色彩标记，已保留输入")
 		}
 		if !d.compatible {
-			return d, fmt.Errorf("未验证此高位深或 HDR 片源的安全播放路径，已保留输入")
+			if c.HDR {
+				return d, fmt.Errorf("当前播放策略无法安全保留 HDR 色彩，已保留输入")
+			}
+			if !hevc && p.Codec == "hevc" && (c.PixelFormat == "yuv420p10le" || c.PixelFormat == "p010le") && c.ColorTransfer == "bt709" && c.ColorPrimaries == "bt709" && c.ColorSpace == "bt709" {
+				label := map[string]string{"short": "短视频", "av": "AV", "drama": "短剧"}[normalizeVideoType(typ)]
+				if label == "" {
+					label = "当前视频类型"
+				}
+				return d, fmt.Errorf("片源为 HEVC 10bit SDR（BT.709），%s尚未启用 HEVC 播放。转为 AVC 会降低位深，已保留原文件", label)
+			}
+			return d, fmt.Errorf("当前播放策略无法安全保留片源位深或色域（%s，%s），已保留输入", p.Codec, c.PixelFormat)
 		}
 		d.copyStream(p, "保护原始位深和色彩")
 		return d, nil
