@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -71,6 +72,14 @@ func main() {
 
 	repo := repository.NewVideoRepository(pool)
 	transSvc := services.NewTranscodeService(cfg.StorageRoot)
+	transSvc.Legacy = cfg.LegacyTranscode
+	transSvc.ExtraHEVC = map[string]bool{}
+	for _, typ := range strings.Split(cfg.HEVCTypes, ",") {
+		typ = strings.TrimSpace(typ)
+		if typ == "short" || typ == "av" || typ == "drama" {
+			transSvc.ExtraHEVC[typ] = true
+		}
+	}
 
 	switch mode {
 	case "server":
@@ -390,6 +399,7 @@ func runWorker(cfg config.Config, repo *repository.VideoRepository, transSvc *se
 	configureContentTranslation(scrapeSvc, cfg)
 	subtitleSvc := services.NewSubtitleService(repo, cfg.StorageRoot, logger)
 	processor := queue.NewProcessor(repo, transSvc, scrapeSvc, subtitleSvc, enqueuer, logger, cfg.StorageRoot)
+	processor.UploadTempDir = cfg.UploadTempDir
 	archivePoolConfig, err := pgxpool.ParseConfig(cfg.PostgresDSN)
 	if err != nil {
 		return fmt.Errorf("parse archive pool config: %w", err)

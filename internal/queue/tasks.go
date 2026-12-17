@@ -117,7 +117,7 @@ type Processor struct {
 	enqueuer      *Enqueuer
 	logger        *slog.Logger
 	storageRoot   string
-	uploadGC      bool
+	UploadTempDir string
 	archiveImport ArchiveExtractService
 	cloudDownload CloudDownload
 	cloudImport   CloudDownloadImport
@@ -129,7 +129,7 @@ type ArchiveExtractService interface {
 }
 
 func NewProcessor(repo *repository.VideoRepository, trans *services.TranscodeService, scrape *services.ScraperService, subtitle *services.SubtitleService, enqueuer *Enqueuer, logger *slog.Logger, storageRoot string) *Processor {
-	return &Processor{repo: repo, trans: trans, scrape: scrape, subtitle: subtitle, enqueuer: enqueuer, logger: logger, storageRoot: storageRoot, uploadGC: true}
+	return &Processor{repo: repo, trans: trans, scrape: scrape, subtitle: subtitle, enqueuer: enqueuer, logger: logger, storageRoot: storageRoot}
 }
 
 func (p *Processor) SetArchiveExtractService(svc ArchiveExtractService) {
@@ -188,11 +188,12 @@ func (p *Processor) HandleTranscode(ctx context.Context, task *asynq.Task) error
 	if err != nil {
 		return err
 	}
-	if video.Status == "ready" || (video.Status == "processing" && !payload.Force) {
-		p.logger.Info("skip duplicate transcode task", "video_id", videoID, "status", video.Status)
+	if video.Status == "ready" {
+		return p.resumeCleanup(ctx, video)
+	}
+	if video.Status == "pending_delete" {
 		return nil
 	}
-
 	inputPath := payload.InputPath
 	if inputPath == "" {
 		inputPath = video.OriginalPath
@@ -201,6 +202,7 @@ func (p *Processor) HandleTranscode(ctx context.Context, task *asynq.Task) error
 		return fmt.Errorf("empty input path for video %s", videoID)
 	}
 
+	started := time.Now()
 	sourcePlaybackProbe, sourcePlaybackProbeErr := services.ProbePlaybackCompatibility(ctx, inputPath)
 	if sourcePlaybackProbeErr != nil {
 		p.logger.Warn("source playback compatibility probe failed", "video_id", videoID, "input_path", inputPath, "error", sourcePlaybackProbeErr)
@@ -210,7 +212,10 @@ func (p *Processor) HandleTranscode(ctx context.Context, task *asynq.Task) error
 	if err != nil {
 		return err
 	}
-	_ = p.repo.UpdateVideoStatus(ctx, videoID, "processing")
+	if err = p.repo.UpdateVideoStatus(ctx, videoID, "processing"); err != nil {
+		p.failPrepared(ctx, video, jobID, err)
+		return err
+	}
 
 	var (
 		lastProgressUpdated time.Time
@@ -290,59 +295,78 @@ func (p *Processor) HandleTranscode(ctx context.Context, task *asynq.Task) error
 		return nil
 	}
 
-	result, transcodeErr := p.trans.Process(ctx, video.ID, inputPath, video.Type, progressHandler)
+	result, transcodeErr := p.trans.Prepare(ctx, video.ID, inputPath, video.Type, services.IsSameFilePath(inputPath, video.TranscodedPath), progressHandler)
 	if transcodeErr != nil {
-		p.finalizeTranscodeFailure(ctx, videoID, jobID, transcodeErr.Error())
-		p.logger.Error("transcode failed", "video_id", videoID, "error", transcodeErr)
+		p.failPrepared(ctx, video, jobID, transcodeErr)
 		return transcodeErr
 	}
-	transcodedFileSize, sizeErr := services.RequiredRegularFileSize(result.TranscodedPath)
-	if sizeErr != nil {
-		p.finalizeTranscodeFailure(ctx, videoID, jobID, sizeErr.Error())
-		return sizeErr
-	}
-
 	thumbPath, metadata := resolveTranscodePersistence(video, result)
-	outputPlaybackProbe, outputPlaybackProbeErr := services.ProbePlaybackCompatibility(ctx, result.TranscodedPath)
-	if outputPlaybackProbeErr != nil {
-		p.logger.Warn("output playback compatibility probe failed", "video_id", videoID, "output_path", result.TranscodedPath, "error", outputPlaybackProbeErr)
+	old := decodeMetadataMap(video.Metadata)
+	// 只沿用仍有效且独立于旧主文件的历史兼容资产。
+	compat, _ := old["compat_transcoded_path"].(string)
+	if compat == "" {
+		profiles, _ := old["playback_profiles"].(map[string]any)
+		legacy, _ := profiles["compat"].(map[string]any)
+		compat, _ = legacy["path"].(string)
 	}
-	metadata[services.PlaybackCompatibilityMetadataKey] = services.BuildPlaybackCompatibilityMetadata(
-		sourcePlaybackProbe,
-		sourcePlaybackProbeErr,
-		outputPlaybackProbe,
-		outputPlaybackProbeErr,
-	)
-	preservedSourcePath, preserveErr := p.preserveEpisodeDolbyVisionSource(video, inputPath, sourcePlaybackProbe, sourcePlaybackProbeErr)
-	if preserveErr != nil {
-		p.logger.Warn("preserve dv source failed, fallback to regular transcode output", "video_id", videoID, "input_path", inputPath, "error", preserveErr)
-		preservedSourcePath = ""
-	}
-	if preservedSourcePath != "" {
-		metadata = services.MergePlaybackCompatibilityMetadata(metadata, map[string]any{
-			"source_playback_path": preservedSourcePath,
-		})
-	}
-	if err := p.repo.UpdateTranscodeResult(ctx, videoID, result.TranscodedPath, thumbPath, transcodedFileSize, result.Duration, result.Width, result.Height, metadata); err != nil {
-		p.finalizeTranscodeFailure(ctx, videoID, jobID, err.Error())
-		return err
-	}
-	if p.subtitle != nil {
-		subtitleInputPath := inputPath
-		if preservedSourcePath != "" {
-			subtitleInputPath = preservedSourcePath
-		}
-		if _, err := p.subtitle.SyncEmbeddedSubtitles(ctx, videoID, subtitleInputPath); err != nil {
-			p.logger.Warn("sync embedded subtitles failed", "video_id", videoID, "input_path", subtitleInputPath, "error", err)
+	delete(metadata, "compat_transcoded_path")
+	delete(metadata, "playback_profiles")
+	delete(metadata, "error")
+	if compat != "" && !services.IsSameFilePath(compat, video.TranscodedPath) && !services.IsSameFilePath(compat, inputPath) {
+		if _, e := services.RequiredRegularFileSize(compat); e == nil {
+			metadata["compat_transcoded_path"] = compat
 		}
 	}
-	if err := p.repo.FinishTranscodingJob(ctx, jobID, "success", ""); err != nil {
-		return err
+	if old["thumbnail_source"] == "manual" && video.ThumbnailPath != "" {
+		thumbPath = video.ThumbnailPath
+		metadata["thumbnail_source"] = "manual"
 	}
-	if (p.uploadGC || shouldDeleteSourceAfterTranscode(video)) && !shouldPreserveEpisodeDolbyVisionSource(video.Type, sourcePlaybackProbe, sourcePlaybackProbeErr) {
-		_ = os.Remove(video.OriginalPath)
+	if thumbPath != result.ThumbnailPath {
+		_ = os.Remove(result.ThumbnailPath)
 	}
-
+	// 旧播放文件通常已移除内嵌字幕，重转码必须保留既有外置资产。
+	if p.subtitle != nil && video.TranscodedPath == "" {
+		if _, e := p.subtitle.SyncEmbeddedSubtitles(ctx, videoID, inputPath); e != nil {
+			_ = os.Remove(result.TranscodedPath)
+			_ = os.Remove(result.ThumbnailPath)
+			cause := fmt.Errorf("无法读取内嵌字幕，已保留输入: %w", e)
+			p.failPrepared(ctx, video, jobID, cause)
+			return cause
+		}
+	}
+	cleanup := p.retiredFiles(video, result.TranscodedPath, thumbPath)
+	delete(metadata, "transcode_cleanup")
+	if len(cleanup) > 0 {
+		metadata["transcode_cleanup"] = cleanup
+	}
+	if summary, ok := metadata["compression"].(map[string]any); ok {
+		summary["job_id"] = jobID
+		summary["elapsed_ms"] = time.Since(started).Milliseconds()
+	}
+	size, publishErr := services.RequiredRegularFileSize(result.TranscodedPath)
+	if publishErr == nil {
+		publishErr = p.repo.PublishTranscode(ctx, videoID, jobID, result.TranscodedPath, thumbPath, size, result.Duration, result.Width, result.Height, metadata)
+	}
+	if publishErr != nil {
+		// 连接中断时提交结果可能未知，先回读，不能误删刚生效的文件。
+		recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		current, e := p.repo.GetVideoByID(recovery, videoID)
+		if e != nil {
+			return publishErr
+		}
+		if current.TranscodedPath != result.TranscodedPath {
+			_ = os.Remove(result.TranscodedPath)
+			_ = os.Remove(result.ThumbnailPath)
+			p.failPrepared(recovery, video, jobID, publishErr)
+			return publishErr
+		}
+	}
+	if len(cleanup) > 0 {
+		if e := p.cleanupRetired(ctx, videoID, result.TranscodedPath, cleanup, started); e != nil {
+			return e
+		}
+	}
 	p.logger.Info("transcode completed", "video_id", videoID, "output", result.TranscodedPath)
 	return nil
 }

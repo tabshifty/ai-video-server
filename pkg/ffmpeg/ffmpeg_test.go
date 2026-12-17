@@ -39,7 +39,7 @@ func TestBuildTranscodeVideoArgsDropsChangedAudioFramesBeforeInput(t *testing.T)
 }
 
 func TestBuildTranscodeVideoArgsForHevcPrimary(t *testing.T) {
-	args := buildTranscodeVideoArgs("/tmp/in.mov", "/tmp/out.mp4", TranscodeProfileHEVCPrimary, TranscodeOptions{CRF: "23", SpatialAQ: true})
+	args := buildTranscodeVideoArgs("/tmp/in.mov", "/tmp/out.mp4", TranscodeProfileHEVCPrimary, TranscodeOptions{SpatialAQ: true})
 
 	assertArgPair(t, args, "-c:v", "hevc_videotoolbox")
 	assertArgPair(t, args, "-max_error_rate", "1.0")
@@ -49,7 +49,8 @@ func TestBuildTranscodeVideoArgsForHevcPrimary(t *testing.T) {
 	assertArgPair(t, args, "-tag:v", "hvc1")
 	assertArgPair(t, args, "-allow_sw", "0")
 	assertArgPair(t, args, "-spatial_aq", "1")
-	assertArgPair(t, args, "-crf", "23")
+	assertArgAbsent(t, args, "-crf")
+	assertArgPair(t, args, "-b:v", "4000k")
 	assertArgPair(t, args, "-map", "0:V:0")
 	assertArgPairAbsent(t, args, "-map", "0:v:0")
 	assertArgPair(t, args, "-map", "0:a:0?")

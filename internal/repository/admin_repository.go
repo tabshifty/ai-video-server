@@ -288,10 +288,6 @@ WHERE id=$1
 }
 
 func (r *VideoRepository) AdminUpdateVideo(ctx context.Context, videoID uuid.UUID, title, description, thumbnail string, tags []string, metadata map[string]any, targetType string, actorIDs []uuid.UUID, actorNames []string, updateActors bool, collectionIDs []uuid.UUID, updateCollections bool, imageCollectionID *uuid.UUID, updateImageCollection bool, requestedStatus string) error {
-	raw, err := json.Marshal(metadata)
-	if err != nil {
-		return fmt.Errorf("marshal admin metadata: %w", err)
-	}
 	if updateImageCollection {
 		rawIDs := make([]uuid.UUID, 0, 1)
 		if imageCollectionID != nil {
@@ -317,9 +313,18 @@ func (r *VideoRepository) AdminUpdateVideo(ctx context.Context, videoID uuid.UUI
 	if err := json.Unmarshal(video.Metadata, &currentMetadata); err != nil {
 		return fmt.Errorf("读取现有视频元数据失败: %w", err)
 	}
+	if metadata == nil {
+		metadata = map[string]any{}
+	}
+	for _, key := range []string{"compression", "transcode_cleanup"} {
+		delete(metadata, key)
+		if value, ok := currentMetadata[key]; ok {
+			metadata[key] = value
+		}
+	}
 	if revision, ok := currentMetadata["playback_file_revision"].(string); ok && revision != "" {
 		if metadata["playback_file_revision"] != revision {
-			return fmt.Errorf("视频方向已更新，请刷新详情后再保存")
+			return fmt.Errorf("播放文件已更新，请刷新详情后再保存")
 		}
 		// File-owned metadata cannot be rolled back by an older open admin form.
 		for _, key := range []string{"playback_path", "playback_codec", "codec", "playback_compat", "direction_rotation", "thumbnail_source"} {
@@ -327,10 +332,10 @@ func (r *VideoRepository) AdminUpdateVideo(ctx context.Context, videoID uuid.UUI
 				metadata[key] = value
 			}
 		}
-		raw, err = json.Marshal(metadata)
-		if err != nil {
-			return err
-		}
+	}
+	raw, err := json.Marshal(metadata)
+	if err != nil {
+		return err
 	}
 
 	nextType := strings.ToLower(strings.TrimSpace(targetType))
@@ -775,7 +780,9 @@ SELECT
   t.processed_seconds,
   t.remaining_seconds,
   t.progress_percent,
-  t.progress_updated_at
+  t.progress_updated_at,
+  CASE WHEN t.status='success' AND v.metadata#>>'{compression,job_id}'=t.id::text
+       THEN v.metadata->'compression' END
 FROM transcoding_jobs t
 LEFT JOIN videos v ON v.id = t.video_id
 WHERE %s
@@ -821,6 +828,7 @@ func (r *VideoRepository) AdminListTranscodingTasks(ctx context.Context, status 
 			&remaining,
 			&progress,
 			&progressUpdatedAt,
+			&item.Compression,
 		); err != nil {
 			return nil, 0, fmt.Errorf("scan task: %w", err)
 		}

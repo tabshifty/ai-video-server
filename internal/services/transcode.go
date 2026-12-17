@@ -1,10 +1,8 @@
 package services
 
 import (
-	"context"
 	"fmt"
 	"math"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -26,6 +24,8 @@ type TranscodeResult struct {
 // TranscodeService performs ffmpeg processing for uploaded videos.
 type TranscodeService struct {
 	storageRoot string
+	Legacy      bool
+	ExtraHEVC   map[string]bool
 }
 
 // TranscodeProgress represents realtime transcode progress.
@@ -37,8 +37,8 @@ type TranscodeProgress struct {
 }
 
 const (
-	transcodeModeBitrate     = "bitrate"
-	transcodeModeCRFFallback = "crf_fallback"
+	transcodeModeBitrate  = "bitrate"
+	transcodeModeFallback = "bitrate_fallback"
 
 	transcodeProfileHEVCLongform = "hevc_longform"
 	transcodeProfileAVCCompat    = "avc_compat"
@@ -52,7 +52,6 @@ const (
 
 type transcodePlan struct {
 	Mode                string
-	CRF                 string
 	ResolutionTier      string
 	SourceBitrateKbps   int
 	TargetBitrateKbps   int
@@ -74,103 +73,6 @@ func NewTranscodeService(storageRoot string) *TranscodeService {
 	return &TranscodeService{storageRoot: storageRoot}
 }
 
-func (s *TranscodeService) Process(ctx context.Context, videoID uuid.UUID, inputPath, typ string, progressHandler func(TranscodeProgress)) (TranscodeResult, error) {
-	outputDir := filepath.Join(s.storageRoot, "videos", videoID.String())
-	if err := os.MkdirAll(outputDir, 0o755); err != nil {
-		return TranscodeResult{}, fmt.Errorf("create output dir: %w", err)
-	}
-
-	outputProfile := chooseTranscodeOutputProfile(outputDir, typ)
-	outputPath := outputProfile.Path
-	thumbPath := filepath.Join(outputDir, "thumb.jpg")
-	sourcePath := inputPath
-	cleanupSourceCopy := func() {}
-	if IsSameFilePath(inputPath, outputPath) {
-		sourcePath = buildTranscodeOutputTempPath(filepath.Join(outputDir, "source-copy.mp4"))
-		if err := ffmpeg.CopyFile(sourcePath, inputPath); err != nil {
-			return TranscodeResult{}, fmt.Errorf("copy stable transcode input: %w", err)
-		}
-		cleanupSourceCopy = func() {
-			_ = os.Remove(sourcePath)
-		}
-	}
-	defer cleanupSourceCopy()
-	transcodeOutputPath := outputPath
-	useTempOutput := IsSameFilePath(inputPath, outputPath)
-	if useTempOutput {
-		transcodeOutputPath = buildTranscodeOutputTempPath(outputPath)
-	}
-
-	inputProbe, inputProbeErr := ffmpeg.Probe(ctx, sourcePath)
-	if inputProbeErr == nil && inputProbe.AudioTrackCount > 0 && inputProbe.AudioStreamIndex == nil {
-		return TranscodeResult{}, fmt.Errorf("源文件包含音频，但没有可识别编码的音轨，无法保留声音")
-	}
-	sourceDurationSeconds := probeDurationSeconds(inputProbe.Duration)
-	plan := buildTranscodePlan(inputProbe, inputProbeErr, typ)
-	if progressHandler != nil && sourceDurationSeconds > 0 {
-		progressHandler(TranscodeProgress{
-			SourceDurationSeconds: sourceDurationSeconds,
-			ProcessedSeconds:      0,
-			RemainingSeconds:      sourceDurationSeconds,
-			ProgressPercent:       0,
-		})
-	}
-	transcodeOptions := ffmpeg.TranscodeOptions{
-		CRF:               plan.CRF,
-		VideoBitrateKbps:  plan.TargetBitrateKbps,
-		SourceDuration:    sourceDurationSeconds,
-		SourceWidth:       inputProbe.Width,
-		SourceHeight:      inputProbe.Height,
-		MaxVideoDimension: outputProfile.MaxVideoDimension,
-		SpatialAQ:         outputProfile.SpatialAQ,
-		AudioStreamIndex:  inputProbe.AudioStreamIndex,
-		ProgressHandler: func(progress ffmpeg.TranscodeProgress) {
-			if progressHandler == nil {
-				return
-			}
-			progressHandler(TranscodeProgress{
-				SourceDurationSeconds: progress.SourceDurationSeconds,
-				ProcessedSeconds:      progress.ProcessedSeconds,
-				RemainingSeconds:      progress.RemainingSeconds,
-				ProgressPercent:       progress.ProgressPercent,
-			})
-		},
-	}
-	if plan.Mode == transcodeModeCRFFallback {
-		transcodeOptions.VideoBitrateKbps = 0
-	}
-	if err := ffmpeg.TranscodeVideo(ctx, sourcePath, transcodeOutputPath, outputProfile.FFmpegProfile, transcodeOptions); err != nil {
-		if useTempOutput {
-			_ = os.Remove(transcodeOutputPath)
-		}
-		return TranscodeResult{}, err
-	}
-	if useTempOutput {
-		if err := replaceOutputFile(transcodeOutputPath, outputPath); err != nil {
-			_ = os.Remove(transcodeOutputPath)
-			return TranscodeResult{}, fmt.Errorf("replace transcode output file: %w", err)
-		}
-	}
-	if err := ffmpeg.Thumbnail(ctx, outputPath, thumbPath); err != nil {
-		return TranscodeResult{}, err
-	}
-	probe, probeErr := ffmpeg.Probe(ctx, outputPath)
-	duration, width, height, metadata := resolveProbeFields(probe, probeErr, plan)
-	outputProfile.Path = outputPath
-	for key, value := range buildPlaybackMetadata(outputProfile) {
-		metadata[key] = value
-	}
-
-	return TranscodeResult{
-		TranscodedPath: outputPath,
-		ThumbnailPath:  thumbPath,
-		Duration:       duration,
-		Width:          width,
-		Height:         height,
-		Metadata:       metadata,
-	}, nil
-}
-
 func resolveProbeFields(probe ffmpeg.VideoProbe, probeErr error, plan transcodePlan) (duration, width, height int, metadata map[string]any) {
 	duration = 0
 	width = 0
@@ -189,9 +91,6 @@ func resolveProbeFields(probe ffmpeg.VideoProbe, probeErr error, plan transcodeP
 	metadata["audio_channels"] = audioChannels
 	metadata["audio_track_count"] = probe.AudioTrackCount
 	metadata["audio_downmixed"] = audioDownmixed
-	if plan.Mode == transcodeModeCRFFallback {
-		metadata["crf"] = plan.CRF
-	}
 	if probeErr != nil {
 		metadata["probe_error"] = probeErr.Error()
 		return duration, width, height, metadata
@@ -243,11 +142,10 @@ func probeDurationSeconds(duration float64) int {
 func buildTranscodePlan(probe ffmpeg.VideoProbe, probeErr error, videoType string) transcodePlan {
 	profile := chooseTranscodeProfileName(videoType)
 	defaultPlan := transcodePlan{
-		Mode:                transcodeModeCRFFallback,
-		CRF:                 chooseCRF(videoType),
+		Mode:                transcodeModeFallback,
 		ResolutionTier:      classifyResolutionTier(probe.Width, probe.Height),
 		SourceBitrateKbps:   probe.BitrateKbps,
-		TargetBitrateKbps:   0,
+		TargetBitrateKbps:   4000,
 		BitrateCapped:       false,
 		SourceAudioChannels: probe.AudioChannels,
 		TranscodeProfile:    profile,
@@ -258,7 +156,6 @@ func buildTranscodePlan(probe ffmpeg.VideoProbe, probeErr error, videoType strin
 	target, tier, capped := decideVideoBitrate(videoType, probe.Width, probe.Height, probe.BitrateKbps)
 	return transcodePlan{
 		Mode:                transcodeModeBitrate,
-		CRF:                 chooseCRF(videoType),
 		ResolutionTier:      tier,
 		SourceBitrateKbps:   probe.BitrateKbps,
 		TargetBitrateKbps:   target,
@@ -312,15 +209,6 @@ func classifyResolutionTier(width, height int) string {
 	return resolutionTierOther
 }
 
-func chooseCRF(videoType string) string {
-	switch normalizeVideoType(videoType) {
-	case "short":
-		return "26"
-	default:
-		return "23"
-	}
-}
-
 func chooseTranscodeOutputProfile(outputDir, videoType string) transcodeOutputProfile {
 	if isLongformVideoType(videoType) {
 		return transcodeOutputProfile{
@@ -328,7 +216,7 @@ func chooseTranscodeOutputProfile(outputDir, videoType string) transcodeOutputPr
 			PlaybackCodec:    "hevc",
 			TranscodeProfile: transcodeProfileHEVCLongform,
 			FFmpegProfile:    ffmpeg.TranscodeProfileHEVCPrimary,
-			SpatialAQ:        true,
+			SpatialAQ:        false,
 		}
 	}
 	return transcodeOutputProfile{
@@ -392,12 +280,4 @@ func buildTranscodeOutputTempPath(target string) string {
 		base = "video"
 	}
 	return filepath.Join(filepath.Dir(target), fmt.Sprintf(".%s.retranscode.%s%s", base, uuid.NewString(), ext))
-}
-
-func replaceOutputFile(tempPath, outputPath string) error {
-	if err := os.Rename(tempPath, outputPath); err == nil {
-		return nil
-	}
-	_ = os.Remove(outputPath)
-	return os.Rename(tempPath, outputPath)
 }

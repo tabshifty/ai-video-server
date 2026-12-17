@@ -97,21 +97,18 @@ func TestDecideVideoBitrate(t *testing.T) {
 	}
 }
 
-func TestBuildTranscodePlanWithoutSourceBitrateFallsBackToCRF(t *testing.T) {
+func TestBuildTranscodePlanWithoutSourceBitrateUsesFallbackBitrate(t *testing.T) {
 	plan := buildTranscodePlan(ffmpeg.VideoProbe{
 		Width:       1920,
 		Height:      1080,
 		BitrateKbps: 0,
 	}, nil, "movie")
 
-	if plan.Mode != transcodeModeCRFFallback {
+	if plan.Mode != transcodeModeFallback {
 		t.Fatalf("expected fallback mode, got=%s", plan.Mode)
 	}
-	if plan.CRF != "23" {
-		t.Fatalf("expected crf=23, got=%s", plan.CRF)
-	}
-	if plan.TargetBitrateKbps != 0 {
-		t.Fatalf("expected target bitrate 0 in fallback mode, got=%d", plan.TargetBitrateKbps)
+	if plan.TargetBitrateKbps != 4000 {
+		t.Fatalf("expected target bitrate 4000 in fallback mode, got=%d", plan.TargetBitrateKbps)
 	}
 	if plan.TranscodeProfile != transcodeProfileHEVCLongform {
 		t.Fatalf("expected hevc longform profile, got=%s", plan.TranscodeProfile)
@@ -145,9 +142,6 @@ func TestBuildTranscodePlanLongformUsesBitrateStrategyWhenSourceBitrateKnown(t *
 
 			if plan.Mode != transcodeModeBitrate {
 				t.Fatalf("expected bitrate mode, got=%s", plan.Mode)
-			}
-			if plan.CRF != "23" {
-				t.Fatalf("expected crf=23, got=%s", plan.CRF)
 			}
 			if plan.TargetBitrateKbps != tt.wantKbps {
 				t.Fatalf("expected target bitrate %d, got=%d", tt.wantKbps, plan.TargetBitrateKbps)
@@ -188,8 +182,8 @@ func TestBuildTranscodePlanNonLongformKeepsBitrateStrategy(t *testing.T) {
 
 func TestResolveProbeFieldsWithProbeErrorUsesDefaults(t *testing.T) {
 	plan := transcodePlan{
-		Mode:              transcodeModeCRFFallback,
-		CRF:               "23",
+		Mode: transcodeModeFallback,
+
 		ResolutionTier:    resolutionTierOther,
 		SourceBitrateKbps: 0,
 		TargetBitrateKbps: 0,
@@ -203,14 +197,11 @@ func TestResolveProbeFieldsWithProbeErrorUsesDefaults(t *testing.T) {
 	if metadata["codec"] != "unknown" {
 		t.Fatalf("expected codec unknown, got %v", metadata["codec"])
 	}
-	if metadata["transcode_mode"] != transcodeModeCRFFallback {
+	if metadata["transcode_mode"] != transcodeModeFallback {
 		t.Fatalf("expected transcode_mode fallback, got=%v", metadata["transcode_mode"])
 	}
 	if metadata["transcode_profile"] != transcodeProfileAVCCompat {
 		t.Fatalf("expected transcode_profile avc compat, got %v", metadata["transcode_profile"])
-	}
-	if metadata["crf"] != "23" {
-		t.Fatalf("expected crf=23, got %v", metadata["crf"])
 	}
 	if metadata["audio_codec"] != "aac" {
 		t.Fatalf("expected audio_codec aac, got %v", metadata["audio_codec"])
@@ -406,8 +397,8 @@ func TestChooseTranscodeOutputProfileUsesHEVCForLongform(t *testing.T) {
 			if profile.FFmpegProfile != ffmpeg.TranscodeProfileHEVCPrimary {
 				t.Fatalf("expected ffmpeg hevc profile, got=%s", profile.FFmpegProfile)
 			}
-			if !profile.SpatialAQ {
-				t.Fatalf("expected spatial aq enabled for longform")
+			if profile.SpatialAQ {
+				t.Fatalf("未验证设备支持时不要启用空间自适应量化")
 			}
 			if profile.MaxVideoDimension != 0 {
 				t.Fatalf("did not expect max dimension for hevc longform, got=%d", profile.MaxVideoDimension)

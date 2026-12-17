@@ -719,6 +719,11 @@ func (a *API) AdminRetranscodeVideo(c *gin.Context) {
 		TargetFormat: "mp4",
 	}
 	if err := a.enqueuer.EnqueueTranscode(payload); err != nil {
+		recovery, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 5*time.Second)
+		defer cancel()
+		if restore := a.repo.UpdateVideoStatus(recovery, videoID, video.Status); restore != nil {
+			err = errors.Join(err, restore)
+		}
 		response.Error(c, 1014, err.Error())
 		return
 	}

@@ -48,6 +48,8 @@ type Config struct {
 	AVScraperThePornDBAPIToken  string
 	AVScraperThePornDBNoHash    bool
 	MaxTranscodeWorkers         int
+	LegacyTranscode             bool
+	HEVCTypes                   string
 	AsynqQueue                  string
 	ArchiveExtractQueue         string
 	CloudDownloadQueue          string
@@ -125,6 +127,8 @@ func Load() (Config, error) {
 		CloudIngestQueue:            strings.TrimSpace(getEnv("CLOUD_INGEST_QUEUE", "cloud-ingest")),
 		CloudDownloadConcurrency:    getIntEnv("CLOUD_DOWNLOAD_CONCURRENCY", 2),
 		ArchiveExtractWorkers:       getIntEnv("ARCHIVE_EXTRACT_WORKERS", 1),
+		LegacyTranscode:             getBoolEnv("TRANSCODE_LEGACY", false),
+		HEVCTypes:                   getEnv("TRANSCODE_HEVC_TYPES", ""),
 		MaxTranscodeWorkers:         getIntEnv("MAX_TRANSCODE_WORKERS", 2),
 		TranscodeTaskTimeout:        time.Duration(getIntEnv("TRANSCODE_TASK_TIMEOUT_MINUTES", 360)) * time.Minute,
 		TelegramAPIID:               getIntEnv("TELEGRAM_API_ID", 0),

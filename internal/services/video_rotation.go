@@ -379,6 +379,7 @@ func automaticRotationThumbnail(path string) bool {
 	if path == "" || base == "thumb.jpg" {
 		return true
 	}
+	base = strings.Replace(base, "transcode-", "rotation-", 1)
 	if !strings.HasPrefix(base, "rotation-") || !strings.HasSuffix(base, ".jpg") {
 		return false
 	}
@@ -410,7 +411,11 @@ func (s *VideoRotationService) ownedOutput(j models.VideoRotationJob) error {
 	return nil
 }
 func (s *VideoRotationService) ownedPath(id uuid.UUID, path string) error {
-	base, err := filepath.Abs(filepath.Join(s.root, "videos", id.String()))
+	return CheckVideoOwnedPath(s.root, id, path)
+}
+
+func CheckVideoOwnedPath(root string, id uuid.UUID, path string) error {
+	base, err := filepath.Abs(filepath.Join(root, "videos", id.String()))
 	if err != nil {
 		return err
 	}
@@ -426,7 +431,7 @@ func (s *VideoRotationService) ownedPath(id uuid.UUID, path string) error {
 	if err != nil {
 		return err
 	}
-	trustedRoot, err := filepath.Abs(filepath.Join(s.root, "videos"))
+	trustedRoot, err := filepath.Abs(filepath.Join(root, "videos"))
 	if err != nil {
 		return err
 	}

@@ -451,6 +451,11 @@ DO UPDATE SET watch_seconds = EXCLUDED.watch_seconds, updated_at = NOW()
 }
 
 func (r *VideoRepository) UpdateTranscodeResult(ctx context.Context, videoID uuid.UUID, transcodedPath, thumbPath string, transcodedFileSize int64, duration, width, height int, metadata map[string]any) error {
+	return r.PublishTranscode(ctx, videoID, 0, transcodedPath, thumbPath, transcodedFileSize, duration, width, height, metadata)
+}
+
+// PublishTranscode 将播放切换与任务成功置于同一事务，失败时保留旧路径。
+func (r *VideoRepository) PublishTranscode(ctx context.Context, videoID uuid.UUID, jobID int64, transcodedPath, thumbPath string, transcodedFileSize int64, duration, width, height int, metadata map[string]any) error {
 	if transcodedFileSize <= 0 {
 		return fmt.Errorf("transcoded file size must be positive")
 	}
@@ -458,14 +463,48 @@ func (r *VideoRepository) UpdateTranscodeResult(ctx context.Context, videoID uui
 	if err != nil {
 		return fmt.Errorf("marshal metadata: %w", err)
 	}
-	_, err = r.pool.Exec(ctx, `
-UPDATE videos
-SET transcoded_path=$2, thumbnail_path=$3, transcoded_file_size=$4, duration_seconds=$5, width=$6, height=$7, metadata=$8, status='ready', updated_at=NOW()
-WHERE id=$1`, videoID, transcodedPath, thumbPath, transcodedFileSize, duration, width, height, metaRaw)
+	tx, err := r.pool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("update transcode result: %w", err)
+		return err
 	}
-	return nil
+	defer tx.Rollback(context.WithoutCancel(ctx))
+	tag, err := tx.Exec(ctx, `
+UPDATE videos
+SET transcoded_path=$2, thumbnail_path=$3, transcoded_file_size=$4, duration_seconds=$5, width=$6, height=$7, metadata=$8, status='ready', updated_at=NOW(),
+ original_path=CASE WHEN $9::bigint>0 THEN '' ELSE original_path END
+WHERE id=$1 AND status<>'pending_delete'`, videoID, transcodedPath, thumbPath, transcodedFileSize, duration, width, height, metaRaw, jobID)
+	if err != nil {
+		return fmt.Errorf("更新播放文件失败: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("视频已删除或待删除")
+	}
+	if jobID > 0 {
+		tag, err = tx.Exec(ctx, finishJobSQL+" AND video_id=$4 AND status='running'", jobID, "success", "", videoID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return fmt.Errorf("转码任务已结束")
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+func (r *VideoRepository) ClearTranscodeCleanup(ctx context.Context, id uuid.UUID, playback string, elapsed int64) error {
+	_, err := r.pool.Exec(ctx, `UPDATE videos SET metadata=CASE WHEN $3::bigint>0 THEN
+ jsonb_set(metadata-'transcode_cleanup','{compression,elapsed_ms}',to_jsonb($3::bigint))
+ ELSE metadata-'transcode_cleanup' END WHERE id=$1 AND transcoded_path=$2`, id, playback, elapsed)
+	return err
+}
+
+func (r *VideoRepository) TranscodeReferenced(ctx context.Context, id uuid.UUID, path string) (bool, error) {
+	var used bool
+	err := r.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM videos WHERE original_path=$1 OR transcoded_path=$1 OR thumbnail_path=$1 OR
+  strpos((CASE WHEN id=$2 THEN metadata-'transcode_cleanup' ELSE metadata END)::text,$1)>0)
+ OR EXISTS (SELECT 1 FROM video_subtitles WHERE stored_path=$1)
+ OR EXISTS (SELECT 1 FROM images WHERE original_path=$1 OR stored_path=$1)`, path, id).Scan(&used)
+	return used, err
 }
 
 func (r *VideoRepository) ListTranscodedVideoFiles(ctx context.Context, afterID uuid.UUID, limit int) ([]TranscodedVideoFile, error) {
@@ -1164,8 +1203,7 @@ WHERE id = $1
 	return nil
 }
 
-func (r *VideoRepository) FinishTranscodingJob(ctx context.Context, jobID int64, status, errMsg string) error {
-	_, err := r.pool.Exec(ctx, `
+const finishJobSQL = `
 UPDATE transcoding_jobs
 SET status = $2::text,
     error_message = $3::text,
@@ -1184,7 +1222,10 @@ SET status = $2::text,
         ELSE progress_percent
     END,
     progress_updated_at = NOW()
-WHERE id = $1`, jobID, status, errMsg)
+WHERE id = $1`
+
+func (r *VideoRepository) FinishTranscodingJob(ctx context.Context, jobID int64, status, errMsg string) error {
+	_, err := r.pool.Exec(ctx, finishJobSQL, jobID, status, errMsg)
 	if err != nil {
 		return fmt.Errorf("finish transcoding job: %w", err)
 	}

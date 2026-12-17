@@ -23,7 +23,10 @@ type VideoProbe struct {
 	FPS           float64
 	Rotation      int
 	Format        string
+	MajorBrand    string
+	VideoTracks   int
 	AudioKbps     int
+	VideoDuration float64
 	AudioDuration float64
 	BitrateSource string
 	Compatibility PlaybackCompatibilityProbe
@@ -67,13 +70,15 @@ type SubtitleProbe struct {
 
 // TranscodeOptions controls video transcoding behavior.
 type TranscodeOptions struct {
-	CRF               string
-	VideoBitrateKbps  int
-	SourceDuration    int
-	SourceWidth       int
-	SourceHeight      int
-	MaxVideoDimension int
-	SpatialAQ         bool
+	CopyVideo, CopyAudio        bool
+	AudioKbps                   int
+	SampleStart, SampleDuration float64
+	VideoBitrateKbps            int
+	SourceDuration              int
+	SourceWidth                 int
+	SourceHeight                int
+	MaxVideoDimension           int
+	SpatialAQ                   bool
 	// AudioStreamIndex selects a probed audio stream; nil retains optional first audio.
 	AudioStreamIndex *int
 	ProgressHandler  func(TranscodeProgress)
@@ -113,8 +118,11 @@ func buildTranscodeVideoArgs(inputPath, outputPath string, profile TranscodeProf
 		audioMap = fmt.Sprintf("0:a:%d", *options.AudioStreamIndex)
 		dropChanged = fmt.Sprintf("-drop_changed:a:%d", *options.AudioStreamIndex)
 	}
-	args := []string{
-		"-y",
+	args := []string{"-y"}
+	if options.SampleDuration > 0 {
+		args = append(args, "-ss", fmt.Sprint(options.SampleStart), "-t", fmt.Sprint(options.SampleDuration))
+	}
+	args = append(args,
 		"-max_error_rate", "1.0",
 		"-fflags", "+discardcorrupt",
 		"-err_detect", "ignore_err",
@@ -123,39 +131,44 @@ func buildTranscodeVideoArgs(inputPath, outputPath string, profile TranscodeProf
 		"-i", inputPath,
 		"-map", "0:V:0",
 		"-map", audioMap,
-	}
-	if scaleFilter := buildMaxDimensionScaleFilter(options.SourceWidth, options.SourceHeight, options.MaxVideoDimension); scaleFilter != "" {
-		args = append(args, "-vf", scaleFilter)
-	}
-	args = append(args,
-		"-c:v", encoder,
-		"-pix_fmt", "yuv420p",
-		"-allow_sw", "0",
 	)
-	switch profile {
-	case TranscodeProfileHEVCPrimary:
-		args = append(args, "-tag:v", "hvc1")
-		if options.SpatialAQ {
-			args = append(args, "-spatial_aq", "1")
-		}
-	}
-	if options.VideoBitrateKbps > 0 {
-		bitrate := strconv.Itoa(options.VideoBitrateKbps) + "k"
-		args = append(args,
-			"-b:v", bitrate,
-			"-maxrate", strconv.Itoa(options.VideoBitrateKbps*2)+"k",
-			"-bufsize", strconv.Itoa(options.VideoBitrateKbps*4)+"k",
-		)
+	if options.CopyVideo {
+		args = append(args, "-c:v", "copy")
 	} else {
-		crf := strings.TrimSpace(options.CRF)
-		if crf == "" {
-			crf = "23"
+		if scaleFilter := buildMaxDimensionScaleFilter(options.SourceWidth, options.SourceHeight, options.MaxVideoDimension); scaleFilter != "" {
+			args = append(args, "-vf", scaleFilter)
 		}
-		args = append(args, "-crf", crf)
+		args = append(args,
+			"-c:v", encoder,
+			"-pix_fmt", "yuv420p",
+			"-allow_sw", "0",
+		)
+		switch profile {
+		case TranscodeProfileHEVCPrimary:
+			args = append(args, "-tag:v", "hvc1")
+			if options.SpatialAQ {
+				args = append(args, "-spatial_aq", "1")
+			}
+		}
+		if options.VideoBitrateKbps <= 0 {
+			options.VideoBitrateKbps = 4000
+		}
+		args = append(args, "-b:v", strconv.Itoa(options.VideoBitrateKbps)+"k", "-maxrate", strconv.Itoa(options.VideoBitrateKbps*2)+"k", "-bufsize", strconv.Itoa(options.VideoBitrateKbps*4)+"k")
+	}
+	if options.CopyVideo && profile == TranscodeProfileHEVCPrimary {
+		args = append(args, "-tag:v", "hvc1")
+	}
+	if options.SampleDuration > 0 {
+		args = append(args, "-an")
+	} else if options.CopyAudio {
+		args = append(args, "-c:a", "copy")
+	} else {
+		if options.AudioKbps == 0 {
+			options.AudioKbps = 128
+		}
+		args = append(args, "-c:a", "aac", "-b:a", strconv.Itoa(options.AudioKbps)+"k")
 	}
 	args = append(args,
-		"-c:a", "aac",
-		"-b:a", "128k",
 		"-movflags", "+faststart",
 		"-progress", "pipe:1",
 		"-nostats",
@@ -370,7 +383,7 @@ func ThumbnailAt(ctx context.Context, inputPath, outputPath string, atSeconds fl
 func Probe(ctx context.Context, inputPath string) (VideoProbe, error) {
 	cmd := exec.CommandContext(ctx, "ffprobe",
 		"-v", "error",
-		"-show_entries", "stream=codec_type,width,height,codec_name,bit_rate,channels,duration,avg_frame_rate,codec_tag_string,profile,pix_fmt,color_transfer,color_primaries,color_space:stream_disposition=attached_pic,timed_thumbnails,still_image:stream_side_data=side_data_type,rotation,dv_profile,dv_level,dv_bl_signal_compatibility_id:format=duration,bit_rate,format_name",
+		"-show_entries", "stream=codec_type,width,height,codec_name,bit_rate,channels,duration,avg_frame_rate,codec_tag_string,profile,pix_fmt,color_transfer,color_primaries,color_space:stream_disposition=attached_pic,timed_thumbnails,still_image:stream_side_data=side_data_type,rotation,dv_profile,dv_level,dv_bl_signal_compatibility_id:format=duration,bit_rate,format_name:format_tags=major_brand",
 		"-of", "json",
 		inputPath,
 	)
@@ -406,7 +419,10 @@ func parseProbeOutput(raw []byte) (VideoProbe, error) {
 			Channels  int    `json:"channels"`
 		} `json:"streams"`
 		Format struct {
-			Name     string `json:"format_name"`
+			Name string `json:"format_name"`
+			Tags struct {
+				MajorBrand string `json:"major_brand"`
+			} `json:"tags"`
 			Duration string `json:"duration"`
 			BitRate  string `json:"bit_rate"`
 		} `json:"format"`
@@ -419,12 +435,13 @@ func parseProbeOutput(raw []byte) (VideoProbe, error) {
 	if err != nil {
 		return VideoProbe{}, err
 	}
-	probe := VideoProbe{Compatibility: compat, Format: payload.Format.Name, BitrateSource: "unknown"}
+	probe := VideoProbe{Compatibility: compat, Format: payload.Format.Name, MajorBrand: strings.TrimSpace(payload.Format.Tags.MajorBrand), BitrateSource: "unknown"}
 	remaining := parseBitrateBits(payload.Format.BitRate)
 	found := false
 	for _, stream := range payload.Streams {
 		switch strings.TrimSpace(stream.CodecType) {
 		case "video":
+			probe.VideoTracks++
 			if stream.Disposition.cover() {
 				continue
 			}
@@ -433,6 +450,7 @@ func parseProbeOutput(raw []byte) (VideoProbe, error) {
 				continue
 			}
 			found = true
+			probe.VideoDuration, _ = strconv.ParseFloat(stream.Duration, 64)
 			probe.Width, probe.Height = stream.Width, stream.Height
 			probe.Codec = strings.ToLower(strings.TrimSpace(stream.CodecName))
 			probe.BitrateKbps = parseBitrateKbps(stream.BitRate, "")

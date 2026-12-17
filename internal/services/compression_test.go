@@ -1,0 +1,319 @@
+package services
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"video-server/pkg/ffmpeg"
+)
+
+func TestCompatiblePlayback(t *testing.T) {
+	if _, e := exec.LookPath("ffmpeg"); e != nil {
+		t.Skip(e)
+	}
+	for _, tc := range []struct{ ext, audio, mode string }{{"mp4", "aac", "reuse"}, {"mkv", "aac", "remux"}, {"mov", "pcm_s16le", "audio"}} {
+		t.Run(tc.mode, func(t *testing.T) {
+			root := t.TempDir()
+			id := uuid.New()
+			dir := filepath.Join(root, "videos", id.String())
+			if err := os.MkdirAll(dir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			src := filepath.Join(dir, "video-avc."+tc.ext)
+			if out, e := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=size=320x240:rate=24", "-f", "lavfi", "-i", "sine=frequency=440", "-t", "2", "-c:v", "libx264", "-c:a", tc.audio, src).CombinedOutput(); e != nil {
+				t.Fatal(e, string(out))
+			}
+			hash := func(path string) string {
+				b, e := exec.Command("ffmpeg", "-v", "error", "-i", path, "-map", "0:V:0", "-f", "hash", "-").Output()
+				if e != nil {
+					t.Fatal(e)
+				}
+				return string(b)
+			}
+			before := hash(src)
+			r, e := NewTranscodeService(root).Process(context.Background(), id, src, "short", nil)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if hash(src) != before || hash(r.TranscodedPath) != before || r.Metadata["transcode_mode"] != tc.mode || r.Metadata["audio_codec"] != "aac" {
+				t.Fatalf("%+v", r)
+			}
+		})
+	}
+}
+func TestCompressionSafety(t *testing.T) {
+	for _, row := range []struct {
+		size int64
+		ok   bool
+	}{{899, true}, {900, true}, {901, false}, {1001, false}} {
+		if savesEnough(1000, row.size) != row.ok {
+			t.Fatal(row)
+		}
+	}
+	p := ffmpeg.VideoProbe{Codec: "hevc", Width: 1920, Height: 1080, Duration: 12, AudioTrackCount: 1, AudioChannels: 2}
+	for _, bad := range []func(*ffmpeg.VideoProbe){func(q *ffmpeg.VideoProbe) { q.Duration = 9 }, func(q *ffmpeg.VideoProbe) { q.Width = 1080 }, func(q *ffmpeg.VideoProbe) { q.AudioTrackCount = 0 }} {
+		q := p
+		bad(&q)
+		if validatePlayback(p, q, 0) == nil {
+			t.Fatal(q)
+		}
+	}
+}
+
+func TestCompressionPolicy(t *testing.T) {
+	s := NewTranscodeService(t.TempDir())
+	p := ffmpeg.VideoProbe{Codec: "hevc", Width: 1920, Height: 1080, BitrateKbps: 2000, Compatibility: ffmpeg.PlaybackCompatibilityProbe{VideoStreamFound: true, PixelFormat: "yuv420p"}}
+	d, e := s.chooseCompression(p, "av", false)
+	if e != nil || d.compatible || d.profile.PlaybackCodec != "h264" {
+		t.Fatal(d, e)
+	}
+	s.ExtraHEVC = map[string]bool{"av": true}
+	d, e = s.chooseCompression(p, "av", false)
+	if e != nil || !d.opts.CopyVideo {
+		t.Fatal(d, e)
+	}
+	p.Compatibility.HDR = true
+	if _, e = s.chooseCompression(p, "movie", false); e == nil {
+		t.Fatal("缺失色彩元数据的风险片源不应放行")
+	}
+	p.Compatibility.ColorTransfer = "smpte2084"
+	p.Compatibility.ColorSpace = "bt2020nc"
+	p.Compatibility.ColorPrimaries = "bt2020"
+	p.Compatibility.PixelFormat = "yuv420p10le"
+	p.BitrateKbps = 22000
+	d, e = s.chooseCompression(p, "movie", false)
+	if e != nil || !d.opts.CopyVideo {
+		t.Fatal(d, e)
+	}
+	if _, e = s.chooseCompression(p, "short", false); e == nil {
+		t.Fatal("HDR 不可降位深")
+	}
+	p.Compatibility.DolbyVision = true
+	if _, e = s.chooseCompression(p, "movie", false); e == nil {
+		t.Fatal("DV 未阻断")
+	}
+	for seconds, count := range map[float64]int{299.99: 0, 300: 2, 1799: 2, 1800: 3, 3600: 5} {
+		q := sampleSchedule(seconds)
+		if count == 0 && q != nil || count > 0 && (q == nil || len(q.Starts) != count) {
+			t.Fatal(seconds, q)
+		}
+	}
+	if acceptable([]float64{99, 89.99}) || !acceptable([]float64{90, 96}) {
+		t.Fatal("评分边界")
+	}
+}
+
+func TestHardwareCompression(t *testing.T) {
+	if os.Getenv("TEST_VIDEO_HARDWARE") != "1" {
+		t.Skip("设置 TEST_VIDEO_HARDWARE=1 验证真实硬件与 VMAF")
+	}
+	root := t.TempDir()
+	src := filepath.Join(root, "sample.mp4")
+	if out, e := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10", "-t", "301", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "0", src).CombinedOutput(); e != nil {
+		t.Fatal(e, string(out))
+	}
+	service := NewTranscodeService(root)
+	r, e := service.Process(context.Background(), uuid.New(), src, "movie", nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	m := r.Metadata["compression"].(map[string]any)
+	q := m["samples"].(*qualitySamples)
+	t.Log(m, q)
+	if q == nil || len(q.Trials) == 0 || len(q.Trials[0].Scores) != 2 {
+		t.Fatal("实际采样失败")
+	}
+	if m["mode"] == "hardware" && len(q.Final) != 2 {
+		t.Fatal("没有复验")
+	}
+}
+
+func TestHardwareFailureKeepsOnlyPlayableSource(t *testing.T) {
+	tool, e := exec.LookPath("ffmpeg")
+	if e != nil {
+		t.Skip(e)
+	}
+	root := t.TempDir()
+	id := uuid.New()
+	dir := filepath.Join(root, "videos", id.String())
+	if e = os.MkdirAll(dir, 0755); e != nil {
+		t.Fatal(e)
+	}
+	input := filepath.Join(dir, "input.tmp")
+	if out, e := exec.Command(tool, "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30", "-t", "1", "-c:v", "libx264", "-crf", "0", "-f", "mp4", input).CombinedOutput(); e != nil {
+		t.Fatal(e, string(out))
+	}
+	t.Setenv("REAL_FFMPEG", tool)
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	script := `#!/bin/sh
+for last do :; done
+case " $* " in
+  *"_videotoolbox "*) echo partial > "$last"; echo "No space left on device" >&2; exit 1 ;;
+esac
+exec "$REAL_FFMPEG" "$@"
+`
+	if e = os.WriteFile(filepath.Join(root, "ffmpeg"), []byte(script), 0755); e != nil {
+		t.Fatal(e)
+	}
+	svc := NewTranscodeService(root)
+	ctx := context.Background()
+	svc.Legacy = true
+	if _, e = svc.Process(ctx, id, input, "movie", nil); e == nil {
+		t.Fatal("强制编码失败后误报就绪")
+	}
+	files, e := os.ReadDir(dir)
+	if e != nil || len(files) != 1 || files[0].Name() != "input.tmp" {
+		t.Fatal("临时文件未清除", files, e)
+	}
+	svc.Legacy = false
+	r, e := svc.Process(ctx, id, input, "movie", nil)
+	if e != nil || r.Metadata["transcode_mode"] != "reuse" || r.Metadata["playback_codec"] != "h264" {
+		t.Fatal(r, e)
+	}
+	a, _ := os.Stat(input)
+	b, _ := os.Stat(r.TranscodedPath)
+	if !os.SameFile(a, b) {
+		t.Fatal("没有保留原视频")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if _, e = svc.Process(ctx, id, input, "movie", func(TranscodeProgress) { cancel() }); e == nil {
+		t.Fatal("取消后发布了文件")
+	}
+	files, e = os.ReadDir(dir)
+	if e != nil || len(files) != 3 {
+		t.Fatal("取消后残留文件", files, e)
+	}
+}
+
+func TestHEVCOptInAndRollback(t *testing.T) {
+	svc := NewTranscodeService(t.TempDir())
+	src := ffmpeg.VideoProbe{Width: 1080, Height: 1920, FPS: 60, Codec: "h264", BitrateKbps: 30000, Compatibility: ffmpeg.PlaybackCompatibilityProbe{VideoStreamFound: true, PixelFormat: "yuv420p"}}
+	for _, typ := range []string{"short", "av", "drama"} {
+		svc.Legacy = false
+		svc.ExtraHEVC = nil
+		d, e := svc.chooseCompression(src, typ, false)
+		if e != nil || d.profile.PlaybackCodec != "h264" || d.plan.TargetBitrateKbps != 9000 {
+			t.Fatal(typ, d, e)
+		}
+		svc.ExtraHEVC = map[string]bool{typ: true}
+		d, e = svc.chooseCompression(src, typ, false)
+		if e != nil || d.profile.PlaybackCodec != "hevc" {
+			t.Fatal(typ, d, e)
+		}
+		svc.Legacy = true
+		d, e = svc.chooseCompression(src, typ, false)
+		if e != nil || d.profile.PlaybackCodec != "h264" || d.plan.TargetBitrateKbps != 4000 {
+			t.Fatal(typ, d, e)
+		}
+	}
+}
+
+func TestProtectedHEVCStreamCopy(t *testing.T) {
+	if os.Getenv("TEST_VIDEO_HARDWARE") != "1" {
+		t.Skip("启用视频样本验证后运行")
+	}
+	for _, trc := range []string{"bt709", "smpte2084", "arib-std-b67"} {
+		t.Run(trc, func(t *testing.T) {
+			root := t.TempDir()
+			src := filepath.Join(root, "input.mkv")
+			// 直接写入码流 VUI，部分构建仅传通用容器选项会丢失传递和色域。
+			vui := map[string]string{"bt709": "1:transfer=1:colormatrix=1", "smpte2084": "9:transfer=16:colormatrix=9", "arib-std-b67": "9:transfer=18:colormatrix=9"}[trc]
+			if b, e := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24", "-t", "1", "-c:v", "libx265", "-preset", "ultrafast", "-pix_fmt", "yuv420p10le", "-x265-params", "colorprim="+vui, src).CombinedOutput(); e != nil {
+				t.Fatal(e, string(b))
+			}
+			ctx := context.Background()
+			r, e := NewTranscodeService(root).Process(ctx, uuid.New(), src, "movie", nil)
+			if e != nil {
+				t.Fatal(e)
+			}
+			out, e := ffmpeg.Probe(ctx, r.TranscodedPath)
+			c := out.Compatibility
+			if e != nil || r.Metadata["transcode_mode"] != "remux" || c.CodecTag != "hvc1" || c.ColorTransfer != trc || c.PixelFormat != "yuv420p10le" || c.HDR != (trc != "bt709") {
+				t.Fatal(out, e)
+			}
+			hash := func(path string) string {
+				raw, e := exec.Command("ffmpeg", "-v", "error", "-i", path, "-map", "0:V:0", "-f", "hash", "-").Output()
+				if e != nil {
+					t.Fatal(e)
+				}
+				return string(raw)
+			}
+			if hash(src) != hash(r.TranscodedPath) {
+				t.Fatal("复制后帧内容发生变化")
+			}
+		})
+	}
+}
+
+func TestSampleQualityFallback(t *testing.T) {
+	for _, mode := range []string{"retry", "low", "unavailable", "recheck"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			id := uuid.New()
+			src := filepath.Join(root, "in.mp4")
+			if e := os.WriteFile(src, make([]byte, 1024), 0600); e != nil {
+				t.Fatal(e)
+			}
+			t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("MODE", mode)
+			t.Setenv("CAPTURE", filepath.Join(root, "encoded"))
+			probe := `#!/bin/sh
+case " $* " in
+  *" -read_intervals "*) echo '{}';exit ;;
+esac
+echo '{"streams":[{"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p","width":1280,"height":720,"bit_rate":"5000000"}],"format":{"duration":"3600","format_name":"mp4","tags":{"major_brand":"isom"}}}'
+`
+			tool := `#!/bin/sh
+for last do :; done
+case " $* " in
+  *" -lavfi "*)
+    case "$MODE:$*" in
+      unavailable:*) exit 1 ;;
+      low:*|recheck:*transcode-*.mp4*) score=82 ;;
+      *) score=93 ;;
+    esac
+    case "$MODE:$*" in
+      retry:*sample.mp4*) read -r k < "$CAPTURE.rate"; if [ "$k" = "950k" ]; then score=88; fi ;;
+      recheck:*sample.mp4*) score=94 ;;
+    esac
+    echo "VMAF score: $score" ;;
+  *" -xerror "*) printf '\n0,video\n' ;;
+  *"_videotoolbox "*)
+    case "$last" in *.sample.mp4) ;; *) echo encode >> "$CAPTURE" ;; esac
+    while [ "$1" != "-b:v" ]; do shift; done
+    echo "$2" > "$last"; echo "$2" > "$CAPTURE.rate" ;;
+  *) echo jpg > "$last" ;;
+esac
+`
+
+			for name, body := range map[string]string{"ffprobe": probe, "ffmpeg": tool} {
+				if e := os.WriteFile(filepath.Join(root, name), []byte(body), 0755); e != nil {
+					t.Fatal(e)
+				}
+			}
+			r, e := NewTranscodeService(root).Process(context.Background(), id, src, "short", nil)
+			if e != nil {
+				t.Fatal(e)
+			}
+			q := r.Metadata["compression"].(map[string]any)["samples"].(*qualitySamples)
+			runs, _ := os.ReadFile(os.Getenv("CAPTURE"))
+			if mode == "retry" {
+				if len(q.Trials) != 2 || len(q.Final) != 5 || string(runs) != "encode\n" {
+					t.Fatal(q, string(runs))
+				}
+			} else if r.Metadata["transcode_mode"] != "reuse" || len(q.Final) != 0 || mode == "recheck" && (len(q.Rejected) != 1 || string(runs) != "encode\n") || mode != "recheck" && len(runs) > 0 {
+				t.Fatal(q, string(runs), r.Metadata)
+			}
+			files, e := os.ReadDir(filepath.Dir(r.TranscodedPath))
+			if e != nil || len(files) != 2 {
+				t.Fatal(files, e)
+			}
+		})
+	}
+}

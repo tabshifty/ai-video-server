@@ -1,0 +1,359 @@
+package services
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"video-server/pkg/ffmpeg"
+)
+
+func savesEnough(input, output int64) bool {
+	return input > 0 && output > 0 && output <= input/10*9+input%10*9/10
+}
+
+func displaySize(p ffmpeg.VideoProbe) (int, int) {
+	if p.Rotation == 90 || p.Rotation == 270 {
+		return p.Height, p.Width
+	}
+	return p.Width, p.Height
+}
+
+func validatePlayback(src, out ffmpeg.VideoProbe, limit int) error {
+	w, h := displaySize(src)
+	ow, oh := displaySize(out)
+	if limit > 0 && max(w, h) > limit {
+		ratio := float64(limit) / float64(max(w, h))
+		w = int(math.Round(float64(w)*ratio/2)) * 2
+		h = int(math.Round(float64(h)*ratio/2)) * 2
+	}
+	if w != ow || h != oh || ow <= 0 || oh <= 0 || out.Duration <= 0 || math.Abs(out.Duration-src.Duration) > math.Max(1, src.Duration*.01) {
+		return fmt.Errorf("输出显示尺寸或时长异常，预计 %dx%d %.2f 秒，实际 %dx%d %.2f 秒", w, h, src.Duration, ow, oh, out.Duration)
+	}
+	if src.VideoDuration > 0 && out.VideoDuration > 0 && math.Abs(src.VideoDuration-out.VideoDuration) > math.Max(1, src.VideoDuration*.01) {
+		return fmt.Errorf("输出正片时长异常")
+	}
+	if src.FPS > 0 && out.FPS > 0 && math.Abs(out.FPS-src.FPS) > math.Max(1, src.FPS*.05) {
+		return fmt.Errorf("输出帧率发生变化")
+	}
+	if out.AudioTrackCount != min(src.AudioTrackCount, 1) || out.AudioTrackCount > 0 && (out.AudioCodec != "aac" || out.AudioChannels <= 0 || out.AudioChannels < src.AudioChannels) {
+		return fmt.Errorf("输出音轨缺失或声道异常")
+	}
+	if src.AudioDuration > 0 && out.AudioDuration > 0 && out.AudioDuration+1 < math.Min(src.Duration, src.AudioDuration) {
+		return fmt.Errorf("输出音轨被截断")
+	}
+	a, b := src.Compatibility, out.Compatibility
+	if a.HDR != b.HDR || a.DolbyVision != b.DolbyVision || protectedColor(src) && (a.PixelFormat != b.PixelFormat || a.ColorTransfer != b.ColorTransfer || a.ColorPrimaries != b.ColorPrimaries || a.ColorSpace != b.ColorSpace) {
+		return fmt.Errorf("输出色彩信息不一致")
+	}
+	return nil
+}
+
+func protectedColor(p ffmpeg.VideoProbe) bool {
+	c := p.Compatibility
+	return c.DolbyVision || c.HDR || strings.Contains(c.ColorPrimaries, "2020") || strings.Contains(c.ColorSpace, "2020") || strings.Contains(c.PixelFormat, "10") || strings.Contains(c.PixelFormat, "12") || strings.Contains(c.PixelFormat, "14") || strings.Contains(c.PixelFormat, "16")
+}
+
+// 上传暂存通常没有原扩展名，直接复用须以实际 MP4 品牌为准。
+func reusableMP4(src ffmpeg.VideoProbe) bool {
+	if src.VideoTracks != 1 || src.AudioTrackCount > 1 || !strings.Contains(src.Format, "mp4") || (src.Codec == "hevc" && src.Compatibility.CodecTag != "hvc1") {
+		return false
+	}
+	switch src.MajorBrand {
+	case "isom", "iso2", "iso4", "iso5", "iso6", "mp41", "mp42", "avc1", "M4V":
+		return true
+	}
+	return false
+}
+
+func compatibleVideo(p ffmpeg.VideoProbe, hevc bool) bool {
+	c := p.Compatibility
+	if c.DolbyVision || !c.VideoStreamFound {
+		return false
+	}
+	if p.Codec == "hevc" && hevc {
+		return c.PixelFormat == "yuv420p" || c.PixelFormat == "yuv420p10le" || c.PixelFormat == "p010le"
+	}
+	return p.Codec == "h264" && max(p.Width, p.Height) <= avcCompatMaxVideoDimension && c.PixelFormat == "yuv420p" && !protectedColor(p)
+}
+
+type compressionDecision struct {
+	profile    transcodeOutputProfile
+	plan       transcodePlan
+	opts       ffmpeg.TranscodeOptions
+	compatible bool
+	reason     string
+	samples    *qualitySamples
+}
+
+func (s *TranscodeService) chooseCompression(p ffmpeg.VideoProbe, typ string, existing bool) (compressionDecision, error) {
+	hevc := isLongformVideoType(typ) || !s.Legacy && s.ExtraHEVC[typ]
+	targetType := typ
+	if hevc {
+		targetType = "movie"
+	}
+	w, h := displaySize(p)
+	d := compressionDecision{profile: chooseTranscodeOutputProfile("", targetType), plan: buildTranscodePlan(p, nil, targetType), compatible: compatibleVideo(p, hevc)}
+	d.opts = ffmpeg.TranscodeOptions{SourceDuration: probeDurationSeconds(p.Duration), SourceWidth: w, SourceHeight: h, MaxVideoDimension: d.profile.MaxVideoDimension, AudioStreamIndex: p.AudioStreamIndex, VideoBitrateKbps: d.plan.TargetBitrateKbps}
+	if p.AudioChannels > 2 {
+		d.opts.AudioKbps = p.AudioChannels * 64
+	}
+	if p.AudioChannels == 1 {
+		d.opts.AudioKbps = 80
+	}
+	d.opts.CopyAudio = p.AudioCodec == "aac" && p.AudioChannels > 0 && (p.AudioKbps == 0 || p.AudioKbps <= max(128, p.AudioChannels*64))
+	if p.Compatibility.DolbyVision {
+		return d, fmt.Errorf("杜比视界片源无法确认安全播放，已保留输入")
+	}
+	if protectedColor(p) {
+		c := p.Compatibility
+		if c.ColorPrimaries == "" || c.ColorTransfer == "" || c.ColorSpace == "" {
+			return d, fmt.Errorf("高位深或广色域片源缺少色彩标记，已保留输入")
+		}
+		if !d.compatible {
+			return d, fmt.Errorf("未验证此高位深或 HDR 片源的安全播放路径，已保留输入")
+		}
+		d.copyStream(p, "保护原始位深和色彩")
+		return d, nil
+	}
+	if s.Legacy {
+		d.reason = "沿用原编码策略"
+		d.opts.CopyAudio = false
+		return d, nil
+	}
+	low, normal, high := rateRange(w, h, hevc, p.FPS)
+	rate := normal
+	if p.FPS > 40 || p.BitrateKbps > normal*4 {
+		rate = high
+	}
+	if p.FPS <= 40 && p.BitrateKbps > 0 && p.BitrateKbps < normal {
+		rate = low
+	}
+	if d.compatible && (existing || p.BitrateKbps <= normal || !savesEnough(int64(p.BitrateKbps), int64(rate))) {
+		d.copyStream(p, "已有兼容视频流，避免重复压缩")
+		return d, nil
+	}
+	d.setRate(rate)
+	d.reason = "按分辨率、帧率和片源码率选档"
+	if !d.compatible {
+		d.reason = "原视频流需要兼容性转换"
+	}
+	return d, nil
+}
+
+func (d *compressionDecision) setRate(k int) {
+	d.opts.VideoBitrateKbps = k
+	d.plan.TargetBitrateKbps = k
+	d.plan.BitrateCapped = d.plan.SourceBitrateKbps > k
+	d.plan.Mode = transcodeModeBitrate
+}
+func (d *compressionDecision) copyStream(p ffmpeg.VideoProbe, reason string) {
+	d.reason = reason
+	d.opts.CopyVideo = true
+	d.opts.MaxVideoDimension = 0
+	d.setRate(0)
+	d.plan.BitrateCapped = false
+	d.profile = chooseTranscodeOutputProfile("", "short")
+	if p.Codec == "hevc" {
+		d.profile = chooseTranscodeOutputProfile("", "movie")
+	}
+	d.plan.TranscodeProfile = d.profile.TranscodeProfile
+	d.plan.Mode = "remux"
+	if p.AudioTrackCount > 0 && !d.opts.CopyAudio {
+		d.plan.Mode = "audio"
+	}
+}
+
+func rateRange(w, h int, hevc bool, fps float64) (int, int, int) {
+	tier := 0
+	long, short := max(w, h), min(w, h)
+	switch {
+	case long >= 3840 || short >= 2160:
+		tier = 4
+	case long >= 2560 || short >= 1440:
+		tier = 3
+	case long >= 1920 || short >= 1080:
+		tier = 2
+	case long >= 1280 || short >= 720:
+		tier = 1
+	}
+	tiers := [5][3]int{{350, 500, 800}, {700, 1100, 1800}, {1500, 2500, 4000}, {2200, 3500, 5500}, {4000, 6000, 8500}}
+	if !hevc {
+		tiers = [5][3]int{{500, 750, 1100}, {950, 1500, 1800}, {2000, 3200, 5000}, {3200, 5000, 7500}, {5200, 8000, 12000}}
+	}
+	r := tiers[tier]
+	if fps > 50 {
+		// 60fps 竖屏 AVC 的高动态样本在 5 Mbps 下低于画质底线。
+		r[2] *= 2
+		if !hevc && tier == 2 {
+			r[2] = 9000
+		}
+	}
+	return r[0], r[1], r[2]
+}
+
+// Process 返回未发布的独立文件。只有任务持久化成功后才允许清理旧文件。
+func (s *TranscodeService) Process(ctx context.Context, id uuid.UUID, input, typ string, progress func(TranscodeProgress)) (TranscodeResult, error) {
+	return s.Prepare(ctx, id, input, typ, false, progress)
+}
+
+func (s *TranscodeService) Prepare(ctx context.Context, id uuid.UUID, input, typ string, existing bool, progress func(TranscodeProgress)) (result TranscodeResult, err error) {
+	started := time.Now()
+	dir := filepath.Join(s.storageRoot, "videos", id.String())
+	if err = os.MkdirAll(dir, 0755); err != nil {
+		return result, err
+	}
+	base := filepath.Join(dir, "transcode-"+uuid.NewString())
+	dst, thumb := base+".mp4", base+".jpg"
+	if err = CheckVideoOwnedPath(s.storageRoot, id, dst); err != nil {
+		return result, err
+	}
+	src, err := ffmpeg.Probe(ctx, input)
+	if err != nil {
+		return result, err
+	}
+	if src.AudioTrackCount > 0 && src.AudioStreamIndex == nil {
+		return result, fmt.Errorf("源文件包含音频，但没有可识别编码的音轨，无法保留声音")
+	}
+	if src.Rotation%90 != 0 {
+		return result, fmt.Errorf("未验证的旋转角度，保留输入")
+	}
+	if src.Width <= 0 || src.Height <= 0 || src.Codec == "" || src.Duration <= 0 || src.Compatibility.PixelFormat == "" {
+		return result, fmt.Errorf("无法确认正片尺寸、时长或像素格式")
+	}
+	size, err := RequiredRegularFileSize(input)
+	if err != nil {
+		return result, err
+	}
+	d, err := s.chooseCompression(src, typ, existing)
+	if err != nil {
+		return result, err
+	}
+	defer func() {
+		if err != nil {
+			os.Remove(dst)
+			os.Remove(thumb)
+		}
+	}()
+	if !s.Legacy && !d.opts.CopyVideo && src.Duration >= 300 {
+		if err = d.sample(ctx, input, base, src); err != nil {
+			return result, err
+		}
+	}
+	d.opts.ProgressHandler = func(p ffmpeg.TranscodeProgress) {
+		if progress != nil {
+			progress(TranscodeProgress{p.SourceDurationSeconds, p.ProcessedSeconds, p.RemainingSeconds, math.Min(99, p.ProgressPercent)})
+		}
+	}
+	if progress != nil {
+		progress(TranscodeProgress{SourceDurationSeconds: d.opts.SourceDuration, RemainingSeconds: d.opts.SourceDuration})
+	}
+	var out ffmpeg.VideoProbe
+	var bytes int64
+	var encode time.Duration
+	for {
+		if d.plan.Mode == "remux" && reusableMP4(src) {
+			d.plan.Mode = "reuse"
+			// 外部导入文件可能被原地修改，禁止与其共享可写的文件内容。
+			if CheckVideoOwnedPath(s.storageRoot, id, input) != nil || os.Link(input, dst) != nil {
+				err = ffmpeg.CopyFile(dst, input)
+			}
+		} else {
+			start := time.Now()
+			err = ffmpeg.TranscodeVideo(ctx, input, dst, d.profile.FFmpegProfile, d.opts)
+			if !d.opts.CopyVideo {
+				encode = time.Since(start)
+			}
+		}
+		if err == nil {
+			bytes, err = RequiredRegularFileSize(dst)
+		}
+		if err == nil {
+			out, err = ffmpeg.Probe(ctx, dst)
+		}
+		if err == nil && d.opts.CopyVideo && src.Rotation != out.Rotation {
+			err = fmt.Errorf("复用的视频方向发生变化")
+		}
+		if err == nil && (out.Codec != d.profile.PlaybackCodec || out.Codec == "hevc" && out.Compatibility.CodecTag != "hvc1") {
+			err = fmt.Errorf("输出编码异常")
+		}
+		if err == nil {
+			err = validatePlayback(src, out, d.opts.MaxVideoDimension)
+		}
+		if err == nil {
+			err = ffmpeg.CheckSegments(ctx, dst, out)
+		}
+		if err == nil && !d.opts.CopyVideo && d.samples != nil && len(d.samples.Trials) > 0 && acceptable(d.samples.Trials[len(d.samples.Trials)-1].Scores) {
+			err = d.samples.verify(ctx, input, dst)
+		}
+		if ctx.Err() != nil {
+			return result, ctx.Err()
+		}
+		if !d.opts.CopyVideo && !s.Legacy && d.compatible && (err != nil || !savesEnough(size, bytes)) {
+			reason := "实际节省不足 10%，保留兼容视频流"
+			if err != nil {
+				reason = "硬编或输出校验失败，保留兼容视频流"
+			}
+			if d.samples != nil {
+				if len(d.samples.Final) > 0 && !acceptable(d.samples.Final) {
+					reason = "成片画质复验低于 90，保留兼容视频流"
+				}
+				d.samples.Rejected = d.samples.Final
+				d.samples.Final = nil
+			}
+			d.copyStream(src, reason)
+			err = nil
+			if e := os.Remove(dst); e != nil && !os.IsNotExist(e) {
+				return result, e
+			}
+			continue
+		}
+		if err != nil {
+			return result, err
+		}
+		break
+	}
+	if err = ffmpeg.Thumbnail(ctx, dst, thumb); err != nil {
+		return result, err
+	}
+	if _, err = RequiredRegularFileSize(thumb); err != nil {
+		return result, err
+	}
+	if err = syncRotationFile(thumb); err != nil {
+		return result, err
+	}
+	if err = syncRotationFile(dst); err != nil {
+		return result, err
+	}
+	if err = syncRotationDirectory(dir); err != nil {
+		return result, err
+	}
+	duration, w, h, meta := resolveProbeFields(out, nil, d.plan)
+	if out.AudioTrackCount == 0 {
+		meta["audio_codec"] = ""
+	}
+	meta["playback_path"] = dst
+	meta["playback_codec"] = out.Codec
+	meta["playback_file_revision"] = filepath.Base(base)
+	mode := d.plan.Mode
+	if !d.opts.CopyVideo {
+		mode = "hardware"
+		if !d.compatible {
+			mode = "compatibility"
+		}
+	}
+	meta["compression"] = map[string]any{
+		"mode": mode, "reason": d.reason, "codec": out.Codec,
+		"input_bytes": size, "output_bytes": bytes, "saved_bytes": size - bytes,
+		"saved_percent": float64(size-bytes) * 100 / float64(size),
+		"elapsed_ms":    time.Since(started).Milliseconds(), "encode_ms": encode.Milliseconds(),
+		"samples": d.samples, "bitrate_source": src.BitrateSource, "fps": src.FPS,
+	}
+	meta[PlaybackCompatibilityMetadataKey] = BuildPlaybackCompatibilityMetadata(src.Compatibility, nil, out.Compatibility, nil)
+	return TranscodeResult{TranscodedPath: dst, ThumbnailPath: thumb, Duration: duration, Width: w, Height: h, Metadata: meta}, nil
+}

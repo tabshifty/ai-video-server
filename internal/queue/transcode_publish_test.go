@@ -1,0 +1,177 @@
+package queue
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/hibiken/asynq"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"video-server/internal/repository"
+	"video-server/internal/services"
+)
+
+func transcodeTestDB(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	dsn := os.Getenv("TRANSCODE_TEST_DSN")
+	if dsn == "" {
+		t.Skip("设置 TRANSCODE_TEST_DSN 运行隔离 PostgreSQL 集成测试")
+	}
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ConnConfig.Host != "127.0.0.1" && cfg.ConnConfig.Host != "localhost" {
+		t.Fatal("仅允许本机测试库")
+	}
+	ctx := context.Background()
+	admin, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "transcode_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if _, err = admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()); err != nil {
+		admin.Close()
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.Database = name
+	cfg.MaxConns = 8
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		pool.Close()
+		_, err := admin.Exec(context.Background(), "DROP DATABASE "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)")
+		admin.Close()
+		if err != nil {
+			t.Error(err)
+		}
+	})
+	paths, err := filepath.Glob("../../migrations/*.up.sql")
+	if err != nil || len(paths) == 0 {
+		t.Fatal("缺少迁移", err)
+	}
+	for _, path := range paths {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = pool.Exec(ctx, strings.TrimPrefix(string(raw), "\ufeff")); err != nil {
+			t.Fatalf("迁移 %s: %v", path, err)
+		}
+	}
+	return pool
+}
+
+func TestTranscodePublish(t *testing.T) {
+	pool := transcodeTestDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	root := t.TempDir()
+	id, user := uuid.New(), uuid.New()
+	dir := filepath.Join(root, "videos", id.String())
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(dir, "video-avc.mp4")
+	if out, e := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=size=320x240:rate=24", "-t", "1", "-c:v", "libx264", src).CombinedOutput(); e != nil {
+		t.Fatal(e, string(out))
+	}
+	sql := func(q string, args ...any) {
+		t.Helper()
+		if _, e := pool.Exec(ctx, q, args...); e != nil {
+			t.Fatal(e)
+		}
+	}
+	sql("INSERT INTO users(id,username,email,password_hash) VALUES($1,'t','t@test.com','x')", user)
+	sql("INSERT INTO videos(id,user_id,title,type,status,original_path,transcoded_path) VALUES($1,$2,'test','short','uploaded',$3,$3)", id, user, src)
+	repo := repository.NewVideoRepository(pool)
+	processor := NewProcessor(repo, services.NewTranscodeService(root), nil, nil, nil, slog.Default(), root)
+	body, _ := json.Marshal(TranscodePayload{VideoID: id.String(), InputPath: src})
+	task := asynq.NewTask(TypeVideoTranscode, body)
+	unlock, e := repo.LockVideoFiles(ctx, id)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = processor.HandleTranscode(ctx, task); e != repository.ErrVideoMutationBusy {
+		t.Fatal(e)
+	}
+	unlock()
+	sql("ALTER TABLE transcoding_jobs ADD CONSTRAINT prevent_publish CHECK(status <> 'success')")
+	if e = processor.HandleTranscode(ctx, task); e == nil {
+		t.Fatal("必须触发事务回滚")
+	}
+	video, e := repo.GetVideoByID(ctx, id)
+	if e != nil || video.TranscodedPath != src || video.Status != "ready" {
+		t.Fatal(video, e)
+	}
+	files, _ := os.ReadDir(dir)
+	if len(files) != 1 || files[0].Name() != "video-avc.mp4" {
+		t.Fatal(files)
+	}
+	sql("ALTER TABLE transcoding_jobs DROP CONSTRAINT prevent_publish")
+	sql("UPDATE videos SET status='uploaded' WHERE id=$1", id)
+	if e = processor.HandleTranscode(ctx, task); e != nil {
+		t.Fatal(e)
+	}
+	video, e = repo.GetVideoByID(ctx, id)
+	if e != nil || video.Status != "ready" || video.TranscodedPath == src {
+		t.Fatal(video, e)
+	}
+	if _, e = os.Stat(src); !os.IsNotExist(e) {
+		t.Fatal("旧文件未清理", e)
+	}
+	if _, e = services.RequiredRegularFileSize(video.TranscodedPath); e != nil {
+		t.Fatal(e)
+	}
+	if e = processor.HandleTranscode(ctx, task); e != nil {
+		t.Fatal(e)
+	}
+	// 模拟发布成功、清理前进程退出，重投只清理未被其他视频引用的旧文件。
+	old, shared := filepath.Join(dir, "orphan.mp4"), filepath.Join(dir, "shared.mp4")
+	var pending []retiredFile
+	for _, path := range []string{old, shared} {
+		if e = os.WriteFile(path, []byte("old"), 0600); e != nil {
+			t.Fatal(e)
+		}
+		st, e := os.Stat(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		pending = append(pending, retiredFile{path, st.Size(), st.ModTime().UnixNano()})
+	}
+	raw, _ := json.Marshal(pending)
+	sql("INSERT INTO videos(id,user_id,title,type,status,original_path) VALUES($1,$2,'共享','short','uploaded',$3)", uuid.New(), user, shared)
+	sql("UPDATE videos SET metadata=jsonb_set(metadata,'{transcode_cleanup}',$2::jsonb) WHERE id=$1", id, raw)
+	if e = processor.HandleTranscode(ctx, task); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = os.Stat(old); !os.IsNotExist(e) {
+		t.Fatal("未清理旧文件", e)
+	}
+	if _, e = os.Stat(shared); e != nil {
+		t.Fatal("误删共享文件", e)
+	}
+	if _, e = os.Stat(video.TranscodedPath); e != nil {
+		t.Fatal("误删正式文件", e)
+	}
+
+	rows, total, e := repo.AdminListTranscodingTasks(ctx, "", 1, 10)
+	if e != nil || total != 2 || len(rows[0].Compression) == 0 || len(rows[1].Compression) != 0 {
+		t.Fatalf("任务压缩数据串写 %+v %v", rows, e)
+	}
+	var n int
+	if e = pool.QueryRow(ctx, "SELECT count(*) FROM transcoding_jobs WHERE status='success'").Scan(&n); e != nil || n != 1 {
+		t.Fatal(n, e)
+	}
+}
