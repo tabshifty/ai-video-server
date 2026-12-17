@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'v
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, EditPen, Grid, List, MagicStick, MoreFilled, Refresh, Setting, Search, VideoPlay } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
+import CompressionResult from '../components/CompressionResult.vue'
 import VideoPreviewCover from '../components/VideoPreviewCover.vue'
 import VideoQuickPreview from '../components/VideoQuickPreview.vue'
 import AdminTablePagination from '../components/AdminTablePagination.vue'
@@ -2193,6 +2194,9 @@ onBeforeUnmount(() => {
           </el-form-item>
           <el-form-item label="转码后大小">
             {{ formatFileSize(detail.transcoded_file_size) }}
+          </el-form-item>
+          <el-form-item v-if="detail.metadata?.compression?.mode" label="最近转码">
+            <CompressionResult :result="detail.metadata.compression" />
           </el-form-item>
           <el-form-item label="播放预览">
           <div class="play-preview">

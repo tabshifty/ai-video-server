@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import AdminTablePagination from '../components/AdminTablePagination.vue'
 import Layout from '../components/Layout.vue'
 import Toolbar from '../components/base/Toolbar.vue'
+import CompressionResult from '../components/CompressionResult.vue'
 import MetricStrip from '../components/base/MetricStrip.vue'
 import StatusIndicator from '../components/base/StatusIndicator.vue'
 import SectionCard from '../components/base/SectionCard.vue'
@@ -294,6 +295,12 @@ onUnmounted(() => {
                     <strong>{{ taskTitle(row) }}</strong>
                     <span>任务 ID：{{ row.id }} · 视频 ID：{{ row.video_id || '--' }}</span>
                   </div>
+                  <el-popover v-if="row.compression?.mode" placement="bottom-start" trigger="click" width="min(360px, 85vw)" title="压缩结果">
+                    <template #reference>
+                      <el-button link type="primary" size="small">查看压缩结果</el-button>
+                    </template>
+                    <CompressionResult :result="row.compression" />
+                  </el-popover>
                 </template>
               </el-table-column>
               <el-table-column prop="status" label="状态" width="96">
