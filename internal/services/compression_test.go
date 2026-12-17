@@ -62,7 +62,7 @@ func TestCompressionSafety(t *testing.T) {
 	for _, bad := range []func(*ffmpeg.VideoProbe){func(q *ffmpeg.VideoProbe) { q.Duration = 9 }, func(q *ffmpeg.VideoProbe) { q.Width = 1080 }, func(q *ffmpeg.VideoProbe) { q.AudioTrackCount = 0 }} {
 		q := p
 		bad(&q)
-		if validatePlayback(p, q, 0) == nil {
+		if validatePlayback(p, q, ffmpeg.TranscodeOptions{}) == nil {
 			t.Fatal(q)
 		}
 	}
@@ -93,8 +93,8 @@ func TestCompressionPolicy(t *testing.T) {
 	if e != nil || !d.opts.CopyVideo {
 		t.Fatal(d, e)
 	}
-	if _, e = s.chooseCompression(p, "short", false); e == nil {
-		t.Fatal("HDR 不可降位深")
+	if d, e = s.chooseCompression(p, "short", false); e != nil || d.opts.CopyVideo || d.profile.PlaybackCodec != "h264" {
+		t.Fatal("短视频应转成 SDR", d, e)
 	}
 	p.Compatibility.DolbyVision = true
 	if _, e = s.chooseCompression(p, "movie", false); e == nil {
@@ -106,7 +106,7 @@ func TestCompressionPolicy(t *testing.T) {
 			t.Fatal(seconds, q)
 		}
 	}
-	if acceptable([]float64{99, 89.99}) || !acceptable([]float64{90, 96}) {
+	if acceptable([]float64{100, 59.99}) || acceptable([]float64{74, 75}) || !acceptable([]float64{60, 90}) || acceptable(nil) {
 		t.Fatal("评分边界")
 	}
 }
@@ -250,6 +250,21 @@ func TestProtectedHEVCStreamCopy(t *testing.T) {
 			if hash(src) != hash(r.TranscodedPath) {
 				t.Fatal("复制后帧内容发生变化")
 			}
+
+			short, e := NewTranscodeService(root).Process(ctx, uuid.New(), src, "short", nil)
+			if e != nil {
+				t.Fatal(e)
+			}
+			sdr, e := ffmpeg.Probe(ctx, short.TranscodedPath)
+			cc := sdr.Compatibility
+			if e != nil || sdr.Codec != "h264" || cc.HDR || cc.DolbyVision || cc.PixelFormat != "yuv420p" || cc.ColorTransfer != "bt709" || cc.ColorPrimaries != "bt709" || cc.ColorSpace != "bt709" {
+				t.Fatal(sdr, e)
+			}
+			score, e := ffmpeg.VMAFWithReference(ctx, src, short.TranscodedPath, 0, 1, false, false, ffmpeg.SDRFilter(c))
+			if e != nil || score < minWindowScore {
+				t.Fatal("SDR 参考画面评分", score, e)
+			}
+			t.Logf("%s 转 8bit SDR，VMAF %.2f", trc, score)
 		})
 	}
 }
@@ -278,11 +293,11 @@ case " $* " in
   *" -lavfi "*)
     case "$MODE:$*" in
       unavailable:*) exit 1 ;;
-      low:*|recheck:*transcode-*.mp4*) score=82 ;;
+      low:*|recheck:*transcode-*.mp4*) score=56 ;;
       *) score=93 ;;
     esac
     case "$MODE:$*" in
-      retry:*sample.mp4*) read -r k < "$CAPTURE.rate"; if [ "$k" = "650k" ]; then score=88; fi ;;
+      retry:*sample.mp4*) read -r k < "$CAPTURE.rate"; if [ "$k" = "650k" ]; then score=73; fi ;;
       recheck:*sample.mp4*) score=94 ;;
     esac
     echo "VMAF score: $score" ;;
@@ -392,19 +407,66 @@ func TestMain10SDRPlaybackPolicy(t *testing.T) {
 	svc := NewTranscodeService(t.TempDir())
 	src := ffmpeg.VideoProbe{Codec: "hevc", Width: 1920, Height: 1080, Duration: 2554.112, FPS: 29.97, BitrateKbps: 2074, Format: "mov,mp4,m4a,3gp,3g2,mj2", MajorBrand: "mp42", VideoTracks: 1, AudioTrackCount: 1, AudioCodec: "aac", AudioChannels: 2, AudioKbps: 72,
 		Compatibility: ffmpeg.PlaybackCompatibilityProbe{VideoStreamFound: true, Profile: "Main 10", CodecTag: "hvc1", PixelFormat: "yuv420p10le", ColorPrimaries: "bt709", ColorTransfer: "bt709", ColorSpace: "bt709"}}
-	_, err := svc.chooseCompression(src, "short", false)
-	if err == nil || !strings.Contains(err.Error(), "HEVC 10bit SDR") || !strings.Contains(err.Error(), "短视频") || strings.Contains(err.Error(), "HDR") {
-		t.Fatalf("应说明实际的 SDR 兼容限制，得到 %v", err)
-	}
-	svc.ExtraHEVC = map[string]bool{"short": true}
 	d, err := svc.chooseCompression(src, "short", false)
-	if err != nil || !d.opts.CopyVideo || !d.opts.CopyAudio || !reusableMP4(src) {
+	if err != nil || d.opts.CopyVideo || !d.opts.CopyAudio || d.profile.PlaybackCodec != "h264" || d.opts.VideoBitrateKbps != 1600 || d.retryLimit > 1850 {
 		t.Fatal(d, err)
+	}
+	svc.Legacy = true
+	if _, err = svc.chooseCompression(src, "short", false); err == nil || !strings.Contains(err.Error(), "HEVC 10bit SDR") {
+		t.Fatal("旧策略仍应拒绝降位深", err)
+	}
+	svc.Legacy = false
+	src.Width, src.Height, src.Duration, src.BitrateKbps, src.AudioKbps = 1280, 720, 4911.46, 1997, 125
+	d, err = svc.chooseCompression(src, "short", false)
+	if err != nil || d.opts.CopyVideo || d.opts.VideoBitrateKbps != 650 || d.retryLimit != 1350 {
+		t.Fatal("81 分钟片源未进入节省空间策略", d, err)
 	}
 	src.Compatibility.ColorTransfer = "smpte2084"
 	src.Compatibility.HDR = true
-	svc.ExtraHEVC = nil
-	if _, err := svc.chooseCompression(src, "short", false); err == nil || !strings.Contains(err.Error(), "HDR") {
-		t.Fatal(err)
+	src.Compatibility.ColorSpace, src.Compatibility.ColorPrimaries = "bt2020nc", "bt2020"
+	src.Compatibility.DolbyVision = true
+	src.Compatibility.DolbyVisionProfile, src.Compatibility.DolbyVisionCompatID = 8, 1
+	d, err = svc.chooseCompression(src, "short", false)
+	if err != nil || d.opts.CopyVideo || d.profile.PlaybackCodec != "h264" {
+		t.Fatal("杜比视界短视频应转为 SDR", d, err)
+	}
+	if _, err = svc.chooseCompression(src, "av", false); err == nil {
+		t.Fatal("其他分类不应解除限制")
+	}
+}
+
+func TestShortSDRStorageAndValidation(t *testing.T) {
+	svc := NewTranscodeService(t.TempDir())
+	p := longSource()
+	p.VideoTracks, p.AudioStreamIndex, p.Codec = 1, new(int), "hevc"
+	p.Compatibility = ffmpeg.PlaybackCompatibilityProbe{VideoStreamFound: true, HDR: true, DolbyVision: true, DolbyVisionProfile: 8, DolbyVisionCompatID: 1, PixelFormat: "yuv420p10le", ColorTransfer: "smpte2084", ColorPrimaries: "bt2020", ColorSpace: "bt2020nc"}
+	estimate, err := svc.storageEstimate(p, "short", 1838400000)
+	if err != nil || !estimate.ConvertsSDR || estimate.Codec != "h264" {
+		t.Fatal(estimate, err)
+	}
+	if _, err = svc.storageEstimate(p, "movie", 1838400000); err == nil {
+		t.Fatal("不应修改电影 HDR")
+	}
+	opts := ffmpeg.TranscodeOptions{SDRFilter: ffmpeg.SDRFilter(p.Compatibility)}
+	out := p
+	out.Compatibility = ffmpeg.PlaybackCompatibilityProbe{PixelFormat: "yuv420p", ColorTransfer: "bt709", ColorSpace: "bt709", ColorPrimaries: "bt709"}
+	if e := validatePlayback(p, out, opts); e != nil {
+		t.Fatal(e)
+	}
+	if validatePlayback(p, out, ffmpeg.TranscodeOptions{}) == nil {
+		t.Fatal("未声明 SDR 转换不能丢弃 HDR")
+	}
+	for _, bad := range []func(*ffmpeg.VideoProbe){
+		func(o *ffmpeg.VideoProbe) { o.Compatibility.DolbyVision = true },
+		func(o *ffmpeg.VideoProbe) { o.Compatibility.ColorSpace = "bt2020nc" },
+		func(o *ffmpeg.VideoProbe) { o.Compatibility.ColorTransfer = "smpte2084" },
+		func(o *ffmpeg.VideoProbe) { o.Compatibility.PixelFormat = "yuv420p10le" },
+		func(o *ffmpeg.VideoProbe) { o.AudioTrackCount = 0 },
+	} {
+		q := out
+		bad(&q)
+		if validatePlayback(p, q, opts) == nil {
+			t.Fatal(q)
+		}
 	}
 }

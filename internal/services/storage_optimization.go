@@ -13,13 +13,14 @@ import (
 
 // StorageEstimate 仅估算两档编码的空间收益。画质不过关时实际节省为零。
 type StorageEstimate struct {
-	Revision   string `json:"revision"`
-	InputBytes int64  `json:"input_bytes"`
-	MinSaving  int64  `json:"min_saving"`
-	MaxSaving  int64  `json:"max_saving"`
-	Codec      string `json:"codec"`
-	Rates      []int  `json:"rates_kbps"`
-	RetryLimit int    `json:"max_retry_kbps"`
+	ConvertsSDR bool   `json:"converts_sdr"`
+	Revision    string `json:"revision"`
+	InputBytes  int64  `json:"input_bytes"`
+	MinSaving   int64  `json:"min_saving"`
+	MaxSaving   int64  `json:"max_saving"`
+	Codec       string `json:"codec"`
+	Rates       []int  `json:"rates_kbps"`
+	RetryLimit  int    `json:"max_retry_kbps"`
 }
 
 func (s *TranscodeService) storageEstimate(p ffmpeg.VideoProbe, typ string, size int64) (StorageEstimate, error) {
@@ -36,21 +37,21 @@ func (s *TranscodeService) storageEstimate(p ffmpeg.VideoProbe, typ string, size
 	if p.VideoTracks != 1 || p.OtherTracks != 0 || p.AudioTrackCount > 1 {
 		return preview, fmt.Errorf("含封面、附加轨道或内嵌字幕，保留原文件")
 	}
-	if protectedColor(p) {
+	if protectedColor(p) && normalizeVideoType(typ) != "short" {
 		return preview, fmt.Errorf("高位深或广色域视频保留原画，暂不支持二次压缩")
 	}
 	d, e := s.chooseCompression(p, typ, false)
 	if e != nil {
 		return preview, e
 	}
-	if !d.compatible || d.opts.CopyVideo || len(d.trialRates) == 0 {
+	if (!d.compatible && d.opts.SDRFilter == "") || d.opts.CopyVideo || len(d.trialRates) == 0 {
 		return preview, fmt.Errorf("播放兼容性未确认或预计收益不足，保留原文件")
 	}
 	if p.AudioTrackCount > 0 && (!d.opts.CopyAudio || p.AudioKbps <= 0 || p.AudioStreamIndex == nil) {
 		return preview, fmt.Errorf("无法确认无损保留音轨，已跳过")
 	}
 	saving := func(k int) int64 { return size - int64(float64(k+p.AudioKbps)*125*p.Duration) }
-	preview = StorageEstimate{InputBytes: size, Codec: d.profile.PlaybackCodec, Rates: d.trialRates, RetryLimit: d.retryLimit,
+	preview = StorageEstimate{ConvertsSDR: d.opts.SDRFilter != "", InputBytes: size, Codec: d.profile.PlaybackCodec, Rates: d.trialRates, RetryLimit: d.retryLimit,
 		MaxSaving: saving(d.trialRates[0]), MinSaving: saving(d.retryLimit)}
 	if !savesEnough(size, size-preview.MinSaving) {
 		return StorageEstimate{}, fmt.Errorf("预计节省不足 10%%")
@@ -92,7 +93,7 @@ func (s *TranscodeService) PreviewStorage(ctx context.Context, v models.Video) (
 	if e != nil {
 		return empty, e
 	}
-	preview.Revision = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%s|%d|%d|%s|%v|%d", v.ID, v.Type, v.TranscodedPath, stat.Size(), stat.ModTime().UnixNano(), preview.Codec, preview.Rates, preview.RetryLimit))))
+	preview.Revision = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("space-v2|%s|%s|%s|%d|%d|%s|%v|%d|%t", v.ID, v.Type, v.TranscodedPath, stat.Size(), stat.ModTime().UnixNano(), preview.Codec, preview.Rates, preview.RetryLimit, preview.ConvertsSDR))))
 	return preview, nil
 }
 

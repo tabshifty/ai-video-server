@@ -15,6 +15,13 @@ var vmafLine = regexp.MustCompile(`VMAF score:\s*([0-9.]+)`)
 
 // VMAF 对齐同一时间窗口。独立试压片从零开始，正式输出从源时间点开始。
 func VMAF(ctx context.Context, src, dst string, start, length float64, clip, uhd bool) (float64, error) {
+	return VMAFWithReference(ctx, src, dst, start, length, clip, uhd, "")
+}
+
+func VMAFWithReference(ctx context.Context, src, dst string, start, length float64, clip, uhd bool, reference string) (float64, error) {
+	if reference != "" {
+		reference += ","
+	}
 	offset := start
 	if clip {
 		offset = 0
@@ -23,7 +30,7 @@ func VMAF(ctx context.Context, src, dst string, start, length float64, clip, uhd
 	if uhd {
 		model = "vmaf_4k_v0.6.1"
 	}
-	filter := "[0:V:0]settb=AVTB,setpts=PTS-STARTPTS[d];[1:V:0]settb=AVTB,setpts=PTS-STARTPTS[r];[d][r]libvmaf=n_threads=4:shortest=1:model=version=" + model
+	filter := "[0:V:0]settb=AVTB,setpts=PTS-STARTPTS[d];[1:V:0]" + reference + "settb=AVTB,setpts=PTS-STARTPTS[r];[d][r]libvmaf=n_threads=4:shortest=1:model=version=" + model
 	data, err := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-nostats", "-ss", fmt.Sprint(offset), "-t", fmt.Sprint(length), "-i", dst, "-ss", fmt.Sprint(start), "-t", fmt.Sprint(length), "-i", src, "-lavfi", filter, "-an", "-f", "null", "-").CombinedOutput()
 	m := vmafLine.FindSubmatch(data)
 	if err != nil || len(m) != 2 {

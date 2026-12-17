@@ -691,3 +691,25 @@ func TestParseProbeOutputIncludesAudioStreamMetadata(t *testing.T) {
 		t.Fatalf("expected duration 120.5, got %v", probe.Duration)
 	}
 }
+
+func TestSDRFilterForDolbyVision(t *testing.T) {
+	for _, tc := range []struct {
+		profile, compat int
+		mapping         string
+	}{
+		{5, 0, "libplacebo=apply_dolbyvision=true"},
+		{7, 6, "in_transfer=smpte2084"},
+		{8, 1, "in_transfer=smpte2084"},
+		{8, 2, "in_transfer=bt709"},
+		{8, 4, "in_transfer=arib-std-b67"},
+	} {
+		f := SDRFilter(PlaybackCompatibilityProbe{DolbyVision: true, DolbyVisionProfile: tc.profile, DolbyVisionCompatID: tc.compat})
+		if !strings.Contains(f, tc.mapping) || !strings.Contains(f, "sidedata=mode=delete:type=DOVI_METADATA") {
+			t.Fatal(tc, f)
+		}
+		args := buildTranscodeVideoArgs("in", "out", TranscodeProfileAVCCompat, TranscodeOptions{SourceWidth: 5120, SourceHeight: 2880, MaxVideoDimension: 4096, SDRFilter: f})
+		assertArgPair(t, args, "-vf", f+",scale=4096:-2")
+		assertArgPair(t, args, "-color_trc", "bt709")
+		assertArgPair(t, args, "-allow_sw", "0")
+	}
+}

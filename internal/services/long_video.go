@@ -19,22 +19,17 @@ func longVideoRates(p ffmpeg.VideoProbe, low, normal, high int, compatible bool)
 	}
 	if p.FPS > 40 {
 		first, second = second, high
-	} else if !compatible {
-		// 必要的兼容转换无法退回原流，第二档使用已校准的高档。
-		second = high
 	}
 	// 首档离底线较远时，用同一次补试多给最多 25% 预算。
 	limit := min(high, second*5/4/50*50)
-	if compatible {
-		// 不为几乎不可能达到 10% 收益的档位做完整试压，音频也占用预算。
-		if p.BitrateKbps <= 0 {
-			return nil, 0
-		}
-		ceiling := (p.BitrateKbps*9 - p.AudioKbps) / 10
-		if first > ceiling {
-			return nil, 0
-		}
-		limit = min(limit, ceiling/50*50)
+	// 兼容转换也要控制补试上限，不能因原流不兼容直接跳到高码率。
+	// 码率未知或预算不足时，已兼容的原流可直接复用。
+	ceiling := (p.BitrateKbps*9 - p.AudioKbps) / 10 / 50 * 50
+	if compatible && first > ceiling {
+		return nil, 0
+	}
+	if ceiling > 0 {
+		limit = min(limit, max(first, ceiling))
 		second = min(second, limit)
 	}
 	if second <= first {
@@ -45,7 +40,7 @@ func longVideoRates(p ffmpeg.VideoProbe, low, normal, high int, compatible bool)
 
 func (d compressionDecision) retryRate(scores []float64) int {
 	for _, score := range scores {
-		if score < 88 {
+		if score < minMeanScore-3 {
 			return d.retryLimit
 		}
 	}

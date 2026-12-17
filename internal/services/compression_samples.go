@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"time"
 
@@ -50,7 +51,7 @@ func (d *compressionDecision) sample(ctx context.Context, input, base string, p 
 	defer func() { q.Elapsed = time.Since(started).Milliseconds() }()
 	q.Starts = ffmpeg.DifficultWindows(ctx, input, q.Starts, p.Duration, q.Length)
 	q.UHD = classifyResolutionTier(p.Width, p.Height) == resolutionTier4K
-	_, _, high := rateRange(p.Width, p.Height, d.profile.PlaybackCodec == "hevc", p.FPS)
+
 	fallback := func(err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -60,7 +61,7 @@ func (d *compressionDecision) sample(ctx context.Context, input, base string, p 
 			return nil
 		}
 		d.samples.Final = nil
-		d.setRate(high)
+		d.setRate(d.retryLimit)
 		d.reason = err.Error() + "，使用兼容转换档"
 		return nil
 	}
@@ -91,13 +92,18 @@ func (d *compressionDecision) sample(ctx context.Context, input, base string, p 
 	return fmt.Errorf("没有满足画质底线的兼容候选")
 }
 
+const minWindowScore = 60
+const minMeanScore = 75
+
 func acceptable(scores []float64) bool {
+	var total float64
 	for _, score := range scores {
-		if score < 90 {
+		if score < minWindowScore || score > 100 || math.IsNaN(score) {
 			return false
 		}
+		total += score
 	}
-	return len(scores) > 0
+	return len(scores) > 0 && total >= minMeanScore*float64(len(scores))
 }
 
 func (d *compressionDecision) tryClip(ctx context.Context, input, path string, at float64, rate int) (int64, float64, error) {
@@ -112,22 +118,25 @@ func (d *compressionDecision) tryClip(ctx context.Context, input, path string, a
 	if err != nil {
 		return 0, 0, err
 	}
-	score, err := ffmpeg.VMAF(ctx, input, path, at, opts.SampleDuration, true, d.samples.UHD)
+	score, err := ffmpeg.VMAFWithReference(ctx, input, path, at, opts.SampleDuration, true, d.samples.UHD, opts.SDRFilter)
 	return size, score, err
 }
 
-func (q *qualitySamples) verify(ctx context.Context, input, path string) error {
+func (q *qualitySamples) verify(ctx context.Context, input, path, reference string) error {
 	started := time.Now()
 	defer func() { q.Elapsed += time.Since(started).Milliseconds() }()
 	for _, at := range q.Starts {
-		score, err := ffmpeg.VMAF(ctx, input, path, at, q.Length, false, q.UHD)
+		score, err := ffmpeg.VMAFWithReference(ctx, input, path, at, q.Length, false, q.UHD, reference)
 		if err != nil {
 			return err
 		}
 		q.Final = append(q.Final, score)
-		if score < 90 {
+		if score < minWindowScore {
 			return fmt.Errorf("输出 %.1f 秒处复验未通过", at)
 		}
+	}
+	if !acceptable(q.Final) {
+		return fmt.Errorf("成片样段平均画质未达标")
 	}
 	return nil
 }

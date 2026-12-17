@@ -42,5 +42,6 @@ export function storageMessage(estimate) {
   const { input_bytes: input, min_saving: min, max_saving: max, codec, rates_kbps: rates } = estimate
   const range = min === max ? formatFileSize(max) : `${formatFileSize(min)}～${formatFileSize(max)}`
   const extra = estimate.max_retry_kbps > rates.at(-1) ? `，复杂画面补试最高 ${estimate.max_retry_kbps} kbps` : ''
-  return `主文件 ${formatFileSize(input)}，按 ${codec.toUpperCase()} ${rates.join(' / ')} kbps 试压${extra}，达标时预计可节省 ${range}。后台处理期间仍可播放。仅在各段 VMAF 复验均不低于 90 且实际节省至少 10% 时替换并清理旧文件，否则保留原文件。`
+  const conversion = estimate.converts_sdr ? '将转为 8bit SDR，无法恢复原始位深或 HDR 效果。' : ''
+  return `${conversion}主文件 ${formatFileSize(input)}，按 ${codec.toUpperCase()} ${rates.join(' / ')} kbps 试压${extra}，达标时预计可节省 ${range}。后台处理期间仍可播放。压缩会损失画质。仅在 VMAF 复验平均不低于 75、每段不低于 60 且实际节省至少 10% 时替换并清理旧文件，否则保留原文件。`
 }

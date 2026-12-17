@@ -80,6 +80,7 @@ type TranscodeOptions struct {
 	SourceHeight                int
 	MaxVideoDimension           int
 	SpatialAQ                   bool
+	SDRFilter                   string
 	// AudioStreamIndex selects a probed audio stream; nil retains optional first audio.
 	AudioStreamIndex *int
 	ProgressHandler  func(TranscodeProgress)
@@ -136,8 +137,16 @@ func buildTranscodeVideoArgs(inputPath, outputPath string, profile TranscodeProf
 	if options.CopyVideo {
 		args = append(args, "-c:v", "copy")
 	} else {
+		var filters []string
+		if options.SDRFilter != "" {
+			filters = append(filters, options.SDRFilter)
+			args = append(args, "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv")
+		}
 		if scaleFilter := buildMaxDimensionScaleFilter(options.SourceWidth, options.SourceHeight, options.MaxVideoDimension); scaleFilter != "" {
-			args = append(args, "-vf", scaleFilter)
+			filters = append(filters, scaleFilter)
+		}
+		if len(filters) != 0 {
+			args = append(args, "-vf", strings.Join(filters, ","))
 		}
 		args = append(args,
 			"-c:v", encoder,

@@ -25,7 +25,8 @@ func displaySize(p ffmpeg.VideoProbe) (int, int) {
 	return p.Width, p.Height
 }
 
-func validatePlayback(src, out ffmpeg.VideoProbe, limit int) error {
+func validatePlayback(src, out ffmpeg.VideoProbe, opts ffmpeg.TranscodeOptions) error {
+	limit := opts.MaxVideoDimension
 	w, h := displaySize(src)
 	ow, oh := displaySize(out)
 	if limit > 0 && max(w, h) > limit {
@@ -49,6 +50,12 @@ func validatePlayback(src, out ffmpeg.VideoProbe, limit int) error {
 		return fmt.Errorf("输出音轨被截断")
 	}
 	a, b := src.Compatibility, out.Compatibility
+	if opts.SDRFilter != "" {
+		if b.HDR || b.DolbyVision || b.PixelFormat != "yuv420p" || b.ColorTransfer != "bt709" || b.ColorSpace != "bt709" || b.ColorPrimaries != "bt709" {
+			return fmt.Errorf("输出未正确转换为 8bit SDR（BT.709）")
+		}
+		return nil
+	}
 	if a.HDR != b.HDR || a.DolbyVision != b.DolbyVision || protectedColor(src) && (a.PixelFormat != b.PixelFormat || a.ColorTransfer != b.ColorTransfer || a.ColorPrimaries != b.ColorPrimaries || a.ColorSpace != b.ColorSpace) {
 		return fmt.Errorf("输出色彩信息不一致")
 	}
@@ -111,10 +118,13 @@ func (s *TranscodeService) chooseCompression(p ffmpeg.VideoProbe, typ string, ex
 		d.opts.AudioKbps = 80
 	}
 	d.opts.CopyAudio = p.AudioCodec == "aac" && p.AudioChannels > 0 && (p.AudioKbps == 0 || p.AudioKbps <= max(128, p.AudioChannels*64))
-	if p.Compatibility.DolbyVision {
-		return d, fmt.Errorf("杜比视界片源无法确认安全播放，已保留输入")
-	}
-	if protectedColor(p) {
+	if !s.Legacy && normalizeVideoType(typ) == "short" && protectedColor(p) {
+		d.opts.SDRFilter = ffmpeg.SDRFilter(p.Compatibility)
+		d.compatible = false
+	} else if protectedColor(p) {
+		if p.Compatibility.DolbyVision {
+			return d, fmt.Errorf("杜比视界片源无法确认安全播放，已保留输入")
+		}
 		c := p.Compatibility
 		if c.ColorPrimaries == "" || c.ColorTransfer == "" || c.ColorSpace == "" {
 			return d, fmt.Errorf("高位深或广色域片源缺少色彩标记，已保留输入")
@@ -263,13 +273,17 @@ func (s *TranscodeService) prepare(ctx context.Context, id uuid.UUID, input, typ
 		if e != nil {
 			return result, e
 		}
-		if estimate.RetryLimit != optimization.RetryLimit || !slices.Equal(estimate.Rates, optimization.Rates) || estimate.Codec != optimization.Codec || size != optimization.InputBytes {
+		if estimate.ConvertsSDR != optimization.ConvertsSDR || estimate.RetryLimit != optimization.RetryLimit || !slices.Equal(estimate.Rates, optimization.Rates) || estimate.Codec != optimization.Codec || size != optimization.InputBytes {
 			return result, fmt.Errorf("视频或策略已更新，请重新预估")
 		}
 	}
 	d, err := s.chooseCompression(src, typ, existing)
 	if err != nil {
 		return result, err
+	}
+	if optimization != nil {
+		// 仅已发布的存量文件可退回原播放路径，首次导入仍须完成格式转换。
+		d.compatible = true
 	}
 	defer func() {
 		if err != nil {
@@ -328,13 +342,13 @@ func (s *TranscodeService) prepare(ctx context.Context, id uuid.UUID, input, typ
 			err = fmt.Errorf("输出编码异常")
 		}
 		if err == nil {
-			err = validatePlayback(src, out, d.opts.MaxVideoDimension)
+			err = validatePlayback(src, out, d.opts)
 		}
 		if err == nil {
 			err = ffmpeg.CheckSegments(ctx, dst, out)
 		}
 		if err == nil && !d.opts.CopyVideo && d.samples != nil && len(d.samples.Trials) > 0 && acceptable(d.samples.Trials[len(d.samples.Trials)-1].Scores) {
-			err = d.samples.verify(ctx, input, dst)
+			err = d.samples.verify(ctx, input, dst, d.opts.SDRFilter)
 		}
 		if ctx.Err() != nil {
 			return result, ctx.Err()
@@ -348,7 +362,7 @@ func (s *TranscodeService) prepare(ctx context.Context, id uuid.UUID, input, typ
 			if d.samples != nil {
 				if len(d.samples.Final) > 0 && !acceptable(d.samples.Final) {
 					d.retryable = false
-					reason = "成片画质复验低于 90，保留兼容视频流"
+					reason = "成片画质复验未达标，保留兼容视频流"
 				}
 				d.samples.Rejected = d.samples.Final
 				d.samples.Final = nil
@@ -397,6 +411,9 @@ func (s *TranscodeService) prepare(ctx context.Context, id uuid.UUID, input, typ
 		if !d.compatible {
 			mode = "compatibility"
 		}
+	}
+	if d.opts.SDRFilter != "" {
+		d.reason += "，转为 8bit SDR（BT.709）"
 	}
 	meta["compression"] = map[string]any{
 		"mode": mode, "reason": d.reason, "codec": out.Codec,
