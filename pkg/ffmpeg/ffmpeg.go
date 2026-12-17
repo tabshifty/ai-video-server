@@ -28,6 +28,7 @@ type VideoProbe struct {
 	OtherTracks   int
 	AudioKbps     int
 	VideoDuration float64
+	VideoStart    float64 // 视频首帧相对容器起点的偏移，单位为秒。
 	AudioDuration float64
 	BitrateSource string
 	Compatibility PlaybackCompatibilityProbe
@@ -393,7 +394,7 @@ func ThumbnailAt(ctx context.Context, inputPath, outputPath string, atSeconds fl
 func Probe(ctx context.Context, inputPath string) (VideoProbe, error) {
 	cmd := exec.CommandContext(ctx, "ffprobe",
 		"-v", "error",
-		"-show_entries", "stream=codec_type,width,height,codec_name,bit_rate,channels,duration,avg_frame_rate,codec_tag_string,profile,pix_fmt,color_transfer,color_primaries,color_space:stream_disposition=attached_pic,timed_thumbnails,still_image:stream_side_data=side_data_type,rotation,dv_profile,dv_level,dv_bl_signal_compatibility_id:format=duration,bit_rate,format_name:format_tags=major_brand",
+		"-show_entries", "stream=codec_type,width,height,codec_name,bit_rate,channels,duration,start_time,avg_frame_rate,codec_tag_string,profile,pix_fmt,color_transfer,color_primaries,color_space:stream_disposition=attached_pic,timed_thumbnails,still_image:stream_side_data=side_data_type,rotation,dv_profile,dv_level,dv_bl_signal_compatibility_id:format=duration,start_time,bit_rate,format_name:format_tags=major_brand",
 		"-of", "json",
 		inputPath,
 	)
@@ -419,6 +420,7 @@ func parseProbeOutput(raw []byte) (VideoProbe, error) {
 			Disposition disposition `json:"disposition"`
 			FPS         string      `json:"avg_frame_rate"`
 			Duration    string      `json:"duration"`
+			StartTime   string      `json:"start_time"`
 			Side        []struct {
 				Rotation int `json:"rotation"`
 			} `json:"side_data_list"`
@@ -429,8 +431,9 @@ func parseProbeOutput(raw []byte) (VideoProbe, error) {
 			Channels  int    `json:"channels"`
 		} `json:"streams"`
 		Format struct {
-			Name string `json:"format_name"`
-			Tags struct {
+			Name      string `json:"format_name"`
+			StartTime string `json:"start_time"`
+			Tags      struct {
 				MajorBrand string `json:"major_brand"`
 			} `json:"tags"`
 			Duration string `json:"duration"`
@@ -461,6 +464,11 @@ func parseProbeOutput(raw []byte) (VideoProbe, error) {
 			}
 			found = true
 			probe.VideoDuration, _ = strconv.ParseFloat(stream.Duration, 64)
+			start, videoErr := strconv.ParseFloat(stream.StartTime, 64)
+			base, formatErr := strconv.ParseFloat(payload.Format.StartTime, 64)
+			if videoErr == nil && formatErr == nil && start > base {
+				probe.VideoStart = start - base
+			}
 			probe.Width, probe.Height = stream.Width, stream.Height
 			probe.Codec = strings.ToLower(strings.TrimSpace(stream.CodecName))
 			probe.BitrateKbps = parseBitrateKbps(stream.BitRate, "")

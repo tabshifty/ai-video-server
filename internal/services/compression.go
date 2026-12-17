@@ -37,8 +37,14 @@ func validatePlayback(src, out ffmpeg.VideoProbe, opts ffmpeg.TranscodeOptions) 
 	if w != ow || h != oh || ow <= 0 || oh <= 0 || out.Duration <= 0 || math.Abs(out.Duration-src.Duration) > math.Max(1, src.Duration*.01) {
 		return fmt.Errorf("输出显示尺寸或时长异常，预计 %dx%d %.2f 秒，实际 %dx%d %.2f 秒", w, h, src.Duration, ow, oh, out.Duration)
 	}
-	if src.VideoDuration > 0 && out.VideoDuration > 0 && math.Abs(src.VideoDuration-out.VideoDuration) > math.Max(1, src.VideoDuration*.01) {
-		return fmt.Errorf("输出正片时长异常")
+	// 音轨可能掩盖视频提前结束。不能只按成片自己的轨道长度验尾。
+	if src.VideoDuration > 0 && out.VideoDuration > 0 {
+		if out.VideoStart+out.VideoDuration+1 < src.VideoStart+src.VideoDuration {
+			return fmt.Errorf("输出视频轨提前结束，已保留输入")
+		}
+		if math.Abs(src.VideoDuration-out.VideoDuration) > math.Max(1, src.VideoDuration*.01) {
+			return fmt.Errorf("输出正片时长异常")
+		}
 	}
 	if src.FPS > 0 && out.FPS > 0 && math.Abs(out.FPS-src.FPS) > math.Max(1, src.FPS*.05) {
 		return fmt.Errorf("输出帧率发生变化")

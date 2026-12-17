@@ -549,3 +549,16 @@ esac
 		})
 	}
 }
+
+func TestPlaybackRejectsShortenedVideoTrack(t *testing.T) {
+	src := ffmpeg.VideoProbe{Width: 1920, Height: 1080, Duration: 4592.661333, VideoDuration: 4591.653733, AudioDuration: 4592.661333, AudioTrackCount: 1, AudioCodec: "aac", AudioChannels: 2}
+	out := src
+	out.VideoDuration -= 0.04
+	if err := validatePlayback(src, out, ffmpeg.TranscodeOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	out.VideoDuration -= 8
+	if err := validatePlayback(src, out, ffmpeg.TranscodeOptions{}); err == nil {
+		t.Fatal("音频完整不能掩盖视频提前中断")
+	}
+}
