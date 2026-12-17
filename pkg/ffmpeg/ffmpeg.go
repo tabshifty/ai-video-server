@@ -20,6 +20,14 @@ var ErrWebPEncodingUnavailable = errors.New("webp encoding unavailable")
 
 // VideoProbe holds basic media attributes from ffprobe.
 type VideoProbe struct {
+	FPS           float64
+	Rotation      int
+	Format        string
+	AudioKbps     int
+	AudioDuration float64
+	BitrateSource string
+	Compatibility PlaybackCompatibilityProbe
+
 	Duration        float64 `json:"duration"`
 	Width           int     `json:"width"`
 	Height          int     `json:"height"`
@@ -326,6 +334,7 @@ func Thumbnail(ctx context.Context, inputPath, outputPath string) error {
 	cmd := exec.CommandContext(ctx, "ffmpeg",
 		"-y",
 		"-i", inputPath,
+		"-map", "0:V:0",
 		"-frames:v", "1",
 		"-q:v", "2",
 		outputPath,
@@ -346,6 +355,7 @@ func ThumbnailAt(ctx context.Context, inputPath, outputPath string, atSeconds fl
 		"-y",
 		"-ss", timeArg,
 		"-i", inputPath,
+		"-map", "0:V:0",
 		"-frames:v", "1",
 		"-q:v", "2",
 		outputPath,
@@ -360,7 +370,7 @@ func ThumbnailAt(ctx context.Context, inputPath, outputPath string, atSeconds fl
 func Probe(ctx context.Context, inputPath string) (VideoProbe, error) {
 	cmd := exec.CommandContext(ctx, "ffprobe",
 		"-v", "error",
-		"-show_entries", "stream=codec_type,width,height,codec_name,bit_rate,channels:format=duration,bit_rate",
+		"-show_entries", "stream=codec_type,width,height,codec_name,bit_rate,channels,duration,avg_frame_rate,codec_tag_string,profile,pix_fmt,color_transfer,color_primaries,color_space:stream_disposition=attached_pic,timed_thumbnails,still_image:stream_side_data=side_data_type,rotation,dv_profile,dv_level,dv_bl_signal_compatibility_id:format=duration,bit_rate,format_name",
 		"-of", "json",
 		inputPath,
 	)
@@ -371,10 +381,24 @@ func Probe(ctx context.Context, inputPath string) (VideoProbe, error) {
 	return parseProbeOutput(out)
 }
 
+type disposition struct {
+	Picture    int `json:"attached_pic"`
+	Thumbnails int `json:"timed_thumbnails"`
+	Still      int `json:"still_image"`
+}
+
+func (d disposition) cover() bool { return d.Picture != 0 || d.Thumbnails != 0 || d.Still != 0 }
+
 func parseProbeOutput(raw []byte) (VideoProbe, error) {
 	var payload struct {
 		Streams []struct {
-			CodecType string `json:"codec_type"`
+			CodecType   string      `json:"codec_type"`
+			Disposition disposition `json:"disposition"`
+			FPS         string      `json:"avg_frame_rate"`
+			Duration    string      `json:"duration"`
+			Side        []struct {
+				Rotation int `json:"rotation"`
+			} `json:"side_data_list"`
 			Width     int    `json:"width"`
 			Height    int    `json:"height"`
 			CodecName string `json:"codec_name"`
@@ -382,6 +406,7 @@ func parseProbeOutput(raw []byte) (VideoProbe, error) {
 			Channels  int    `json:"channels"`
 		} `json:"streams"`
 		Format struct {
+			Name     string `json:"format_name"`
 			Duration string `json:"duration"`
 			BitRate  string `json:"bit_rate"`
 		} `json:"format"`
@@ -390,31 +415,58 @@ func parseProbeOutput(raw []byte) (VideoProbe, error) {
 		return VideoProbe{}, fmt.Errorf("unmarshal ffprobe output: %w", err)
 	}
 
-	probe := VideoProbe{}
+	compat, err := parsePlaybackCompatibilityProbeOutput(raw)
+	if err != nil {
+		return VideoProbe{}, err
+	}
+	probe := VideoProbe{Compatibility: compat, Format: payload.Format.Name, BitrateSource: "unknown"}
+	remaining := parseBitrateBits(payload.Format.BitRate)
+	found := false
 	for _, stream := range payload.Streams {
 		switch strings.TrimSpace(stream.CodecType) {
 		case "video":
-			if probe.Width == 0 {
-				probe.Width = stream.Width
+			if stream.Disposition.cover() {
+				continue
 			}
-			if probe.Height == 0 {
-				probe.Height = stream.Height
+			if found {
+				remaining = 0
+				continue
 			}
-			if probe.Codec == "" {
-				probe.Codec = strings.TrimSpace(stream.CodecName)
+			found = true
+			probe.Width, probe.Height = stream.Width, stream.Height
+			probe.Codec = strings.ToLower(strings.TrimSpace(stream.CodecName))
+			probe.BitrateKbps = parseBitrateKbps(stream.BitRate, "")
+			if probe.BitrateKbps > 0 {
+				probe.BitrateSource = "stream"
 			}
-			if probe.BitrateKbps == 0 {
-				probe.BitrateKbps = parseBitrateKbps(stream.BitRate, payload.Format.BitRate)
+			var num, den int
+			if _, e := fmt.Sscanf(stream.FPS, "%d/%d", &num, &den); e == nil && num > 0 && den > 0 {
+				probe.FPS = float64(num) / float64(den)
+			}
+			for _, side := range stream.Side {
+				if side.Rotation != 0 {
+					probe.Rotation = (side.Rotation%360 + 360) % 360
+				}
 			}
 		case "audio":
+			bits := parseBitrateBits(stream.BitRate)
+			if bits <= 0 {
+				remaining = 0
+			} else {
+				remaining -= bits
+			}
 			audioIndex := probe.AudioTrackCount
 			probe.AudioTrackCount++
 			codec := strings.TrimSpace(strings.ToLower(stream.CodecName))
 			if probe.AudioStreamIndex == nil && codec != "" && codec != "none" && codec != "unknown" {
 				probe.AudioStreamIndex = &audioIndex
 				probe.AudioCodec = codec
+				probe.AudioKbps = int(bits / 1000)
+				probe.AudioDuration, _ = strconv.ParseFloat(stream.Duration, 64)
 				probe.AudioChannels = stream.Channels
 			}
+		default:
+			remaining = 0
 		}
 	}
 	if payload.Format.Duration != "" {
@@ -423,8 +475,9 @@ func parseProbeOutput(raw []byte) (VideoProbe, error) {
 			probe.Duration = duration
 		}
 	}
-	if probe.BitrateKbps == 0 {
-		probe.BitrateKbps = parseBitrateKbps("", payload.Format.BitRate)
+	if found && probe.BitrateKbps == 0 && remaining >= 1000 {
+		probe.BitrateKbps = int(remaining / 1000)
+		probe.BitrateSource = "estimated"
 	}
 	return probe, nil
 }
@@ -433,7 +486,7 @@ func parseProbeOutput(raw []byte) (VideoProbe, error) {
 func ProbePlaybackCompatibility(ctx context.Context, inputPath string) (PlaybackCompatibilityProbe, error) {
 	cmd := exec.CommandContext(ctx, "ffprobe",
 		"-v", "error",
-		"-show_entries", "stream=codec_type,codec_name,codec_tag_string,profile,pix_fmt,color_transfer,color_primaries,color_space:stream_side_data=side_data_type,dv_profile,dv_level,dv_bl_signal_compatibility_id",
+		"-show_entries", "stream=codec_type,codec_name,codec_tag_string,profile,pix_fmt,color_transfer,color_primaries,color_space:stream_disposition=attached_pic,timed_thumbnails,still_image:stream_side_data=side_data_type,dv_profile,dv_level,dv_bl_signal_compatibility_id",
 		"-of", "json",
 		inputPath,
 	)
@@ -453,6 +506,7 @@ func parsePlaybackCompatibilityProbeOutput(raw []byte) (PlaybackCompatibilityPro
 	}
 	var payload struct {
 		Streams []struct {
+			Disposition    disposition       `json:"disposition"`
 			CodecType      string            `json:"codec_type"`
 			CodecName      string            `json:"codec_name"`
 			CodecTagString string            `json:"codec_tag_string"`
@@ -468,7 +522,7 @@ func parsePlaybackCompatibilityProbeOutput(raw []byte) (PlaybackCompatibilityPro
 		return PlaybackCompatibilityProbe{}, fmt.Errorf("unmarshal playback compatibility probe output: %w", err)
 	}
 	for _, stream := range payload.Streams {
-		if strings.TrimSpace(stream.CodecType) != "video" {
+		if stream.Disposition.cover() || strings.TrimSpace(stream.CodecType) != "video" {
 			continue
 		}
 		probe := PlaybackCompatibilityProbe{
@@ -524,17 +578,11 @@ func isDolbyVisionVideo(probe PlaybackCompatibilityProbe) bool {
 }
 
 func isHDRVideo(probe PlaybackCompatibilityProbe) bool {
-	joined := strings.ToLower(strings.Join([]string{
-		probe.ColorTransfer,
-		probe.ColorPrimaries,
-		probe.ColorSpace,
-		probe.PixelFormat,
-	}, " "))
-	return strings.Contains(joined, "smpte2084") ||
-		strings.Contains(joined, "arib-std-b67") ||
-		strings.Contains(joined, "bt2020") ||
-		strings.Contains(joined, "yuv420p10") ||
-		strings.Contains(joined, "p010")
+	switch strings.ToLower(probe.ColorTransfer) {
+	case "smpte2084", "arib-std-b67":
+		return true
+	}
+	return probe.DolbyVision
 }
 
 func firstPositiveInt(values ...int) int {

@@ -289,7 +289,7 @@ func decideVideoBitrate(videoType string, width, height, sourceBitrateKbps int) 
 			targetBitrateKbps = cap4K
 			capped = true
 		}
-	case resolutionTier1080:
+	case resolutionTier1080, "1440":
 		if sourceBitrateKbps > cap1080 {
 			targetBitrateKbps = cap1080
 			capped = true
@@ -299,8 +299,12 @@ func decideVideoBitrate(videoType string, width, height, sourceBitrateKbps int) 
 }
 
 func classifyResolutionTier(width, height int) string {
+	width, height = max(width, height), min(width, height)
 	if width >= 3840 || height >= 2160 {
 		return resolutionTier4K
+	}
+	if width >= 2560 || height >= 1440 {
+		return "1440"
 	}
 	if width >= 1920 || height >= 1080 {
 		return resolutionTier1080

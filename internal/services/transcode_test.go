@@ -485,3 +485,11 @@ func TestBuildTranscodeOutputTempPath(t *testing.T) {
 		t.Fatalf("expected same dir, got %s", filepath.Dir(got))
 	}
 }
+
+func TestPortraitTier(t *testing.T) {
+	for _, s := range [][2]int{{720, 1280}, {1440, 2560}, {1080, 1920}} {
+		if classifyResolutionTier(s[0], s[1]) != classifyResolutionTier(s[1], s[0]) {
+			t.Fatal(s)
+		}
+	}
+}
