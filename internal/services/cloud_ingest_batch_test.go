@@ -344,3 +344,58 @@ func TestSubmitIngestBatchDropsBatchWhenStatusLookupFails(t *testing.T) {
 		t.Fatalf("delete calls = %d, want 1 (compensate the orphan batch)", batchRepo.deleteCalls)
 	}
 }
+
+func TestForumIngestBatch(t *testing.T) {
+	hash := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	link := testED2KLink("a.mp4", hash)
+	postID, other := uuid.New(), uuid.New()
+	for _, tc := range []struct {
+		name               string
+		mismatch, lostRace bool
+		status             models.CloudDownloadStatus
+		wantAttached       bool
+	}{
+		{name: "新建保留来源", wantAttached: true},
+		{name: "拒绝跨帖链接", mismatch: true},
+		{name: "已入库不重复", status: models.CloudDownloadStatus{TaskID: 21, Status: "completed", ImportStatus: "imported"}},
+		{name: "其他批次失败不重试", status: models.CloudDownloadStatus{TaskID: 22, Status: "failed", IngestBatchID: &other}},
+		{name: "文件已清理", status: models.CloudDownloadStatus{TaskID: 23, Status: "completed", LocalFileDeleted: true}},
+		{name: "补下载进行中", status: models.CloudDownloadStatus{TaskID: 26, Status: "downloading", LocalFileDeleted: true}, wantAttached: true},
+		{name: "复用下载", status: models.CloudDownloadStatus{TaskID: 24, Status: "downloading"}, wantAttached: true},
+		{name: "并发归属冲突", status: models.CloudDownloadStatus{TaskID: 25, Status: "completed"}, lostRace: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &fakeCloudRepo{createCreated: true, nextCreatedID: 101, forumLinks: []string{link}, statusByHash: map[string]models.CloudDownloadStatus{}}
+			if tc.mismatch {
+				repo.forumLinks = nil
+			}
+			if tc.status.TaskID != 0 {
+				repo.statusByHash[hash] = tc.status
+			}
+			batches := &fakeIngestBatchRepo{attachOK: !tc.lostRace}
+			svc := &CloudDownloadService{repo: repo, batchRepo: batches, enqueuer: &fakeCloudEnqueuer{}}
+			batch, result, err := svc.SubmitIngestBatch(context.Background(), models.CloudIngestBatchInput{
+				PostID: &postID, TitleMode: "filename", VideoType: "short", Links: []models.CloudIngestBatchLink{{Link: link, Title: "视频"}},
+			}, nil)
+			if tc.mismatch {
+				if !errors.Is(err, models.ErrCloudIngestBatchInvalidInput) || batches.created.ID != uuid.Nil || repo.lastCreate.Source != "" {
+					t.Fatalf("未在提交前拒绝 %v", err)
+				}
+				return
+			}
+			if err != nil || len(result.Items) != 1 || result.Items[0].Attached != tc.wantAttached || (batch.ID != uuid.Nil) != tc.wantAttached {
+				t.Fatalf("batch=%+v result=%+v err=%v", batch, result, err)
+			}
+			if tc.status.TaskID == 0 {
+				if repo.lastCreate.Source != models.CloudDownloadSourceForumPost || repo.lastCreate.PostID == nil || *repo.lastCreate.PostID != postID {
+					t.Fatalf("来源错误 %+v", repo.lastCreate)
+				}
+			} else if repo.lastCreate.Source != "" || repo.bumpRetryCalls != 0 {
+				t.Fatal("重复提交")
+			}
+			if !tc.wantAttached && (batches.deleteCalls != 1 || result.Items[0].Message == "") {
+				t.Fatal("未清理空批或缺少原因")
+			}
+		})
+	}
+}

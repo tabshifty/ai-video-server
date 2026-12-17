@@ -44,15 +44,23 @@ describe('论坛资源列表页', () => {
     expect(template).toContain('tone="warning"')
   })
 
-  it('一帖一行展示四个已确认字段', () => {
-    expect([...template.matchAll(/<el-table-column[^>]*label="([^"]+)"/g)].map((match) => match[1])).toEqual([
-      '标题',
-      '文件链接',
-      'ED2K',
-      '发现时间'
-    ])
-    expect(template).toContain(':data="list"')
+  it('分栏展示原帖信息和可展开的资源，窄屏改为上下排列', () => {
+    expect(template).toContain('v-for="row in list"')
+    expect(template).toContain('class="post-info"')
+    expect(template).toContain('class="post-resources"')
     expect(template).toContain('formatAdminDateTime(row.observed_at)')
+    expect(template).toContain(':aria-expanded="expanded.has(row.id)"')
+    expect(style).toContain('.forum-post { grid-template-columns: minmax(0, 1fr)')
+  })
+
+  it('批量操作覆盖整帖，提交后留在列表并保留按批查看入口', () => {
+    expect(template).toContain('@click="openIngest(row)"')
+    expect(template).toContain('继续下一批')
+    expect(template).toContain('查看入库批次')
+    expect(script).toContain('row.ed2k_links.map(getEd2kInfoHash)')
+    expect(script).toContain('hashes.slice(i, i + 200)')
+    expect(script).toContain('ingest_batch_id: id')
+    expect(template).toContain('<ForumIngestDialog')
   })
 
   it('使用原生锚点并保留重复资源的索引身份', () => {
@@ -62,7 +70,7 @@ describe('论坛资源列表页', () => {
     expect(template).toContain('v-for="(attachment, index) in row.attachments"')
     expect(template).toContain(':href="attachment"')
     expect(template).toContain('文件 {{ index + 1 }}')
-    expect(template).toContain('v-for="(ed2kLink, index) in row.ed2k_links"')
+    expect(template).toContain('v-for="(ed2kLink, index) in visibleLinks(row)"')
     expect(template).toContain(':href="ed2kLink"')
     expect(template).toContain('getEd2kLinkLabel(ed2kLink)')
     expect(template).toContain("`${row.id}:attachment:${index}`")
@@ -80,7 +88,7 @@ describe('论坛资源列表页', () => {
     expect(template).toContain("hasAppliedSearch ? '请调整标题关键词后重试' : '当前没有可展示的论坛资源'")
     expect(template).toContain("row.attachments?.length")
     expect(template).toContain("row.ed2k_links?.length")
-    expect(template.match(/>无<\/span>/g)).toHaveLength(2)
+    expect(template).toContain('暂无 ED2K 资源')
     expect(template).toContain('<el-alert v-if="loadError"')
     expect(template).toContain('@click="load">重试</el-button>')
   })

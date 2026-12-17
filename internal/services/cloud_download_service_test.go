@@ -19,6 +19,7 @@ import (
 )
 
 type fakeCloudRepo struct {
+	forumLinks        []string
 	task              models.CloudDownloadTask
 	getErr            error
 	createErr         error
@@ -86,6 +87,10 @@ func (f *fakeCloudRepo) ListByBatch(_ context.Context, _ string, _ uuid.UUID, _,
 
 func (f *fakeCloudRepo) List(_ context.Context, _ string, _, _ int) ([]models.CloudDownloadTask, int, error) {
 	return f.listTasks, len(f.listTasks), nil
+}
+
+func (f *fakeCloudRepo) ForumED2KLinks(context.Context, uuid.UUID) ([]string, error) {
+	return f.forumLinks, nil
 }
 
 func (f *fakeCloudRepo) StatusByHashes(_ context.Context, _ []string) (map[string]models.CloudDownloadStatus, error) {

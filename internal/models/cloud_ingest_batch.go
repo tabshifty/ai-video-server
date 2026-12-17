@@ -53,6 +53,7 @@ type CloudIngestBatchLink struct {
 // CloudIngestBatchInput is the explicit 批量入库 request: batch-level ingest
 // preset plus the confirmed links in display order.
 type CloudIngestBatchInput struct {
+	PostID            *uuid.UUID             `json:"post_id,omitempty"`
 	TitleMode         string                 `json:"title_mode"`
 	UniformTitle      string                 `json:"uniform_title,omitempty"`
 	VideoType         string                 `json:"video_type"`

@@ -6,16 +6,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func TestCloudDownloadRetryAndReopen(t *testing.T) {
+func cloudTestPool(t *testing.T) (context.Context, *pgxpool.Pool) {
+	t.Helper()
 	dsn := os.Getenv("CLOUD_INGEST_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("设置 CLOUD_INGEST_TEST_DATABASE_URL 后验证云下载重试和补下载")
+		t.Skip("设置 CLOUD_INGEST_TEST_DATABASE_URL 后验证云下载仓储")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -25,8 +27,47 @@ func TestCloudDownloadRetryAndReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
-	_, err = pool.Exec(ctx, `
+	t.Cleanup(pool.Close)
+	return ctx, pool
+}
+
+func TestCloudDownloadForumIngest(t *testing.T) {
+	ctx, pool := cloudTestPool(t)
+	_, err := pool.Exec(ctx, `
+CREATE TEMP TABLE collected_forum_posts(id uuid PRIMARY KEY, filter_decision text, inspection_status text);
+CREATE TEMP TABLE collected_forum_post_resources(post_id uuid, kind text, value text);
+INSERT INTO collected_forum_posts VALUES
+ ('11111111-1111-4111-8111-111111111111','included','restricted'),
+ ('22222222-2222-4222-8222-222222222222','excluded','inspected');
+INSERT INTO collected_forum_post_resources SELECT id,'ed2k','ed2k://original' FROM collected_forum_posts;
+INSERT INTO collected_forum_post_resources SELECT id,'attachment','file' FROM collected_forum_posts;
+CREATE TEMP TABLE cloud_download_tasks(id bigint, info_hash text, status text, blocked_reason text, ingest_batch_id uuid, local_file_deleted_at timestamptz);
+CREATE TEMP TABLE cloud_download_imports(task_id bigint, status text);
+CREATE TEMP TABLE drama_import_batches(cloud_task_id bigint, status text);
+INSERT INTO cloud_download_tasks VALUES (1,'a','completed',NULL,gen_random_uuid(),now()),(2,'b','downloading',NULL,NULL,NULL),(3,'c','completed',NULL,NULL,NULL);
+INSERT INTO cloud_download_imports VALUES (1,'imported');
+INSERT INTO drama_import_batches VALUES (3,'completed');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := NewCloudDownloadRepository(pool)
+	links, err := repo.ForumED2KLinks(ctx, uuid.MustParse("11111111-1111-4111-8111-111111111111"))
+	if err != nil || len(links) != 1 || links[0] != "ed2k://original" {
+		t.Fatalf("受限帖资源 %v %v", links, err)
+	}
+	links, err = repo.ForumED2KLinks(ctx, uuid.MustParse("22222222-2222-4222-8222-222222222222"))
+	if err != nil || len(links) != 0 {
+		t.Fatalf("已排除帖子 %v %v", links, err)
+	}
+	states, err := repo.StatusByHashes(ctx, []string{"a", "b", "c"})
+	if err != nil || len(states) != 3 || states["a"].IngestBatchID == nil || states["a"].ImportStatus != "imported" || !states["a"].LocalFileDeleted || states["b"].IngestBatchID != nil || states["b"].ImportStatus != "" || states["c"].ImportStatus != "imported" {
+		t.Fatalf("论坛入库状态 %+v %v", states, err)
+	}
+}
+
+func TestCloudDownloadRetryAndReopen(t *testing.T) {
+	ctx, pool := cloudTestPool(t)
+	_, err := pool.Exec(ctx, `
 CREATE TEMP TABLE cloud_download_tasks (
  id bigint PRIMARY KEY, ingest_batch_id uuid DEFAULT gen_random_uuid(), status text, retry_count int DEFAULT 0, blocked_reason text, error_message text,
  progress_percent double precision DEFAULT 100, progress_updated_at timestamptz DEFAULT now(), cloud_status text DEFAULT 'finished',

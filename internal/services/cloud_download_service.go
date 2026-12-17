@@ -32,6 +32,7 @@ type CloudDownloadEnqueuer interface {
 // cloudDownloadRepository is the persistence surface used by the service.
 // *repository.CloudDownloadRepository implements it; tests provide a fake.
 type cloudDownloadRepository interface {
+	ForumED2KLinks(ctx context.Context, postID uuid.UUID) ([]string, error)
 	CreateOrGet(ctx context.Context, task models.CloudDownloadTask) (models.CloudDownloadTask, bool, error)
 	GetByID(ctx context.Context, id int64) (models.CloudDownloadTask, error)
 	List(ctx context.Context, status string, page, pageSize int) ([]models.CloudDownloadTask, int, error)
@@ -308,10 +309,10 @@ type cloudBatchDecorator func(ctx context.Context, index int, taskID int64, hasT
 // its own outcome. Existing completed/active tasks are skipped; failed or
 // blocked tasks are retried; one item's failure never aborts the batch.
 func (s *CloudDownloadService) SubmitBatch(ctx context.Context, links []string, createdBy *uuid.UUID) (models.CloudDownloadBatchResult, error) {
-	return s.submitBatch(ctx, links, createdBy, nil)
+	return s.submitBatch(ctx, links, createdBy, nil, nil)
 }
 
-func (s *CloudDownloadService) submitBatch(ctx context.Context, links []string, createdBy *uuid.UUID, decorate cloudBatchDecorator) (models.CloudDownloadBatchResult, error) {
+func (s *CloudDownloadService) submitBatch(ctx context.Context, links []string, createdBy, postID *uuid.UUID, decorate cloudBatchDecorator) (models.CloudDownloadBatchResult, error) {
 	result := models.CloudDownloadBatchResult{Items: make([]models.CloudDownloadBatchItem, len(links))}
 	if len(links) == 0 {
 		return result, fmt.Errorf("links 不能为空")
@@ -335,9 +336,29 @@ func (s *CloudDownloadService) submitBatch(ctx context.Context, links []string, 
 		statuses = loaded
 	}
 
+	source := models.CloudDownloadSourceToolbox
+	if postID != nil {
+		source = models.CloudDownloadSourceForumPost
+	}
 	for _, item := range candidates {
 		existing, exists := statuses[item.link.InfoHash]
 		if exists {
+			if postID != nil {
+				var reason string
+				switch {
+				case existing.IngestBatchID != nil:
+					reason = "已加入其他入库批次"
+				case existing.ImportStatus != "":
+					reason = "已有入库记录，请在云下载任务中查看"
+				case existing.LocalFileDeleted && existing.Status == models.CloudDownloadCompleted:
+					reason = "本地文件已删除，请先补下载"
+				}
+				if reason != "" {
+					result.Items[item.index].Status = models.CloudBatchInvalid
+					result.Items[item.index].Message = reason
+					continue
+				}
+			}
 			decision := decideCloudBatchExisting(existing.Status)
 			if decision.skip {
 				result.Items[item.index].Status = decision.status
@@ -351,7 +372,7 @@ func (s *CloudDownloadService) submitBatch(ctx context.Context, links []string, 
 			// Explicit user action (failed/blocked): fall through and retry.
 		}
 
-		task, created, err := s.Submit(ctx, nil, item.raw, createdBy, models.CloudDownloadSourceToolbox)
+		task, created, err := s.Submit(ctx, postID, item.raw, createdBy, source)
 		if err != nil {
 			result.Items[item.index].Status = models.CloudBatchFailed
 			result.Items[item.index].Message = err.Error()

@@ -449,6 +449,20 @@ WHERE id = $1 AND status = 'completed' AND retry_count = $2
 	return tag.RowsAffected() > 0, nil
 }
 
+// ForumED2KLinks returns the original links of one visible forum post.
+func (r *CloudDownloadRepository) ForumED2KLinks(ctx context.Context, postID uuid.UUID) ([]string, error) {
+	rows, err := r.pool.Query(ctx, `
+SELECT r.value
+FROM collected_forum_post_resources r
+JOIN collected_forum_posts p ON p.id = r.post_id
+WHERE r.post_id = $1 AND r.kind = 'ed2k'
+  AND p.filter_decision = 'included' AND p.inspection_status IN ('inspected', 'restricted')`, postID)
+	if err != nil {
+		return nil, fmt.Errorf("load forum links: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
 // StatusByHashes returns the compact status map used by the forum list.
 func (r *CloudDownloadRepository) StatusByHashes(ctx context.Context, infoHashes []string) (map[string]models.CloudDownloadStatus, error) {
 	out := make(map[string]models.CloudDownloadStatus, len(infoHashes))
@@ -456,9 +470,16 @@ func (r *CloudDownloadRepository) StatusByHashes(ctx context.Context, infoHashes
 		return out, nil
 	}
 	rows, err := r.pool.Query(ctx, `
-SELECT info_hash, id, status, COALESCE(blocked_reason, '')
-FROM cloud_download_tasks
-WHERE info_hash = ANY($1)`, infoHashes)
+SELECT t.info_hash, t.id, t.status, COALESCE(t.blocked_reason, ''),
+       t.ingest_batch_id,
+       CASE WHEN d.status = 'completed' THEN 'imported'
+            WHEN d.status IN ('queued','extracting','importing') THEN 'queued'
+            ELSE COALESCE(i.status, '') END,
+       t.local_file_deleted_at IS NOT NULL
+FROM cloud_download_tasks t
+LEFT JOIN cloud_download_imports i ON i.task_id = t.id
+LEFT JOIN drama_import_batches d ON d.cloud_task_id = t.id
+WHERE t.info_hash = ANY($1)`, infoHashes)
 	if err != nil {
 		return nil, fmt.Errorf("cloud download statuses: %w", err)
 	}
@@ -466,7 +487,8 @@ WHERE info_hash = ANY($1)`, infoHashes)
 	for rows.Next() {
 		var hash string
 		var status models.CloudDownloadStatus
-		if err := rows.Scan(&hash, &status.TaskID, &status.Status, &status.BlockedReason); err != nil {
+		if err := rows.Scan(&hash, &status.TaskID, &status.Status, &status.BlockedReason,
+			&status.IngestBatchID, &status.ImportStatus, &status.LocalFileDeleted); err != nil {
 			return nil, fmt.Errorf("scan cloud download status: %w", err)
 		}
 		out[hash] = status

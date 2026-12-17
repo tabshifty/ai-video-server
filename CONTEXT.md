@@ -129,9 +129,9 @@
 - `Hermes 历史 tid 键`：本机 `seen.json` 的 `seen_threads` 混有旧版 URL/哈希键和新版 `tid:<数字>` 键。历史导入只能接受明确的 `tid:<数字>`，不得从旧 URL 猜测或派生 tid；重复键与旧键计入导入报告的 `ignored_entries`，格式为 `tid:` 但值非数字时必须中止。
 - `Hermes 筛选快照`：Hermes 在完成帖子检查时提交 `included` 或 `excluded` 及原因字符串数组；项目后端只校验和记录，不解释原因、不重算筛选，也不按附件、ED2K、标题或正文去重。
 - `Hermes 机器接口边界`：Hermes 继续负责每 15 分钟调度、站点登录态、抓取、重试、筛选与 Telegram 推送；项目后端只提供持久化接口和由有效 `discover` 请求触发的资源感知清理，不增加独立后端定时器。机器请求使用独立 `HERMES_API_TOKEN`，不得复用管理员 JWT 或直连 PostgreSQL；Hermes 脚本从受限 `.env` 读取 `HERMES_FORUM_API_BASE_URL` 与同一 Token，`seen.json` 切换后仅作回滚留档，不再读写或承担查重。首期只允许受信任家庭局域网 HTTP，检查结果入库成功后才允许推送，离开受信任局域网前必须先启用 HTTPS。详见 `docs/adr/0020-hermes-forum-post-ingestion.md`。
-- `admin 论坛资源列表`：管理员在“服务与工具”的 `/forum-posts` 只读浏览筛选结论为 `included`，且检查状态为 `inspected` 或 `restricted` 的[[论坛采集帖子]]；受限记录不受年龄或资源存在性限制，并必须带有可辨认的状态标记。列表一帖一行，按发现时间倒序分页；`dedupe_only`、`pending`、`excluded` 和 `failed` 不属于该浏览投影。读取接口使用管理员身份，不复用 Hermes 机器身份。
+- `admin 论坛资源列表`：管理员在“采集与导入”的 `/forum-posts` 浏览筛选结论为 `included`，且检查状态为 `inspected` 或 `restricted` 的[[论坛采集帖子]]；受限记录不受年龄或资源存在性限制，并必须带有可辨认的状态标记。列表一帖一行，按发现时间倒序分页；`dedupe_only`、`pending`、`excluded` 和 `failed` 不属于该浏览投影。读取接口使用管理员身份，不复用 Hermes 机器身份。
 - `论坛标题搜索`：在完整的[[admin 论坛资源列表]]投影中，按帖子标题进行大小写不敏感的字面子串匹配；搜索词去除首尾空白，`%` 与 `_` 等字符不具有通配语义。搜索不改变列表的状态范围、保留边界或发现时间倒序。
-- `论坛资源原生链接边界`：[[admin 论坛资源列表]]中的标题和附件直接链接 Hermes 入库的原始 HTTP(S) URL，ED2K 直接使用原始 `ed2k://` 作为 `<a href>`；页面只解析 ED2K 文件名作为可见文本，资源按类型内 `position` 原样展示且不去重。点击链接不调用后端，不代理论坛 Cookie，不创建下载或 115 任务，也不记录点击状态。管理员可对单条 ED2K 显式点击「发送到115」，它创建[[115 云下载任务]]但不入库、不转码；入库入口只在[[115 云下载任务]]列表（[[115 云下载导入]]），不在论坛列表。论坛列表保持逐条，右侧操作列改造不在本词条范围内；工具箱的显式批量入口见 `docs/adr/0029-explicit-batch-cloud-download-from-ed2k-toolbox.md`。自动行为仍受 `docs/adr/0021-admin-forum-resource-list.md` 约束，显式例外见 `docs/adr/0028-explicit-cloud-download-from-forum-resources.md`。
+- `论坛资源原生链接边界`：[[admin 论坛资源列表]]中的标题和附件直接链接 Hermes 入库的原始 HTTP(S) URL，ED2K 直接使用原始 `ed2k://` 作为 `<a href>`；页面只解析 ED2K 文件名作为可见文本，资源按类型内 `position` 原样展示且不去重。点击链接不调用后端，不代理论坛 Cookie，不创建下载或 115 任务，也不记录点击状态。管理员可对单条 ED2K 显式点击「发送到115」，它创建[[115 云下载任务]]但不入库、不转码；管理员也可独立发起[[论坛单帖批量入库]]，见 [ADR 0040](docs/adr/0040-forum-post-batch-ingest.md)。自动行为仍受 `docs/adr/0021-admin-forum-resource-list.md` 约束，显式例外见 `docs/adr/0028-explicit-cloud-download-from-forum-resources.md`。
 
 ## 115 开放平台接入约定
 - `115 官方文档为准`：115 生活开放平台接入以 `https://www.yuque.com/115yun/open` 为唯一主事实源；仓库内 `.codex/skills/115-open-platform` 只维护导航、稳定契约和安全流程，不镜像整站内容。每次实现前必须回查目标页面与更新记录，并记录核对日期。
@@ -139,7 +139,7 @@
 - `115 云下载任务`：管理员显式提交的单条 ed2k/磁力链任务，按 `info_hash` 全局唯一，入队即落库；状态为 `pending/submitting/queued/ready/downloading/completed`，异常为 `failed` 与带原因的 `blocked(login_required|quota_exhausted|browser_down|needs_attention)`。下载文件默认只落到 `DOWNLOAD_DIR`，不创建 `videos` 记录、不触发转码；只有管理员显式[[115 云下载导入]]时例外，或该任务属于[[入库批]]时由批量入库在落盘后自动执行。worker 重启后必须能从 115 侧与文件系统重建状态。任务来源由 `source` 记录（`forum_post`/`toolbox`/`manual`），只在首次创建时写入，后续重试不覆盖。
 - `115 云下载批量提交`：管理端工具箱对已粘贴 ED2K 的一次显式动作；单批最多 50 条，按 `info_hash` 去重，为每条创建或复用独立的[[115 云下载任务]]；`completed`/进行中跳过，`failed`/`blocked` 视为显式重试；逐条返回 `submitted/retried/skipped_completed/skipped_active/duplicate/invalid/failed`。它不是批量任务实体，不引入聚合状态，不等待 115，也不在工具箱轮询进度。本条只描述「发送选中到115」这条只下载路径；[[云下载批量入库]]走独立的[[入库批]]实体，语义不同（见 `docs/adr/0038-cloud-download-batch-ingest-from-ed2k-toolbox.md`）。
 - `115 云下载队列`：云下载任务使用独立 `cloud` asynq 队列（`CLOUD_DOWNLOAD_QUEUE`，默认 `cloud`，权重 1），与转码/解包队列分离。**导入任务不再复用该队列**：`cloud:ingest` 走独立 `cloud-ingest` 队列（`CLOUD_INGEST_QUEUE`，默认 `cloud-ingest`，权重 30）。原因是 worker 并发是全局的，一条最长 6 小时的下载会占满槽位，把同队列里的导入饿死；给导入更高的队列权重，槽位释放时它大概率先拿到。权重不是并发上限。server 与 worker 必须使用同一组队列名；功能关闭时 worker 不消费这两个队列。
-- `115 云下载导入`：管理员在[[115 云下载任务]]列表对 `completed` 且本地文件存在的**单个普通文件**显式发起的导入动作；后端探测实际文件后分流：视频走视频上传 service（SHA-256 去重、复制到 `STORAGE_ROOT/videos/<videoID>/source-original`、建 `videos` 记录、入现有转码/刮削队列），压缩包走新增的本地压缩包批次入口（复制到 `STORAGE_ROOT/archive-imports/<batchID>/original`、异步解包、工具箱继续处理）。不自动、不等待转码/解压；无法识别/目录/多文件/ISO 暂不支持；论坛列表不加入口。压缩包弹窗的默认视频合集/图片合集支持现场新建并自动选中，新合集随批次默认值提交。
+- `115 云下载导入`：管理员在[[115 云下载任务]]列表对 `completed` 且本地文件存在的**单个普通文件**显式发起的导入动作；后端探测实际文件后分流：视频走视频上传 service（SHA-256 去重、复制到 `STORAGE_ROOT/videos/<videoID>/source-original`、建 `videos` 记录、入现有转码/刮削队列），压缩包走新增的本地压缩包批次入口（复制到 `STORAGE_ROOT/archive-imports/<batchID>/original`、异步解包、工具箱继续处理）。不自动、不等待转码/解压；无法识别/目录/多文件/ISO 暂不支持；论坛列表的[[论坛单帖批量入库]]只处理视频。压缩包弹窗的默认视频合集/图片合集支持现场新建并自动选中，新合集随批次默认值提交。
 - `115 云盘源文件清理`：管理员在[[115 云下载任务]]列表对 `completed` 单文件任务显式执行的“移入 115 回收站”动作；使用 `delete_file_id` + `wp_path_id` 调用已登录 115 浏览器的 `POST https://webapi.115.com/rb/delete`，只移入回收站，不永久删除、不自动、不批量。清理不改变云下载任务状态、本地文件和导入记录；导入已终态 `imported/skipped_existing`、或本地文件已被[[115 本地暂存删除]]显式删除时，即使本地源文件不存在也允许清理，否则要求本地源文件仍在 `DOWNLOAD_DIR`。入口为“更多 → 移入 115 回收站”并需显式确认（见 `docs/adr/0031-manual-115-cloud-source-cleanup.md`）。
 - `115 云盘文件标识`：115 云下载原始任务的 `file_id` 是任务源文件/文件夹 id（很多单文件任务里与云下载目录相同），`wp_path_id` 是父目录，`delete_file_id` 才是删除时传给 `fid[0]` 的实际对象。禁止把 `file_id` 当 `fid[0]` 兜底；新任务在 ready 时持久化 `cloud_file_id=delete_file_id`、`cloud_parent_id=wp_path_id`、`cloud_user_id` 和 `cloud_file_category`，历史任务按 `info_hash` 有界分页懒解析，必须唯一匹配、文件名/大小一致且 `file_category == 1`，否则禁用。内部 id 不返回给管理端任务 JSON。
 - `115 云盘清理记录`：`cloud_download_file_deletions` 表，`task_id` 唯一，状态 `deleting/deleted/failed`，记录 file_id/parent_id/attempt/requested_by/error/note/timestamps。任务本身保持 `completed`；并发 claim 的第二个请求 409；`deleted` 重复请求幂等；失败可手动重试；5 分钟 stale `deleting` 允许重新 claim。终态写库使用 `context.WithoutCancel` + attempt CAS，避免请求取消卡死。115 返回严格 `state=true/1/"1"`、HTTP 200、错误字段为空且 JSON 解析成功才算成功；仅明确“文件不存在/文件已删除”的 JSON 错误可记为 `deleted` 并备注，父目录/HTML/未知错误保留失败。
@@ -1650,7 +1650,7 @@
 
 ## 云下载批量入库领域语言
 
-**云下载批量入库**：管理员在 [[admin ED2K 链接生成器]] 显式发起的一次动作，把一批单文件视频链接一次交成[[115 云下载任务]]并携带[[入库前置要求]]，落盘后自动执行[[115 云下载导入]]；它不替代[[115 云下载批量提交]]，也不处理图片、压缩包或非单文件资源。_避免：批量提交、压缩包批量入库、自动入库全局开关。_
+**云下载批量入库**：管理员在[[admin ED2K 链接生成器]]或[[admin 论坛资源列表]]显式发起的一次动作，为一批单文件视频链接创建或复用[[115 云下载任务]]并携带[[入库前置要求]]，落盘后自动执行[[115 云下载导入]]；它不替代[[115 云下载批量提交]]，也不处理图片、压缩包或非单文件资源。_避免：批量提交、压缩包批量入库、自动入库全局开关。_
 
 **入库前置要求**：批量入库在提交前一次性收集、并在落盘后套用到每条产出的字段集合，包含视频类型、AV 地区、标题模式、描述、标签、视频合集、关联演员与图片图集；等价于上传视频页面的入库前字段，但不含文件选择。_避免：云下载导入弹窗字段、压缩包批次配置。_
 
@@ -1666,7 +1666,7 @@
 
 ### 云下载批量入库接口与兼容约定
 
-- `入库批边界`：自动入库只对入库批成员生效；论坛资源列表、Telegram 论坛下载与手动单条仍走显式[[115 云下载导入]]。批上限沿用 50 条，超过 20 条提示下载槽位占用。
+- `入库批边界`：自动入库只对入库批成员生效；论坛逐条「发送到 115」、Telegram 论坛下载与手动单条仍走显式[[115 云下载导入]]。批上限沿用 50 条，超过 20 条提示下载槽位占用。
 - `提交前只查任务层`：ED2K 的 `info_hash` 是文件 MD4，本地 `file_hashes` 存 SHA-256，不下载就无法判断"已在库"。所以预检只能按 `info_hash` 查本库任务；库层命中一律在导入阶段用内容哈希判定，重复命中会追加合集但不会阻止这次下载。
 - `入库批实体`：迁移新增 `cloud_ingest_batches` 与 `cloud_download_tasks.ingest_batch_id`，推翻 ADR 0029「批量不新增 batch 表」一条；下载执行仍按单条任务的既有状态机，队列与重试语义不变。
 - `ED2K 解析一致性`：前端解析放宽到与服务端一致的四段规则并容忍缺尾斜杠，服务端仍是权威；分类结果以服务端解析出的声明文件名为准。
@@ -1858,3 +1858,5 @@
 **论坛单帖批量入库**：管理员从同一篇[[论坛采集帖子]]的 ED2K 链接中选择资源，共用一份[[入库前置要求]]发起[[云下载批量入库]]，视频下载完成后自动导入媒体库。帖子中的普通附件不在选择范围内。_避免：批量采集帖子、整帖下载。_
 
 **单帖分批入库**：同一篇帖子中的视频分成多个独立确认的[[入库批]]，每批最多 50 条。下一批可沿用上一批的[[入库前置要求]]，确认范围仅限当前批次。_避免：整帖自动提交。_
+
+**入库批成员回执**：单条资源是否真正加入本次[[入库批]]的结果。复用已有下载的资源也能成为新批次的成员，下载已提交的资源则可能因归属冲突未加入本批。_避免：下载成功、入库完成。_

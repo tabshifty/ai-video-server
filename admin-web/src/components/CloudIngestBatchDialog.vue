@@ -18,18 +18,20 @@ import {
   buildEd2kIngestLinks,
   buildEd2kIngestPayload,
   ed2kIngestKey,
+  truncateTitle,
   validateEd2kIngestForm
 } from '../views/ed2kIngest.helpers'
 import { extractApiErrorMessage } from '../views/toolbox.helpers'
 
 const props = defineProps({
+  forum: { type: Object, default: null },
   modelValue: { type: Boolean, default: false },
   plan: { type: Object, default: () => ({ videos: [], notVideos: [], unknown: [] }) },
   duplicateCount: { type: Number, default: 0 },
   invalidCount: { type: Number, default: 0 }
 })
 
-const emit = defineEmits(['update:modelValue', 'submitted'])
+const emit = defineEmits(['update:modelValue', 'submitted', 'closed'])
 
 const PREVIEW_PAGE_SIZE = 10
 
@@ -63,7 +65,9 @@ const countExcluded = computed(() => props.plan.notVideos.length)
 const countVideos = computed(() => props.plan.videos.length)
 const countSelected = computed(() => countVideos.value + countExcluded.value + countUnknown.value)
 
-const items = computed(() => buildEd2kIngestLinks(props.plan, { forcedKeys: forcedKeys.value }))
+const items = computed(() => buildEd2kIngestLinks(props.plan, {
+  forcedKeys: props.forum ? new Set(props.plan.unknown.map(ed2kIngestKey)) : forcedKeys.value
+}))
 const totalPages = computed(() => Math.max(1, Math.ceil(items.value.length / PREVIEW_PAGE_SIZE)))
 const pagedItems = computed(() => {
   const start = (previewPage.value - 1) * PREVIEW_PAGE_SIZE
@@ -76,7 +80,7 @@ function displayTitle(item) {
   }
   return form.titleMode === 'uniform'
     ? String(form.uniformTitle || '').trim()
-    : String(item.title || '')
+    : truncateTitle(item.title || '')
 }
 
 function statusLabel(item) {
@@ -194,10 +198,10 @@ async function loadOptions() {
     fetchCollections(''),
     fetchImageCollections('')
   ])
-  tagOptions.value = tags
-  actorOptions.value = actors
-  collectionOptions.value = collections
-  imageCollectionOptions.value = imageCollections
+  tagOptions.value = mergeSelected(tags, form.tags)
+  actorOptions.value = mergeSelected(actors, form.actorNames)
+  collectionOptions.value = mergeSelected(collections, form.collectionIDs)
+  imageCollectionOptions.value = mergeSelected(imageCollections, form.imageCollectionID ? [form.imageCollectionID] : [])
 }
 
 async function loadStatuses() {
@@ -219,9 +223,15 @@ async function loadStatuses() {
 
 async function onOpen() {
   resetForm()
+  if (props.forum) {
+    form.uniformTitle = truncateTitle(props.forum.title)
+    Object.assign(form, props.forum.preset)
+    statuses.value = props.forum.statuses
+  }
   loading.value = true
   try {
-    await Promise.all([loadOptions(), loadStatuses()])
+    if (props.forum) await loadOptions()
+    else await Promise.all([loadOptions(), loadStatuses()])
   } finally {
     loading.value = false
   }
@@ -284,6 +294,7 @@ async function createCollection() {
 }
 
 async function submit() {
+  if (submitting.value || loading.value) return
   if (items.value.length === 0) {
     ElMessage.warning('没有可提交的链接')
     return
@@ -297,7 +308,13 @@ async function submit() {
   errorMessage.value = ''
   try {
     const payload = buildEd2kIngestPayload({ links: items.value, form })
+    if (props.forum) payload.post_id = props.forum.id
     const data = await createCloudIngestBatch(payload)
+    if (props.forum) {
+      emit('submitted', { result: data, preset: { ...form } })
+      closeDialog()
+      return
+    }
     const summary = data?.summary || {}
     const forced = summary.forced || 0
     ElMessage.success(
@@ -319,19 +336,24 @@ async function submit() {
   <el-dialog
     :model-value="modelValue"
     :width="'min(94vw, 900px)'"
+    :top="forum ? '4vh' : undefined"
+    :class="{ 'forum-batch-dialog': forum }"
     data-density="form"
     title="批量入库到媒体库"
     :close-on-click-modal="false"
     :before-close="handleBeforeClose"
+    @update:model-value="emit('update:modelValue', $event)"
     @open="onOpen"
-    @closed="resetForm"
+    @closed="resetForm(); emit('closed')"
   >
     <div class="ingest-dialog">
+      <slot name="selection" :submitting="submitting" />
       <div class="ingest-stats" aria-label="本批统计">
-        <span>共选 {{ countSelected }}</span>
+        <span v-if="!forum">共选 {{ countSelected }}</span>
         <span>视频 {{ countVideos }}</span>
-        <span>排除 {{ countExcluded }}</span>
-        <span>无法识别 {{ countUnknown }}</span>
+        <span v-if="!forum">排除 {{ countExcluded }}</span>
+        <span v-if="!forum">无法识别 {{ countUnknown }}</span>
+        <span v-else-if="countUnknown">强制按视频 {{ countUnknown }}</span>
         <span v-if="duplicateCount">重复 {{ duplicateCount }}</span>
         <span v-if="invalidCount">无效 {{ invalidCount }}</span>
         <span v-if="items.length">将提交 {{ items.length }}</span>
@@ -352,7 +374,7 @@ async function submit() {
         </el-collapse-item>
       </el-collapse>
 
-      <section v-if="countUnknown" class="ingest-unknown">
+      <section v-if="countUnknown && !forum" class="ingest-unknown">
         <header class="ingest-unknown__header">
           <strong>无法识别 {{ countUnknown }} 条</strong>
           <span class="ingest-unknown__hint">后缀未知，可能下载完成后仍无法入库</span>
@@ -377,7 +399,7 @@ async function submit() {
         </div>
       </section>
 
-      <el-form label-width="96px" class="ingest-form" :disabled="submitting">
+      <el-form v-if="!forum || forum.hasCandidates" label-width="96px" class="ingest-form" :disabled="submitting">
         <el-form-item label="视频类型">
           <el-select v-model="form.videoType" aria-label="视频类型">
             <el-option
@@ -502,7 +524,7 @@ async function submit() {
         </el-form-item>
       </el-form>
 
-      <section class="ingest-preview">
+      <section v-if="!forum || forum.hasCandidates" class="ingest-preview">
         <header class="ingest-preview__header">
           <strong>将提交 {{ items.length }} 条</strong>
           <span>每条最终标题（提交后仍可在视频详情里修改）</span>
@@ -552,8 +574,24 @@ async function submit() {
 </template>
 
 <style scoped>
+:global(.forum-batch-dialog.el-dialog) {
+  display: flex;
+  flex-direction: column;
+  max-height: 92dvh;
+  margin-bottom: 4vh;
+  padding: 0;
+}
+:global(.forum-batch-dialog .el-dialog__body) {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+@media (max-width: 600px) {
+  :global(.forum-batch-dialog .el-dialog__body) { padding: 12px; }
+}
+
 .ingest-dialog {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 

@@ -151,13 +151,18 @@ type CloudDownloadTask struct {
 
 // CloudDownloadStatus is the compact per-hash view used by the forum list.
 type CloudDownloadStatus struct {
-	TaskID        int64  `json:"task_id"`
-	Status        string `json:"status"`
-	BlockedReason string `json:"blocked_reason"`
+	IngestBatchID    *uuid.UUID `json:"ingest_batch_id,omitempty"`
+	ImportStatus     string     `json:"import_status,omitempty"`
+	LocalFileDeleted bool       `json:"local_file_deleted,omitempty"`
+	TaskID           int64      `json:"task_id"`
+	Status           string     `json:"status"`
+	BlockedReason    string     `json:"blocked_reason"`
 }
 
 // CloudDownloadBatchItem is one link's outcome in an explicit batch submit.
 type CloudDownloadBatchItem struct {
+	// Attached indicates actual batch membership, independently of download status.
+	Attached bool   `json:"attached,omitempty"`
 	Link     string `json:"link"`
 	InfoHash string `json:"info_hash,omitempty"`
 	Status   string `json:"status"`

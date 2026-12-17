@@ -153,6 +153,22 @@ func (s *CloudDownloadService) SubmitIngestBatch(ctx context.Context, input mode
 		return models.CloudIngestBatch{}, probe, nil
 	}
 
+	if input.PostID != nil {
+		originals, err := s.repo.ForumED2KLinks(ctx, *input.PostID)
+		if err != nil {
+			return models.CloudIngestBatch{}, probe, err
+		}
+		allowed := make(map[string]bool, len(originals))
+		for _, raw := range originals {
+			allowed[strings.TrimSpace(raw)] = true
+		}
+		for i, raw := range rawLinks {
+			if !allowed[raw] {
+				return models.CloudIngestBatch{}, probe, fmt.Errorf("%w: 第 %d 条链接不属于该论坛帖子，请刷新后重试", models.ErrCloudIngestBatchInvalidInput, i+1)
+			}
+		}
+	}
+
 	batch.CreatedBy = createdBy
 	created, err := s.batchRepo.Create(ctx, batch)
 	if err != nil {
@@ -162,7 +178,8 @@ func (s *CloudDownloadService) SubmitIngestBatch(ctx context.Context, input mode
 	// 已下载过的成员会在请求内立刻导入；只做前几个，其余交给修复扫描，
 	// 避免一次请求里串行跑 50 次 ffprobe。
 	inlineImports := 0
-	result, submitErr := s.submitBatch(ctx, rawLinks, createdBy, func(ctx context.Context, index int, taskID int64, hasTask bool, item *models.CloudDownloadBatchItem) {
+	attachedCount := 0
+	result, submitErr := s.submitBatch(ctx, rawLinks, createdBy, input.PostID, func(ctx context.Context, index int, taskID int64, hasTask bool, item *models.CloudDownloadBatchItem) {
 		item.Forced = forced[index]
 		if !hasTask || taskID == 0 {
 			return
@@ -176,15 +193,15 @@ func (s *CloudDownloadService) SubmitIngestBatch(ctx context.Context, input mode
 			item.Message = joinIngestMessage(item.Message, "该链接已属于其它入库批，本次未改归属")
 			return
 		}
+		item.Attached = true
+		attachedCount++
 		if inlineImports < maxInlineAutoImports {
 			inlineImports++
 			s.autoImportBatchMember(ctx, taskID)
 		}
 	})
-	if submitErr != nil {
-		// Candidates resolve before the loop, so no member can be attached yet:
-		// dropping the batch keeps the "one explicit action = one batch" rule
-		// without leaving an unusable orphan.
+	if submitErr != nil || (input.PostID != nil && attachedCount == 0) {
+		// 论坛提交时资源可能已被其他批次接收，清理没有成员的空批。
 		if dropErr := s.batchRepo.Delete(ctx, created.ID); dropErr != nil {
 			s.logWarn("drop ingest batch after failure", "batch_id", created.ID, "error", dropErr)
 		}

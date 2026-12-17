@@ -1,7 +1,9 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Refresh, Search } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowUp, FolderAdd, Paperclip, Refresh, Search, TopRight } from '@element-plus/icons-vue'
+import { useRouter } from 'vue-router'
+import ForumIngestDialog from '../components/ForumIngestDialog.vue'
 import AdminTablePagination from '../components/AdminTablePagination.vue'
 import Layout from '../components/Layout.vue'
 import EmptyState from '../components/base/EmptyState.vue'
@@ -20,6 +22,12 @@ const CLOUD_BLOCKED_REASON_LABELS = {
   needs_attention: '需要人工确认'
 }
 
+const router = useRouter()
+const expanded = reactive(new Set())
+const previewLimit = 3
+const receipts = reactive(new Map())
+const openingPost = ref('')
+const ingest = ref(null)
 const list = ref([])
 const total = ref(0)
 const loading = ref(false)
@@ -59,6 +67,7 @@ async function load() {
 
     loadError.value = ''
     list.value = Array.isArray(data?.items) ? data.items : []
+    expanded.clear()
     total.value = Number(data?.total_count || 0)
     refreshCloudStatuses()
   } catch (error) {
@@ -127,19 +136,56 @@ async function refreshCloudStatuses() {
       .map(getEd2kInfoHash)
       .filter(Boolean))
   )]
+  const sequence = ++cloudStatusSequence
   if (hashes.length === 0) {
     cloudStatuses.value = {}
     return
   }
-  const sequence = ++cloudStatusSequence
   try {
-    const data = await cloudDownloadStatuses(hashes)
+    // 服务端仅处理前 200 个哈希，长帖较多时分组查询。
+    const requests = []
+    for (let i = 0; i < hashes.length; i += 200) {
+      requests.push(cloudDownloadStatuses(hashes.slice(i, i + 200)))
+    }
+    const responses = await Promise.all(requests)
     if (sequence !== cloudStatusSequence) return
-    cloudStatuses.value = normalizeCloudStatuses(data)
+    cloudStatuses.value = Object.assign({}, ...responses.map(normalizeCloudStatuses))
   } catch (error) {
     if (sequence !== cloudStatusSequence) return
     console.warn('[ForumPostList] refreshCloudStatuses failed:', error)
   }
+}
+
+function visibleLinks(row) {
+  return expanded.has(row.id) ? row.ed2k_links : row.ed2k_links.slice(0, previewLimit)
+}
+
+function toggleLinks(id) {
+  if (expanded.has(id)) expanded.delete(id)
+  else expanded.add(id)
+}
+
+async function openIngest(row) {
+  if (openingPost.value || ingest.value) return
+  openingPost.value = row.id
+  try {
+    const hashes = [...new Set(row.ed2k_links.map(getEd2kInfoHash).filter(Boolean))]
+    const statuses = hashes.length ? normalizeCloudStatuses(await cloudDownloadStatuses(hashes)) : {}
+    if (list.value.includes(row)) ingest.value = { row, statuses }
+  } catch (error) {
+    ElMessage.error(extractErrorMessage(error, '核对下载状态失败，请重试'))
+  } finally {
+    openingPost.value = ''
+  }
+}
+
+function submitted(receipt) {
+  receipts.set(ingest.value.row.id, receipt)
+  refreshCloudStatuses()
+}
+
+function viewBatch(id) {
+  router.push({ path: '/cloud-downloads', query: { ingest_batch_id: id } })
 }
 
 function cloudTaskFor(link) {
@@ -161,6 +207,9 @@ function cloudActionFor(link) {
     return { label: '进行中', disabled: true, action: '', tooltip: '' }
   }
   if (status === 'completed') {
+    if (['imported', 'skipped_existing'].includes(task.import_status)) {
+      return { label: '已入库', disabled: true, action: '', tooltip: '' }
+    }
     return { label: '已下载', disabled: true, action: '', tooltip: '' }
   }
   if (status === 'failed') {
@@ -267,6 +316,9 @@ onMounted(load)
             />
             <el-button :icon="Search" :loading="loading" @click="applySearch">搜索</el-button>
           </template>
+          <template #actions>
+            <span class="post-total tabular-num">共 {{ total }} 篇帖子</span>
+          </template>
         </Toolbar>
 
         <EmptyState
@@ -276,95 +328,83 @@ onMounted(load)
         />
 
         <template v-else>
-          <div class="table-wrap">
-            <el-table v-loading="loading" class="forum-table" :data="list" row-key="id" border>
-              <el-table-column label="标题" min-width="280">
-                <template #default="{ row }">
-                  <div class="forum-title-cell">
-                    <a
-                      class="forum-link forum-link--title"
-                      :href="row.url"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      :title="row.title"
-                    >
-                      {{ row.title }}
-                    </a>
-                    <StatusIndicator
-                      v-if="row.inspection_status === 'restricted'"
-                      label="受限"
-                      tone="warning"
-                    />
-                  </div>
-                </template>
-              </el-table-column>
-
-              <el-table-column label="文件链接" min-width="180">
-                <template #default="{ row }">
-                  <div v-if="row.attachments?.length" class="resource-links">
-                    <a
-                      v-for="(attachment, index) in row.attachments"
-                      :key="`${row.id}:attachment:${index}`"
-                      class="forum-link"
-                      :href="attachment"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      :title="attachment"
-                    >
-                      文件 {{ index + 1 }}
-                    </a>
-                  </div>
-                  <span v-else class="empty-resource">无</span>
-                </template>
-              </el-table-column>
-
-              <el-table-column label="ED2K" min-width="280">
-                <template #default="{ row }">
-                  <div v-if="row.ed2k_links?.length" class="resource-links">
-                    <div
-                      v-for="(ed2kLink, index) in row.ed2k_links"
-                      :key="`${row.id}:ed2k:${index}`"
-                      class="resource-link-row"
-                    >
-                      <a
-                        class="forum-link"
-                        :href="ed2kLink"
-                        :title="ed2kLink"
-                      >
-                        {{ getEd2kLinkLabel(ed2kLink) }}
-                      </a>
-                      <el-tooltip
-                        :content="cloudActionFor(ed2kLink).tooltip"
-                        :disabled="!cloudActionFor(ed2kLink).tooltip"
-                        placement="top"
-                      >
-                        <span class="resource-link-action">
-                          <el-button
-                            size="small"
-                            type="primary"
-                            plain
-                            :disabled="cloudActionFor(ed2kLink).disabled || isCloudSubmitting(ed2kLink)"
-                            :loading="isCloudSubmitting(ed2kLink)"
-                            @click="handleCloudAction(row, ed2kLink)"
-                          >
-                            {{ cloudActionFor(ed2kLink).label }}
-                          </el-button>
-                        </span>
-                      </el-tooltip>
+          <div v-loading="loading" class="forum-list">
+            <article v-for="row in list" :key="row.id" class="forum-post">
+              <div class="post-info">
+                <div class="post-meta">
+                  <time class="tabular-num" :datetime="row.observed_at">{{ formatAdminDateTime(row.observed_at) }}</time>
+                  <StatusIndicator v-if="row.inspection_status === 'restricted'" label="受限" tone="warning" />
+                </div>
+                <a class="forum-link post-title" :href="row.url" target="_blank" rel="noopener noreferrer" :title="row.title">
+                  {{ row.title }} <el-icon><TopRight /></el-icon>
+                </a>
+                <div v-if="row.attachments?.length" class="post-files" aria-label="文件链接">
+                  <a
+                    v-for="(attachment, index) in row.attachments"
+                    :key="`${row.id}:attachment:${index}`"
+                    class="forum-link post-file"
+                    :href="attachment"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    :title="attachment"
+                  >
+                    <el-icon><Paperclip /></el-icon> 文件 {{ index + 1 }}
+                  </a>
+                </div>
+              </div>
+              <section v-if="row.ed2k_links?.length" class="post-resources" aria-label="ED2K 资源">
+                <header class="post-tools">
+                  <strong class="tabular-num">ED2K <span>{{ row.ed2k_links.length }}</span></strong>
+                  <el-button
+                    type="primary" size="small" :icon="FolderAdd"
+                    :loading="openingPost === row.id"
+                    :disabled="!!openingPost && openingPost !== row.id"
+                    @click="openIngest(row)"
+                  >{{ receipts.get(row.id)?.remaining ? '继续下一批' : '批量入库' }}</el-button>
+                </header>
+                <div v-if="receipts.has(row.id)" class="post-receipt" role="status">
+                  <span>本次已加入 {{ receipts.get(row.id).accepted }} 条</span>
+                  <span v-if="receipts.get(row.id).remaining">剩余 {{ receipts.get(row.id).remaining }} 条可选</span>
+                  <el-button
+                    v-for="(id, i) in receipts.get(row.id).batches" :key="id" link type="primary" @click="viewBatch(id)"
+                  >查看入库批次{{ receipts.get(row.id).batches.length > 1 ? i + 1 : '' }}</el-button>
+                  <details v-if="receipts.get(row.id).failed.length">
+                    <summary>{{ receipts.get(row.id).failed.length }} 条未加入</summary>
+                    <div v-for="item in receipts.get(row.id).failed" :key="item.link">
+                      {{ getEd2kLinkLabel(item.link) }} · {{ item.message || '请刷新后重试' }}
                     </div>
-                  </div>
-                  <span v-else class="empty-resource">无</span>
-                </template>
-              </el-table-column>
-
-              <el-table-column label="发现时间" width="168">
-                <template #default="{ row }">
-                  <time class="forum-time tabular-num" :datetime="row.observed_at">
-                    {{ formatAdminDateTime(row.observed_at) }}
-                  </time>
-                </template>
-              </el-table-column>
-            </el-table>
+                  </details>
+                </div>
+                <div
+                  v-for="(ed2kLink, index) in visibleLinks(row)"
+                  :key="`${row.id}:ed2k:${index}`"
+                  class="resource-link-row"
+                >
+                  <span class="link-number tabular-num">{{ String(index + 1).padStart(2, '0') }}</span>
+                  <a class="forum-link" :href="ed2kLink" :title="ed2kLink">{{ getEd2kLinkLabel(ed2kLink) }}</a>
+                  <el-tooltip
+                    :content="cloudActionFor(ed2kLink).tooltip"
+                    :disabled="!cloudActionFor(ed2kLink).tooltip"
+                    placement="top"
+                  >
+                    <span class="resource-link-action">
+                      <el-button
+                        size="small" type="primary" plain
+                        :disabled="cloudActionFor(ed2kLink).disabled || isCloudSubmitting(ed2kLink)"
+                        :loading="isCloudSubmitting(ed2kLink)"
+                        @click="handleCloudAction(row, ed2kLink)"
+                      >{{ cloudActionFor(ed2kLink).label }}</el-button>
+                    </span>
+                  </el-tooltip>
+                </div>
+                <el-button
+                  v-if="row.ed2k_links.length > previewLimit" class="expand-links" text
+                  :icon="expanded.has(row.id) ? ArrowUp : ArrowDown"
+                  :aria-expanded="expanded.has(row.id)" @click="toggleLinks(row.id)"
+                >{{ expanded.has(row.id) ? '收起资源' : `展开其余 ${row.ed2k_links.length - previewLimit} 条` }}</el-button>
+              </section>
+              <span v-else class="empty-resource">暂无 ED2K 资源</span>
+            </article>
           </div>
 
           <div class="action-row">
@@ -381,6 +421,14 @@ onMounted(load)
         </template>
       </SectionCard>
     </div>
+    <ForumIngestDialog
+      v-if="ingest"
+      :post="ingest.row"
+      :statuses="ingest.statuses"
+      :previous="receipts.get(ingest.row.id)"
+      @submitted="submitted"
+      @close="ingest = null"
+    />
   </Layout>
 </template>
 
@@ -391,124 +439,101 @@ onMounted(load)
   gap: var(--space-4);
 }
 
-.forum-table {
-  min-width: 56rem;
-}
-
-.forum-table :deep(.el-table__cell) {
-  vertical-align: top;
-}
-
-.forum-search {
-  width: min(24rem, 70vw);
-}
-
-.forum-title-cell {
-  display: flex;
-  min-width: 0;
-  align-items: flex-start;
-  gap: var(--space-2);
-}
-
-.forum-title-cell .forum-link--title {
-  display: block;
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.forum-title-cell .status-indicator {
-  flex: 0 0 auto;
-  margin-top: 0.125rem;
-}
-
-.resource-links {
-  display: grid;
-  min-width: 0;
-  gap: var(--space-2);
-}
-
-.resource-link-row {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-2);
-}
-
-.resource-link-row .forum-link {
-  flex: 0 1 auto;
-  min-width: 0;
-}
-
-.resource-link-action {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-}
-
-.forum-link {
-  display: inline-flex;
-  width: fit-content;
-  max-width: 100%;
-  color: var(--text-primary);
-  line-height: var(--leading-body);
-  overflow-wrap: anywhere;
-  text-decoration: underline;
-  text-decoration-color: var(--line-strong);
-  text-underline-offset: 3px;
-  transition: color 160ms ease, text-decoration-color 160ms ease;
-}
-
-.forum-link--title {
-  min-width: 0;
-  color: var(--text-primary);
-  font-weight: 600;
-}
-
-.forum-link:hover {
-  color: var(--primary-text);
-  text-decoration-color: currentColor;
-}
-
-.forum-link:focus-visible {
-  border-radius: var(--radius-sm);
-  outline: 2px solid var(--line-focus);
-  outline-offset: 2px;
-}
-
-.empty-resource,
-.forum-time {
+.forum-resource-page :deep(.admin-toolbar__filters) { flex-wrap: nowrap; }
+.forum-search { width: min(24rem, 100%); min-width: 0; }
+.post-total, .post-meta, .empty-resource, .link-number {
   color: var(--text-muted);
+  font-size: 12px;
 }
-
-.action-row {
-  padding-top: var(--space-2);
+.forum-list { border-top: 1px solid var(--line-strong); }
+.forum-post {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: clamp(20px, 3vw, 48px);
+  padding: 18px 4px;
+  border-bottom: 1px solid var(--line-soft);
 }
+.post-info, .post-resources { min-width: 0; }
+.post-meta, .post-files, .post-tools, .post-receipt {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.post-meta { min-height: 24px; margin-bottom: 4px; }
+.forum-link {
+  color: var(--text-primary);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+  transition: color 160ms ease;
+}
+.forum-link:hover, .forum-link:focus-visible {
+  color: var(--primary-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.forum-link:focus-visible { outline: 2px solid var(--line-focus); outline-offset: 2px; }
+.post-title { font-weight: 600; font-size: 15px; }
+.post-title .el-icon { vertical-align: middle; color: var(--text-muted); }
+.post-files { margin-top: 10px; }
+.post-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  background: var(--bg-surface-muted);
+  border-radius: 6px;
+  font-size: 12px;
+}
+.post-tools { justify-content: space-between; margin-bottom: 6px; }
+.post-tools strong { font-size: 12px; }
+.post-tools strong span {
+  background: var(--bg-surface-muted);
+  border-radius: 6px;
+  padding: 2px 7px;
+  margin-left: 4px;
+}
+.post-receipt {
+  padding: 8px 10px;
+  background: var(--bg-surface-muted);
+  border-radius: 6px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.post-receipt details { width: 100%; }
+.post-receipt summary { cursor: pointer; color: var(--primary-text); }
+.resource-link-row {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 0;
+  font-size: 13px;
+}
+.resource-link-row + .resource-link-row { border-top: 1px solid var(--line-soft); }
+.resource-link-action { display: inline-flex; }
+.resource-link-action :deep(.el-button) { min-width: 86px; }
+.resource-link-action :deep(.el-button.is-disabled) {
+  background: var(--bg-surface-muted);
+  color: var(--text-secondary);
+  border-color: transparent;
+}
+.expand-links { font-size: 13px; width: 100%; color: var(--text-secondary); }
+.action-row { padding-top: var(--space-2); }
 
 @media (max-width: 63.9375rem) {
-  .forum-refresh {
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-    min-height: 44px;
-  }
-
-  .forum-link {
-    min-height: 44px;
-    align-items: center;
-  }
-
+  .forum-post { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .forum-link, .forum-refresh, .post-tools :deep(.el-button), .expand-links,
   .resource-link-action :deep(.el-button) {
     min-height: 44px;
+    display: inline-flex;
+    align-items: center;
   }
+  .post-title .el-icon { flex-shrink: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .forum-link {
-    transition: none;
-  }
+  .forum-link { transition: none; }
 }
 </style>
