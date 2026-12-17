@@ -93,7 +93,7 @@ func (s *TranscodeService) PreviewStorage(ctx context.Context, v models.Video) (
 	if e != nil {
 		return empty, e
 	}
-	preview.Revision = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("space-v2|%s|%s|%s|%d|%d|%s|%v|%d|%t", v.ID, v.Type, v.TranscodedPath, stat.Size(), stat.ModTime().UnixNano(), preview.Codec, preview.Rates, preview.RetryLimit, preview.ConvertsSDR))))
+	preview.Revision = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("space-v3|%s|%s|%s|%d|%d|%s|%v|%d|%t", v.ID, v.Type, v.TranscodedPath, stat.Size(), stat.ModTime().UnixNano(), preview.Codec, preview.Rates, preview.RetryLimit, preview.ConvertsSDR))))
 	return preview, nil
 }
 

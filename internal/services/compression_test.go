@@ -106,7 +106,7 @@ func TestCompressionPolicy(t *testing.T) {
 			t.Fatal(seconds, q)
 		}
 	}
-	if acceptable([]float64{100, 59.99}) || acceptable([]float64{74, 75}) || !acceptable([]float64{60, 90}) || acceptable(nil) {
+	if acceptable([]float64{100, 89.99}) || acceptable([]float64{75.84, 66.22, 77.01, 82.71, 78.98}) || !acceptable([]float64{90, 96}) || acceptable(nil) {
 		t.Fatal("评分边界")
 	}
 }
@@ -261,7 +261,8 @@ func TestProtectedHEVCStreamCopy(t *testing.T) {
 				t.Fatal(sdr, e)
 			}
 			score, e := ffmpeg.VMAFWithReference(ctx, src, short.TranscodedPath, 0, 1, false, false, ffmpeg.SDRFilter(c))
-			if e != nil || score < minWindowScore {
+			// 一秒短片仅验证 SDR 参考画面可评分，沿用本测试的回归下限。
+			if e != nil || score < 60 {
 				t.Fatal("SDR 参考画面评分", score, e)
 			}
 			t.Logf("%s 转 8bit SDR，VMAF %.2f", trc, score)
@@ -293,11 +294,11 @@ case " $* " in
   *" -lavfi "*)
     case "$MODE:$*" in
       unavailable:*) exit 1 ;;
-      low:*|recheck:*transcode-*.mp4*) score=56 ;;
+      low:*|recheck:*transcode-*.mp4*) score=89.99 ;;
       *) score=93 ;;
     esac
     case "$MODE:$*" in
-      retry:*sample.mp4*) read -r k < "$CAPTURE.rate"; if [ "$k" = "650k" ]; then score=73; fi ;;
+      retry:*sample.mp4*) read -r k < "$CAPTURE.rate"; if [ "$k" = "650k" ]; then score=88; fi ;;
       recheck:*sample.mp4*) score=94 ;;
     esac
     echo "VMAF score: $score" ;;

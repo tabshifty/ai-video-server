@@ -39,7 +39,7 @@ describe('长视频空间优化', () => {
     expect(text).toContain('HEVC')
     expect(text).toContain('保留原文件')
     expect(text).toContain('10%')
-    expect(text).toContain('平均不低于 75、每段不低于 60')
+    expect(text).toContain('每段 VMAF 复验均不低于 90')
     expect(text).not.toContain('8bit SDR')
     expect(storageMessage({ converts_sdr: true, input_bytes: 2000, min_saving: 300, max_saving: 500, codec: 'h264', rates_kbps: [650, 1100] })).toContain('将转为 8bit SDR')
   })

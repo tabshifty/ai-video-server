@@ -147,12 +147,12 @@ func TestAdaptiveLongVideoRetry(t *testing.T) {
 	s := NewTranscodeService(t.TempDir())
 	p := longSource()
 	d, _ := s.chooseCompression(p, "movie", false)
-	if d.retryRate([]float64{72, 74}) != 2000 || d.retryRate([]float64{95, 59}) != 2500 {
+	if d.retryRate([]float64{92, 88}) != 2000 || d.retryRate([]float64{95, 87.99}) != 2500 {
 		t.Fatal(d)
 	}
 	p.BitrateKbps = 2510
 	d, _ = s.chooseCompression(p, "movie", false)
-	if r := d.retryRate([]float64{67}); r != 2200 {
+	if r := d.retryRate([]float64{78}); r != 2200 {
 		t.Fatal(r)
 	}
 }

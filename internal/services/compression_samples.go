@@ -89,21 +89,18 @@ func (d *compressionDecision) sample(ctx context.Context, input, base string, p 
 	if d.compatible {
 		return fallback(fmt.Errorf("样段画质低于底线"))
 	}
-	return fmt.Errorf("没有满足画质底线的兼容候选")
+	return fmt.Errorf("兼容转换试压未达到每段 VMAF 至少 %d 分的要求，已保留原文件", minWindowScore)
 }
 
-const minWindowScore = 60
-const minMeanScore = 75
+const minWindowScore = 90
 
 func acceptable(scores []float64) bool {
-	var total float64
 	for _, score := range scores {
 		if score < minWindowScore || score > 100 || math.IsNaN(score) {
 			return false
 		}
-		total += score
 	}
-	return len(scores) > 0 && total >= minMeanScore*float64(len(scores))
+	return len(scores) > 0
 }
 
 func (d *compressionDecision) tryClip(ctx context.Context, input, path string, at float64, rate int) (int64, float64, error) {
@@ -131,12 +128,9 @@ func (q *qualitySamples) verify(ctx context.Context, input, path, reference stri
 			return err
 		}
 		q.Final = append(q.Final, score)
-		if score < minWindowScore {
-			return fmt.Errorf("输出 %.1f 秒处复验未通过", at)
+		if !acceptable([]float64{score}) {
+			return fmt.Errorf("输出 %.1f 秒处 VMAF 复验未达到 %d 分", at, minWindowScore)
 		}
-	}
-	if !acceptable(q.Final) {
-		return fmt.Errorf("成片样段平均画质未达标")
 	}
 	return nil
 }

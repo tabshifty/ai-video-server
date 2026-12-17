@@ -40,7 +40,7 @@ func longVideoRates(p ffmpeg.VideoProbe, low, normal, high int, compatible bool)
 
 func (d compressionDecision) retryRate(scores []float64) int {
 	for _, score := range scores {
-		if score < minMeanScore-3 {
+		if score < 88 {
 			return d.retryLimit
 		}
 	}
