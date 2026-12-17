@@ -269,3 +269,69 @@ func TestStorageOptimization(t *testing.T) {
 		t.Fatal(n, e)
 	}
 }
+
+// 仅模拟试压低分，使用真实 HEVC Main 10 输入、硬件编码、成片评分和事务发布。
+func TestPlaybackFallbackPublish(t *testing.T) {
+	if os.Getenv("TEST_VIDEO_HARDWARE") != "1" {
+		t.Skip("需启用硬编验证")
+	}
+	pool := transcodeTestDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	root := t.TempDir()
+	id, user := uuid.New(), uuid.New()
+	dir := filepath.Join(root, "videos", id.String())
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	seed, src := filepath.Join(root, "seed.mp4"), filepath.Join(dir, "source-original.mp4")
+	tool, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) {
+		t.Helper()
+		if out, e := exec.CommandContext(ctx, tool, append([]string{"-v", "error"}, args...)...).CombinedOutput(); e != nil {
+			t.Fatal(e, string(out))
+		}
+	}
+	run("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10", "-t", "5", "-c:v", "libx265", "-pix_fmt", "yuv420p10le", "-preset", "ultrafast", "-x265-params", "colorprim=1:transfer=1:colormatrix=1:keyint=10", seed)
+	run("-stream_loop", "60", "-i", seed, "-f", "lavfi", "-i", "sine=frequency=440", "-t", "301", "-c:v", "copy", "-tag:v", "hvc1", "-c:a", "aac", "-b:a", "80k", src)
+	t.Setenv("REAL_FFMPEG", tool)
+	wrapper := `#!/bin/sh
+case " $* " in *" -lavfi "*sample.mp4*|*sample.mp4*" -lavfi "*) echo 'VMAF score: 75'; exit 0 ;; esac
+exec "$REAL_FFMPEG" "$@"
+`
+	if err = os.WriteFile(filepath.Join(root, "ffmpeg"), []byte(wrapper), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if _, err = pool.Exec(ctx, "INSERT INTO users(id,username,email,password_hash) VALUES($1,'f','f@test.com','x')", user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, "INSERT INTO videos(id,user_id,title,type,status,original_path) VALUES($1,$2,'兼容测试','short','uploaded',$3)", id, user, src); err != nil {
+		t.Fatal(err)
+	}
+	repo := repository.NewVideoRepository(pool)
+	processor := NewProcessor(repo, services.NewTranscodeService(root), nil, nil, nil, slog.Default(), root)
+	body, _ := json.Marshal(TranscodePayload{VideoID: id.String(), InputPath: src})
+	if err = processor.HandleTranscode(ctx, asynq.NewTask(TypeVideoTranscode, body)); err != nil {
+		t.Fatal(err)
+	}
+	v, err := repo.GetVideoByID(ctx, id)
+	if err != nil || v.Status != "ready" || v.OriginalPath != "" || v.TranscodedPath == "" {
+		t.Fatal(v, err)
+	}
+	m := decodeMetadataMap(v.Metadata)["compression"].(map[string]any)
+	if m["playback_fallback"] != true || m["codec"] != "h264" || m["mode"] != "compatibility" {
+		t.Fatal(m)
+	}
+	if _, err = os.Stat(src); !os.IsNotExist(err) {
+		t.Fatal("替换后原片未清理", err)
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 2 {
+		t.Fatal(files, err)
+	}
+	run("-xerror", "-i", v.TranscodedPath, "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-")
+	t.Log("兼容版已发布", v.Status, m)
+}

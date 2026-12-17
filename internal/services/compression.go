@@ -91,15 +91,16 @@ func compatibleVideo(p ffmpeg.VideoProbe, hevc bool) bool {
 }
 
 type compressionDecision struct {
-	profile    transcodeOutputProfile
-	plan       transcodePlan
-	opts       ffmpeg.TranscodeOptions
-	compatible bool
-	reason     string
-	samples    *qualitySamples
-	trialRates []int
-	retryLimit int
-	retryable  bool
+	profile          transcodeOutputProfile
+	plan             transcodePlan
+	opts             ffmpeg.TranscodeOptions
+	compatible       bool
+	reason           string
+	samples          *qualitySamples
+	trialRates       []int
+	retryLimit       int
+	retryable        bool
+	playbackFallback bool
 }
 
 func (s *TranscodeService) chooseCompression(p ffmpeg.VideoProbe, typ string, existing bool) (compressionDecision, error) {
@@ -347,8 +348,16 @@ func (s *TranscodeService) prepare(ctx context.Context, id uuid.UUID, input, typ
 		if err == nil {
 			err = ffmpeg.CheckSegments(ctx, dst, out)
 		}
-		if err == nil && !d.opts.CopyVideo && d.samples != nil && len(d.samples.Trials) > 0 && acceptable(d.samples.Trials[len(d.samples.Trials)-1].Scores) {
-			err = d.samples.verify(ctx, input, dst, d.opts.SDRFilter)
+		// 只允许画质评分触发兼容回退。编码、格式、音轨、色彩和解码错误始终阻止发布。
+		if err == nil && !d.opts.CopyVideo && d.samples != nil {
+			var retry bool
+			retry, err = d.verifyOrFallback(ctx, input, dst, src)
+			if retry {
+				if e := os.Remove(dst); e != nil {
+					return result, e
+				}
+				continue
+			}
 		}
 		if ctx.Err() != nil {
 			return result, ctx.Err()
@@ -417,7 +426,8 @@ func (s *TranscodeService) prepare(ctx context.Context, id uuid.UUID, input, typ
 	}
 	meta["compression"] = map[string]any{
 		"mode": mode, "reason": d.reason, "codec": out.Codec,
-		"input_bytes": size, "output_bytes": bytes, "saved_bytes": size - bytes,
+		"playback_fallback": d.playbackFallback,
+		"input_bytes":       size, "output_bytes": bytes, "saved_bytes": size - bytes,
 		"saved_percent": float64(size-bytes) * 100 / float64(size),
 		"elapsed_ms":    time.Since(started).Milliseconds(), "encode_ms": encode.Milliseconds(),
 		"samples": d.samples, "bitrate_source": src.BitrateSource, "fps": src.FPS,

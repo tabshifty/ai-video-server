@@ -14,6 +14,12 @@ describe('视频压缩结果', () => {
       expect(rows).toContainEqual(['选择原因','需要兼容'])
     }
   })
+  it('必要兼容版如实展示低于 90 分的复验结果和体积增加', () => {
+    const rows = compressionRows({ mode: 'compatibility', playback_fallback: true, codec: 'h264', input_bytes: 1024, output_bytes: 1536, samples: { final: [78, 88] } })
+    expect(rows).toContainEqual(['实际处理', '高码率兼容版 · H264'])
+    expect(rows).toContainEqual(['空间变化', '增加 512 B（50.0%）'])
+    expect(rows).toContainEqual(['成片复验', '最低 78.0 · 平均 83.0'])
+  })
   it('区分试压与复验，缺失时不虚构分数', () => {
     expect(compressionRows({mode:'hardware',samples:{final:[92.25,96]}})).toContainEqual(['成片复验','最低 92.3 · 平均 94.1'])
     expect(compressionRows({mode:'audio'})).toContainEqual(['成片复验','未测'])

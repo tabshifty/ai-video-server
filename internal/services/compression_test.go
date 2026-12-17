@@ -471,3 +471,87 @@ func TestShortSDRStorageAndValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestRequiredPlaybackFallback(t *testing.T) {
+	for _, mode := range []string{"low", "recheck", "unavailable", "broken", "pass"} {
+		t.Run(mode, func(t *testing.T) {
+			root := t.TempDir()
+			src := filepath.Join(root, "original.mp4")
+			id := uuid.New()
+			t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("MODE", mode)
+			t.Setenv("LOG", filepath.Join(root, "rates"))
+			if err := os.WriteFile(src, []byte("original"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			tools := map[string]string{
+				"ffprobe": `#!/bin/sh
+case " $* " in *" -read_intervals "*) echo '{}';exit ;; esac
+case "$*" in
+ *original.mp4*) codec=hevc; fmt=yuv420p10le ;;
+ *) codec=h264; fmt=yuv420p ;;
+esac
+echo '{"streams":[{"codec_type":"video","codec_name":"'$codec'","avg_frame_rate":"30/1","pix_fmt":"'$fmt'","width":1920,"height":1080,"bit_rate":"4361187","color_transfer":"bt709","color_space":"bt709","color_primaries":"bt709"},{"codec_type":"audio","codec_name":"aac","channels":2,"bit_rate":"54702"}],"format":{"duration":"3575.25","format_name":"mp4"}}'
+`,
+				"ffmpeg": `#!/bin/sh
+for last do :; done
+case " $* " in
+  *" -lavfi "*)
+    score=78
+    case "$MODE:$*" in
+      unavailable:*) exit 1 ;;
+      pass:*|recheck:*sample.mp4*) score=95 ;;
+    esac
+    echo "VMAF score: $score" ;;
+  *" -xerror "*)
+    if [ "$MODE" = broken ]; then exit 1; fi
+    printf '\n0,video\n1,audio\n' ;;
+  *"_videotoolbox "*)
+    case "$*" in *"out_transfer=bt709"*) ;; *) exit 2 ;; esac
+    while [ "$#" -gt 0 ] && [ "$1" != "-b:v" ]; do shift; done
+    echo "$2" > "$last"
+    case "$last" in *.sample.mp4) ;; *) echo "$2" >> "$LOG" ;; esac ;;
+  *) echo jpg > "$last" ;;
+esac
+`}
+			for name, script := range tools {
+				if err := os.WriteFile(filepath.Join(root, name), []byte(script), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r, err := NewTranscodeService(root).Process(context.Background(), id, src, "short", nil)
+			if in, _ := os.ReadFile(src); string(in) != "original" {
+				t.Fatal("准备阶段不能清理原文件")
+			}
+			files, _ := os.ReadDir(filepath.Join(root, "videos", id.String()))
+			if mode == "broken" {
+				if err == nil || !strings.Contains(err.Error(), "解码失败") || len(files) != 0 {
+					t.Fatal("解码失败不可发布", err, files)
+				}
+				return
+			}
+			if err != nil || len(files) != 2 {
+				t.Fatal(err, files)
+			}
+			want := "5000k\n"
+			if mode == "recheck" {
+				want = "1600k\n5000k\n"
+			}
+			if mode == "pass" {
+				want = "1600k\n"
+			}
+			rates, _ := os.ReadFile(os.Getenv("LOG"))
+			m := r.Metadata["compression"].(map[string]any)
+			q := m["samples"].(*qualitySamples)
+			if string(rates) != want || m["mode"] != "compatibility" || m["codec"] != "h264" || m["playback_fallback"] != (mode != "pass") {
+				t.Fatal(string(rates), m)
+			}
+			if mode == "recheck" && len(q.Rejected) == 0 {
+				t.Fatal("未记录压缩版复验失败")
+			}
+			if mode == "low" && (len(q.Final) != 3 || acceptable(q.Final)) {
+				t.Fatal("兼容版真实分数应保留", q)
+			}
+		})
+	}
+}

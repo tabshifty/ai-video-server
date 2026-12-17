@@ -60,9 +60,7 @@ func (d *compressionDecision) sample(ctx context.Context, input, base string, p 
 			d.copyStream(p, err.Error()+"，保留兼容视频流")
 			return nil
 		}
-		d.samples.Final = nil
-		d.setRate(d.retryLimit)
-		d.reason = err.Error() + "，使用兼容转换档"
+		d.usePlaybackFallback(p, err.Error())
 		return nil
 	}
 	for i, k := range d.trialRates {
@@ -86,10 +84,16 @@ func (d *compressionDecision) sample(ctx context.Context, input, base string, p 
 			return nil
 		}
 	}
-	if d.compatible {
-		return fallback(fmt.Errorf("样段画质低于底线"))
-	}
-	return fmt.Errorf("兼容转换试压未达到每段 VMAF 至少 %d 分的要求，已保留原文件", minWindowScore)
+	return fallback(fmt.Errorf("试压未达到每段 VMAF 至少 %d 分的要求", minWindowScore))
+}
+
+// 必要转换不能退回不可播放的原流。改用该分辨率的硬编高档，不受节省空间预算限制。
+// 如果成片已经使用高档，则复用本次编码，避免相同参数再跑一遍。
+func (d *compressionDecision) usePlaybackFallback(p ffmpeg.VideoProbe, reason string) {
+	_, _, high := rateRange(p.Width, p.Height, d.profile.PlaybackCodec == "hevc", p.FPS)
+	d.setRate(max(high, d.opts.VideoBitrateKbps))
+	d.playbackFallback = true
+	d.reason = fmt.Sprintf("%s，使用 %d kbps 兼容播放档", reason, d.opts.VideoBitrateKbps)
 }
 
 const minWindowScore = 90
@@ -119,18 +123,49 @@ func (d *compressionDecision) tryClip(ctx context.Context, input, path string, a
 	return size, score, err
 }
 
-func (q *qualitySamples) verify(ctx context.Context, input, path, reference string) error {
+// verifyOrFallback 仅在通过播放校验后调用。返回 true 时丢弃低码率候选，最多重编一次。
+func (d *compressionDecision) verifyOrFallback(ctx context.Context, input, path string, src ffmpeg.VideoProbe) (bool, error) {
+	err := d.verify(ctx, input, path)
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if d.compatible {
+		return false, err
+	}
+	if d.playbackFallback {
+		if err != nil {
+			d.reason += "，" + err.Error()
+		}
+	} else if err != nil {
+		previousRate := d.opts.VideoBitrateKbps
+		d.usePlaybackFallback(src, err.Error())
+		if d.opts.VideoBitrateKbps > previousRate {
+			d.samples.Rejected, d.samples.Final = d.samples.Final, nil
+			return true, nil
+		}
+	}
+	if d.playbackFallback {
+		d.reason += "，播放校验通过"
+	}
+	return false, nil
+}
+
+func (d *compressionDecision) verify(ctx context.Context, input, path string) error {
+	q := d.samples
 	started := time.Now()
 	defer func() { q.Elapsed += time.Since(started).Milliseconds() }()
 	for _, at := range q.Starts {
-		score, err := ffmpeg.VMAFWithReference(ctx, input, path, at, q.Length, false, q.UHD, reference)
+		score, err := ffmpeg.VMAFWithReference(ctx, input, path, at, q.Length, false, q.UHD, d.opts.SDRFilter)
 		if err != nil {
 			return err
 		}
 		q.Final = append(q.Final, score)
-		if !acceptable([]float64{score}) {
+		if !d.playbackFallback && !acceptable([]float64{score}) {
 			return fmt.Errorf("输出 %.1f 秒处 VMAF 复验未达到 %d 分", at, minWindowScore)
 		}
+	}
+	if !acceptable(q.Final) {
+		return fmt.Errorf("兼容版部分样段低于 %d 分", minWindowScore)
 	}
 	return nil
 }
