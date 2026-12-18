@@ -36,7 +36,7 @@ const emit = defineEmits(['update:modelValue', 'submitted', 'closed'])
 const PREVIEW_PAGE_SIZE = 10
 
 const form = reactive({
-  cloudOnly: false,
+  cloudOnly: false, avScrape:false,
   titleMode: 'filename',
   uniformTitle: '',
   videoType: 'short',
@@ -122,6 +122,7 @@ function clearForce() {
 
 function resetForm() {
   form.cloudOnly = false
+  form.avScrape=false
   form.titleMode = 'filename'
   form.uniformTitle = ''
   form.videoType = 'short'
@@ -312,6 +313,7 @@ async function submit() {
   try {
     const payload = buildEd2kIngestPayload({ links: items.value, form })
     if (!isShortType.value && form.cloudOnly) payload.cloud_only = true
+    if (payload.cloud_only && isAVType.value && form.avScrape) payload.av_scrape=true
     if (props.forum) payload.post_id = props.forum.id
     const data = await createCloudIngestBatch(payload)
     if (props.forum) {
@@ -423,7 +425,8 @@ async function submit() {
             <el-radio-button :value="false">本地入库</el-radio-button>
             <el-radio-button :value="true">115 云端入库</el-radio-button>
           </el-radio-group>
-          <div v-if="form.cloudOnly">新任务完成后保留在网盘，不下载到本地、不刮削。已有任务保留原方式。</div>
+          <div v-if="form.cloudOnly">新任务完成后保留在网盘，不下载到本地。已有任务保留原方式。</div>
+          <el-checkbox v-if="form.cloudOnly && isAVType" v-model="form.avScrape">入库后自动刮削 AV 资料</el-checkbox>
         </el-form-item>
         <el-form-item v-if="isAVType" label="AV 地区">
           <el-radio-group v-model="form.siteCategory" aria-label="AV 地区">

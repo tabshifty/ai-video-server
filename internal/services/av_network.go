@@ -4,15 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"golang.org/x/time/rate"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/time/rate"
+
 	"video-server/internal/models"
 )
 
@@ -25,7 +28,16 @@ func avSiteContext(ctx context.Context, site string) context.Context {
 func ValidateAVNetwork(n models.AVNetwork) error {
 	valid := func(raw string) bool {
 		u, e := url.Parse(raw)
-		return e == nil && u.Hostname() != "" && (u.Scheme == "http" || u.Scheme == "https") && u.User == nil && u.RawQuery == "" && u.Fragment == "" && (u.Path == "" || u.Path == "/")
+		if e != nil || strings.HasSuffix(u.Host, ":") {
+			return false
+		}
+		if u.Port() != "" {
+			port, err := strconv.Atoi(u.Port())
+			if err != nil || port < 1 || port > 65535 {
+				return false
+			}
+		}
+		return u.Hostname() != "" && (u.Scheme == "http" || u.Scheme == "https") && u.User == nil && u.RawQuery == "" && u.Fragment == "" && (u.Path == "" || u.Path == "/")
 	}
 	if (n.Enabled || n.Proxy != "") && !valid(n.Proxy) {
 		return errors.New("请填写不带凭据的 HTTP 或 HTTPS 代理地址")
@@ -40,6 +52,7 @@ func ValidateAVNetwork(n models.AVNetwork) error {
 	}
 	return nil
 }
+
 func effectivePolicy(n models.AVNetwork, name string) models.AVSitePolicy {
 	p := n.Sites[name]
 	if p.Mode != "proxy" {
@@ -56,6 +69,7 @@ type avTransport struct {
 	mu    sync.Mutex
 	pools map[string]*avPool
 }
+
 type avPool struct {
 	policy    models.AVSitePolicy
 	transport *http.Transport
@@ -72,7 +86,10 @@ func (t *avTransport) pool(site string, p models.AVSitePolicy) *avPool {
 		}
 		old.transport.CloseIdleConnections()
 	}
-	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr := &http.Transport{ForceAttemptHTTP2: true, IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 10 * time.Second}
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		tr = base.Clone()
+	}
 	tr.Proxy = nil
 	if p.Proxy != "" {
 		proxy, _ := url.Parse(p.Proxy)
@@ -154,6 +171,7 @@ func (t *avTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		return resp, err
 	}
 }
+
 func (p *avPool) send(req *http.Request, timeout time.Duration) (*http.Response, error) {
 	ctx := req.Context()
 	if cap(p.slots) > 0 {
@@ -201,6 +219,8 @@ type AVCheck struct {
 }
 
 func (s *ScraperService) CheckAVSite(ctx context.Context, site string) (out AVCheck) {
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
 	out.At = time.Now()
 	defer func() { out.Elapsed = time.Since(out.At).Milliseconds() }()
 	cfg := s.loadAVScraperSiteConfig(ctx)
@@ -254,6 +274,7 @@ func (s *ScraperService) CheckAVSite(ctx context.Context, site string) (out AVCh
 	return
 }
 
+var shortAVCode = regexp.MustCompile("^[A-Z]{2,12}-[0-9]$")
 var avFileNumber = regexp.MustCompile("(?i)\\b(?:FC2(?:-?PPV)?-?[0-9]{5,7}|[a-z]{2,12}-?[0-9]{2,6}[a-z]?)\\b")
 var avNoise = regexp.MustCompile("^(?:CD|PART|DISC|DVD|HEVC|AVC|H264|H265|UHD|HD|FPS|MP|BLURAY|WEB|AAC|XVID)-?[0-9]|(?:19|20)[0-9]{2}$|(?:480|720|1080|2160|4320)P$")
 
@@ -261,6 +282,9 @@ func RecognizeAVCode(filename string) string {
 	raw := strings.ToUpper(strings.ReplaceAll(filename, "\\", "/"))
 	raw = raw[strings.LastIndex(raw, "/")+1:]
 	raw = strings.NewReplacer("_", "-", ".", "-", " ", "-").Replace(raw)
+	if shortAVCode.MatchString(raw) && !avNoise.MatchString(raw) {
+		return raw
+	}
 	code := ""
 	for _, match := range avFileNumber.FindAllString(raw, -1) {
 		if avNoise.MatchString(match) && !strings.HasPrefix(match, "FC2") {

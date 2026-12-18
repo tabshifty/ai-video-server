@@ -41,7 +41,7 @@ const cloudIngestBatchColumns = `
     image_collection_id,
     forced_count,
     created_by,
-    created_at,cloud_only`
+    created_at,cloud_only,av_scrape`
 
 func scanCloudIngestBatch(row interface{ Scan(...any) error }) (models.CloudIngestBatch, error) {
 	var batch models.CloudIngestBatch
@@ -59,7 +59,7 @@ func scanCloudIngestBatch(row interface{ Scan(...any) error }) (models.CloudInge
 		&batch.ImageCollectionID,
 		&batch.ForcedCount,
 		&batch.CreatedBy,
-		&batch.CreatedAt, &batch.CloudOnly,
+		&batch.CreatedAt, &batch.CloudOnly, &batch.AVScrape,
 	)
 	return batch, err
 }
@@ -70,14 +70,14 @@ func (r *CloudIngestBatchRepository) Create(ctx context.Context, batch models.Cl
 INSERT INTO cloud_ingest_batches
     (title_mode, uniform_title, video_type, site_category, description,
      tags, collection_ids, actor_ids, actor_names, image_collection_id,
-     forced_count, created_by,cloud_only)
+     forced_count, created_by,cloud_only,av_scrape)
 VALUES ($1, $2, $3, $4, $5,
         COALESCE($6, '{}'::text[]), COALESCE($7, '{}'::uuid[]),
-        COALESCE($8, '{}'::uuid[]), COALESCE($9, '{}'::text[]), $10, $11, $12,$13)
+        COALESCE($8, '{}'::uuid[]), COALESCE($9, '{}'::text[]), $10, $11, $12,$13,$14)
 RETURNING`+cloudIngestBatchColumns,
 		batch.TitleMode, batch.UniformTitle, batch.VideoType, batch.SiteCategory,
 		batch.Description, batch.Tags, batch.CollectionIDs, batch.ActorIDs,
-		batch.ActorNames, batch.ImageCollectionID, batch.ForcedCount, batch.CreatedBy, batch.CloudOnly)
+		batch.ActorNames, batch.ImageCollectionID, batch.ForcedCount, batch.CreatedBy, batch.CloudOnly, batch.AVScrape)
 	created, err := scanCloudIngestBatch(row)
 	if err != nil {
 		return models.CloudIngestBatch{}, fmt.Errorf("insert cloud ingest batch: %w", err)

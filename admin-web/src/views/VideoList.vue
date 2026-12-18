@@ -10,6 +10,8 @@ import CloudPlayer from '../components/CloudPlayer.vue'
 import CloudActions from '../components/CloudActions.vue'
 import VideoQuickPreview from '../components/VideoQuickPreview.vue'
 import AdminTablePagination from '../components/AdminTablePagination.vue'
+import AVJobs from '../components/AVJobs.vue'
+import AVProfile from '../components/AVProfile.vue'
 import Layout from '../components/Layout.vue'
 import VideoRotationBatchPanel from '../components/VideoRotationBatchPanel.vue'
 import VideoRotationPanel from '../components/VideoRotationPanel.vue'
@@ -1647,6 +1649,7 @@ onBeforeUnmount(() => {
 <template>
   <Layout>
     <template #header-actions>
+      <AVJobs :ids="selectedRows.map(row=>row.id)" />
       <div class="video-header-actions">
         <el-button plain @click="rotationBatchPanel?.openRecent()">最近旋转批次</el-button>
         <el-popover trigger="click" :width="240" :persistent="false" popper-class="video-column-settings-popper">
@@ -2232,6 +2235,10 @@ onBeforeUnmount(() => {
         </SectionCard>
         </el-tab-pane>
 
+        <el-tab-pane v-if="detail.type==='av' && detail.status==='ready'" label="AV 资料" name="av-profile">
+          <el-alert v-if="detail.metadata?.av_queue_error" title="自动刮削未能排队，请手动补抓" type="warning" />
+          <AVProfile v-if="detailVisible" :key="detail.id" :id="detail.id" />
+        </el-tab-pane>
         <el-tab-pane label="文件与播放" name="playback">
         <SectionCard dense>
           <el-form-item label="修正方向">

@@ -1,0 +1,53 @@
+package models
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
+
+type AVContent struct {
+	Fields  map[string]string   `json:"fields"`
+	Sources map[string]string   `json:"sources"`
+	Locks   map[string]bool     `json:"locks"`
+	Orders  map[string][]string `json:"orders"`
+	Artwork []AVArtwork         `json:"artwork"`
+}
+
+type AVArtwork struct {
+	Hash   string    `json:"hash"`
+	ID     uuid.UUID `json:"id"`
+	Kind   string    `json:"kind"`
+	Site   string    `json:"site"`
+	Width  int       `json:"width"`
+	Height int       `json:"height"`
+}
+
+type AVProfile struct {
+	ID       uuid.UUID `json:"id"`
+	Code     string    `json:"code"`
+	Revision int64     `json:"revision"`
+	AVContent
+	Versions []string     `json:"versions"`
+	History  []AVSnapshot `json:"history"`
+}
+
+type AVSnapshot struct {
+	Site   string            `json:"site"`
+	Result string            `json:"result"`
+	At     time.Time         `json:"at"`
+	Fields map[string]string `json:"fields"`
+}
+
+type AVJob struct {
+	Profile *uuid.UUID `json:"-"`
+	ID      int64      `json:"id"`
+	Video   uuid.UUID  `json:"video"`
+	Attempt uuid.UUID  `json:"-"`
+	Batch   uuid.UUID  `json:"batch"`
+	Mode    string     `json:"mode"`
+	Site    string     `json:"site"`
+	Title   string     `json:"title"`
+	State   string     `json:"state"`
+	Message string     `json:"message"`
+}

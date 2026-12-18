@@ -436,6 +436,9 @@ func (s *ScraperService) searchAVCandidatesWithTrace(ctx context.Context, keywor
 		return nil, run.toMap(), nil
 	}
 
+	if plan.RawOnly {
+		return raw, run.toMap(), nil
+	}
 	final := append([]avScrapeCandidate(nil), raw...)
 	if merged, ok := mergeAVCandidatesByField(raw, targetCode, normalizedKeyword); ok {
 		mergedKey := avCandidateIdentityKey(merged)

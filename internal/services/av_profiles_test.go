@@ -1,0 +1,182 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"video-server/internal/cloud"
+	"video-server/internal/models"
+	"video-server/internal/repository"
+)
+
+func TestAVAggregateAndPending(t *testing.T) {
+	now := time.Now()
+	p := models.AVProfile{Code: "ABC-123", AVContent: models.AVContent{Fields: map[string]string{"overview": "手填", "studio": "已确认"}, Locks: map[string]bool{"overview": true}, Sources: map[string]string{"studio": "手动"}, Orders: map[string][]string{"title": {"dmm", "javdb"}, "actors": {"javdb", "dmm"}}}, History: []models.AVSnapshot{
+		{At: now, Site: "javdb", Result: "请求超时"},
+		{At: now, Site: "javdb", Result: "成功", Fields: map[string]string{"actors": "甲、乙", "title": "甲", "overview": "覆盖"}},
+		{At: now.Add(-31 * 24 * time.Hour), Site: "dmm", Result: "成功", Fields: map[string]string{"actors": "乙、丙", "title": "乙", "studio": "覆盖"}},
+		{At: now, Site: "fc2", Result: "成功"},
+	}}
+	AggregateAV(&p)
+	if p.Fields["overview"] != "手填" || p.Fields["title"] != "乙" || p.Fields["actors"] != "甲、乙、丙" || p.Fields["studio"] != "已确认" {
+		t.Fatal(p)
+	}
+	sites := []string{"javdb", "dmm", "fc2", "javbus"}
+	if !slices.Equal(AVPending(p, sites, "missing", ""), []string{"javdb", "dmm", "javbus"}) || !slices.Equal(AVPending(p, sites, "retry", ""), []string{"javdb"}) || !slices.Equal(AVPending(p, sites, "refresh", "fc2"), []string{"fc2"}) {
+		t.Fatal("站点范围不对")
+	}
+}
+
+func TestAVCloudProfileJob(t *testing.T) {
+	dsn := os.Getenv("CLOUD_VIDEO_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("需要隔离 PostgreSQL")
+	}
+	ctx := context.Background()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg, e := pgxpool.ParseConfig(dsn)
+	check(e)
+	schema := "avtest_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	cfg.ConnConfig.RuntimeParams["search_path"] = schema
+	db, e := pgxpool.NewWithConfig(ctx, cfg)
+	check(e)
+	defer db.Close()
+	exec := func(sql string) { t.Helper(); _, err := db.Exec(ctx, sql); check(err) }
+	exec("CREATE SCHEMA " + schema)
+	defer exec("DROP SCHEMA " + schema + " CASCADE")
+	paths, e := filepath.Glob("../../migrations/*.up.sql")
+	check(e)
+	for _, file := range paths {
+		b, e := os.ReadFile(file)
+		check(e)
+		exec(strings.TrimPrefix(string(b), "\uFEFF"))
+	}
+	r := repository.NewVideoRepository(db)
+	check(r.UpsertAVScraperConfig(ctx, models.AVScraperSiteConfig{EnabledSites: []string{"javdb", "dmm"}}))
+	svc := NewScraperService(r, "", "", t.TempDir(), "", time.Second)
+	ok := &fakeAVCrawlerForExecution{name: "javdb", searchResult: []avScrapeCandidate{{Source: "javdb", Code: "ABC-123", Title: "站点标题", Overview: "共享简介", Actors: []string{"甲"}, Raw: map[string]any{"tags": []string{"标签"}, "extrafanart": []string{"https://images.invalid/still.jpg"}}}}}
+	fail := &fakeAVCrawlerForExecution{name: "dmm", searchErr: errors.New("代理不可达")}
+	svc.avProvider = &fakeAVCrawlerProviderForExecution{crawlers: []avCrawler{ok, fail}}
+	f := cloud.DriveFile{ID: "1234", Name: "abc_123-C.mp4", Account: "user", Pick: "secret", Size: 1234}
+	in := repository.CloudVideoInput{Type: "av", Site: "japanese", Title: "手填标题", AVScrape: true}
+	id, _, e := r.AddCloudVideo(ctx, nil, f, in, 0)
+	check(e)
+	_, dup, e := r.AddCloudVideo(ctx, nil, f, in, 0)
+	check(e)
+	if !dup {
+		t.Fatal("重复入库")
+	}
+	j, e := r.ClaimAV(ctx)
+	check(e)
+	state, msg := svc.processAV(ctx, r, j)
+	check(r.FinishAV(ctx, j, state, msg))
+	if state != "失败" || !strings.Contains(msg, "代理") {
+		t.Fatal(state, msg)
+	}
+	p, e := r.AVProfile(ctx, id)
+	check(e)
+	if len(p.History) != 2 || latestAV(p, true)["javdb"].Fields["extrafanart"] == "" || p.Fields["tags"] != "标签" || p.Fields["overview"] != "共享简介" {
+		t.Fatalf("未保留成功来源 %+v", p)
+	}
+	if _, e = r.ClaimAV(ctx); !errors.Is(e, pgx.ErrNoRows) {
+		t.Fatal(e)
+	}
+	calls := ok.searchCalls
+	check(r.EnqueueAV(ctx, id, uuid.New(), "retry", ""))
+	j, e = r.ClaimAV(ctx)
+	check(e)
+	state, msg = svc.processAV(ctx, r, j)
+	check(r.FinishAV(ctx, j, state, msg))
+	if ok.searchCalls != calls {
+		t.Fatal("重复抓取")
+	}
+	detail, e := r.GetVideoDetail(ctx, id, uuid.New())
+	check(e)
+	if !detail.CloudOnly || detail.Title != "手填标题" || detail.Description != "共享简介" {
+		t.Fatal(detail)
+	}
+	f.ID = "5678"
+	in.AVScrape = false
+	other, _, e := r.AddCloudVideo(ctx, nil, f, in, 0)
+	check(e)
+	_, e = r.LinkAV(ctx, other, p.Code, p.ID, false)
+	check(e)
+	p, e = r.AVProfile(ctx, other)
+	check(e)
+	if len(p.Versions) != 2 {
+		t.Fatal(p.Versions)
+	}
+	check(r.EnqueueAV(ctx, id, uuid.New(), "refresh", ""))
+	check(r.EnqueueAV(ctx, other, uuid.New(), "refresh", ""))
+	j, e = r.ClaimAV(ctx)
+	check(e)
+	if _, e = r.ClaimAV(ctx); !errors.Is(e, pgx.ErrNoRows) {
+		t.Fatal("同一发行不能并发重抓", e)
+	}
+	check(r.FinishAV(ctx, j, "成功", ""))
+	jobs, e := r.AVJobs(ctx)
+	check(e)
+	if len(jobs) == 0 || jobs[0].State != "跳过" {
+		t.Fatal("重复任务应保留跳过原因", jobs)
+	}
+	art := models.AVArtwork{ID: uuid.New(), Kind: "poster"}
+	p.Artwork = []models.AVArtwork{art}
+	check(r.SaveAV(ctx, p))
+	if !r.AVImageAllowed(ctx, other, art.ID) || r.AVImageAllowed(ctx, uuid.New(), art.ID) {
+		t.Fatal("图片授权异常")
+	}
+	first, e := r.CreateActor(ctx, models.AdminActorInput{Name: "演员甲", Active: true})
+	check(e)
+	second, e := r.CreateActor(ctx, models.AdminActorInput{Name: "演员乙", Active: true})
+	check(e)
+	check(r.AddVideoActors(ctx, id, []uuid.UUID{first.ID}, "scrape_av"))
+	check(r.AddVideoActors(ctx, other, []uuid.UUID{second.ID}, "scrape_av"))
+	_, e = r.MergeAVActor(ctx, first.ID, second.ID, true)
+	check(e)
+	detail, e = r.GetVideoDetail(ctx, id, uuid.New())
+	check(e)
+	if len(detail.AVRelated) != 1 || detail.AVRelated[0]["id"] != other.String() {
+		t.Fatal("演员关联错误", detail.AVRelated)
+	}
+	ok.searchResult[0].Title = "仅预览标题"
+	check(r.EnqueueAV(ctx, id, uuid.New(), "preview", "javdb"))
+	j, e = r.ClaimAV(ctx)
+	check(e)
+	state, msg = svc.processAV(ctx, r, j)
+	check(r.FinishAV(ctx, j, state, msg))
+	p, e = r.AVProfile(ctx, id)
+	check(e)
+	if p.Fields["title"] != "站点标题" || p.History[0].Fields["title"] != "仅预览标题" {
+		t.Fatal("预览提前发布", p)
+	}
+	translator := &fakeContentTranslator{result: TranslationResult{Title: "译文"}}
+	svc.textTranslator = translator
+	for i := 0; i < 2; i++ {
+		_, e = svc.AVTranslate(ctx, r, "title", "原文")
+		check(e)
+	}
+	if translator.calls != 1 {
+		t.Fatal("未命中译文缓存")
+	}
+	down, e := os.ReadFile("../../migrations/0062_av_profiles.down.sql")
+	check(e)
+	exec(string(down))
+	if _, e = r.CloudSource(ctx, id); e != nil {
+		t.Fatal("回滚后云端播放不可用", e)
+	}
+}

@@ -56,7 +56,7 @@ function navigate(path) {
 function open(item = null) {
   task.value = item
   selected.value = item ? [{ id: item.id, name: item.declared_name, task_id: item.id }] : []
-  Object.assign(form, { type: 'av', site_category: 'japanese', title: '', description: '', tags: [], collection_ids: [], album_ids: [], image_ids: [] })
+  Object.assign(form, { av_scrape:false, type: 'av', site_category: 'japanese', title: '', description: '', tags: [], collection_ids: [], album_ids: [], image_ids: [] })
   error.value = ''
   configuring.value = false
   visible.value = true
@@ -141,9 +141,10 @@ async function submit() {
       <el-pagination size="small" layout="prev, pager, next" :current-page="page" :page-size="50" :total="total" @current-change="browse" />
     </template>
     <template v-else>
-      <el-alert type="info" :closable="false" title="视频保留在 115，仅保存媒体资料。不会自动刮削、下载或转码。已入库的文件将跳过。" />
+      <el-alert type="info" :closable="false" title="视频保留在 115，仅保存媒体资料。无需下载或转码。已入库的文件将跳过。" />
       <el-form label-width="88px" :disabled="saving" class="drive-form">
         <el-form-item label="类型"><el-radio-group v-model="form.type"><el-radio-button value="av">AV</el-radio-button><el-radio-button value="movie">电影</el-radio-button></el-radio-group></el-form-item>
+        <el-form-item v-if="form.type === 'av'" label="影片资料"><el-checkbox v-model="form.av_scrape">入库后自动刮削 AV 资料</el-checkbox></el-form-item>
         <el-form-item v-if="form.type === 'av'" label="AV 地区">
           <el-radio-group v-model="form.site_category">
             <el-radio-button v-for="option in CLOUD_INGEST_SITE_CATEGORIES" :key="option.value" :value="option.value">{{ option.label }}</el-radio-button>

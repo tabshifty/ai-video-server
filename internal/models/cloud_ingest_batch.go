@@ -25,6 +25,7 @@ const (
 // 批量入库 action. It holds no execution state: download progress and import
 // outcome stay on the member tasks and their cloud_download_imports rows.
 type CloudIngestBatch struct {
+	AVScrape          bool        `json:"av_scrape,omitempty"`
 	CloudOnly         bool        `json:"cloud_only,omitempty"`
 	ID                uuid.UUID   `json:"id"`
 	TitleMode         string      `json:"title_mode"`
@@ -54,6 +55,7 @@ type CloudIngestBatchLink struct {
 // CloudIngestBatchInput is the explicit 批量入库 request: batch-level ingest
 // preset plus the confirmed links in display order.
 type CloudIngestBatchInput struct {
+	AVScrape          bool                   `json:"av_scrape,omitempty"`
 	CloudOnly         bool                   `json:"cloud_only,omitempty"`
 	PostID            *uuid.UUID             `json:"post_id,omitempty"`
 	TitleMode         string                 `json:"title_mode"`

@@ -424,6 +424,7 @@ func runWorker(cfg config.Config, repo *repository.VideoRepository, transSvc *se
 	workspaceCtx, workspaceCancel := context.WithCancel(context.Background())
 	defer workspaceCancel()
 	go archiveImportSvc.RunWorkspaceReconciler(workspaceCtx)
+	go scrapeSvc.RunAVJobs(workspaceCtx, repo, logger)
 	go processor.RunRotationReconciler(workspaceCtx)
 	go processor.RunRotationBatchPreviews(workspaceCtx)
 	go processor.RunRotationBatches(workspaceCtx)

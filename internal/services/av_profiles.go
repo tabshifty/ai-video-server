@@ -1,0 +1,353 @@
+package services
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"video-server/internal/models"
+	"video-server/internal/repository"
+)
+
+var AVFields = []string{"title", "overview", "release_date", "actors", "tags", "poster_url", "studio", "series"}
+
+func avValues(v any) string {
+	switch val := v.(type) {
+	case string:
+		return strings.TrimSpace(val)
+	case []string:
+		return strings.Join(val, "、")
+	case []any:
+		var out []string
+		for _, x := range val {
+			if t, ok := x.(string); ok {
+				out = append(out, t)
+			}
+		}
+		return strings.Join(out, "、")
+	}
+	return ""
+}
+
+func avFields(c avScrapeCandidate) map[string]string {
+	fields := map[string]string{"code": c.Code, "external_id": c.ExternalID, "title": c.Title, "overview": c.Overview, "poster_url": c.PosterURL, "thumb_url": c.ThumbURL, "release_date": c.ReleaseDate, "actors": avValues(c.Actors)}
+	for _, k := range []string{"studio", "series", "tags", "genres", "samples", "stills", "screenshots", "sample_images", "fanart", "extrafanart"} {
+		if val := avValues(c.Raw[k]); val != "" {
+			fields[k] = val
+		}
+	}
+	if fields["tags"] == "" {
+		fields["tags"] = fields["genres"]
+	}
+	return fields
+}
+
+func latestAV(p models.AVProfile, successOnly bool) map[string]models.AVSnapshot {
+	out := map[string]models.AVSnapshot{}
+	for _, item := range p.History {
+		if _, ok := out[item.Site]; !ok && (!successOnly || item.Result == "成功") {
+			out[item.Site] = item
+		}
+	}
+	return out
+}
+
+func AVPending(p models.AVProfile, sites []string, mode, site string) []string {
+	latest := latestAV(p, false)
+	var out []string
+	for _, name := range sites {
+		x, ok := latest[name]
+		switch mode {
+		case "retry":
+			if !ok || x.Result == "成功" {
+				continue
+			}
+		case "refresh", "preview":
+			if site != "" && site != name {
+				continue
+			}
+		default:
+			if ok && x.Result == "成功" && time.Since(x.At) < 30*24*time.Hour {
+				continue
+			}
+		}
+		out = append(out, name)
+	}
+	return out
+}
+
+func AggregateAV(p *models.AVProfile) {
+	if p.Fields == nil {
+		p.Fields = map[string]string{}
+	}
+	if p.Sources == nil {
+		p.Sources = map[string]string{}
+	}
+	latest := latestAV(*p, true)
+	var names []string
+	for name := range latest {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	var candidates []avScrapeCandidate
+	for _, name := range names {
+		f := latest[name].Fields
+		candidates = append(candidates, avScrapeCandidate{Source: name, Code: p.Code, Title: f["title"], Overview: f["overview"], PosterURL: f["poster_url"], ReleaseDate: f["release_date"], Actors: strings.Split(f["actors"], "、")})
+	}
+	merged, _ := mergeAVCandidatesByField(candidates, p.Code, p.Code)
+	best, _ := merged.Raw["field_sources"].(map[string]string)
+	for _, field := range AVFields {
+		if p.Locks[field] || p.Sources[field] == "手动" {
+			continue
+		}
+		order, custom := p.Orders[field]
+		if !custom {
+			order = names
+			if first := best[field]; first != "" {
+				order = append([]string{first}, names...)
+			}
+		}
+		var values, sources []string
+		for _, name := range order {
+			value := latest[name].Fields[field]
+			if value == "" {
+				continue
+			}
+			if field != "actors" && field != "tags" {
+				values = []string{value}
+				sources = []string{name}
+				break
+			}
+			for _, v := range strings.Split(value, "、") {
+				if v = strings.TrimSpace(v); v != "" && !slices.Contains(values, v) {
+					values = append(values, v)
+					if !slices.Contains(sources, name) {
+						sources = append(sources, name)
+					}
+				}
+			}
+		}
+		if len(values) > 0 {
+			p.Fields[field] = strings.Join(values, "、")
+			p.Sources[field] = strings.Join(sources, "、")
+		}
+	}
+}
+
+func (s *ScraperService) AVPlan(ctx context.Context, r *repository.VideoRepository, id uuid.UUID, mode, site string) (models.AVProfile, []string, error) {
+	v, e := r.GetVideoByID(ctx, id)
+	if e != nil || v.Type != "av" || v.Status != "ready" {
+		return models.AVProfile{}, nil, errors.New("仅支持已发布的 AV 视频")
+	}
+	p, e := r.AVProfile(ctx, id)
+	if e != nil {
+		return p, nil, e
+	}
+	if p.ID == uuid.Nil {
+		name, e := r.AVFilename(ctx, id)
+		if e != nil {
+			return p, nil, e
+		}
+		p.Code = RecognizeAVCode(name)
+		if p.Code == "" && len(avFileNumber.FindAllString(strings.ToUpper(name), -1)) < 2 {
+			p.Code = RecognizeAVCode(v.Title)
+		}
+		if p.Code == "" {
+			return p, nil, errors.New("请手动确认番号")
+		}
+	}
+	plan, e := s.resolveAVSearchPlan(ctx, p.Code, AVPreviewOptions{SiteCategory: avSiteCategoryFromVideo(v, p.Code)})
+	if e != nil {
+		return p, nil, e
+	}
+	sites := plan.Sources
+	if site != "" {
+		if !slices.Contains(plan.Config.EnabledSites, site) {
+			return p, nil, errors.New("站点未启用")
+		}
+		sites = []string{site}
+	}
+	return p, AVPending(p, sites, mode, site), nil
+}
+
+func (s *ScraperService) scanSite(ctx context.Context, p models.AVProfile, site string) models.AVSnapshot {
+	x := models.AVSnapshot{Site: site, Result: "没有匹配", Fields: map[string]string{}}
+	plan, e := s.resolveAVSearchPlan(ctx, p.Code, AVPreviewOptions{SiteSource: site})
+	if e != nil {
+		x.Result = "站点配置异常"
+		return x
+	}
+	plan.RawOnly = true
+	hits, _, e := s.searchAVCandidatesWithTrace(ctx, p.Code, 6, plan)
+	if e != nil {
+		x.Result = "请求失败"
+		if errors.Is(e, context.DeadlineExceeded) || strings.Contains(e.Error(), "timeout") {
+			x.Result = "请求超时"
+		} else if strings.Contains(e.Error(), "代理") {
+			x.Result = "代理请求失败"
+		}
+		return x
+	}
+	for _, hit := range hits {
+		if hit.Code != p.Code && RecognizeAVCode(chooseStr(hit.Code, hit.Title)) != p.Code {
+			continue
+		}
+		fields := avFields(hit)
+		if x.Result == "成功" {
+			if fields["external_id"] != x.Fields["external_id"] && (fields["studio"] != x.Fields["studio"] || fields["release_date"] != x.Fields["release_date"]) {
+				x.Result = "发行信息冲突"
+				return x
+			}
+			continue
+		}
+		x.Fields = fields
+		x.Result = "成功"
+		for _, k := range []string{"release_date", "studio"} {
+			if value := p.Fields[k]; value != "" && x.Fields[k] != "" && value != x.Fields[k] {
+				x.Result = "发行信息冲突"
+				return x
+			}
+		}
+	}
+	return x
+}
+
+func (s *ScraperService) processAV(ctx context.Context, r *repository.VideoRepository, j models.AVJob) (string, string) {
+	p, sites, e := s.AVPlan(ctx, r, j.Video, j.Mode, j.Site)
+	if e != nil {
+		return "失败", "请检查视频及番号"
+	}
+	if j.Profile != nil && p.ID != *j.Profile {
+		return "失败", "视频关联已变化，请重新提交"
+	}
+	if p.ID == uuid.Nil {
+		if _, e = r.LinkAV(ctx, j.Video, p.Code, uuid.Nil, false); e != nil {
+			return "失败", "请核对同号发行并手动关联"
+		}
+		p, e = r.AVProfile(ctx, j.Video)
+		if e != nil {
+			return "失败", "读取资料失败"
+		}
+	}
+	if len(sites) == 0 {
+		// 进程可能在成功保存快照后、发布聚合资料前退出。
+		if j.Mode == "missing" && len(p.Fields) == 0 && len(p.History) > 0 {
+			AggregateAV(&p)
+			if err := r.SaveAV(ctx, p); err != nil {
+				return "失败", "资料已变化，请重新聚合"
+			}
+			return "成功", "已复用站点资料"
+		}
+		return "跳过", "无需重新获取"
+	}
+	state := "成功"
+	var results []string
+	initial := p.Revision
+	for _, site := range sites {
+		if ctx.Err() != nil {
+			return "失败", "任务超时，请补抓缺失来源"
+		}
+		x := s.scanSite(ctx, p, site)
+		if e = r.RecordAV(ctx, j, p.ID, x); e != nil {
+			return "失败", "写入来源失败"
+		}
+		results = append(results, site+" "+x.Result)
+		if x.Result != "成功" {
+			state = "失败"
+			continue
+		}
+		p.History = append([]models.AVSnapshot{x}, p.History...)
+		AggregateAV(&p)
+	}
+	current, e := r.AVProfile(ctx, j.Video)
+	if e != nil || current.ID != p.ID || current.Revision != initial {
+		return "失败", "资料已变化，请重新聚合"
+	}
+	if j.Mode == "preview" {
+		return state, "仅保存来源，待人工确认 · " + strings.Join(results, " · ")
+	}
+	var created string
+	if p.Fields["cover"] == "" && p.Fields["poster_url"] != "" && !p.Locks["poster_url"] {
+		site := p.Sources["poster_url"]
+		if site != "" && site != "手动" {
+			art, err := s.AVImage(ctx, p, site, "poster_url", 0, false)
+			if err == nil {
+				if !slices.Contains(p.Artwork, art) {
+					created = s.AVImagePath(art.ID)
+					p.Artwork = append(p.Artwork, art)
+				}
+				p.Fields["cover"] = art.ID.String()
+			} else {
+				results = append(results, "海报下载失败，可在封面与剧照中重试")
+			}
+		}
+	}
+	if e = r.SaveAV(ctx, p); e != nil {
+		if created != "" {
+			os.Remove(created)
+		}
+		return "失败", "保存失败，请重新聚合"
+	}
+	return state, strings.Join(results, " · ")
+}
+
+func (s *ScraperService) RunAVJobs(ctx context.Context, r *repository.VideoRepository, logger *slog.Logger) {
+	for ctx.Err() == nil {
+		job, e := r.ClaimAV(ctx)
+		if e != nil {
+			if !errors.Is(e, pgx.ErrNoRows) && ctx.Err() == nil {
+				logger.Warn("读取 AV 资料任务失败", "error", e)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(5 * time.Second):
+				continue
+			}
+		}
+		task, cancel := context.WithTimeout(ctx, 12*time.Minute)
+		state, msg := s.processAV(task, r, job)
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		if e = r.FinishAV(ctx, job, state, msg); e != nil {
+			logger.Warn("保存 AV 任务结果失败", "job", job.ID)
+		}
+	}
+}
+
+func (s *ScraperService) AVTranslate(ctx context.Context, r *repository.VideoRepository, field, value string) (string, error) {
+	if s.textTranslator == nil || value == "" || (field != "title" && field != "overview") {
+		return "", errors.New("请配置翻译服务并选择非空标题或简介")
+	}
+	scope := "zh"
+	if client, ok := s.textTranslator.(*OpenAITextTranslator); ok {
+		scope += client.model + "|" + client.chatURL
+	}
+	key := fmt.Sprintf("%x", sha256.Sum256([]byte(scope+"|"+field+"|"+value)))
+	return r.AVCachedTranslation(ctx, key, func() (string, error) {
+		title, desc := value, ""
+		if field == "overview" {
+			title, desc = "", value
+		}
+		result, e := s.textTranslator.TranslateScrapeContent(ctx, title, desc)
+		out := result.Title
+		if field == "overview" {
+			out = result.Description
+		}
+		if e != nil || strings.TrimSpace(out) == "" {
+			return "", errors.New("翻译失败，保留已有内容")
+		}
+		return out, nil
+	})
+}

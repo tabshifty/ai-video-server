@@ -39,6 +39,7 @@ type MoviePreviewOptions struct {
 }
 
 type avSearchPlan struct {
+	RawOnly           bool
 	SiteCategory      string
 	RecommendedSource string
 	Sources           []string

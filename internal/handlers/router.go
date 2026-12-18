@@ -208,6 +208,7 @@ func (a *API) Register(r *gin.Engine) {
 		v1.GET("/recommend", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.Recommend)
 		v1.POST("/actions", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.RecordAction)
 		v1.GET("/videos/:id", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.VideoDetail)
+		v1.GET("/videos/:id/av-images/:image", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.AVImage)
 		v1.GET("/videos/:id/cloud/:part", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.cloudVideoPart)
 		v1.GET("/videos/:id/source", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.VideoSource)
 		v1.GET("/videos/:id/source/signed", a.VideoSourceSigned)
@@ -403,6 +404,18 @@ func (a *API) Register(r *gin.Engine) {
 			admin.POST("/scrape/preview", a.AdminScrapePreview)
 			admin.PUT("/scrape/confirm", a.AdminScrapeConfirm)
 			admin.PUT("/scrape/skip", a.AdminScrapeSkip)
+			admin.GET("/av-scrape/profiles/:id", a.AVProfile)
+			admin.POST("/av-scrape/profiles/:id", a.AVProfile)
+			admin.GET("/av-scrape/jobs", a.AVJobs)
+			admin.POST("/av-scrape/jobs", a.AVJobs)
+			admin.GET("/av-scrape/poster/:key", func(c *gin.Context) {
+				data, err := a.scrapeSvc.AVPreviewPoster(c.Request.Context(), c.Param("key"))
+				if err != nil {
+					c.Status(404)
+					return
+				}
+				c.Data(200, "image/jpeg", data)
+			})
 			admin.GET("/av-scrape/check", func(c *gin.Context) { ok(c, a.scrapeSvc.CheckAVSite(c.Request.Context(), c.Query("site"))) })
 			admin.POST("/av-scrape/recognize", func(c *gin.Context) {
 				var req struct{ Filename string }

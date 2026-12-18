@@ -15,6 +15,7 @@ import (
 )
 
 type CloudVideoInput struct {
+	AVScrape    bool        `json:"av_scrape"`
 	Type        string      `json:"type"`
 	Title       string      `json:"title"`
 	Description string      `json:"description"`
@@ -112,6 +113,23 @@ func (r *VideoRepository) AddCloudVideo(ctx context.Context, owner *uuid.UUID, f
 			return uuid.Nil, false, errors.New("云端任务已变化")
 		}
 	}
+	if in.AVScrape && in.Type == "av" && !duplicate {
+		// 保存点隔离任务写入失败，云端播放发布不依赖任务成功。
+		sub, e := tx.Begin(ctx)
+		if e != nil {
+			return id, duplicate, e
+		}
+		if _, e = sub.Exec(ctx, `INSERT INTO av_jobs(video_id,batch,mode) VALUES($1,$2,'missing')`, id, uuid.New()); e != nil {
+			if err = sub.Rollback(ctx); err != nil {
+				return id, duplicate, err
+			}
+			if _, err = tx.Exec(ctx, `UPDATE videos SET metadata=metadata||'{"av_queue_error":true}'::jsonb WHERE id=$1`, id); err != nil {
+				return id, duplicate, err
+			}
+		} else if err = sub.Commit(ctx); err != nil {
+			return id, duplicate, err
+		}
+	}
 	return id, duplicate, tx.Commit(ctx)
 }
 
@@ -175,7 +193,7 @@ func (r *CloudIngestBatchRepository) FinishCloud(ctx context.Context, t models.C
 	if err != nil {
 		return err
 	}
-	in := CloudVideoInput{Type: b.VideoType, Title: t.IngestTitle, Description: b.Description, Tags: b.Tags, Collections: b.CollectionIDs, Actors: b.ActorNames, ActorIDs: b.ActorIDs, Site: b.SiteCategory}
+	in := CloudVideoInput{AVScrape: b.AVScrape, Type: b.VideoType, Title: t.IngestTitle, Description: b.Description, Tags: b.Tags, Collections: b.CollectionIDs, Actors: b.ActorNames, ActorIDs: b.ActorIDs, Site: b.SiteCategory}
 	if b.TitleMode == models.CloudIngestTitleUniform {
 		in.Title = b.UniformTitle
 	}

@@ -25,7 +25,7 @@ const CloudIngestBatchTitleMaxRunes = 200
 // produces the batch preset row plus the confirmed links in display order.
 func normalizeCloudIngestBatchInput(input models.CloudIngestBatchInput) (models.CloudIngestBatch, []models.CloudIngestBatchLink, error) {
 	batch := models.CloudIngestBatch{
-		CloudOnly:         input.CloudOnly,
+		CloudOnly: input.CloudOnly, AVScrape: input.AVScrape && input.CloudOnly && input.VideoType == "av",
 		TitleMode:         strings.ToLower(strings.TrimSpace(input.TitleMode)),
 		UniformTitle:      strings.TrimSpace(input.UniformTitle),
 		VideoType:         strings.ToLower(strings.TrimSpace(input.VideoType)),

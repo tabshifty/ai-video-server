@@ -9,6 +9,9 @@ import (
 
 // VideoDetail aggregates video info for detail page.
 type VideoDetail struct {
+	AVRelated       []map[string]string   `json:"av_related,omitempty"`
+	AV              map[string]string     `json:"av,omitempty"`
+	AVImages        []string              `json:"av_images,omitempty"`
 	CloudOnly       bool                  `json:"cloud_only,omitempty"`
 	ID              uuid.UUID             `json:"id"`
 	Title           string                `json:"title"`

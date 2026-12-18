@@ -241,9 +241,6 @@ func (s *ScraperService) fetchAVHTML(ctx context.Context, endpoint string) (stri
 	}
 
 	client := s.avHTTPClient
-	if client == nil {
-		client = s.httpClient
-	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("AV 演员查询失败: %w", err)

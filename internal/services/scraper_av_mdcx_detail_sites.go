@@ -163,9 +163,6 @@ func (c *mgstageAVCrawler) sessionCookies(ctx context.Context, detailURL string)
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/122 Safari/537.36")
 	req.Header.Set("Accept-Language", "ja,en-US;q=0.9,en;q=0.8,zh-CN;q=0.7")
 	client := c.svc.avHTTPClient
-	if client == nil {
-		client = c.svc.httpClient
-	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("fetch %s: %w", detailURL, err)
@@ -306,12 +303,6 @@ func (c *dmmAVCrawler) fetchDMMHTMLDocumentText(ctx context.Context, endpoint st
 
 func (c *dmmAVCrawler) dmmHTTPClient() *http.Client {
 	client := c.svc.avHTTPClient
-	if client == nil {
-		client = c.svc.httpClient
-	}
-	if client == nil {
-		return http.DefaultClient
-	}
 	cloned := *client
 	cloned.Timeout = 0
 	return &cloned
@@ -816,9 +807,6 @@ func (s *ScraperService) fetchAVHTMLDocumentText(ctx context.Context, endpoint s
 		req.Header.Set(key, value)
 	}
 	client := s.avHTTPClient
-	if client == nil {
-		client = s.httpClient
-	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("AV 站点请求失败: %w", err)
@@ -851,9 +839,6 @@ func (s *ScraperService) postAVFormText(ctx context.Context, endpoint string, fo
 		req.Header.Set(key, value)
 	}
 	client := s.avHTTPClient
-	if client == nil {
-		client = s.httpClient
-	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("AV 表单请求失败: %w", err)
@@ -885,9 +870,6 @@ func (s *ScraperService) fetchAVJSON(ctx context.Context, endpoint string, extra
 		req.Header.Set(key, value)
 	}
 	client := s.avHTTPClient
-	if client == nil {
-		client = s.httpClient
-	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("AV JSON 请求失败: %w", err)
@@ -921,9 +903,6 @@ func (s *ScraperService) fetchThePornDBJSON(ctx context.Context, endpoint string
 			req.Header.Set(key, value)
 		}
 		client := s.avHTTPClient
-		if client == nil {
-			client = s.httpClient
-		}
 		resp, err := client.Do(req)
 		if err != nil {
 			lastErr = fmt.Errorf("ThePornDB JSON 请求失败: %w", err)
@@ -985,9 +964,6 @@ func (s *ScraperService) postAVJSON(ctx context.Context, endpoint string, body a
 		req.Header.Set(key, value)
 	}
 	client := s.avHTTPClient
-	if client == nil {
-		client = s.httpClient
-	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("AV JSON POST 请求失败: %w", err)

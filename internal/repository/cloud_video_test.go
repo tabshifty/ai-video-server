@@ -68,6 +68,47 @@ func TestCloudVideoLifecycle(t *testing.T) {
 	if !detail.CloudOnly || detail.Title != "样片" || len(detail.Tags) != 1 || len(detail.Actors) != 1 || detail.ImageCollection == nil || len(detail.Collections) != 1 {
 		t.Fatalf("媒体关系丢失 %+v", detail)
 	}
+	release, err := r.LinkAV(ctx, id, "ABC-123", uuid.Nil, false)
+	check(err)
+	profile, err := r.AVProfile(ctx, id)
+	check(err)
+	if profile.Code != "ABC-123" || profile.ID != release {
+		t.Fatal(profile)
+	}
+	profile.Fields = map[string]string{"overview": "共享简介"}
+	check(r.SaveAV(ctx, profile))
+	if r.SaveAV(ctx, profile) == nil {
+		t.Fatal("没有拒绝过期修改")
+	}
+	check(r.EnqueueAV(ctx, id, uuid.New(), "missing", ""))
+	check(r.EnqueueAV(ctx, id, uuid.New(), "missing", ""))
+	job, err := r.ClaimAV(ctx)
+	check(err)
+	if job.Video != id {
+		t.Fatal("任务未关联")
+	}
+	check(r.FinishAV(ctx, job, "成功", ""))
+	detail, err = r.GetVideoDetail(ctx, id, uuid.New())
+	check(err)
+	if detail.Description != "共享简介" || detail.Title != "样片" || !detail.CloudOnly {
+		t.Fatal(detail)
+	}
+	_, err = r.LinkAV(ctx, id, "", uuid.Nil, false)
+	check(err)
+	// 模拟队列表不可写。资料保存失败不能撤销视频发布。
+	exec("ALTER TABLE av_jobs ADD CONSTRAINT fail_queue CHECK (state <> '等待') NOT VALID")
+	failedFile := f
+	failedFile.ID = "987654321"
+	failedFile.Name = "ABC-123.mp4"
+	queuedID, _, err := r.AddCloudVideo(ctx, nil, failedFile, CloudVideoInput{Type: "av", AVScrape: true}, 0)
+	check(err)
+	failedVideo, err := r.GetVideoByID(ctx, queuedID)
+	check(err)
+	if failedVideo.Status != "ready" || !strings.Contains(string(failedVideo.Metadata), "av_queue_error") {
+		t.Fatal("入队失败时云视频状态异常")
+	}
+	exec("ALTER TABLE av_jobs DROP CONSTRAINT fail_queue")
+	exec("DELETE FROM videos WHERE id=$1", queuedID)
 	check(r.SetCloudCover(ctx, id, "cover.jpg"))
 	admin, err := r.AdminVideoDetail(ctx, id)
 	check(err)

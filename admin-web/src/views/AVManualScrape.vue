@@ -1,10 +1,10 @@
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import { useRoute } from 'vue-router'
-import AVNetworkSettings from './AVNetworkSettings.vue'
+import AVNetworkSettings from '../components/AVNetworkSettings.vue'
 import request from '../api/request'
 import Layout from '../components/Layout.vue'
 import EmptyState from '../components/base/EmptyState.vue'
@@ -110,16 +110,20 @@ function toText(value, fallback = '-') {
   return text === '' ? fallback : text
 }
 
-function resolvePoster(urlOrPath) {
-  const value = toText(urlOrPath, '')
-  if (value === '') {
-    return ''
-  }
-  if (value.startsWith('http://') || value.startsWith('https://')) {
-    return value
-  }
-  return value
-}
+const previewPoster = ref('')
+watch(selectedCandidate,async (item,_,cleanup)=>{
+  previewPoster.value=''
+  if(!item?.poster_key) return
+  const controller=new AbortController()
+  cleanup(()=>{
+    controller.abort()
+    if(previewPoster.value) URL.revokeObjectURL(previewPoster.value)
+  })
+  try{
+    const blob=await request.get('/admin/av-scrape/poster/'+item.poster_key,{responseType:'blob',signal:controller.signal})
+    if(!controller.signal.aborted) previewPoster.value=URL.createObjectURL(blob)
+  } catch { /* 海报不可用时仍能确认文字资料 */ }
+})
 
 async function loadPendingPreviewFromVideo() {
   if (!form.video_id) {
@@ -409,8 +413,8 @@ async function doSave() {
           <div v-else class="detail-wrap">
             <div class="detail-head">
               <img
-                v-if="resolvePoster(selectedCandidate.poster_url)"
-                :src="resolvePoster(selectedCandidate.poster_url)"
+                v-if="previewPoster"
+                :src="previewPoster"
                 :alt="'海报：' + toText(selectedCandidate.title, '未命名')"
                 class="poster"
               />

@@ -406,6 +406,13 @@ func (s *ScraperService) PreviewAVSearch(ctx context.Context, title string, opts
 			"site_category":   plan.SiteCategory,
 		})
 	}
+	for _, item := range out {
+		if asString(item["poster_url"]) != "" {
+			key := uuid.NewString()
+			s.setPreviewCache("av-poster:"+key, []map[string]any{{"site": item["scrape_source"], "url": item["poster_url"]}})
+			item["poster_key"] = key
+		}
+	}
 	if !opts.BypassCache {
 		s.setPreviewCache(cacheKey, out)
 	}
@@ -522,6 +529,12 @@ func (s *ScraperService) ConfirmAV(ctx context.Context, in ConfirmScrapeInput) e
 		return err
 	}
 
+	if video.Type != "" && video.Type != "av" {
+		return fmt.Errorf("仅支持 AV 视频")
+	}
+	if video.Status == "ready" && asString(metadataMapFromRaw(video.Metadata)["source"]) == "cloud_drive" {
+		return fmt.Errorf("请从视频管理的 AV 资料页确认云端影片，保留播放和手填信息")
+	}
 	externalID := strings.TrimSpace(in.ExternalID)
 	if externalID == "" {
 		return fmt.Errorf("external_id is required")
@@ -568,7 +581,7 @@ func (s *ScraperService) ConfirmAV(ctx context.Context, in ConfirmScrapeInput) e
 		posterQuality = classifyAVPosterURL(posterURL, "")
 	}
 	siteConfig := s.loadAVScraperSiteConfig(ctx)
-	posterAssets, posterDecision, err := s.resolveAVPosterAssets(ctx, in.VideoID, video.ThumbnailPath, posterURL, thumbURL, posterSource, posterQuality, siteConfig)
+	posterAssets, posterDecision, err := s.resolveAVPosterAssets(avSiteContext(ctx, scrapeSource), in.VideoID, video.ThumbnailPath, posterURL, thumbURL, posterSource, posterQuality, siteConfig)
 	if err != nil {
 		return err
 	}
@@ -859,7 +872,7 @@ func (s *ScraperService) ScrapeAVUpload(ctx context.Context, videoID uuid.UUID, 
 	thumbURL := chooseStr(candidate.ThumbURL, asString(candidate.Raw["thumb_url"]))
 	thumbURL = chooseStr(thumbURL, asString(candidate.Raw["poster_thumb_url"]))
 	siteConfig := s.loadAVScraperSiteConfig(ctx)
-	posterAssets, posterDecision, err := s.resolveAVPosterAssets(ctx, videoID, video.ThumbnailPath, candidate.PosterURL, thumbURL, posterSource, posterQuality, siteConfig)
+	posterAssets, posterDecision, err := s.resolveAVPosterAssets(avSiteContext(ctx, candidate.Source), videoID, video.ThumbnailPath, candidate.PosterURL, thumbURL, posterSource, posterQuality, siteConfig)
 	if err != nil {
 		return ScrapeResult{}, err
 	}
