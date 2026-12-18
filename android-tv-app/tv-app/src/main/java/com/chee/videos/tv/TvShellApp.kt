@@ -303,6 +303,7 @@ private fun TvAuthenticatedNav(
                         ),
                     ) {
                         TvLongFormDetailScreen(
+                            onRelated = { id -> navController.navigate(buildTvLongFormDetailRoute(id, "av")) },
                             onBack = { navController.popBackStack() },
                             onPlay = { videoId, videoType, startFromBeginning ->
                                 navController.navigate(buildTvLongFormPlayerRoute(videoId, videoType, startFromBeginning))

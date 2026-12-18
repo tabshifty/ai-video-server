@@ -22,14 +22,14 @@ internal data class AvDetailActorModel(
 }
 
 internal fun buildAvDetailHeroModel(detail: VideoDetailDto): AvDetailHeroModel {
-    val primaryText = anyString(detail.metadata?.get("av_code"))
+    val primaryText = detail.av?.get("code")?.takeIf { it.isNotBlank() } ?: anyString(detail.metadata?.get("av_code"))
         ?: extractNormalizedAvCode(detail.title)
         ?: detail.title.trim().ifBlank { "未命名作品" }
     val actorNames = detail.actors.orEmpty()
         .map { it.name.trim() }
         .filter { it.isNotBlank() }
         .ifEmpty { anyStringList(detail.metadata?.get("actors")) }
-    val releaseDate = anyString(detail.metadata?.get("release_date"))
+    val releaseDate = detail.av?.get("release_date")?.takeIf { it.isNotBlank() } ?: anyString(detail.metadata?.get("release_date"))
         ?: anyString(detail.metadata?.get("published_at"))
         ?: anyString(detail.metadata?.get("premiered"))
     val metaItems = buildList {
@@ -41,7 +41,7 @@ internal fun buildAvDetailHeroModel(detail: VideoDetailDto): AvDetailHeroModel {
     }
     return AvDetailHeroModel(
         primaryText = primaryText,
-        secondaryTitle = detail.title.trim().ifBlank { primaryText },
+        secondaryTitle = detail.av?.get("title")?.takeIf { it.isNotBlank() } ?: detail.title.trim().ifBlank { primaryText },
         actorNames = actorNames,
         metaItems = metaItems,
         overviewText = detail.description.orEmpty().ifBlank { "暂无简介" },
@@ -68,7 +68,7 @@ internal fun buildAvDetailActorModels(baseUrl: String, detail: VideoDetailDto): 
     if (apiActors.isNotEmpty()) {
         return apiActors
     }
-    return anyStringList(detail.metadata?.get("actors"))
+    return detail.av?.get("actors")?.split("、")?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }?.let { names -> names.map { AvDetailActorModel(null, it, null, false) } } ?: anyStringList(detail.metadata?.get("actors"))
         .map { name ->
             AvDetailActorModel(
                 id = null,

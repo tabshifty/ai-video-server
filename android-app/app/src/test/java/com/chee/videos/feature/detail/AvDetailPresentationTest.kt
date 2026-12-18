@@ -10,6 +10,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AvDetailPresentationTest {
+    @Test
+    fun sharedProfileKeepsPlaybackIdentity() {
+        val detail = VideoDetailDto(id = "original", title = "旧标题", av = mapOf("title" to "影片标题", "code" to "ABC-123"))
+        val hero = buildAvDetailHeroModel(detail)
+        assertEquals("ABC-123", hero.primaryText)
+        assertEquals("影片标题", hero.secondaryTitle)
+        assertEquals("original", detail.id)
+    }
+
 
     @Test
     fun `buildAvDetailHeroModel prefers av code and falls back actors from metadata`() {

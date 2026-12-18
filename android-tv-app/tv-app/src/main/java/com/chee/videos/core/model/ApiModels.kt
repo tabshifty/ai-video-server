@@ -234,6 +234,9 @@ data class VideoDetailDto(
     @SerializedName("subtitle_tracks") val subtitleTracks: List<SubtitleTrackDto> = emptyList(),
     @SerializedName("metadata") val metadata: Map<String, Any?>? = emptyMap(),
     @SerializedName("user_state") val userState: UserStateDto = UserStateDto(),
+    @SerializedName("av") val av: Map<String, String>? = null,
+    @SerializedName("av_images") val avImages: List<String>? = null,
+    @SerializedName("av_related") val avRelated: List<Map<String, String>>? = null,
 )
 
 data class SubtitleTrackDto(

@@ -13,6 +13,15 @@ import kotlin.io.path.exists
 import kotlin.io.path.readText
 
 class TvLongFormDetailPresentationTest {
+    @Test
+    fun sharedProfileKeepsPlaybackIdentity() {
+        val detail = VideoDetailDto(id = "original", title = "旧标题", av = mapOf("title" to "影片标题", "code" to "ABC-123"))
+        val hero = buildTvLongFormDetailHero("https://local.test", detail, "av")
+        assertTrue(hero.metaLine.contains("ABC-123"))
+        assertEquals("影片标题", hero.title)
+        assertEquals("original", detail.id)
+    }
+
 
     @Test
     fun `builds immersive hero with year meta backdrop and favorite labels`() {

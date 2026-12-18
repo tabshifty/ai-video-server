@@ -72,6 +72,7 @@ private val TvLongFormActorFallbackColor = AppChrome.SurfaceStrong
 
 @Composable
 fun TvLongFormDetailScreen(
+    onRelated: (String) -> Unit = {},
     onBack: () -> Unit,
     onPlay: (String, String, Boolean) -> Unit,
     viewModel: DetailViewModel = hiltViewModel(),
@@ -134,7 +135,14 @@ fun TvLongFormDetailScreen(
                     .fillMaxSize()
                     .background(AppChrome.PageGradient),
             ) {
-                TvLongFormDetailBackground(hero = hero)
+                val context = androidx.compose.ui.platform.LocalContext.current
+                val cover = remember(detail, uiState.baseUrl, uiState.accessToken) {
+                    detail.av?.get("cover")?.takeIf { it.startsWith("/api/v1/videos/${detail.id}/av-images/") }?.let {
+                        coil.request.ImageRequest.Builder(context).data(resolveTvResourceUrl(uiState.baseUrl, it))
+                            .addHeader("Authorization", "Bearer ${uiState.accessToken}").build()
+                    }
+                }
+                TvLongFormDetailBackground(hero = hero, cover = cover)
 
                 Box(
                     modifier = Modifier
@@ -185,7 +193,7 @@ fun TvLongFormDetailScreen(
                         )
                         if (hero.metaLine.isNotBlank()) {
                             Text(
-                                text = hero.metaLine,
+                                text = hero.metaLine, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 color = AppChrome.TextSecondary,
                                 style = MaterialTheme.typography.titleMedium,
                             )
@@ -243,6 +251,7 @@ fun TvLongFormDetailScreen(
                                 tone = TvActionButtonTone.Secondary,
                                 onClick = { viewModel.toggleFavorite() },
                             )
+                            AvExtras(detail, uiState.baseUrl, uiState.accessToken, onRelated)
                         }
                     }
                 }
@@ -312,18 +321,18 @@ private fun TvLongFormInlineError(
 }
 
 @Composable
-private fun TvLongFormDetailBackground(hero: TvLongFormDetailHeroUiModel) {
-    if (!hero.backdropUrl.isNullOrBlank()) {
+private fun TvLongFormDetailBackground(hero: TvLongFormDetailHeroUiModel, cover: coil.request.ImageRequest?) {
+    if (cover != null || !hero.backdropUrl.isNullOrBlank()) {
         Box(modifier = Modifier.fillMaxSize()) {
             AsyncImage(
-                model = hero.backdropUrl,
+                model = cover ?: hero.backdropUrl,
                 contentDescription = hero.title,
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(if (hero.usesPosterAsBackdropFallback) Modifier.blur(22.dp) else Modifier),
+                    .then(if (cover == null && hero.usesPosterAsBackdropFallback) Modifier.blur(22.dp) else Modifier),
                 contentScale = ContentScale.Crop,
             )
-            if (hero.usesPosterAsBackdropFallback) {
+            if (cover == null && hero.usesPosterAsBackdropFallback) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()

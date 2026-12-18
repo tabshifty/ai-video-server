@@ -122,7 +122,7 @@ internal fun buildTvLongFormDetailHero(
     val backdropUrl = preferredBackdropUrl ?: posterUrl
     return TvLongFormDetailHeroUiModel(
         eyebrow = tvLongFormTypeLabel(normalizedVideoType),
-        title = detail.title,
+        title = detail.av?.get("title")?.takeIf { it.isNotBlank() } ?: detail.title,
         metaLine = buildTvLongFormMetaLine(detail),
         summary = detail.description.orEmpty().ifBlank { "暂无简介" },
         posterUrl = posterUrl,
@@ -273,7 +273,8 @@ private fun isLocalMovieBackdropPath(raw: String?): Boolean {
 
 private fun buildTvLongFormMetaLine(detail: VideoDetailDto): String {
     val pieces = buildList {
-        extractTvLongFormYear(detail.metadata)?.let(::add)
+        detail.av?.get("code")?.takeIf { it.isNotBlank() }?.let(::add)
+        (detail.av?.get("release_date")?.takeIf { it.isNotBlank() } ?: extractTvLongFormYear(detail.metadata))?.let(::add)
         if (detail.duration > 0) {
             add(formatTvDuration(detail.duration))
         }
@@ -305,7 +306,7 @@ private fun buildTvLongFormDetailActors(
         }
         .distinctBy { it.name.lowercase(Locale.ROOT) }
     val actors = apiActors.ifEmpty {
-        anyStringList(detail.metadata?.get("actors")).map { name ->
+        (detail.av?.get("actors")?.split("、")?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() } ?: anyStringList(detail.metadata?.get("actors"))).map { name ->
             TvLongFormDetailActorUiModel(
                 name = name,
                 avatarUrl = null,

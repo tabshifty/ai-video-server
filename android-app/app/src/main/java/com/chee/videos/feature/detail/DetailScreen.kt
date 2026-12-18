@@ -409,6 +409,7 @@ fun DetailScreen(
                 } else {
                     if (isAv) {
                         AvDetailPage(
+                            baseUrl = uiState.baseUrl, token = uiState.accessToken,
                             detail = detail,
                             posterUrl = posterUrl,
                             actorModels = actorModels,
@@ -584,6 +585,7 @@ fun DetailScreen(
 
 @Composable
 private fun AvDetailPage(
+    baseUrl: String, token: String,
     detail: VideoDetailDto,
     posterUrl: String?,
     actorModels: List<AvDetailActorModel>,
@@ -606,6 +608,13 @@ private fun AvDetailPage(
     modifier: Modifier = Modifier,
 ) {
     val heroModel = buildAvDetailHeroModel(detail)
+    val context = LocalContext.current
+    val cover = remember(detail, baseUrl, token) {
+        detail.av?.get("cover")?.takeIf { it.startsWith("/api/v1/videos/${detail.id}/av-images/") }?.let {
+            coil.request.ImageRequest.Builder(context).data(resolveResourceUrl(baseUrl, it))
+                .addHeader("Authorization", "Bearer $token").build()
+        }
+    }
     val mediaLayoutSpec = buildAvDetailMediaLayoutSpec()
 
     Column(
@@ -667,9 +676,9 @@ private fun AvDetailPage(
                     )
                 }
             } else {
-                if (!posterUrl.isNullOrBlank()) {
+                if (cover != null || !posterUrl.isNullOrBlank()) {
                     AsyncImage(
-                        model = posterUrl,
+                        model = cover ?: posterUrl,
                         contentDescription = "海报",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
@@ -715,6 +724,7 @@ private fun AvDetailPage(
             }
         }
 
+        AvGallery(detail, baseUrl, token)
         AvDetailOverview(
             detail = detail,
             heroModel = heroModel,
