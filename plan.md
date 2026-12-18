@@ -1,5 +1,13 @@
 # plan.md
 
+## 2026-12-18 23:14 +0800 发布 AV 刮削本地工单
+- 在 [工单目录](.scratch/av-scraper/issues/) 写入 16 张工单，共 66 项验收条件。可从 [01 AV 刮削专用代理](.scratch/av-scraper/issues/01-proxy.md) 和 [04 番号识别与规范化](.scratch/av-scraper/issues/04-code-recognition.md) 独立开始。
+- 已核对 21 条依赖与确认方案一致，链接指向正确且无环，中文编码、状态与未勾选验收项检查通过。本次只发布工单，未运行应用测试或实测代理。
+
+## 2026-12-18 23:12 +0800 规划 AV 刮削本地工单
+- 按已确认的五阶段方案，在 `.scratch/av-scraper/issues/` 创建 16 张独立中文工单，保留原编号、依赖和双端范围。只规划 AV 功能，不改运行时、部署配置或电影流程。
+- 计划核对工单格式、依赖图及验收条件，重点检查代理隔离、115 播放兼容和同番号误关联风险。
+
 ## 2026-12-18 22:48 +0800 修正 115 在线播放部分片段的音频时长
 - 在 internal/cloud/audio_clock.go 与 drive.go 校验单音轨 AAC 帧数和 PES 时间戳。仅对确认偏差的在线播放片段修正音频并复制视频，internal/handlers/cloud_drive.go 切换到播放专用读取。同步 CONTEXT.md 和 audio_clock_test.go。
 - 真实样本只读复验 7 个异常片段，修正前后解码画面哈希一致，连续片段音频衔接偏差不超过一帧 AAC。普通和混合片段原样返回。Go cloud、handlers、services 测试及 cloud、handlers 静态检查通过。修正后的手机体验待复测。
