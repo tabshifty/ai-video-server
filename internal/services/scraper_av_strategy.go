@@ -188,6 +188,7 @@ func (s *ScraperService) loadAVScraperSiteConfig(ctx context.Context) AVScraperS
 			cfg.CategorySiteOrder[category] = normalizeSourceList(rawSources)
 		}
 	}
+	cfg.Network = stored.Network
 	cfg.PosterCropMode = normalizeAVPosterCropMode(stored.PosterCropMode)
 	cfg.PosterCropEnabled = stored.PosterCropEnabled || !stored.PosterCropConfigured
 	cfg.PosterCropConfigured = true

@@ -28,6 +28,7 @@ type DailyUploads struct {
 }
 
 type AVScraperSiteConfig struct {
+	Network              AVNetwork           `json:"network"`
 	EnabledSites         []string            `json:"enabled_sites"`
 	CategorySiteOrder    map[string][]string `json:"category_site_order"`
 	PosterCropEnabled    bool                `json:"poster_crop_enabled"`
@@ -378,4 +379,19 @@ type AdminTvAppReleaseUpdateInput struct {
 type AdminTvAppReleasePublishInput struct {
 	ReleaseNotes string `json:"release_notes"`
 	Remarks      string `json:"remarks"`
+}
+
+type AVNetwork struct {
+	Enabled bool                    `json:"enabled"`
+	Proxy   string                  `json:"proxy"`
+	Sites   map[string]AVSitePolicy `json:"sites"`
+}
+type AVSitePolicy struct {
+	Mode       string `json:"mode"`
+	Proxy      string `json:"proxy"`
+	Connect    int    `json:"connect"`
+	Timeout    int    `json:"timeout"`
+	Retries    int    `json:"retries"`
+	Rate       int    `json:"rate"`
+	Concurrent int    `json:"concurrent"`
 }

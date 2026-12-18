@@ -48,14 +48,14 @@ func shouldCompleteActorAvatar(actor models.AdminVideoActor) bool {
 }
 
 func (s *ScraperService) completeActorAvatar(ctx context.Context, actorID uuid.UUID, actorName string) error {
-	candidate, source, err := s.findActorAvatarCandidate(ctx, actorName)
+	candidate, source, err := s.findActorAvatarCandidate(avSiteContext(ctx, "javdb"), actorName)
 	if err != nil {
 		return err
 	}
 	if strings.TrimSpace(candidate.AvatarURL) == "" {
 		return nil
 	}
-	localURL, err := s.downloadActorAvatar(ctx, actorID, candidate.AvatarURL)
+	localURL, err := s.downloadActorAvatar(avSiteContext(ctx, "javdb"), actorID, candidate.AvatarURL)
 	if err != nil {
 		return err
 	}
@@ -112,7 +112,7 @@ func (s *ScraperService) downloadActorAvatar(ctx context.Context, actorID uuid.U
 	if err != nil {
 		return "", fmt.Errorf("create actor avatar request: %w", err)
 	}
-	resp, err := s.httpClient.Do(req)
+	resp, err := s.clientForContext(ctx).Do(req)
 	if err != nil {
 		return "", fmt.Errorf("download actor avatar failed: %w", err)
 	}

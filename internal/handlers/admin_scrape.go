@@ -144,6 +144,10 @@ func (a *API) AdminAVScrapeConfig(c *gin.Context) {
 			bad(c, "invalid payload")
 			return
 		}
+		if err := services.ValidateAVNetwork(req.Network); err != nil {
+			bad(c, err.Error())
+			return
+		}
 		if err := a.repo.UpsertAVScraperConfig(c.Request.Context(), req); err != nil {
 			response.Error(c, 3, err.Error())
 			return

@@ -403,6 +403,15 @@ func (a *API) Register(r *gin.Engine) {
 			admin.POST("/scrape/preview", a.AdminScrapePreview)
 			admin.PUT("/scrape/confirm", a.AdminScrapeConfirm)
 			admin.PUT("/scrape/skip", a.AdminScrapeSkip)
+			admin.GET("/av-scrape/check", func(c *gin.Context) { ok(c, a.scrapeSvc.CheckAVSite(c.Request.Context(), c.Query("site"))) })
+			admin.POST("/av-scrape/recognize", func(c *gin.Context) {
+				var req struct{ Filename string }
+				if c.ShouldBindJSON(&req) != nil {
+					bad(c, "文件名无效")
+					return
+				}
+				ok(c, gin.H{"code": services.RecognizeAVCode(req.Filename)})
+			})
 			admin.GET("/av-scrape/config", a.AdminAVScrapeConfig)
 			admin.PUT("/av-scrape/config", a.AdminAVScrapeConfig)
 			admin.POST("/av-scrape/preview", a.AdminAVScrapePreview)

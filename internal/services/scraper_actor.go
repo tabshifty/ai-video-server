@@ -59,7 +59,7 @@ func (s *ScraperService) PreviewActorByName(ctx context.Context, name, source st
 	}
 
 	if src == "javdb" {
-		return s.previewActorsJavDB(ctx, keyword, limit)
+		return s.previewActorsJavDB(avSiteContext(ctx, "javdb"), keyword, limit)
 	}
 	return s.previewActorsTMDB(ctx, keyword, limit)
 }

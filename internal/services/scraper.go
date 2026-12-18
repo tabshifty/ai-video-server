@@ -52,6 +52,7 @@ type ScraperService struct {
 	posterRoot          string
 	httpClient          *http.Client
 	avHTTPClient        *http.Client
+	avTimeout           time.Duration
 	cacheTTL            time.Duration
 	cacheMu             sync.RWMutex
 	previewCache        map[string]previewCacheEntry
@@ -89,15 +90,14 @@ func NewScraperService(repo scraperRepo, apiKey, baseURL, storageRoot, posterRoo
 		httpClient: &http.Client{
 			Timeout: timeout,
 		},
-		avHTTPClient: &http.Client{
-			Timeout: timeout,
-		},
+		avTimeout:    timeout,
 		cacheTTL:     5 * time.Minute,
 		previewCache: map[string]previewCacheEntry{},
 	}
 	if store, ok := repo.(avScraperConfigStore); ok {
 		svc.avConfigStore = store
 	}
+	svc.avHTTPClient = &http.Client{Transport: &avTransport{svc: svc, pools: map[string]*avPool{}}}
 	svc.avProvider = newAVCrawlerProvider(svc)
 	return svc
 }
@@ -118,7 +118,7 @@ func (s *ScraperService) ConfigureAVScraperConfig(cfg AVScraperConfig) {
 		s.avUserAgent = strings.TrimSpace(cfg.UserAgent)
 	}
 	if cfg.Timeout > 0 {
-		s.avHTTPClient = &http.Client{Timeout: cfg.Timeout}
+		s.avTimeout = cfg.Timeout
 	}
 	if len(cfg.SiteURLs) > 0 {
 		if s.avSiteURLs == nil {
@@ -820,6 +820,9 @@ func (s *ScraperService) ScrapeAVUpload(ctx context.Context, videoID uuid.UUID, 
 
 	base := strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename))
 	keyword := normalizeAVKeyword(base)
+	if code := RecognizeAVCode(filename); code != "" {
+		keyword = normalizeAVKeyword(code)
+	}
 	if keyword == "" {
 		keyword = normalizeAVKeyword(filePath)
 	}
@@ -1248,7 +1251,7 @@ func (s *ScraperService) getJSON(ctx context.Context, endpoint string) (map[stri
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	resp, err := s.httpClient.Do(req)
+	resp, err := s.clientForContext(ctx).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("tmdb request failed: %w", err)
 	}
@@ -1644,7 +1647,7 @@ func (s *ScraperService) downloadPosterToPath(ctx context.Context, posterURL, ou
 	if err != nil {
 		return fmt.Errorf("create poster request: %w", err)
 	}
-	resp, err := s.httpClient.Do(req)
+	resp, err := s.clientForContext(ctx).Do(req)
 	if err != nil {
 		return fmt.Errorf("download poster failed: %w", err)
 	}
@@ -1690,7 +1693,7 @@ func (s *ScraperService) downloadTMDBImageFile(ctx context.Context, relativePath
 	if err != nil {
 		return "", fmt.Errorf("create poster request: %w", err)
 	}
-	resp, err := s.httpClient.Do(req)
+	resp, err := s.clientForContext(ctx).Do(req)
 	if err != nil {
 		return "", fmt.Errorf("download poster failed: %w", err)
 	}

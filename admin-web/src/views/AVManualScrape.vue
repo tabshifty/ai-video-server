@@ -4,6 +4,8 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import { useRoute } from 'vue-router'
+import AVNetworkSettings from './AVNetworkSettings.vue'
+import request from '../api/request'
 import Layout from '../components/Layout.vue'
 import EmptyState from '../components/base/EmptyState.vue'
 import SectionCard from '../components/base/SectionCard.vue'
@@ -54,6 +56,16 @@ const edit = reactive({
   metadata: {}
 })
 
+const network = ref({enabled:false,proxy:'http://127.0.0.1:15732',sites:{}})
+const filename = ref('')
+async function recognize(){
+  filename.value = form.title
+  try {
+    const {code} = await request.post('/admin/av-scrape/recognize', {filename:filename.value})
+    if(code) form.title=code
+    else ElMessage.warning('无法确定唯一番号，请手动填写')
+  } catch { ElMessage.error('识别失败，请稍后重试') }
+}
 const configForm = reactive({
   enabled_sites: [],
   fc2_order: '',
@@ -140,6 +152,7 @@ async function loadConfig() {
   try {
     const payload = await getAVScrapeConfig()
     applyAVScrapeConfig(configForm, payload || {})
+    if(payload.network) network.value={...payload.network,proxy:payload.network.proxy||'http://127.0.0.1:15732',sites:payload.network.sites||{}}
     enabledSources.value = Array.isArray(payload?.enabled_sites) ? payload.enabled_sites : []
   } catch (error) {
     ElMessage.error(extractErrorMessage(error, '加载 AV 刮削配置失败'))
@@ -152,7 +165,7 @@ async function saveConfig() {
   configSaving.value = true
   try {
     const payload = buildAVScrapeConfigPayload(configForm)
-    await updateAVScrapeConfig(payload)
+    await updateAVScrapeConfig({...payload,network:network.value})
     enabledSources.value = payload.enabled_sites
     ElMessage.success('AV 刮削配置已保存')
   } catch (error) {
@@ -255,8 +268,11 @@ async function doSave() {
             <el-form-item label="视频 ID">
               <el-input v-model="form.video_id" :disabled="previewLoading || saveLoading" @keyup.enter="doPreview" />
             </el-form-item>
-            <el-form-item label="标题">
-              <el-input v-model="form.title" :disabled="previewLoading || saveLoading" @keyup.enter="doPreview" />
+            <el-form-item label="标题、文件名或番号">
+              <el-input v-model="form.title" :disabled="previewLoading || saveLoading" @keyup.enter="doPreview">
+                <template #append><el-button @click="recognize">识别番号</el-button></template>
+              </el-input>
+              <small v-if="filename">原始输入 {{ filename }}</small>
             </el-form-item>
             <el-form-item label="站点分类">
               <el-select v-model="form.site_category" clearable placeholder="按标题自动判断">
@@ -289,6 +305,7 @@ async function doSave() {
         <template #title>AV 刮削配置</template>
         <template #description>自动刮削与手动刮削共用这份站点策略和海报裁剪设置。</template>
         <el-form v-loading="configLoading" label-width="140px">
+          <AVNetworkSettings :network="network" :sites="configForm.enabled_sites.length ? configForm.enabled_sites : AV_SITE_OPTIONS" />
           <el-form-item label="启用站点">
             <el-select v-model="configForm.enabled_sites" multiple filterable clearable placeholder="选择可参与 AV 刮削的站点" style="width: 100%">
               <el-option v-for="site in AV_SITE_OPTIONS" :key="site" :label="site" :value="site" />

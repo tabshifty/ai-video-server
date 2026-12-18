@@ -8,6 +8,7 @@ export const AV_SITE_OPTIONS = [
   'javlibrary',
   'airav_cc',
   'avsex',
+  'getchu',
   'mywife',
   'fc2ppvdb',
   'fc2club',

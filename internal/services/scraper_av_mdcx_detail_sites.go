@@ -274,7 +274,7 @@ func (c *dmmAVCrawler) fetchDMMHTMLDocument(ctx context.Context, endpoint string
 }
 
 func (c *dmmAVCrawler) fetchDMMHTMLDocumentText(ctx context.Context, endpoint string, extraHeaders map[string]string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	req, err := http.NewRequestWithContext(avSiteContext(ctx, "dmm"), http.MethodGet, endpoint, nil)
 	if err != nil {
 		return "", fmt.Errorf("创建 DMM 刮削请求失败: %w", err)
 	}
@@ -322,7 +322,7 @@ func (c *dmmAVCrawler) postDMMJSON(ctx context.Context, endpoint string, body an
 	if err != nil {
 		return fmt.Errorf("编码 DMM JSON 请求失败: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(string(payload)))
+	req, err := http.NewRequestWithContext(avSiteContext(ctx, "dmm"), http.MethodPost, endpoint, strings.NewReader(string(payload)))
 	if err != nil {
 		return fmt.Errorf("创建 DMM JSON POST 请求失败: %w", err)
 	}

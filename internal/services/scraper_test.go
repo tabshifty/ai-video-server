@@ -1479,7 +1479,7 @@ func TestSyncAVActorsFallsBackToTMDBAvatarWhenJavDBHasNoImage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse server url: %v", err)
 	}
-	svc.httpClient = &http.Client{
+	svc.avHTTPClient = &http.Client{
 		Timeout: 2 * time.Second,
 		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			if req.URL.Host == "image.tmdb.org" {
@@ -2020,8 +2020,11 @@ func TestConfirmAVBuildsMDCXDetailURLsForAdditionalSites(t *testing.T) {
 				UserAgent: "mdcx-confirm-test",
 				Timeout:   time.Second,
 			})
-			svc.httpClient = &http.Client{
+			svc.avHTTPClient = &http.Client{
 				Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					if strings.HasPrefix(req.URL.String(), server.URL) && !strings.HasSuffix(req.URL.Path, ".jpg") {
+						return http.DefaultTransport.RoundTrip(req)
+					}
 					return &http.Response{
 						StatusCode: http.StatusOK,
 						Header:     make(http.Header),
@@ -2188,8 +2191,11 @@ func TestConfirmAVBuildsMDCXDetailURLsForThirdBatchSites(t *testing.T) {
 				UserAgent: "mdcx-confirm-third-batch-test",
 				Timeout:   time.Second,
 			})
-			svc.httpClient = &http.Client{
+			svc.avHTTPClient = &http.Client{
 				Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					if strings.HasPrefix(req.URL.String(), server.URL) && !strings.HasSuffix(req.URL.Path, ".jpg") {
+						return http.DefaultTransport.RoundTrip(req)
+					}
 					return &http.Response{
 						StatusCode: http.StatusOK,
 						Header:     make(http.Header),
@@ -2351,8 +2357,11 @@ func TestConfirmAVBuildsMDCXDetailURLsForFourthBatchSites(t *testing.T) {
 				UserAgent: "mdcx-confirm-fourth-batch-test",
 				Timeout:   time.Second,
 			})
-			svc.httpClient = &http.Client{
+			svc.avHTTPClient = &http.Client{
 				Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					if strings.HasPrefix(req.URL.String(), server.URL) && !strings.HasSuffix(req.URL.Path, ".jpg") {
+						return http.DefaultTransport.RoundTrip(req)
+					}
 					return &http.Response{
 						StatusCode: http.StatusOK,
 						Header:     make(http.Header),
@@ -2534,8 +2543,11 @@ func TestConfirmAVBuildsMDCXDetailURLsForFifthBatchSites(t *testing.T) {
 				UserAgent: "mdcx-confirm-fifth-batch-test",
 				Timeout:   time.Second,
 			})
-			svc.httpClient = &http.Client{
+			svc.avHTTPClient = &http.Client{
 				Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					if strings.HasPrefix(req.URL.String(), server.URL) && !strings.HasSuffix(req.URL.Path, ".jpg") {
+						return http.DefaultTransport.RoundTrip(req)
+					}
 					return &http.Response{
 						StatusCode: http.StatusOK,
 						Header:     make(http.Header),

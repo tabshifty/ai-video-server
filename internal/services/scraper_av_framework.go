@@ -338,7 +338,7 @@ func (s *ScraperService) searchAVCandidatesWithTrace(ctx context.Context, keywor
 	var firstErr error
 
 	if plan.SiteCategory == avSiteCategoryWestern {
-		hashCandidates, err := s.collectThePornDBHashCandidate(ctx, plan.OSHash)
+		hashCandidates, err := s.collectThePornDBHashCandidate(avSiteContext(ctx, "theporndb"), plan.OSHash)
 		if err != nil {
 			run.addError(err)
 			if firstErr == nil || isPreferredAVScrapeError(err, firstErr) {
@@ -362,6 +362,7 @@ func (s *ScraperService) searchAVCandidatesWithTrace(ctx context.Context, keywor
 	}
 
 	for _, crawler := range crawlers {
+		ctx = avSiteContext(ctx, crawler.Name())
 		run.setSource(crawler.Name())
 		crawlerQueries := queries
 		if crawler.Name() == "theporndb" && strings.TrimSpace(plan.FilePath) != "" && strings.ContainsAny(strings.TrimSpace(plan.FilePath), `/\`) {
@@ -541,6 +542,7 @@ func (s *ScraperService) fetchAVCandidateByDetailURLWithTrace(ctx context.Contex
 func (s *ScraperService) fetchAVCandidateBySourceAndDetailURLWithTrace(ctx context.Context, sourceHint, detailURL string) (avScrapeCandidate, map[string]any, error) {
 	run := newAVScrapeRunContext("", extractAVCode(detailURL))
 	crawler := s.resolveAVCrawlerBySourceOrDetailURL(sourceHint, detailURL)
+	ctx = avSiteContext(ctx, crawler.Name())
 	run.setSource(crawler.Name())
 	candidate, err := crawler.FetchByDetailURL(ctx, run, detailURL)
 	if err != nil {
