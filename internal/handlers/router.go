@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 
+	"video-server/internal/cloud"
 	"video-server/internal/middleware"
 	"video-server/internal/models"
 	"video-server/internal/queue"
@@ -63,6 +64,8 @@ type orphanFileScanRepository interface {
 
 // API bundles all HTTP handlers.
 type API struct {
+	drive                  *cloud.Drive
+	driveTasks             *repository.CloudDownloadRepository
 	transcode              *services.TranscodeService
 	repo                   *repository.VideoRepository
 	dramaPlaybackRepo      dramaPlaybackRepository
@@ -205,6 +208,7 @@ func (a *API) Register(r *gin.Engine) {
 		v1.GET("/recommend", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.Recommend)
 		v1.POST("/actions", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.RecordAction)
 		v1.GET("/videos/:id", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.VideoDetail)
+		v1.GET("/videos/:id/cloud/:part", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.cloudVideoPart)
 		v1.GET("/videos/:id/source", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.VideoSource)
 		v1.GET("/videos/:id/source/signed", a.VideoSourceSigned)
 		v1.GET("/videos/:id/thumbnail", a.VideoThumbnail)
@@ -363,6 +367,11 @@ func (a *API) Register(r *gin.Engine) {
 			admin.GET("/tasks", a.AdminTasks)
 			// Keep the routes registered when the feature is off so every
 			// endpoint returns the same 503 envelope instead of a raw 404.
+			admin.GET("/cloud-drive/files", a.driveBrowse)
+			admin.GET("/cloud-drive/preview/:token/:part", a.drivePreview)
+			admin.POST("/cloud-drive/import", a.driveImport)
+			admin.POST("/cloud-drive/videos/:id/cover", a.cloudCover)
+			admin.POST("/cloud-drive/videos/:id/localize", a.localizeVideo)
 			admin.GET("/cloud-downloads", a.AdminCloudDownloadList)
 			admin.POST("/cloud-downloads", a.AdminCloudDownloadCreate)
 			admin.POST("/cloud-downloads/status", a.AdminCloudDownloadStatuses)

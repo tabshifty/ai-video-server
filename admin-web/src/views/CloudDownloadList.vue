@@ -1,4 +1,5 @@
 <script setup>
+import CloudPicker from '../components/CloudPicker.vue'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -58,6 +59,7 @@ import {
   resolveIngestStatusMeta
 } from './ed2kIngest.helpers'
 
+const cloudPicker = ref(null)
 const POLL_INTERVAL_MS = 5000
 const BROWSER_POLL_INTERVAL_MS = 10000
 const ACTIVE_STATUSES = new Set(['pending', 'submitting', 'queued', 'ready', 'downloading'])
@@ -956,6 +958,7 @@ onUnmounted(() => {
 
 <template>
   <Layout>
+    <CloudPicker ref="cloudPicker" @completed="load()" />
     <template #header-actions>
       <el-button class="cloud-refresh" :loading="loading" @click="refreshAll">立即刷新</el-button>
     </template>
@@ -1179,6 +1182,8 @@ onUnmounted(() => {
               <el-table-column label="操作" width="210" fixed="right">
                 <template #default="{ row }">
                   <div class="cloud-actions">
+                    <el-tag v-if="row.cloud_only" type="success" size="small">115 云端</el-tag>
+                    <el-button v-else-if="row.status === 'completed' && row.pick_code" size="small" link type="primary" @click="cloudPicker.open(row)">云端入库</el-button>
                     <template v-if="resolveCloudImportAction(row) === 'import'">
                       <el-button
                         size="small"

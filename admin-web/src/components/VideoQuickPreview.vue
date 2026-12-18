@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { ArrowLeft, ArrowRight, Camera, Close, Delete, EditPen, FullScreen, InfoFilled, Refresh, VideoPlay } from '@element-plus/icons-vue'
 import { captureAdminVideoThumbnail, getAdminVideoDetail, getAdminVideoPlayURL, getAdminVideos } from '../api/admin'
 import { formatFileSize, formatVideoDuration, getVideoThumbnailURL, shouldShowVideoThumbnail, typeLabel } from '../views/videoList.helpers'
+import { attachCloudPlayer } from './cloudPlayback'
 import { findPreview, isPlayable, previewPreferences, previewSeek, reusableLink } from '../views/videoPreview'
 import VideoRotationPanel from './VideoRotationPanel.vue'
 
@@ -136,6 +137,13 @@ async function loadMedia(seconds = 0, autoplay = true) {
     if (!signal.aborted) detail.value = data
   }).catch(() => { if (!signal.aborted) infoError.value = true })
   try {
+    if (row.value.cloud_only && player.value) {
+      await attachCloudPlayer(player.value, '/videos/' + id + '/cloud/index.m3u8', signal, (message: string) => {
+        loading.value = false
+        error.value = message
+      })
+      return
+    }
     const link = reusableLink(cached) ? cached : await getAdminVideoPlayURL(id, signal)
     if (signal.aborted || !player.value) return
     if (!link?.signed_url) throw new Error('未获取到播放地址')
@@ -160,7 +168,7 @@ function prefetch() {
   const { signal } = current
   const { rows, index } = cursor.value
   for (const neighbor of [rows.slice(0, index).reverse().find(isPlayable), rows.slice(index + 1).find(isPlayable)]) {
-    if (!neighbor) continue
+    if (!neighbor || neighbor.cloud_only) continue
     getAdminVideoPlayURL(neighbor.id, signal).then(link => {
       if (!signal.aborted && reusableLink(link)) prefetched.set(neighbor.id, link)
     }).catch(() => {})
@@ -201,7 +209,7 @@ function updateCover(target: Row, thumbnail: string) {
 
 async function capture() {
   const media = player.value
-  if (busy.value || row.value.status !== 'ready' || !media || media.readyState < 2) return
+  if (row.value.cloud_only || busy.value || row.value.status !== 'ready' || !media || media.readyState < 2) return
   const target = row.value
   const seconds = media.currentTime
   action.value = 'capture'
@@ -323,7 +331,7 @@ onBeforeUnmount(stop)
               <span v-for="tag in detail.tags" :key="tag" :title="tag"># {{ tag }}</span>
               <small v-if="!detail.collections?.length && !detail.tags?.length">暂无合集或标签</small>
             </div>
-            <VideoRotationPanel v-if="row.status === 'ready'" :key="row.id" :video="detail" @click.capture="player?.pause()"
+            <VideoRotationPanel v-if="!row.cloud_only && row.status === 'ready'" :key="row.id" :video="detail" @click.capture="player?.pause()"
               @completed="updateCover(row, ''); loadMedia(player?.currentTime, !player?.paused)" />
           </template>
           <p class="hint">空格 播放 / 暂停<br>↑ ↓ 切换视频　← → 跳转 5 秒<br>按住 Shift 跳转 30 秒<br>M 静音　F 全屏　Esc 退出</p>
@@ -333,7 +341,7 @@ onBeforeUnmount(stop)
         <button :aria-pressed="auto" @click="auto = !auto; savePrefs()"><i class="auto-dot" />自动连播</button>
         <button title="全屏 (F)" aria-label="全屏" @click="fullscreen"><el-icon><FullScreen /></el-icon></button>
         <span class="spacer" />
-        <button :disabled="busy || loading || !!error || row.status !== 'ready'" title="截帧设为封面 (C)" @click="capture">
+        <button :disabled="row.cloud_only || busy || loading || !!error || row.status !== 'ready'" title="截帧设为封面 (C)" @click="capture">
           <el-icon><Camera /></el-icon>{{ action === 'capture' ? '截帧中…' : '设为封面' }}
         </button>
         <button :disabled="busy" title="编辑视频 (E)" @click="edit"><el-icon><EditPen /></el-icon>编辑</button>

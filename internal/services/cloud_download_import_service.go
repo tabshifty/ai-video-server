@@ -992,7 +992,7 @@ func (s *CloudDownloadImportService) AutoImportFromBatch(ctx context.Context, ta
 	if err != nil {
 		return fmt.Errorf("读取云下载任务: %w", err)
 	}
-	if task.IngestBatchID == nil {
+	if task.CloudOnly || task.IngestBatchID == nil {
 		return nil
 	}
 	if s.batchRepo == nil {

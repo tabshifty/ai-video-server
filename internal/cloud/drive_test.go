@@ -1,0 +1,41 @@
+package cloud
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+func TestDrivePlaylist(t *testing.T) {
+	base := "https://115.com/a/stream.m3u8"
+	p, err := parseMedia(base, "#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\nclip.ts?secret=1\n#EXT-X-ENDLIST")
+	if err != nil || len(p.Parts) != 1 || strings.Contains(p.Text, "secret") || !strings.Contains(p.Text, "0.ts") {
+		t.Fatal(p, err)
+	}
+	for _, raw := range []string{"https://115.com.bad.org/x", "http://115.com/x", "https://evil.org/", "//127.0.0.1/x", "https://evil.com@115.com/x"} {
+		if _, err := parseMedia(base, "#EXTM3U\n#EXTINF:10,\n"+raw); err == nil {
+			t.Fatal(raw)
+		}
+	}
+	if _, err := parseMedia(base, "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"a\"\na.ts"); err == nil {
+		t.Fatal("key escaped")
+	}
+}
+
+func TestDriveSelectionScope(t *testing.T) {
+	d := NewDrive(nil)
+	owner := uuid.New()
+	d.files["valid"] = selection{owner: owner, until: time.Now().Add(time.Minute)}
+	d.files["expired"] = selection{owner: owner, until: time.Now().Add(-time.Minute)}
+	if _, ok := d.Selected(owner, "valid"); !ok {
+		t.Fatal("选择失效")
+	}
+	if _, ok := d.Selected(uuid.New(), "valid"); ok {
+		t.Fatal("跨管理员复用")
+	}
+	if _, ok := d.Selected(owner, "expired"); ok {
+		t.Fatal("复用过期选择")
+	}
+}

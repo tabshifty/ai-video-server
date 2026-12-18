@@ -1,0 +1,331 @@
+package cloud
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+type DriveFile struct {
+	ID                 string `json:"id"`
+	Name               string `json:"name"`
+	Folder             bool   `json:"folder"`
+	Size               int64  `json:"size"`
+	Duration           int    `json:"duration"`
+	Token              string `json:"token,omitempty"`
+	Account, Pick, SHA string `json:"-"`
+}
+type Page struct {
+	Items []DriveFile `json:"items"`
+	Total int         `json:"total"`
+}
+type selection struct {
+	file  DriveFile
+	owner uuid.UUID
+	until time.Time
+}
+type Drive struct {
+	client    *Client
+	slots     chan struct{}
+	mu        sync.Mutex
+	files     map[string]selection
+	playlists map[string]*Playlist
+}
+
+func NewDrive(c *Client) *Drive {
+	return &Drive{client: c, slots: make(chan struct{}, 4), files: map[string]selection{}, playlists: map[string]*Playlist{}}
+}
+
+var digits = regexp.MustCompile("^[0-9]{1,24}$")
+var videoName = regexp.MustCompile("(?i)[.](mp4|mkv|m4v|avi|mov|ts|webm|wmv|flv|mpg|mpeg|m2ts|rmvb)$")
+
+func (f DriveFile) Valid() bool {
+	return !f.Folder && digits.MatchString(f.ID) && f.ID != "0" && f.Account != "" && f.Pick != "" && videoName.MatchString(f.Name)
+}
+
+func (d *Drive) session(ctx context.Context, account string, run func(*Session, string) error) error {
+	select {
+	case d.slots <- struct{}{}:
+		defer func() { <-d.slots }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	s, state, err := d.client.EnsureSession(ctx)
+	if err != nil {
+		return errors.New("请检查部署机 115 浏览器并重新扫码登录")
+	}
+	defer s.Close()
+	if state.UserID == "" || account != "" && account != state.UserID {
+		return errors.New("115 账号不匹配，请检查登录状态")
+	}
+	return run(s, state.UserID)
+}
+
+func (d *Drive) Browse(ctx context.Context, owner uuid.UUID, dir, query string, page int) (Page, error) {
+	var out Page
+	if !digits.MatchString(dir) || page < 1 || page > 100000 || len(query) > 500 {
+		return out, errors.New("目录或搜索参数无效")
+	}
+	params := url.Values{"cid": {dir}, "aid": {"1"}, "offset": {strconv.Itoa((page - 1) * 50)}, "limit": {"50"}, "format": {"json"}}
+	path := "https://webapi.115.com/files"
+	if query != "" {
+		path += "/search"
+		params.Del("aid")
+		params.Set("search_value", query)
+		params.Set("type", "4")
+	} else {
+		params.Set("show_dir", "1")
+		params.Set("cur", "1")
+	}
+	err := d.session(ctx, "", func(s *Session, account string) error {
+		var result struct {
+			Total int
+			Items []struct {
+				ID, Name, Pick, SHA string
+				Folder              bool
+				Size                json.Number
+				Duration            json.Number
+			}
+		}
+		expr := fmt.Sprintf(`(async()=>{
+ const r=await fetch(%s,{credentials:'include',cache:'no-store',signal:AbortSignal.timeout(12000)})
+ const j=await r.json()
+ if(!r.ok||![true,1,'1'].includes(j.state)||!Array.isArray(j.data))throw Error("list")
+ return {total:Number(j.count)||j.data.length,items:j.data.map(f=>({
+ id:String(f.fid||f.cid||''),folder:!f.fid,name:String(f.n||''),pick:String(f.pc||''),sha:String(f.sha||''),size:Number(f.s)||0,duration:Math.floor(Number(f.play_long)||0)}))}
+ })()`, jsString(path+"?"+params.Encode()))
+		if evalErr := s.Evaluate(ctx, expr, &result); evalErr != nil {
+			return errors.New("读取网盘失败，请检查登录或稍后再试")
+		}
+		out.Total = result.Total
+		out.Items = []DriveFile{}
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		now := time.Now()
+		for k, v := range d.files {
+			if now.After(v.until) {
+				delete(d.files, k)
+			}
+		}
+		for _, row := range result.Items {
+			size, _ := row.Size.Int64()
+			duration, _ := row.Duration.Int64()
+			f := DriveFile{Account: account, ID: row.ID, Name: row.Name, Size: size, Duration: int(duration), Folder: row.Folder, Pick: row.Pick, SHA: row.SHA}
+			if !digits.MatchString(f.ID) {
+				continue
+			}
+			if !f.Folder {
+				if !f.Valid() {
+					continue
+				}
+				if len(d.files) >= 5000 {
+					for k := range d.files {
+						delete(d.files, k)
+						break
+					}
+				}
+				f.Token = uuid.NewString()
+				d.files[f.Token] = selection{f, owner, now.Add(30 * time.Minute)}
+			}
+			out.Items = append(out.Items, f)
+		}
+		return nil
+	})
+	return out, err
+}
+
+func (d *Drive) Selected(owner uuid.UUID, key string) (DriveFile, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	v, ok := d.files[key]
+	return v.file, ok && owner == v.owner && time.Now().Before(v.until)
+}
+
+type Playlist struct {
+	Text    string
+	Parts   []string
+	expires time.Time
+}
+
+var errMedia = errors.New("115 视频暂不可播放，请确认已转码且账号可用")
+
+func mediaURL(base, line string) (string, error) {
+	u, err := url.Parse(base)
+	if err != nil {
+		return "", errMedia
+	}
+	v, err := u.Parse(strings.TrimSpace(line))
+	if err != nil || v.Scheme != "https" || v.User != nil || v.Port() != "" {
+		return "", errMedia
+	}
+	h := strings.ToLower(v.Hostname())
+	for _, root := range []string{"115.com", "115cdn.net", "115cdn.com"} {
+		if h == root || strings.HasSuffix(h, "."+root) {
+			return v.String(), nil
+		}
+	}
+	return "", errMedia
+}
+
+func parseMedia(base, text string) (*Playlist, error) {
+	p := &Playlist{expires: time.Now().Add(4 * time.Minute)}
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	if strings.TrimSpace(lines[0]) != "#EXTM3U" {
+		return nil, errMedia
+	}
+	for i, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "#") {
+			// 首期仅接收独立 MPEG-TS 分片。拒绝嵌套清单、密钥及其他带资源的标签。
+			if strings.Contains(strings.ToUpper(line), "URI") || strings.Contains(line, "://") || strings.HasPrefix(line, "#EXT-X-STREAM-INF") || strings.HasPrefix(line, "#EXT-X-BYTERANGE") {
+				return nil, errMedia
+			}
+			continue
+		}
+		u, err := mediaURL(base, line)
+		if err != nil {
+			return nil, err
+		}
+		lines[i] = strconv.Itoa(len(p.Parts)) + ".ts"
+		p.Parts = append(p.Parts, u)
+	}
+	if len(p.Parts) == 0 {
+		return nil, errMedia
+	}
+	p.Text = strings.Join(lines, "\n") + "\n"
+	return p, nil
+}
+
+func fetchMedia(ctx context.Context, s *Session, raw string, part bool) ([]byte, error) {
+	if _, err := mediaURL(raw, raw); err != nil {
+		return nil, err
+	}
+	var r struct{ Data []byte }
+	expr := fmt.Sprintf(`(async()=>{
+ const r=await fetch(%s,{credentials:'include',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(18000)})
+ if(!r.ok||!r.body)throw Error("media")
+ const limit=%d, reader=r.body.getReader(),chunks=[]
+ let n=0
+ for(;;){const {done,value}=await reader.read();if(done)break
+ n+=value.length;if(n>limit){await reader.cancel();throw Error("size")}
+ for(let i=0;i<value.length;i+=16384)chunks.push(String.fromCharCode(...value.subarray(i,i+16384)))}
+ return {data:btoa(chunks.join(''))}
+ })()`, jsString(raw), map[bool]int{true: 16 << 20, false: 2 << 20}[part])
+	if s.Evaluate(ctx, expr, &r) != nil || len(r.Data) == 0 {
+		return nil, errMedia
+	}
+	return r.Data, nil
+}
+
+func loadPlaylist(ctx context.Context, s *Session, f DriveFile) (*Playlist, error) {
+	base := "https://115.com/api/video/m3u8/" + url.PathEscape(f.Pick) + ".m3u8"
+	b, err := fetchMedia(ctx, s, base, false)
+	if err != nil {
+		return nil, err
+	}
+	lines := strings.Split(string(b), "\n")
+	for i, line := range lines {
+		if strings.HasPrefix(line, "#EXT-X-STREAM-INF:") && i+1 < len(lines) {
+			child, e := mediaURL(base, lines[i+1])
+			if e != nil {
+				return nil, e
+			}
+			b, e = fetchMedia(ctx, s, child, false)
+			if e != nil {
+				return nil, e
+			}
+			return parseMedia(child, string(b))
+		}
+	}
+	return parseMedia(base, string(b))
+}
+
+// Read 使用服务端持有的文件身份和分片序号。每次取片前校验账号，失效只重取一次。
+func (d *Drive) Read(ctx context.Context, f DriveFile, index int) (*Playlist, []byte, error) {
+	if !f.Valid() || index < -1 {
+		return nil, nil, errMedia
+	}
+	key := f.Account + ":" + f.ID + ":" + f.Pick
+	var p *Playlist
+	var data []byte
+	err := d.session(ctx, f.Account, func(s *Session, _ string) error {
+		d.mu.Lock()
+		p = d.playlists[key]
+		d.mu.Unlock()
+		for attempt := 0; attempt < 2; attempt++ {
+			if p == nil || time.Now().After(p.expires) || attempt > 0 {
+				next, err := loadPlaylist(ctx, s, f)
+				if err != nil {
+					return err
+				}
+				if p != nil && next.Text != p.Text {
+					return errMedia
+				}
+				p = next
+				d.mu.Lock()
+				for k, v := range d.playlists {
+					if time.Now().After(v.expires) {
+						delete(d.playlists, k)
+					}
+				}
+				if len(d.playlists) >= 32 {
+					for k := range d.playlists {
+						delete(d.playlists, k)
+						break
+					}
+				}
+				d.playlists[key] = p
+				d.mu.Unlock()
+			}
+			if index == -1 {
+				return nil
+			}
+			if index >= len(p.Parts) {
+				return errMedia
+			}
+			var err error
+			data, err = fetchMedia(ctx, s, p.Parts[index], true)
+			if err == nil && len(data) >= 188 && data[0] == 0x47 {
+				return nil
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+		}
+		return errMedia
+	})
+	return p, data, err
+}
+
+// Check 核对账号及文件身份。尚未转码的视频也允许先建立记录。
+func (d *Drive) Check(ctx context.Context, f DriveFile) error {
+	return d.session(ctx, f.Account, func(s *Session, _ string) error {
+		var attrs struct {
+			OK       bool
+			ID, Pick string
+			Hidden   bool
+		}
+		expr := fmt.Sprintf(`(async()=>{
+ const r=await fetch(%s,{credentials:'include',cache:'no-store',signal:AbortSignal.timeout(8000)})
+ const j=await r.json(), v=j.data||j
+ return {ok:r.ok&&[1,'1',true].includes(j.state),id:String(v.file_id||v.fid||''),pick:String(v.pick_code||v.pc||''),hidden:[v.hidden,v.is_hidden,v.is_private].some(n=>Number(n)===1)}
+ })()`, jsString("https://webapi.115.com/category/get?aid=1&cid="+url.QueryEscape(f.ID)))
+		err := s.Evaluate(ctx, expr, &attrs)
+		if err != nil || !attrs.OK || attrs.Hidden || attrs.ID == "" && attrs.Pick == "" || attrs.ID != "" && attrs.ID != f.ID || attrs.Pick != "" && attrs.Pick != f.Pick {
+			return errors.New("115 文件校验失败，请重新选取或检查登录状态")
+		}
+		return nil
+	})
+}

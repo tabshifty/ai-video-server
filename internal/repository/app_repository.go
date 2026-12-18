@@ -20,7 +20,7 @@ func (r *VideoRepository) GetVideoDetail(ctx context.Context, videoID, userID uu
 	var detail models.VideoDetail
 	var imageCollectionID string
 	err := r.pool.QueryRow(ctx, `
-SELECT id, title, description, transcoded_path, thumbnail_path, duration_seconds, views_count, likes_count, favorites_count, metadata, COALESCE(image_collection_id::text, '')
+SELECT id, title, description, transcoded_path, thumbnail_path, duration_seconds, views_count, likes_count, favorites_count, metadata, COALESCE(image_collection_id::text, ''), EXISTS(SELECT 1 FROM video_cloud_sources WHERE video_id=videos.id AND NOT localized)
 FROM videos
 WHERE id=$1 AND status='ready'
 `, videoID).Scan(
@@ -34,7 +34,7 @@ WHERE id=$1 AND status='ready'
 		&detail.LikesCount,
 		&detail.FavoritesCount,
 		&detail.Metadata,
-		&imageCollectionID,
+		&imageCollectionID, &detail.CloudOnly,
 	)
 	if err != nil {
 		return models.VideoDetail{}, fmt.Errorf("get video detail: %w", err)

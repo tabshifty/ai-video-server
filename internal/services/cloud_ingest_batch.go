@@ -25,6 +25,7 @@ const CloudIngestBatchTitleMaxRunes = 200
 // produces the batch preset row plus the confirmed links in display order.
 func normalizeCloudIngestBatchInput(input models.CloudIngestBatchInput) (models.CloudIngestBatch, []models.CloudIngestBatchLink, error) {
 	batch := models.CloudIngestBatch{
+		CloudOnly:         input.CloudOnly,
 		TitleMode:         strings.ToLower(strings.TrimSpace(input.TitleMode)),
 		UniformTitle:      strings.TrimSpace(input.UniformTitle),
 		VideoType:         strings.ToLower(strings.TrimSpace(input.VideoType)),
@@ -62,6 +63,9 @@ func normalizeCloudIngestBatchInput(input models.CloudIngestBatchInput) (models.
 		return models.CloudIngestBatch{}, nil, fmt.Errorf("%w: 视频 type 只能是 short/movie/av", models.ErrCloudIngestBatchInvalidInput)
 	}
 	// 视频合集仍只属于短视频：非短视频携带合集会让命中已有视频时静默写入。
+	if batch.CloudOnly && batch.VideoType == "short" {
+		return models.CloudIngestBatch{}, nil, fmt.Errorf("%w: 云端仅支持电影和 AV", models.ErrCloudIngestBatchInvalidInput)
+	}
 	if batch.VideoType != "short" && len(batch.CollectionIDs) > 0 {
 		return models.CloudIngestBatch{}, nil, fmt.Errorf("%w: 仅短视频支持合集", models.ErrCloudIngestBatchInvalidInput)
 	}
@@ -175,6 +179,45 @@ func (s *CloudDownloadService) SubmitIngestBatch(ctx context.Context, input mode
 		return models.CloudIngestBatch{}, models.CloudDownloadBatchResult{}, err
 	}
 
+	if created.CloudOnly {
+		source := models.CloudDownloadSourceToolbox
+		if input.PostID != nil {
+			source = models.CloudDownloadSourceForumPost
+		}
+		attached := 0
+		for _, candidate := range parseCloudBatchCandidates(rawLinks, &probe) {
+			i, link := candidate.index, candidate.link
+			item := &probe.Items[i]
+			// 模式和入库批必须与创建任务原子写入，避免 worker 先触发本地下载。
+			task, fresh, e := s.repo.CreateOrGet(ctx, models.CloudDownloadTask{PostID: input.PostID, Source: source, Protocol: string(link.Kind), InfoHash: link.InfoHash, SourceURL: link.Raw, DeclaredName: link.Name, DeclaredSize: link.SizeBytes, Status: models.CloudDownloadPending, CreatedBy: createdBy, CloudOnly: true, IngestBatchID: &created.ID, IngestTitle: titles[i], IngestForced: forced[i]})
+			if e != nil {
+				item.Status = models.CloudBatchFailed
+				item.Message = "创建任务失败"
+				continue
+			}
+			item.TaskID = &task.ID
+			if !fresh {
+				item.Status = models.CloudBatchInvalid
+				item.Message = "已有任务，保留原处理方式，请在任务列表查看或手动云端入库"
+				continue
+			}
+			attached++
+			item.Attached = true
+			item.Forced = forced[i]
+			item.Status = models.CloudBatchSubmitted
+			if s.EnqueueCommittedTask(task) != nil {
+				item.Message = "任务已保存，等待队列恢复"
+			}
+		}
+		probe.Summary = summarizeCloudDownloadBatch(probe.Items)
+		if attached == 0 {
+			if err := s.batchRepo.Delete(ctx, created.ID); err != nil {
+				return created, probe, err
+			}
+			return models.CloudIngestBatch{}, probe, nil
+		}
+		return created, probe, nil
+	}
 	// 已下载过的成员会在请求内立刻导入；只做前几个，其余交给修复扫描，
 	// 避免一次请求里串行跑 50 次 ffprobe。
 	inlineImports := 0

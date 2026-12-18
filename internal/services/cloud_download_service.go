@@ -544,7 +544,7 @@ func (s *CloudDownloadService) Redownload(ctx context.Context, id int64) (models
 	if err != nil {
 		return task, err
 	}
-	if task.Status != models.CloudDownloadCompleted {
+	if task.CloudOnly || task.Status != models.CloudDownloadCompleted {
 		return task, models.ErrCloudDownloadNotRetryable
 	}
 	if task.LocalPath != "" {
@@ -939,6 +939,22 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 	}
 	if name == "" {
 		return s.fail(ctx, id, "115 未返回文件名")
+	}
+	if task.CloudOnly {
+		file := cloud.DriveFile{ID: cloudTask.DeleteFileID, Account: state.UserID, Pick: cloudTask.PickCode, Name: name, Size: cloudTask.Size}
+		if cloudTask.FileCategory != 1 || !file.Valid() {
+			return s.fail(ctx, id, "云端入库只支持可识别的单个视频，请从网盘重新选择")
+		}
+		importer, ok := s.batchRepo.(interface {
+			FinishCloud(context.Context, models.CloudDownloadTask, cloud.DriveFile) error
+		})
+		if !ok {
+			return s.fail(ctx, id, "未配置云端入库服务")
+		}
+		if err := importer.FinishCloud(ctx, task, file); err != nil {
+			return s.fail(ctx, id, "云端入库失败，请检查文件、类型和关联资料后重试")
+		}
+		return nil
 	}
 	name = local115Name(name, task.ID)
 	target := localDownloadTarget{

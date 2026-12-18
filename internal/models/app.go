@@ -9,6 +9,7 @@ import (
 
 // VideoDetail aggregates video info for detail page.
 type VideoDetail struct {
+	CloudOnly       bool                  `json:"cloud_only,omitempty"`
 	ID              uuid.UUID             `json:"id"`
 	Title           string                `json:"title"`
 	Description     string                `json:"description"`

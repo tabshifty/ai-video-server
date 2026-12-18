@@ -50,6 +50,7 @@ func (f *fakeCloudFileDeletionImports) GetByTaskID(_ context.Context, _ int64) (
 }
 
 type fakeCloudFileDeletionRecords struct {
+	referenced   bool
 	item         models.CloudDownloadFileDeletion
 	startCalls   int
 	markedDelete int
@@ -192,6 +193,20 @@ func completedCloudDeletionTask() models.CloudDownloadTask {
 		CloudUserID:       "user-1",
 		CloudFileCategory: 1,
 		DeclaredSize:      &size,
+	}
+}
+
+func (f *fakeCloudFileDeletionRecords) Referenced(context.Context, string, string) (bool, error) {
+	return f.referenced, nil
+}
+
+func TestCloudFileDeletionProtectsVideo(t *testing.T) {
+	session := &fakeCloudFileDeletionSession{userID: "user-1"}
+	svc, records, _ := newCloudFileDeletionTestService(t, completedCloudDeletionTask(), session, nil)
+	records.referenced = true
+	_, err := svc.DeleteCloudFile(context.Background(), 7, nil)
+	if err == nil || records.markedFail != 1 || session.deleteCalls != 0 {
+		t.Fatal("不应删除被引用的媒体源")
 	}
 }
 

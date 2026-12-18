@@ -347,6 +347,7 @@ func runServer(cfg config.Config, pool *pgxpool.Pool, repo *repository.VideoRepo
 		cloudLocalFileSvc := services.NewCloudLocalFileDeletionService(cloudRepo, cloudImportRepo, cfg.DownloadDir, logger)
 		telegramForumDownload = forumdownload.New(pool, cloudSvc, logger)
 		api.SetCloudDownloadService(cloudSvc)
+		api.SetDrive(cloud.NewDrive(cloudClient), cloudRepo)
 		api.SetDramaImportService(services.NewDramaImportService(
 			repo, uploadSvc, archiveImportSvc, cloudRepo,
 			dramaImportQueueAdapter{enqueuer: enqueuer}, cfg.StorageRoot, logger,
@@ -450,6 +451,7 @@ func runWorker(cfg config.Config, repo *repository.VideoRepository, transSvc *se
 		cloudSvc.SetBatchAutoImporter(cloudImportSvc)
 		cloudImportSvc.SetIngestBatchRepository(cloudBatchRepo)
 		processor.SetCloudDownloadService(cloudSvc)
+		go services.RunCloudLocalizer(workspaceCtx, repo, cloud.NewDrive(cloudClient), cfg.StorageRoot, logger)
 		processor.SetCloudDownloadImportService(cloudImportSvc)
 		// Recover rows left behind by a hard deploy kill or a lost enqueue.
 		// asynq task IDs make repeated reconciliation safe across workers.

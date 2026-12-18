@@ -36,6 +36,9 @@ type AVScraperSiteConfig struct {
 }
 
 type AdminVideoListItem struct {
+	Localizing      bool       `json:"localizing,omitempty"`
+	LocalizeFailed  bool       `json:"localize_failed,omitempty"`
+	CloudOnly       bool       `json:"cloud_only,omitempty"`
 	ID              uuid.UUID  `json:"id"`
 	Title           string     `json:"title"`
 	Type            string     `json:"type"`
@@ -52,6 +55,7 @@ type AdminVideoListItem struct {
 }
 
 type AdminVideoDetail struct {
+	CloudOnly          bool                   `json:"cloud_only,omitempty"`
 	ID                 uuid.UUID              `json:"id"`
 	UserID             *uuid.UUID             `json:"user_id"`
 	ImageCollectionID  *uuid.UUID             `json:"image_collection_id"`

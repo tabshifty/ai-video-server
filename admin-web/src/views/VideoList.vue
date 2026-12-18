@@ -6,6 +6,8 @@ import { useRouter } from 'vue-router'
 import { storageMessage } from './compressionResult'
 import CompressionResult from '../components/CompressionResult.vue'
 import VideoPreviewCover from '../components/VideoPreviewCover.vue'
+import CloudPlayer from '../components/CloudPlayer.vue'
+import CloudActions from '../components/CloudActions.vue'
 import VideoQuickPreview from '../components/VideoQuickPreview.vue'
 import AdminTablePagination from '../components/AdminTablePagination.vue'
 import Layout from '../components/Layout.vue'
@@ -170,7 +172,12 @@ function selectGridRow(row) {
   onRowSelectionSelect(selection, row)
 }
 
+const cloudPreview = ref('')
 function openPreview(row) {
+  if (row.cloud_only && detailVisible.value) {
+    cloudPreview.value = '/videos/' + row.id + '/cloud/index.m3u8'
+    return
+  }
   if (listLoading.value || !canPreviewVideoStatus(row.status)) return
   const index = findRowIndexByID(row.id)
   if (index < 0) return
@@ -970,7 +977,7 @@ async function showDetail(row) {
 function onDetailTabChange(tab) {
   if (tab !== 'playback') {
     previewPlayerRef.value?.pause()
-  } else if (!loadingPlayURL.value && canPreviewVideoStatus(detail.value?.status)
+  } else if (!detail.value?.cloud_only && !loadingPlayURL.value && canPreviewVideoStatus(detail.value?.status)
     && (!playURL.value || playExpiresAt.value * 1000 <= Date.now())) {
     refreshPlayURL()
   }
@@ -1757,13 +1764,14 @@ onBeforeUnmount(() => {
         </EmptyState>
         <section v-else-if="gridMode" class="video-grid" aria-label="视频网格">
           <article v-for="row in list" :key="row.id" class="grid-video" :class="{ 'is-selected': selectedIDs.has(row.id) }">
-            <VideoPreviewCover grid :row="row" :hover="hoverPreview && !preview" @preview="openPreview(row)" />
+            <VideoPreviewCover grid :row="row" :hover="hoverPreview && !preview && !row.cloud_only" @preview="openPreview(row)" />
             <el-checkbox class="grid-check" :model-value="selectedIDs.has(row.id)" :disabled="!rotationRowSelectable(row)"
               :aria-label="'选择视频：' + row.title" @change="selectGridRow(row)" />
             <div class="grid-copy">
               <button class="video-media-title" :disabled="!canPreviewVideoStatus(row.status)" :title="row.title"
                 @click="openPreview(row)">{{ row.title || '未命名视频' }}</button>
               <div class="grid-meta">
+                  <CloudActions v-if="row.cloud_only" :row="row" @changed="load" />
                 <StatusIndicator :label="statusLabel(row.status)" :tone="videoStatusTone(row.status)" />
                 <span>{{ typeLabel(row.type) }}</span>
                 <el-button link type="primary" @click="showDetail(row)">编辑</el-button>
@@ -1771,8 +1779,8 @@ onBeforeUnmount(() => {
                   <el-button :icon="MoreFilled" circle aria-label="更多视频操作" />
                   <template #dropdown>
                     <el-dropdown-menu>
-                      <el-dropdown-item v-if="row.status === 'ready' && row.duration_seconds >= 1800" command="storage" :disabled="!!estimatingVideo">预估节省空间</el-dropdown-item>
-                      <el-dropdown-item command="retranscode">重新转码</el-dropdown-item>
+                      <el-dropdown-item v-if="!row.cloud_only && row.status === 'ready' && row.duration_seconds >= 1800" command="storage" :disabled="!!estimatingVideo">预估节省空间</el-dropdown-item>
+                      <el-dropdown-item v-if="!row.cloud_only" command="retranscode">重新转码</el-dropdown-item>
                       <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
                     </el-dropdown-menu>
                   </template>
@@ -1795,8 +1803,9 @@ onBeforeUnmount(() => {
             <el-table-column v-if="isColumnVisible('title')" prop="title" label="视频" min-width="260">
               <template #default="{ row }">
                 <div class="video-media-cell">
-                  <VideoPreviewCover :row="row" :hover="hoverPreview && !preview" @preview="openPreview(row)" />
+                  <VideoPreviewCover :row="row" :hover="hoverPreview && !preview && !row.cloud_only" @preview="openPreview(row)" />
                   <div class="video-media-copy">
+                  <CloudActions v-if="row.cloud_only" :row="row" @changed="load" />
                     <button class="video-media-title" :disabled="!canPreviewVideoStatus(row.status)"
                       :title="row.title || '未命名视频'" @click="openPreview(row)">{{ row.title || '未命名视频' }}</button>
                     <span v-if="mediaMeta.get(row.id)" class="video-media-meta" :title="mediaMeta.get(row.id)">
@@ -1840,8 +1849,8 @@ onBeforeUnmount(() => {
                     <el-button :icon="MoreFilled" circle aria-label="更多视频操作" title="更多视频操作" />
                     <template #dropdown>
                       <el-dropdown-menu>
-                        <el-dropdown-item v-if="row.status === 'ready' && row.duration_seconds >= 1800" command="storage" :disabled="!!estimatingVideo">预估节省空间</el-dropdown-item>
-                        <el-dropdown-item command="retranscode">重新转码</el-dropdown-item>
+                        <el-dropdown-item v-if="!row.cloud_only && row.status === 'ready' && row.duration_seconds >= 1800" command="storage" :disabled="!!estimatingVideo">预估节省空间</el-dropdown-item>
+                        <el-dropdown-item v-if="!row.cloud_only" command="retranscode">重新转码</el-dropdown-item>
                         <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
                       </el-dropdown-menu>
                     </template>
@@ -1878,6 +1887,7 @@ onBeforeUnmount(() => {
       </template>
     </div>
 
+    <CloudPlayer v-if="cloudPreview" :path="cloudPreview" @close="cloudPreview = ''" />
     <VideoQuickPreview v-if="preview" :start="preview.start" :filters="preview.filters"
       :remove="doDelete" @cover="syncPreviewCover" @close="closePreview" />
 
@@ -2237,7 +2247,8 @@ onBeforeUnmount(() => {
             <CompressionResult :result="detail.metadata.compression" />
           </el-form-item>
           <el-form-item label="播放预览">
-          <div class="play-preview">
+          <el-button v-if="detail.cloud_only" type="primary" plain @click="openPreview(detail)">预览 115 云端视频</el-button>
+          <div v-else class="play-preview">
             <div class="play-actions">
               <el-button
                 v-if="detail.type === 'av'"

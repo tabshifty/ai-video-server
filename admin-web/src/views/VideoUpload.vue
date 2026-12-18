@@ -1,4 +1,5 @@
 <script setup>
+import CloudPicker from '../components/CloudPicker.vue'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, UploadFilled } from '@element-plus/icons-vue'
@@ -19,6 +20,7 @@ import { sha256File } from '../utils/hash'
 import { createRemoteSuggestionLoader, mergeRemoteStringOptions, mergeRemoteValueOptions } from './videoUpload.remote'
 import { buildTitleFromFilename } from './videoUpload.filename'
 
+const cloudPicker = ref(null)
 const uploadFileList = ref([])
 const uploadRef = ref(null)
 const progress = ref(0)
@@ -593,8 +595,12 @@ onMounted(() => {
 
 <template>
   <Layout>
+    <CloudPicker ref="cloudPicker" />
     <div class="page-shell upload-page" data-density="form">
-      <p class="page-context-note">选择文件与媒体类型，补充关联信息后开始上传。</p>
+      <div class="drive-entry">
+        <p class="page-context-note">选择文件与媒体类型，补充关联信息后开始上传。</p>
+        <el-button type="primary" plain :disabled="uploading" @click="cloudPicker.open()">从 115 网盘选择</el-button>
+      </div>
 
       <SectionCard>
         <template #title>文件与基础信息</template>
@@ -787,6 +793,7 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.drive-entry { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap }
 .upload-page {
   padding-bottom: var(--space-1);
 }

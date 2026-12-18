@@ -36,6 +36,7 @@ const emit = defineEmits(['update:modelValue', 'submitted', 'closed'])
 const PREVIEW_PAGE_SIZE = 10
 
 const form = reactive({
+  cloudOnly: false,
   titleMode: 'filename',
   uniformTitle: '',
   videoType: 'short',
@@ -88,6 +89,7 @@ function statusLabel(item) {
   if (!status) {
     return item.forced ? '强制放行' : '新提交'
   }
+  if (form.cloudOnly && !isShortType.value) return '已有任务，保留原方式'
   switch (status.status) {
     case 'completed':
       return '已下载·待入库'
@@ -119,6 +121,7 @@ function clearForce() {
 }
 
 function resetForm() {
+  form.cloudOnly = false
   form.titleMode = 'filename'
   form.uniformTitle = ''
   form.videoType = 'short'
@@ -308,11 +311,16 @@ async function submit() {
   errorMessage.value = ''
   try {
     const payload = buildEd2kIngestPayload({ links: items.value, form })
+    if (!isShortType.value && form.cloudOnly) payload.cloud_only = true
     if (props.forum) payload.post_id = props.forum.id
     const data = await createCloudIngestBatch(payload)
     if (props.forum) {
       emit('submitted', { result: data, preset: { ...form } })
       closeDialog()
+      return
+    }
+    if (payload.cloud_only && !data?.batch?.id) {
+      errorMessage.value = data?.items?.find(item => item.message)?.message || '没有新任务，请检查已存在的任务或链接。'
       return
     }
     const summary = data?.summary || {}
@@ -409,6 +417,13 @@ async function submit() {
               :value="option.value"
             />
           </el-select>
+        </el-form-item>
+        <el-form-item v-if="!isShortType" label="存储方式">
+          <el-radio-group v-model="form.cloudOnly">
+            <el-radio-button :value="false">本地入库</el-radio-button>
+            <el-radio-button :value="true">115 云端入库</el-radio-button>
+          </el-radio-group>
+          <div v-if="form.cloudOnly">新任务完成后保留在网盘，不下载到本地、不刮削。已有任务保留原方式。</div>
         </el-form-item>
         <el-form-item v-if="isAVType" label="AV 地区">
           <el-radio-group v-model="form.siteCategory" aria-label="AV 地区">

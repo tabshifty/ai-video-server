@@ -40,6 +40,7 @@ func NewCloudDownloadRepository(pool *pgxpool.Pool) *CloudDownloadRepository {
 const cloudDownloadSelect = `
 SELECT
     t.id,
+    t.cloud_only,
     t.post_id,
     COALESCE(p.title, ''),
     t.source,
@@ -79,7 +80,7 @@ func scanCloudDownload(row interface{ Scan(...any) error }) (models.CloudDownloa
 	var task models.CloudDownloadTask
 	err := row.Scan(
 		&task.ID,
-		&task.PostID,
+		&task.CloudOnly, &task.PostID,
 		&task.PostTitle,
 		&task.Source,
 		&task.Protocol,
@@ -125,10 +126,10 @@ func (r *CloudDownloadRepository) CreateOrGet(ctx context.Context, task models.C
 		source = models.CloudDownloadSourceForumPost
 	}
 	tag, err := r.pool.Exec(ctx, `
-INSERT INTO cloud_download_tasks (post_id, source, protocol, info_hash, source_url, declared_name, declared_size, status, created_by)
-VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, $8, $9)
+INSERT INTO cloud_download_tasks (post_id, source, protocol, info_hash, source_url, declared_name, declared_size, status, created_by,cloud_only,ingest_batch_id,ingest_title,ingest_forced)
+VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, $8, $9, $10, $11, NULLIF($12, ''), $13)
 ON CONFLICT (info_hash) DO NOTHING`,
-		task.PostID, source, task.Protocol, task.InfoHash, task.SourceURL, task.DeclaredName, task.DeclaredSize, task.Status, task.CreatedBy)
+		task.PostID, source, task.Protocol, task.InfoHash, task.SourceURL, task.DeclaredName, task.DeclaredSize, task.Status, task.CreatedBy, task.CloudOnly, task.IngestBatchID, task.IngestTitle, task.IngestForced)
 	if err != nil {
 		return models.CloudDownloadTask{}, false, fmt.Errorf("insert cloud download task: %w", err)
 	}

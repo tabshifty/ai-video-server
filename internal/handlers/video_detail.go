@@ -25,5 +25,8 @@ func (a *API) VideoDetail(c *gin.Context) {
 		return
 	}
 	detail.PlayURL = utils.VideoPlayURL(detail.ID)
+	if detail.CloudOnly {
+		detail.PlayURL = "/api/v1/videos/" + detail.ID.String() + "/cloud/index.m3u8"
+	}
 	ok(c, detail)
 }
