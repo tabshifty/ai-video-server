@@ -254,6 +254,15 @@ func loadPlaylist(ctx context.Context, s *Session, f DriveFile) (*Playlist, erro
 
 // Read 使用服务端持有的文件身份和分片序号。每次取片前校验账号，失效只重取一次。
 func (d *Drive) Read(ctx context.Context, f DriveFile, index int) (*Playlist, []byte, error) {
+	return d.read(ctx, f, index, false)
+}
+
+// ReadPlayback 在取片并发限制内按需修正音频。转本地仍使用原始输入。
+func (d *Drive) ReadPlayback(ctx context.Context, f DriveFile, index int) (*Playlist, []byte, error) {
+	return d.read(ctx, f, index, true)
+}
+
+func (d *Drive) read(ctx context.Context, f DriveFile, index int, playback bool) (*Playlist, []byte, error) {
 	if !f.Valid() || index < -1 {
 		return nil, nil, errMedia
 	}
@@ -298,6 +307,9 @@ func (d *Drive) Read(ctx context.Context, f DriveFile, index int) (*Playlist, []
 			var err error
 			data, err = fetchMedia(ctx, s, p.Parts[index], true)
 			if err == nil && len(data) >= 188 && data[0] == 0x47 {
+				if playback {
+					data = correctAudioClock(ctx, data)
+				}
 				return nil
 			}
 			if ctx.Err() != nil {

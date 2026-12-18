@@ -91,7 +91,7 @@ func (a *API) drivePart(c *gin.Context, file cloud.DriveFile) {
 		}
 		idx = n
 	}
-	p, b, err := a.drive.Read(c.Request.Context(), file, idx)
+	p, b, err := a.drive.ReadPlayback(c.Request.Context(), file, idx)
 	if err != nil {
 		c.Status(502)
 		return
