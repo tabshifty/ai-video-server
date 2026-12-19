@@ -829,6 +829,8 @@ private fun AvDetailOverview(
     onOpenActor: (String) -> Unit,
 ) {
     val actionSpecs = buildDetailActionSpecs(detail.userState)
+    val facts = avProfileFacts(detail.av)
+    val tags = avProfileTags(detail.av?.get("tags"), detail.tags)
 
     Column(
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -854,9 +856,17 @@ private fun AvDetailOverview(
                 AvSectionTitle("作品信息")
                 AvInfoRow(label = "标题", value = heroModel.secondaryTitle)
                 AvInfoRow(label = "番号", value = heroModel.primaryText)
-                AvInfoRow(label = "时长", value = formatDurationHms(detail.duration))
-                heroModel.releaseDate?.let {
-                    AvInfoRow(label = "发布时间", value = it)
+                if (detail.duration > 0) {
+                    AvInfoRow(label = "视频时长", value = formatDurationHms(detail.duration))
+                }
+                if ("发行日期" !in facts) {
+                    heroModel.releaseDate?.let { AvInfoRow(label = "发布时间", value = it) }
+                }
+                facts.forEach { (label, value) ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(label, Modifier.width(76.dp), color = AppChrome.TextMuted, style = MaterialTheme.typography.bodyMedium)
+                        Text(value, Modifier.weight(1f), color = AppChrome.TextPrimary, style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
             }
         }
@@ -916,7 +926,7 @@ private fun AvDetailOverview(
             }
         }
 
-        if (detail.tags.orEmpty().isNotEmpty()) {
+        if (tags.isNotEmpty()) {
             Surface(
                 color = AppChrome.Surface,
                 shape = AppChrome.CardShape,
@@ -932,7 +942,7 @@ private fun AvDetailOverview(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        detail.tags.orEmpty().forEach { tag ->
+                        tags.forEach { tag ->
                             Surface(
                                 color = AppChrome.SurfaceStrong,
                                 shape = AppChrome.PillShape,

@@ -11,6 +11,33 @@ import org.junit.Test
 
 class AvDetailPresentationTest {
     @Test
+    fun avFactsKeepReleaseAndDistributionSeparate() {
+        val series = "系列".repeat(100)
+        val facts = avProfileFacts(mapOf(
+            "studio" to "  片商甲 ", "publisher" to "发行方", "series" to series,
+            "directors" to "导演甲、导演乙", "rating" to "4.6/5", "runtime" to "120",
+            "release_date" to "2026-04-01", "distribution_date" to "2026-03-12",
+        ))
+        assertEquals("片商甲", facts["片商"])
+        assertEquals("发行方", facts["发行商"])
+        assertEquals(series, facts["系列"])
+        assertEquals("导演甲、导演乙", facts["导演"])
+        assertEquals("4.6/5", facts["评分"])
+        assertEquals("120 分钟", facts["作品时长"])
+        assertEquals("2026-04-01", facts["发行日期"])
+        assertEquals("2026-03-12", facts["上架日期"])
+    }
+
+    @Test
+    fun avFactsSkipMissingFieldsAndKeepLocalTags() {
+        assertTrue(avProfileFacts(null).isEmpty())
+        assertTrue(avProfileFacts(mapOf("runtime" to "0", "series" to " ", "title" to "旧标题")).isEmpty())
+        assertTrue(avProfileFacts(mapOf("runtime" to "无效", "rating" to "0/5")).isEmpty())
+        assertEquals(listOf("本地", "标签"), avProfileTags("本地、标签、 ", listOf(" 本地 ")))
+        assertEquals(listOf("本地"), avProfileTags(null, listOf("本地")))
+    }
+
+    @Test
     fun sharedProfileKeepsPlaybackIdentity() {
         val detail = VideoDetailDto(id = "original", title = "旧标题", av = mapOf("title" to "影片标题", "code" to "ABC-123"))
         val hero = buildAvDetailHeroModel(detail)
