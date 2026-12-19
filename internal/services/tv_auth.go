@@ -494,3 +494,10 @@ func min(a, b int) int {
 }
 
 var _ tvAuthRepository = (*repository.VideoRepository)(nil)
+
+func (s *AppService) TVAVCards(ctx context.Context, user uuid.UUID, filter models.TVAVFilter, page, size int) (models.PageResult[models.TvCatalogWallItemDto], error) {
+	sort := normalizeTVCatalogWallSort(filter.SortBy, filter.SortOrder)
+	filter.SortBy, filter.SortOrder = sort.By, sort.Order
+	items, total, err := s.repo.TVAVCards(ctx, user, filter, size, (page-1)*size)
+	return buildTVCatalogWallPayload(page, size, total, items), err
+}

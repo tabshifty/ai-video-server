@@ -129,6 +129,11 @@ data class TvCatalogWallItemDto(
     @SerializedName("backdrop_url") val backdropUrl: String? = null,
     @SerializedName("video_id") val videoId: String? = null,
     @SerializedName("progress_percent") val progressPercent: Int = 0,
+    @SerializedName("actors") val actors: String? = null,
+    @SerializedName("duration") val duration: Int = 0,
+    @SerializedName("quality") val quality: String? = null,
+    @SerializedName("release_date") val releaseDate: String? = null,
+    @SerializedName("is_favorited") val favorited: Boolean = false,
 )
 
 data class TvAuthSessionCreateRequest(

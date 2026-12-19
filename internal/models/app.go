@@ -190,6 +190,10 @@ type TvHomeVideoDto struct {
 	ProgressPercent int    `json:"progress_percent,omitempty"`
 }
 
+type TVAVFilter struct {
+	Tab, Query, Filter, SortBy, SortOrder string
+}
+
 type TvCatalogWallItemDto struct {
 	ID              string `json:"id"`
 	Type            string `json:"type"`
@@ -199,6 +203,11 @@ type TvCatalogWallItemDto struct {
 	BackdropURL     string `json:"backdrop_url"`
 	VideoID         string `json:"video_id,omitempty"`
 	ProgressPercent int    `json:"progress_percent,omitempty"`
+	Actors          string `json:"actors,omitempty"`
+	Duration        int    `json:"duration,omitempty"`
+	Quality         string `json:"quality,omitempty"`
+	ReleaseDate     string `json:"release_date,omitempty"`
+	Favorited       bool   `json:"is_favorited,omitempty"`
 }
 
 type TvSearchPayload struct {

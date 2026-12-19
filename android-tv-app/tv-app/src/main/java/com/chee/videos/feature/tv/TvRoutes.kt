@@ -52,3 +52,7 @@ internal fun encodeTvRouteSegment(value: String): String {
     return URLEncoder.encode(value.trim(), StandardCharsets.UTF_8.toString())
         .replace("+", "%20")
 }
+
+internal fun buildTvCatalogItemRoute(id: String, type: String): String =
+    if (normalizeTvLongFormVideoType(type) == "av") buildTvLongFormPlayerRoute(id, "av")
+    else buildTvLongFormDetailRoute(id, type)

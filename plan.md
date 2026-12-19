@@ -1,5 +1,26 @@
 # plan.md
 
+## 2026-12-19 18:56 +0800 完成 TV 端 A 版片库复验
+- TvAvCatalog.kt 将遥控器确认键统一在松开时分派，短按播放、长按收藏。TvAvCatalogViewModel.kt 兼容只返回 id 的旧海报墙。纳入 TV 工程、TV 片库服务与测试、CONTEXT.md 和 plan.md，保留已有 docs/examples/ 不纳入。
+- TV 单测 547 项通过，调试包两种架构构建成功。隔离 Android 35 模拟器连接本地新旧模拟接口，验证 18+ 入口、海报 404 与空地址、缺简介、跨页焦点、一次长按仅切换一次收藏、短按直接播放及返回、发售时间排序和旧服务端提示。未连接真实片库、未部署或在实体电视测试。
+
+## 2026-12-19 18:50 +0800 完成 TV 端双列卡片并检查遥控操作
+- TV 版本 155 / 0.1.155，接入 TvAvCatalog、TvAvCatalogViewModel、视频仓库与路由。全量 TV 单测与 assembleDebug 通过。
+- 1920×1080 Android 模拟器配合模拟接口，核对缺失资料、404 海报、单击播放和跨页返回。发现长按确认被识别为播放，待修正。
+
+## 2026-12-19 18:42 +0800 接入按账号查询的 AV 卡片数据
+- internal/handlers/tv.go、internal/services/tv_auth.go、internal/models/app.go、internal/repository/tv_av.go 为独立的 AV 卡片视图增加关键词、片单、画质与缺失资料筛选，按视频 ID 稳定分页。未绑定资料时仍返回视频，原海报墙查询不变。
+- PostgreSQL 临时表用例通过，go test ./... -count=1 与 go vet ./... 通过。待接入 TV。
+
+## 2026-12-19 18:39 +0800 补齐 TV 片库的边界用例
+- internal/repository/tv_av_test.go 以 PostgreSQL 临时表覆盖有无共享资料、未就绪视频、账号隔离与筛选排序。TvAvCatalogTest.kt 覆盖占位、播放标识与奇数末行焦点。
+- Go 与 Android 定向测试确认新查询和映射函数尚未实现，待接入后复验。
+
+## 2026-12-19 18:37 +0800 将选定的 A 版接入 TV 端 AV 片库
+- 设计依据为独立分支 codex/tv-av-h5-prototype 的 388f168。18+ 入口打开全屏双列卡片，复用 TV 海报墙路由和播放器。海报缺失或加载失败保留占位，简介缺失保留等高信息区。应用内不包含原型切换器或演示数据。
+- 在 internal 的 TV 片库接口增加 AV 卡片查询，按账号取得收藏与进度，关联可选共享资料，保留未绑定影片和原海报墙契约。android-tv-app 接入分页、排序、筛选、搜索、直接播放和返回焦点，递增 TV 版本，更新 CONTEXT.md。
+- 待验证缺失资料、用户隔离、筛选与排序，执行 TV 单测与调试构建、Go 测试和代码复核。
+
 ## 2026-12-19 16:56 +0800 完成管理端 AV 刮削布局与窄屏复验
 - 仅提交 admin-web/src/views/AVManualScrape.vue、precisionOpsRollout.spec.js、admin-web/src/components/AVNetworkSettings.vue、AVSiteSession.vue、CONTEXT.md 和 plan.md。消除列表外溢，窄屏改用单栏和图标配置入口，站点限速提示跟随对应字段，步骤圆角使用主题变量。未纳入既有 docs/examples/。
 - 管理端 npm test 991 项与 npm run build 通过，构建保留包体积提示。Chrome 模拟接口覆盖 320 至 1440 像素的长文本、识别、站点与会话、键盘选择、保存、空结果、手动输入和待确认回填，未发现容器横向溢出。未访问真实站点或写入视频。

@@ -28,6 +28,7 @@ import com.chee.videos.core.player.PlaybackProfileResolver
 import com.chee.videos.core.util.UrlBuilder
 import javax.inject.Inject
 import javax.inject.Singleton
+import okhttp3.HttpUrl.Companion.toHttpUrl
 
 @Singleton
 class VideoRepository @Inject constructor(
@@ -191,10 +192,17 @@ class VideoRepository @Inject constructor(
         pageSize: Int = 24,
         sortBy: String = "added",
         sortOrder: String = "desc",
+        avCards: TvAvCardsQuery? = null,
     ): Result<TvCatalogWallPayload> {
         return callWithAuth { baseUrl, bearer ->
+            val endpoint = UrlBuilder.tvCatalogWall(baseUrl)
             api.tvCatalogWall(
-                url = UrlBuilder.tvCatalogWall(baseUrl),
+                url = if (avCards == null) endpoint else endpoint.toHttpUrl().newBuilder()
+                    .addQueryParameter("view", "cards")
+                    .addQueryParameter("tab", avCards.tab)
+                    .addQueryParameter("q", avCards.keyword)
+                    .addQueryParameter("filter", avCards.filter)
+                    .build().toString(),
                 authorization = bearer,
                 kind = kind.trim(),
                 page = page,
@@ -448,3 +456,5 @@ class VideoRepository @Inject constructor(
         return Result.success(data)
     }
 }
+
+data class TvAvCardsQuery(val tab: String, val keyword: String, val filter: String)

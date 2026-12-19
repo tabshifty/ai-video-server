@@ -82,6 +82,7 @@ import com.chee.videos.feature.tv.TvShortFeedScreen
 import com.chee.videos.feature.tv.TvScreensaverHost
 import com.chee.videos.feature.tv.LocalTvScreensaverController
 import com.chee.videos.feature.tv.buildTvCatalogWallRoute
+import com.chee.videos.feature.tv.buildTvCatalogItemRoute
 import com.chee.videos.feature.tv.buildTvLongFormDetailRoute
 import com.chee.videos.feature.tv.buildTvLongFormPlayerRoute
 import com.chee.videos.feature.tv.buildTvRemotePlaybackRoute
@@ -253,7 +254,7 @@ private fun TvAuthenticatedNav(
                             baseUrl = baseUrl,
                             onPlayDrama = { navController.navigate(buildTvDramaPlayerRoute(it)) },
                             onOpenLongForm = { videoId, videoType ->
-                                navController.navigate(buildTvLongFormDetailRoute(videoId, videoType))
+                                navController.navigate(buildTvCatalogItemRoute(videoId, videoType))
                             },
                             onPlayLongForm = { videoId, videoType ->
                                 navController.navigate(buildTvLongFormPlayerRoute(videoId, videoType))
@@ -282,6 +283,19 @@ private fun TvAuthenticatedNav(
                             },
                         ),
                     ) {
+                        if (it.arguments?.getString(TvCatalogWallKindArg) == "av") {
+                            val leave = {
+                                homeMenuFocusTarget = TvHomeMenuItem.Adult
+                                navController.popBackStack()
+                                Unit
+                            }
+                            BackHandler(onBack = leave)
+                            com.chee.videos.feature.tv.TvAvCatalog(
+                                baseUrl = baseUrl, accessToken = accessToken, onBack = leave,
+                                onPlay = { id -> navController.navigate(buildTvLongFormPlayerRoute(id, "av")) },
+                            )
+                            return@composable
+                        }
                         CompositionLocalProvider(LocalTvAnimatedContentScope provides this@composable) {
                             com.chee.videos.feature.tv.TvPosterWallScreen(
                                 baseUrl = baseUrl,

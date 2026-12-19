@@ -262,7 +262,9 @@ fun TvCatalogScreen(
             selectedMenu = uiState.selectedMenu,
             menuFocusRequesters = menuFocusRequesters,
             onSelect = { item ->
-                if (item == uiState.selectedMenu) {
+                if (item == TvHomeMenuItem.Adult) {
+                    onOpenCatalogWall("av", "AV 片库")
+                } else if (item == uiState.selectedMenu) {
                     if (!uiState.loading && !enterContent()) focusManager.moveFocus(FocusDirection.Right)
                 } else {
                     viewModel.selectMenu(item)
