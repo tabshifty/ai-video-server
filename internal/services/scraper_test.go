@@ -1,6 +1,7 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -824,7 +825,7 @@ func TestScrapeAVUploadCodeFirstAndActorSync(t *testing.T) {
 `))
 		case "/covers/abp123.jpg", "/thumbs/abp123.jpg", "/covers/random999.jpg", "/thumbs/random999.jpg":
 			w.Header().Set("Content-Type", "image/jpeg")
-			_, _ = w.Write([]byte("fake-image"))
+			_, _ = w.Write(testJPEGPortraitBytes(t))
 		default:
 			http.NotFound(w, r)
 		}
@@ -1266,7 +1267,7 @@ func TestConfirmAVReplacesExistingThumbnailWhenFallbackPosterIsUsable(t *testing
 `))
 		case "/thumbs/fallback.jpg":
 			w.Header().Set("Content-Type", "image/jpeg")
-			_, _ = w.Write([]byte("fake-image"))
+			_, _ = w.Write(testJPEGPortraitBytes(t))
 		default:
 			http.NotFound(w, r)
 		}
@@ -1479,9 +1480,12 @@ func TestSyncAVActorsFallsBackToTMDBAvatarWhenJavDBHasNoImage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse server url: %v", err)
 	}
-	svc.avHTTPClient = &http.Client{
+	svc.httpClient = &http.Client{
 		Timeout: 2 * time.Second,
 		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if _, ok := req.Context().Value(avSiteKey{}).(string); ok {
+				t.Error("TMDB 不应继承 AV 站点代理")
+			}
 			if req.URL.Host == "image.tmdb.org" {
 				cloned := req.Clone(req.Context())
 				cloned.URL.Scheme = targetURL.Scheme
@@ -1712,7 +1716,7 @@ func TestConfirmAVUsesFallbackPosterWhenNoExistingThumbnail(t *testing.T) {
 `))
 		case "/thumbs/fallback.jpg":
 			w.Header().Set("Content-Type", "image/jpeg")
-			_, _ = w.Write([]byte("fake-image"))
+			_, _ = w.Write(testJPEGPortraitBytes(t))
 		default:
 			http.NotFound(w, r)
 		}
@@ -2028,7 +2032,7 @@ func TestConfirmAVBuildsMDCXDetailURLsForAdditionalSites(t *testing.T) {
 					return &http.Response{
 						StatusCode: http.StatusOK,
 						Header:     make(http.Header),
-						Body:       io.NopCloser(strings.NewReader("fake-image")),
+						Body:       io.NopCloser(bytes.NewReader(testJPEGPortraitBytes(t))),
 						Request:    req,
 					}, nil
 				}),
@@ -2199,7 +2203,7 @@ func TestConfirmAVBuildsMDCXDetailURLsForThirdBatchSites(t *testing.T) {
 					return &http.Response{
 						StatusCode: http.StatusOK,
 						Header:     make(http.Header),
-						Body:       io.NopCloser(strings.NewReader("fake-image")),
+						Body:       io.NopCloser(bytes.NewReader(testJPEGPortraitBytes(t))),
 						Request:    req,
 					}, nil
 				}),
@@ -2365,7 +2369,7 @@ func TestConfirmAVBuildsMDCXDetailURLsForFourthBatchSites(t *testing.T) {
 					return &http.Response{
 						StatusCode: http.StatusOK,
 						Header:     make(http.Header),
-						Body:       io.NopCloser(strings.NewReader("fake-image")),
+						Body:       io.NopCloser(bytes.NewReader(testJPEGPortraitBytes(t))),
 						Request:    req,
 					}, nil
 				}),
@@ -2551,7 +2555,7 @@ func TestConfirmAVBuildsMDCXDetailURLsForFifthBatchSites(t *testing.T) {
 					return &http.Response{
 						StatusCode: http.StatusOK,
 						Header:     make(http.Header),
-						Body:       io.NopCloser(strings.NewReader("fake-image")),
+						Body:       io.NopCloser(bytes.NewReader(testJPEGPortraitBytes(t))),
 						Request:    req,
 					}, nil
 				}),

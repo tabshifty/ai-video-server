@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -20,12 +21,6 @@ var (
 	javDBActorFieldBlockRe   = regexp.MustCompile(`(?is)<span[^>]*>\s*<strong[^>]*>(?:演員|演员|Actress|Actor)[^<]*</strong>(.*?)</span>`)
 	javDBInlineActorNameRe   = regexp.MustCompile(`(?is)<a[^>]*href=["'][^"']*/actors/[^"']+["'][^>]*>(.*?)</a>`)
 	javDBFemaleActorNameRe   = regexp.MustCompile(`(?is)<strong[^>]*class=["'][^"']*(?:female|male)[^"']*["'][^>]*>.*?</strong>(.*?)</span>`)
-	javBusMovieBoxHrefRe     = regexp.MustCompile(`(?is)<a[^>]*class=["'][^"']*movie-box[^"']*["'][^>]*href=["']([^"']+)["']`)
-	javBusTitleRe            = regexp.MustCompile(`(?is)<h3[^>]*>(.*?)</h3>`)
-	javBusCodeFieldRe        = regexp.MustCompile(`(?is)(?:識別碼|识别码|識別码|番号|ID)[^<]{0,12}</span>\s*([^<\s]+)`)
-	javBusCoverHrefRe        = regexp.MustCompile(`(?is)<a[^>]*class=["'][^"']*bigImage[^"']*["'][^>]*href=["']([^"']+)["']`)
-	javBusReleaseFieldRe     = regexp.MustCompile(`(?is)(?:發行日期|发行日期|発売日|Release Date)[^<]{0,20}</span>\s*([^<]+)`)
-	javBusActorNameRe        = regexp.MustCompile(`(?is)<div[^>]*class=["'][^"']*star-name[^"']*["'][^>]*>\s*<a[^>]*>(.*?)</a>`)
 	javBusExternalIDPathRe   = regexp.MustCompile(`(?i)/([a-z0-9][a-z0-9._-]*)/?$`)
 	javLibrarySearchLinkRe   = regexp.MustCompile(`(?is)<a[^>]*href=["']([^"']*\?v=jav[^"']+)["'][^>]*`)
 	javLibraryTitleRe        = regexp.MustCompile(`(?is)<div[^>]*id=["']video_title["'][^>]*>.*?<h3[^>]*>\s*<a[^>]*>(.*?)</a>\s*</h3>`)
@@ -185,7 +180,7 @@ func (r *avScrapeRunContext) addError(err error) {
 	if err == nil {
 		return
 	}
-	msg := strings.TrimSpace(err.Error())
+	msg := avSiteFailure(err)
 	if msg == "" {
 		return
 	}
@@ -312,15 +307,16 @@ func (s *ScraperService) searchAVCandidatesWithTrace(ctx context.Context, keywor
 		limit = avPreviewLimitDefault
 	}
 
-	targetCode := extractAVCode(normalizedKeyword)
+	targetCode := OriginalAVCode(keyword)
+	if targetCode == "" {
+		targetCode = extractAVCode(normalizedKeyword)
+	}
 	run := newAVScrapeRunContext(normalizedKeyword, targetCode)
 	queries := buildAVSearchQueries(normalizedKeyword, targetCode)
 	if len(queries) == 0 {
 		return nil, run.toMap(), fmt.Errorf("av keyword is required")
 	}
-	for _, query := range queries {
-		run.addSearchQuery(query)
-	}
+	queried := map[string][]string{}
 
 	crawlers, err := s.resolveAVCrawlersForPlan(plan)
 	if err != nil {
@@ -364,7 +360,10 @@ func (s *ScraperService) searchAVCandidatesWithTrace(ctx context.Context, keywor
 	for _, crawler := range crawlers {
 		ctx = avSiteContext(ctx, crawler.Name())
 		run.setSource(crawler.Name())
-		crawlerQueries := queries
+		crawlerQueries := AVSearchQueriesForSite(crawler.Name(), keyword, targetCode)
+		if len(crawlerQueries) == 0 {
+			crawlerQueries = queries
+		}
 		if crawler.Name() == "theporndb" && strings.TrimSpace(plan.FilePath) != "" && strings.ContainsAny(strings.TrimSpace(plan.FilePath), `/\`) {
 			crawlerQueries = []string{strings.TrimSpace(plan.FilePath)}
 		}
@@ -402,15 +401,35 @@ func (s *ScraperService) searchAVCandidatesWithTrace(ctx context.Context, keywor
 			if len(raw) >= rawLimit {
 				break
 			}
+			term := query
+			if query == plan.FilePath && plan.FilePath != "" {
+				term = "原始文件名"
+			}
+			run.addSearchQuery(term)
+			queried[crawler.Name()] = append(queried[crawler.Name()], term)
 			hits, err := crawler.SearchCandidates(ctx, run, query, limit)
 			if err != nil {
 				run.addError(err)
 				if firstErr == nil || isPreferredAVScrapeError(err, firstErr) {
 					firstErr = err
 				}
+				if !errors.Is(err, errAVNotFound) {
+					break
+				}
 				continue
 			}
+			if crawler.Name() != "theporndb" || plan.RequireEvidence || plan.RawOnly {
+				hits = avEvidence(hits, targetCode)
+			} else if plan.SiteCategory != avSiteCategoryWestern && targetCode != "" {
+				for i := range hits {
+					if avNumberMatch(hits[i].Code, targetCode) != avMatchExact {
+						hits[i].Raw = cloneMetadataMap(hits[i].Raw)
+						hits[i].Raw["match_reason"] = "待人工确认"
+					}
+				}
+			}
 			for _, hit := range hits {
+				sanitizeAVCandidate(&hit)
 				if len(raw) >= rawLimit {
 					break
 				}
@@ -425,19 +444,28 @@ func (s *ScraperService) searchAVCandidatesWithTrace(ctx context.Context, keywor
 				seen[key] = struct{}{}
 				raw = append(raw, hit)
 			}
+			if len(hits) > 0 && targetCode != "" {
+				break
+			}
 		}
 	}
 
 	raw = prioritizeAVCandidatesByCode(raw, targetCode)
 	if len(raw) == 0 {
-		if firstErr != nil {
+		if firstErr != nil && !errors.Is(firstErr, errAVNotFound) {
 			return nil, run.toMap(), firstErr
 		}
 		return nil, run.toMap(), nil
 	}
 
-	if plan.RawOnly {
-		return raw, run.toMap(), nil
+	review := avReviewReason(raw)
+	if plan.RawOnly || review != "" && plan.SiteCategory != avSiteCategoryWestern {
+		trace := run.toMap()
+		trace["site_queries"] = queried
+		if review != "" {
+			trace["review_reason"] = review
+		}
+		return raw, trace, nil
 	}
 	final := append([]avScrapeCandidate(nil), raw...)
 	if merged, ok := mergeAVCandidatesByField(raw, targetCode, normalizedKeyword); ok {
@@ -465,6 +493,7 @@ func (s *ScraperService) searchAVCandidatesWithTrace(ctx context.Context, keywor
 		run.setMatch(reason, final[0].Code)
 	}
 	trace := run.toMap()
+	trace["site_queries"] = queried
 	trace["sources"] = collectAVCandidateSources(final)
 	trace["site_category"] = plan.SiteCategory
 	trace["recommended_source"] = plan.RecommendedSource
@@ -494,7 +523,7 @@ func isPreferredAVScrapeError(candidate, current error) bool {
 	if candidate == nil {
 		return false
 	}
-	if current == nil {
+	if current == nil || errors.Is(current, errAVNotFound) {
 		return true
 	}
 	candidateText := strings.ToLower(candidate.Error())
@@ -883,24 +912,7 @@ func matchAVCrawlerDetailURL(name, host, path string, query url.Values) bool {
 }
 
 func buildAVSearchQueries(keyword, code string) []string {
-	queries := make([]string, 0, 3)
-	code = strings.TrimSpace(code)
-	keyword = strings.TrimSpace(keyword)
-	if code != "" {
-		queries = append(queries, code)
-		if compact := normalizeAVCodeForCompare(code); compact != "" {
-			queries = appendUniqueString(queries, compact)
-		}
-	}
-	if keyword != "" {
-		queries = appendUniqueString(queries, keyword)
-	}
-	if code != "" {
-		if fallback := strings.ReplaceAll(code, "-", " "); fallback != "" {
-			queries = appendUniqueString(queries, fallback)
-		}
-	}
-	return queries
+	return AVSearchQueriesForSite("", keyword, code)
 }
 
 func scoreAVCandidate(candidate avScrapeCandidate, targetCode, keyword string) (int, string) {
@@ -975,11 +987,8 @@ func (c *javDBAVCrawler) SearchCandidates(ctx context.Context, run *avScrapeRunC
 	if err != nil {
 		return nil, err
 	}
-	if err := validateJavDBSearchPage(content, searchURL); err != nil {
-		return nil, err
-	}
 
-	hits := c.parseSearchHits(content, query, limit)
+	hits := c.parseSearchHits(content, chooseStr(run.trace.TargetCode, query), limit)
 	if len(hits) == 0 {
 		run.addStep("no search result for query=%s", query)
 		return nil, nil
@@ -987,13 +996,19 @@ func (c *javDBAVCrawler) SearchCandidates(ctx context.Context, run *avScrapeRunC
 
 	out := make([]avScrapeCandidate, 0, len(hits))
 	seen := map[string]struct{}{}
+	var detailErr error
 	for _, hit := range hits {
-		if len(out) >= limit {
-			break
-		}
 		candidate, err := c.FetchByDetailURL(ctx, run, hit.DetailURL)
 		if err != nil {
 			run.addError(err)
+			detailErr = err
+			continue
+		}
+		if candidate.Title == "" || (run.trace.TargetCode != "" && candidate.Code == "") {
+			detailErr = errAVParse
+			continue
+		}
+		if hit.Code != "" && avNumberMatch(candidate.Code, hit.Code) != avMatchExact {
 			continue
 		}
 		if candidate.ExternalID == "" {
@@ -1001,6 +1016,9 @@ func (c *javDBAVCrawler) SearchCandidates(ctx context.Context, run *avScrapeRunC
 		}
 		if candidate.ExternalID == "" {
 			candidate.ExternalID = extractJavDBVideoID(candidate.DetailURL)
+		}
+		if len(hits) > 1 && avNumberMatch(hit.Code, run.trace.TargetCode) == avMatchLoose {
+			candidate.Raw["match_reason"] = "待人工确认"
 		}
 		candidate.Source = c.Name()
 		key := avCandidateIdentityKey(candidate)
@@ -1012,6 +1030,9 @@ func (c *javDBAVCrawler) SearchCandidates(ctx context.Context, run *avScrapeRunC
 		}
 		seen[key] = struct{}{}
 		out = append(out, candidate)
+	}
+	if len(out) == 0 {
+		return nil, detailErr
 	}
 	return out, nil
 }
@@ -1051,73 +1072,6 @@ func (c *javDBAVCrawler) buildSearchURL(query string) string {
 	q.Set("q", strings.TrimSpace(query))
 	q.Set("locale", "zh")
 	return fmt.Sprintf("%s/search?%s", baseURL, q.Encode())
-}
-
-func (c *javDBAVCrawler) parseSearchHits(content string, query string, limit int) []avSearchHit {
-	if limit <= 0 {
-		limit = avPreviewLimitDefault
-	}
-	matches := javDBVideoAnchorRe.FindAllStringSubmatch(content, -1)
-	if len(matches) == 0 {
-		return nil
-	}
-	baseURL := c.baseURL()
-	out := make([]avSearchHit, 0, limit)
-	exactMatches := make([]avSearchHit, 0, limit)
-	fuzzyMatches := make([]avSearchHit, 0, limit)
-	seen := map[string]struct{}{}
-	upperQuery := strings.ToUpper(strings.TrimSpace(query))
-	cleanQuery := normalizeJavDBSearchCompare(query)
-	for _, match := range matches {
-		if len(match) < 2 {
-			continue
-		}
-		detailURL := toAbsoluteURL(baseURL, strings.TrimSpace(match[1]))
-		externalID := extractJavDBVideoID(match[1])
-		if externalID == "" {
-			externalID = extractJavDBVideoID(detailURL)
-		}
-		key := strings.TrimSpace(externalID)
-		if key == "" {
-			key = strings.ToLower(strings.TrimSpace(detailURL))
-		}
-		if key == "" {
-			continue
-		}
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
-		hit := avSearchHit{DetailURL: detailURL, ExternalID: externalID}
-		out = append(out, hit)
-
-		text := ""
-		if len(match) > 2 {
-			text = strings.ToUpper(normalizeWhitespace(stripHTMLText(match[2])))
-		}
-		switch {
-		case upperQuery != "" && strings.Contains(text, upperQuery):
-			exactMatches = append(exactMatches, hit)
-		case cleanQuery != "" && strings.Contains(normalizeJavDBSearchCompare(text), cleanQuery):
-			fuzzyMatches = append(fuzzyMatches, hit)
-		}
-	}
-	if len(exactMatches) > 0 {
-		if len(exactMatches) > limit {
-			return exactMatches[:limit]
-		}
-		return exactMatches
-	}
-	if len(fuzzyMatches) > 0 {
-		if len(fuzzyMatches) > limit {
-			return fuzzyMatches[:limit]
-		}
-		return fuzzyMatches
-	}
-	if len(out) > limit {
-		return out[:limit]
-	}
-	return out
 }
 
 func (c *javDBAVCrawler) postProcess(candidate *avScrapeCandidate) {
@@ -1162,56 +1116,6 @@ func (c *javBusAVCrawler) Name() string {
 	return "javbus"
 }
 
-func (c *javBusAVCrawler) SearchCandidates(ctx context.Context, run *avScrapeRunContext, query string, limit int) ([]avScrapeCandidate, error) {
-	query = strings.TrimSpace(query)
-	if query == "" {
-		return nil, nil
-	}
-	if limit <= 0 {
-		limit = avPreviewLimitDefault
-	}
-	searchURL := c.buildSearchURL(query)
-	run.addSearchURL(searchURL)
-	run.addStep("search %s", searchURL)
-
-	content, err := c.svc.fetchAVHTML(ctx, searchURL)
-	if err != nil {
-		return nil, err
-	}
-	hits := c.parseSearchHits(content, limit)
-	if len(hits) == 0 {
-		run.addStep("no search result for query=%s", query)
-		return nil, nil
-	}
-
-	out := make([]avScrapeCandidate, 0, len(hits))
-	seen := map[string]struct{}{}
-	for _, hit := range hits {
-		if len(out) >= limit {
-			break
-		}
-		candidate, err := c.FetchByDetailURL(ctx, run, hit.DetailURL)
-		if err != nil {
-			run.addError(err)
-			continue
-		}
-		if candidate.ExternalID == "" {
-			candidate.ExternalID = strings.TrimSpace(hit.ExternalID)
-		}
-		candidate.Source = c.Name()
-		key := avCandidateIdentityKey(candidate)
-		if key == "" {
-			continue
-		}
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
-		out = append(out, candidate)
-	}
-	return out, nil
-}
-
 func (c *javBusAVCrawler) FetchByDetailURL(ctx context.Context, run *avScrapeRunContext, detailURL string) (avScrapeCandidate, error) {
 	detailURL = strings.TrimSpace(detailURL)
 	if detailURL == "" {
@@ -1226,6 +1130,9 @@ func (c *javBusAVCrawler) FetchByDetailURL(ctx context.Context, run *avScrapeRun
 	}
 	baseURL := c.baseURL()
 	candidate, fieldState := c.parser.Parse(content, detailURL, baseURL)
+	if candidate.Code == "" || candidate.Title == "" {
+		return avScrapeCandidate{}, errAVParse
+	}
 	candidate.Source = c.Name()
 	candidate.DetailURL = chooseStr(candidate.DetailURL, detailURL)
 	if candidate.ExternalID == "" {
@@ -1244,42 +1151,6 @@ func (c *javBusAVCrawler) buildSearchURL(query string) string {
 	baseURL := strings.TrimSuffix(c.baseURL(), "/")
 	q := url.PathEscape(strings.TrimSpace(query))
 	return fmt.Sprintf("%s/search/%s", baseURL, q)
-}
-
-func (c *javBusAVCrawler) parseSearchHits(content string, limit int) []avSearchHit {
-	if limit <= 0 {
-		limit = avPreviewLimitDefault
-	}
-	matches := javBusMovieBoxHrefRe.FindAllStringSubmatch(content, -1)
-	if len(matches) == 0 {
-		return nil
-	}
-	baseURL := c.baseURL()
-	out := make([]avSearchHit, 0, limit)
-	seen := map[string]struct{}{}
-	for _, match := range matches {
-		if len(out) >= limit {
-			break
-		}
-		if len(match) < 2 {
-			continue
-		}
-		detailURL := toAbsoluteURL(baseURL, strings.TrimSpace(match[1]))
-		externalID := extractJavBusVideoID(detailURL)
-		key := strings.TrimSpace(externalID)
-		if key == "" {
-			key = strings.ToLower(strings.TrimSpace(detailURL))
-		}
-		if key == "" {
-			continue
-		}
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
-		out = append(out, avSearchHit{DetailURL: detailURL, ExternalID: externalID})
-	}
-	return out
 }
 
 func (c *javBusAVCrawler) baseURL() string {
@@ -1504,6 +1375,7 @@ func (c *fc2AVCrawler) baseURL() string {
 }
 
 type avSearchHit struct {
+	Code       string
 	DetailURL  string
 	ExternalID string
 }
@@ -1527,9 +1399,7 @@ func (p *javDBDetailParser) Parse(content, detailURL, baseURL string) (avScrapeC
 	}
 
 	code := extractJavDBCodeFromDOM(root)
-	if code == "" {
-		code = extractAVCode(title)
-	}
+
 	if code == "" {
 		if mm := javDBCodeClipboardRe.FindStringSubmatch(content); len(mm) > 1 {
 			code = extractAVCode(stripHTMLText(mm[1]))
@@ -1540,9 +1410,7 @@ func (p *javDBDetailParser) Parse(content, detailURL, baseURL string) (avScrapeC
 			code = extractAVCode(stripHTMLText(mm[1]))
 		}
 	}
-	if code == "" {
-		code = extractAVCode(detailURL)
-	}
+
 	if code != "" {
 		fieldState["code"] = "filled"
 	}
@@ -1611,24 +1479,8 @@ func (p *javDBDetailParser) Parse(content, detailURL, baseURL string) (avScrapeC
 			"actors":          actors,
 		},
 	}
+	javDBExtra(root, candidate.Raw, baseURL)
 	return candidate, fieldState
-}
-
-func validateJavDBSearchPage(content string, searchURL string) error {
-	content = strings.TrimSpace(content)
-	if content == "" {
-		return nil
-	}
-	switch {
-	case strings.Contains(content, "The owner of this website has banned your access based on your browser's behaving"):
-		return fmt.Errorf("javdb 搜索被封禁：%s", searchURL)
-	case strings.Contains(content, "Due to copyright restrictions"):
-		return fmt.Errorf("javdb 搜索因版权限制被拦截：%s", searchURL)
-	case strings.Contains(strings.ToLower(content), "ray-id"):
-		return fmt.Errorf("javdb 搜索被 Cloudflare 拦截")
-	default:
-		return nil
-	}
 }
 
 func normalizeJavDBSearchCompare(value string) string {
@@ -1776,111 +1628,6 @@ func rawNodeText(node *html.Node) string {
 
 type javBusDetailParser struct{}
 
-func (p *javBusDetailParser) Parse(content, detailURL, baseURL string) (avScrapeCandidate, map[string]string) {
-	fieldState := defaultAVFieldState()
-
-	title := ""
-	if mm := javBusTitleRe.FindStringSubmatch(content); len(mm) > 1 {
-		title = stripHTMLText(mm[1])
-	}
-	if title != "" {
-		fieldState["title"] = "filled"
-	}
-
-	code := ""
-	if mm := javBusCodeFieldRe.FindStringSubmatch(content); len(mm) > 1 {
-		code = extractAVCode(stripHTMLText(mm[1]))
-	}
-	if code == "" {
-		code = extractAVCode(title)
-	}
-	if code == "" {
-		code = extractAVCode(detailURL)
-	}
-	if code != "" {
-		fieldState["code"] = "filled"
-	}
-
-	posterURL := ""
-	posterSource := ""
-	if mm := javBusCoverHrefRe.FindStringSubmatch(content); len(mm) > 1 {
-		posterURL = toAbsoluteURL(baseURL, strings.TrimSpace(mm[1]))
-		posterSource = "big_image"
-	}
-	if posterURL == "" {
-		if mm := javLibraryCoverImgRe.FindStringSubmatch(content); len(mm) > 1 {
-			posterURL = toAbsoluteURL(baseURL, strings.TrimSpace(mm[1]))
-			posterSource = "cover_img"
-		}
-	}
-	if isLikelyLogoURL(posterURL) {
-		posterURL = ""
-		posterSource = ""
-	}
-	if posterURL != "" {
-		fieldState["poster_url"] = "filled"
-	}
-
-	releaseDate := ""
-	if mm := javBusReleaseFieldRe.FindStringSubmatch(content); len(mm) > 1 {
-		releaseDate = normalizeAVDate(stripHTMLText(mm[1]))
-	}
-	if releaseDate == "" {
-		if mm := javDBGenericDateInlineRe.FindStringSubmatch(content); len(mm) > 0 {
-			releaseDate = normalizeAVDate(mm[0])
-		}
-	}
-	if releaseDate != "" {
-		fieldState["release_date"] = "filled"
-	}
-
-	overview := ""
-	overviewSource := ""
-	if mm := javDBDescriptionMetaRe.FindStringSubmatch(content); len(mm) > 1 {
-		overview = stripHTMLText(mm[1])
-		overviewSource = "meta_description"
-	}
-	if isLikelyGenericOverview(overview) {
-		overview = ""
-		overviewSource = ""
-	}
-	if overview != "" {
-		fieldState["overview"] = "filled"
-	}
-
-	actors := parseActorNamesByRegex(content, javBusActorNameRe)
-	if len(actors) > 0 {
-		fieldState["actors"] = "filled"
-	}
-
-	externalID := extractJavBusVideoID(detailURL)
-	candidate := avScrapeCandidate{
-		Source:      "javbus",
-		ExternalID:  externalID,
-		Code:        code,
-		Title:       title,
-		Overview:    overview,
-		PosterURL:   posterURL,
-		ReleaseDate: releaseDate,
-		Actors:      actors,
-		DetailURL:   detailURL,
-		Raw: map[string]any{
-			"source":          "javbus",
-			"detail_url":      detailURL,
-			"external_id":     externalID,
-			"code":            code,
-			"title":           title,
-			"overview":        overview,
-			"overview_source": overviewSource,
-			"poster_url":      posterURL,
-			"poster_source":   posterSource,
-			"release_date":    releaseDate,
-			"actors":          actors,
-		},
-	}
-	return candidate, fieldState
-}
-
 type javLibraryDetailParser struct{}
 
 func (p *javLibraryDetailParser) Parse(content, detailURL, baseURL string) (avScrapeCandidate, map[string]string) {
@@ -1898,12 +1645,7 @@ func (p *javLibraryDetailParser) Parse(content, detailURL, baseURL string) (avSc
 	if mm := javLibraryCodeFieldRe.FindStringSubmatch(content); len(mm) > 1 {
 		code = extractAVCode(stripHTMLText(mm[1]))
 	}
-	if code == "" {
-		code = extractAVCode(title)
-	}
-	if code == "" {
-		code = extractAVCode(detailURL)
-	}
+
 	if code != "" {
 		fieldState["code"] = "filled"
 	}
@@ -2376,7 +2118,7 @@ func isLikelyGenericOverview(raw string) bool {
 	if text == "" {
 		return false
 	}
-	if len([]rune(text)) < 4 {
+	if len([]rune(text)) < 4 || avPromotion.MatchString(text) {
 		return true
 	}
 	genericTokens := []string{"javdb", "javbus", "javlibrary", "adult.contents.fc2", "在线看", "在线观看", "線上看", "番号", "magnet", "torrent", "下载", "下載"}
@@ -2570,9 +2312,6 @@ func mergeAVCandidatesByField(candidates []avScrapeCandidate, targetCode, keywor
 		merged.Code = code
 		fieldSources["code"] = codeSource
 	}
-	if merged.Code == "" {
-		merged.Code = extractAVCode(chooseStr(merged.Title, merged.DetailURL))
-	}
 
 	posterURL, posterSource, posterRawSource, posterQuality := selectBestPosterURL(selected, targetCode, keyword)
 	posterDecision := ""
@@ -2667,6 +2406,12 @@ func mergeAVCandidatesByField(candidates []avScrapeCandidate, targetCode, keywor
 		"poster_quality":  posterQuality,
 		"poster_decision": posterDecision,
 		"raw_candidates":  rawCandidates,
+	}
+	// 保留主来源的匹配依据和扩展字段，供手动预览复核。
+	for _, key := range []string{"match_reason", "selection_reason", "category", "content_id", "studio", "series", "directors", "publisher", "runtime", "rating", "distribution_date", "tags"} {
+		if value := primary.Raw[key]; value != nil {
+			merged.Raw[key] = value
+		}
 	}
 	return merged, true
 }

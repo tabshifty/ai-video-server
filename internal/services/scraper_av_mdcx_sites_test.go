@@ -28,8 +28,10 @@ func TestMDCxMigratedSitesSearchCandidates(t *testing.T) {
 				return
 			}
 			_, _ = w.Write([]byte(`<html><body>
-				<h3>SSIS-001 Jav321 Title <small>sample</small></h3>
-				<a href="/video/abc123">detail</a>
+				<ul class="dropdown-menu"><li><a href="/video/abc123">detail</a></li></ul><b>品番</b>: SSIS-001<br></body></html>`))
+		case r.URL.Path == "/video/abc123":
+			_, _ = w.Write([]byte(`<html><body>
+ <h3>SSIS-001 Jav321 Title <small>sample</small></h3>
 				<b>品番</b>: SSIS-001<br>
 				<b>出演者</b>: <a href="/star/a">Actor B</a> &nbsp; <a href="/star/c">Actor C</a><br>
 				<div class="col-md-3">

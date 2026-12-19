@@ -85,7 +85,7 @@ func TestAVCloudProfileJob(t *testing.T) {
 	check(e)
 	state, msg := svc.processAV(ctx, r, j)
 	check(r.FinishAV(ctx, j, state, msg))
-	if state != "失败" || !strings.Contains(msg, "代理") {
+	if state != "部分成功" || !strings.Contains(msg, "代理") || !strings.Contains(msg, "缺少") {
 		t.Fatal(state, msg)
 	}
 	p, e := r.AVProfile(ctx, id)
@@ -135,10 +135,35 @@ func TestAVCloudProfileJob(t *testing.T) {
 		t.Fatal("重复任务应保留跳过原因", jobs)
 	}
 	art := models.AVArtwork{ID: uuid.New(), Kind: "poster"}
-	p.Artwork = []models.AVArtwork{art}
+	clip := models.AVArtwork{ID: uuid.New(), Kind: "trailer"}
+	still := models.AVArtwork{ID: uuid.New(), Kind: "still"}
+	p.Artwork = []models.AVArtwork{art, clip, still}
+	p.Fields["cover"] = art.ID.String()
+	p.Fields["trailer"] = clip.ID.String()
 	check(r.SaveAV(ctx, p))
 	if !r.AVImageAllowed(ctx, other, art.ID) || r.AVImageAllowed(ctx, uuid.New(), art.ID) {
 		t.Fatal("图片授权异常")
+	}
+	local := uuid.New()
+	_, e = db.Exec(ctx, "INSERT INTO videos(id,title,type,status,transcoded_path,description,thumbnail_path,duration_seconds) VALUES($1,'本地版本','av','ready','local.mp4','','',60)", local)
+	check(e)
+	if r.AVMediaKind(ctx, local, clip.ID) != "" {
+		t.Fatal("未关联版本不得使用预告片")
+	}
+	_, e = r.LinkAV(ctx, local, p.Code, p.ID, false)
+	check(e)
+	for _, video := range []uuid.UUID{local, id, other} {
+		d, e := r.GetVideoDetail(ctx, video, uuid.New())
+		check(e)
+		base := "/api/v1/videos/" + video.String() + "/av-images/"
+		if d.AV["trailer"] != base+clip.ID.String() || !slices.Contains(d.AVImages, base+still.ID.String()) || slices.Contains(d.AVImages, d.AV["trailer"]) || r.AVMediaKind(ctx, video, clip.ID) != "trailer" {
+			t.Fatal("各版本的受保护资源链接应使用自己的视频标识，图片列表不包含视频", d.AV, d.AVImages)
+		}
+	}
+	_, e = db.Exec(ctx, "DELETE FROM videos WHERE id=$1", local)
+	check(e)
+	if r.AVMediaKind(ctx, local, clip.ID) != "" || r.AVMediaKind(ctx, id, clip.ID) != "trailer" || !r.AVImageAllowed(ctx, id, art.ID) {
+		t.Fatal("删除本地版本不应影响 115 关联的图片和预告片")
 	}
 	first, e := r.CreateActor(ctx, models.AdminActorInput{Name: "演员甲", Active: true})
 	check(e)

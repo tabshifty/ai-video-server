@@ -9,12 +9,15 @@ import (
 	"image"
 	"image/jpeg"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -26,13 +29,23 @@ func (s *ScraperService) AVImagePath(id uuid.UUID) string {
 }
 
 func (s *ScraperService) AVImage(ctx context.Context, p models.AVProfile, site, field string, index int, crop bool) (models.AVArtwork, error) {
+	return s.AVCacheMedia(ctx, p, site, field, index, crop, "")
+}
+
+func (s *ScraperService) AVCacheMedia(ctx context.Context, p models.AVProfile, site, field string, index int, crop bool, key string) (models.AVArtwork, error) {
 	var art models.AVArtwork
-	if field != "poster_url" && field != "thumb_url" && field != "extrafanart" {
+	if field != "poster_url" && field != "thumb_url" && field != "extrafanart" && field != "trailer_url" {
 		return art, errors.New("无效图片类型")
 	}
 	links := strings.Split(latestAV(p, true)[site].Fields[field], "、")
 	if index < 0 || index >= len(links) || links[index] == "" {
 		return art, errors.New("来源图片不存在")
+	}
+	if key != "" && key != avMediaKey(links[index]) {
+		return art, errors.New("来源资源已变化，请刷新")
+	}
+	if field == "trailer_url" {
+		return s.downloadAVTrailer(ctx, p, site, links[index])
 	}
 	src, err := s.fetchAVImage(ctx, site, links[index])
 	if err != nil {
@@ -53,6 +66,8 @@ func (s *ScraperService) AVImage(ctx context.Context, p models.AVProfile, site, 
 		art.Height = min(cfg.Y, cfg.X*3/2)
 		x, y := (cfg.X-art.Width)/2, (cfg.Y-art.Height)/2
 		src = sub.SubImage(image.Rect(x, y, x+art.Width, y+art.Height))
+	} else if cfg.X > cfg.Y {
+		art.Kind = "cover"
 	}
 	if art.Width <= 0 || art.Height <= 0 {
 		return art, errors.New("图片过小")
@@ -63,7 +78,7 @@ func (s *ScraperService) AVImage(ctx context.Context, p models.AVProfile, site, 
 	}
 	art.Hash = fmt.Sprintf("%x", sha256.Sum256(encoded.Bytes()))
 	for _, existing := range p.Artwork {
-		if existing.Hash == art.Hash && existing.Kind == art.Kind {
+		if existing.Hash == art.Hash && existing.Kind != "trailer" && (existing.Kind == art.Kind || art.Kind == "still") {
 			if _, err = os.Stat(s.AVImagePath(existing.ID)); err == nil {
 				return existing, nil
 			}
@@ -116,21 +131,22 @@ func (s *ScraperService) CompleteAVActor(ctx context.Context, actor models.Admin
 }
 
 func allowedAVImage(u *url.URL) bool {
-	if u.User != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || isLocalHost(u.Hostname()) {
+	if avPlaceholderImage(u.String()) || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || isLocalHost(u.Hostname()) {
 		return false
 	}
 	ip := net.ParseIP(u.Hostname())
 	return ip == nil || ip.IsGlobalUnicast() && !ip.IsPrivate()
 }
 
-func (s *ScraperService) fetchAVImage(ctx context.Context, site, link string) (image.Image, error) {
+func (s *ScraperService) requestAVMedia(ctx context.Context, site, link string, trailer bool) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(avSiteContext(ctx, site), "GET", link, nil)
-	if err != nil || !allowedAVImage(req.URL) {
+	if err != nil || !allowedAVImage(req.URL) || trailer && !strings.EqualFold(filepath.Ext(req.URL.Path), ".mp4") {
 		return nil, errors.New("图片地址无效")
 	}
 	client := *s.avHTTPClient
 	client.CheckRedirect = func(r *http.Request, via []*http.Request) error {
-		if len(via) > 5 || !allowedAVImage(r.URL) {
+		r.Header.Del("Referer")
+		if len(via) > 5 || !allowedAVImage(r.URL) || trailer && !strings.EqualFold(filepath.Ext(r.URL.Path), ".mp4") {
 			return errors.New("图片跳转地址无效")
 		}
 		return nil
@@ -140,23 +156,37 @@ func (s *ScraperService) fetchAVImage(ctx context.Context, site, link string) (i
 	if err != nil {
 		return nil, errors.New("图片请求失败，请检查代理或来源")
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return nil, errors.New("图片站点响应异常")
+		resp.Body.Close()
+		return nil, errors.New("资源站点响应异常")
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, (16<<20)+1))
+	return resp, nil
+}
+
+func (s *ScraperService) fetchAVImage(ctx context.Context, site, link string) (image.Image, error) {
+	resp, err := s.requestAVMedia(ctx, site, link, false)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	src, _, err := readAVImage(resp.Body)
+	return src, err
+}
+
+func readAVImage(body io.Reader) (image.Image, []byte, error) {
+	data, err := io.ReadAll(io.LimitReader(body, (16<<20)+1))
 	if err != nil || len(data) > 16<<20 {
-		return nil, errors.New("图片读取失败或过大")
+		return nil, nil, errors.New("图片读取失败或过大")
 	}
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || cfg.Height <= 0 || cfg.Width <= 0 || cfg.Width > 16000 || cfg.Height > 16000 || cfg.Width*cfg.Height > 32000000 {
-		return nil, errors.New("图片内容或尺寸无效")
+	if err != nil || cfg.Height <= 1 || cfg.Width <= 1 || cfg.Width > 16000 || cfg.Height > 16000 || cfg.Width*cfg.Height > 32000000 {
+		return nil, nil, errors.New("图片内容或尺寸无效")
 	}
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, errors.New("图片损坏")
+		return nil, nil, errors.New("图片损坏")
 	}
-	return src, nil
+	return src, data, nil
 }
 
 func (s *ScraperService) AVPreviewPoster(ctx context.Context, key string) ([]byte, error) {
@@ -171,4 +201,120 @@ func (s *ScraperService) AVPreviewPoster(ctx context.Context, key string) ([]byt
 	var out bytes.Buffer
 	err = jpeg.Encode(&out, img, nil)
 	return out.Bytes(), err
+}
+
+func (s *ScraperService) AVMediaPath(id uuid.UUID, kind string) string {
+	if kind == "trailer" {
+		return filepath.Join(s.storageRoot, "av-artwork", id.String()+".mp4")
+	}
+	return s.AVImagePath(id)
+}
+
+// 只接受来源快照中的 MP4 直链。先落到受限临时文件，禁用网络协议校验本地视频流，最后发布。
+func (s *ScraperService) downloadAVTrailer(ctx context.Context, p models.AVProfile, site, link string) (models.AVArtwork, error) {
+	const limit = 64 << 20
+	var none models.AVArtwork
+	ctx, cancel := context.WithTimeout(ctx, 80*time.Second)
+	defer cancel()
+	resp, err := s.requestAVMedia(ctx, site, link, true)
+	if err != nil {
+		return none, err
+	}
+	defer resp.Body.Close()
+	if resp.ContentLength > limit {
+		return none, errors.New("预告片超过 64 MiB")
+	}
+	art := models.AVArtwork{ID: uuid.New(), Kind: "trailer", Site: site}
+	file := s.AVMediaPath(art.ID, art.Kind)
+	dir := filepath.Dir(file)
+	if err = os.MkdirAll(dir, 0755); err != nil {
+		return none, err
+	}
+	tmp, err := os.CreateTemp(dir, ".clip-*")
+	if err != nil {
+		return none, err
+	}
+	defer os.Remove(tmp.Name())
+	hash := sha256.New()
+	size, err := io.Copy(io.MultiWriter(tmp, hash), io.LimitReader(resp.Body, limit+1))
+	closeErr := tmp.Close()
+	if err != nil || closeErr != nil || size > limit || size < 32 {
+		return none, errors.New("预告片读取失败或过大")
+	}
+	art.Hash = fmt.Sprintf("%x", hash.Sum(nil))
+	for _, existing := range p.Artwork {
+		if existing.Kind == "trailer" && existing.Hash == art.Hash {
+			if _, err = os.Stat(s.AVMediaPath(existing.ID, existing.Kind)); err == nil {
+				return existing, nil
+			}
+		}
+	}
+	probeCtx, stop := context.WithTimeout(ctx, 10*time.Second)
+	defer stop()
+	out, err := exec.CommandContext(probeCtx, "ffprobe", "-v", "error", "-protocol_whitelist", "file", "-f", "mov", "-enable_drefs", "0", "-select_streams", "V:0", "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", tmp.Name()).Output()
+	if err != nil {
+		return none, errors.New("无法识别预告片")
+	}
+	if _, err = fmt.Sscanf(string(out), "%dx%d", &art.Width, &art.Height); err != nil || art.Width <= 0 || art.Height <= 0 {
+		return none, errors.New("预告片缺少视频流")
+	}
+	if err = os.Rename(tmp.Name(), file); err != nil {
+		return none, err
+	}
+	return art, nil
+}
+
+const avMediaPrefix = "来源资源·"
+
+func avMediaKey(link string) string {
+	if link == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s%.12x", avMediaPrefix, sha256.Sum256([]byte(link)))
+}
+
+// 带签名的媒体地址只在服务器内保留，用短标识供管理端比对同源资源。
+func AVMediaView(p models.AVProfile) models.AVProfile {
+	mask := func(fields map[string]string) map[string]string {
+		values := maps.Clone(fields)
+		for _, key := range []string{"poster_url", "thumb_url", "extrafanart", "samples", "stills", "screenshots", "sample_images", "fanart", "trailer_url"} {
+			if fields[key] == "" {
+				continue
+			}
+			links := strings.Split(fields[key], "、")
+			for i, link := range links {
+				if key == "trailer_url" {
+					u, err := url.Parse(link)
+					if err != nil || !allowedAVImage(u) || !strings.EqualFold(filepath.Ext(u.Path), ".mp4") {
+						links[i] = ""
+						continue
+					}
+				}
+				links[i] = avMediaKey(link)
+			}
+			values[key] = strings.Join(links, "、")
+		}
+		return values
+	}
+	p.Fields = mask(p.Fields)
+	p.History = append([]models.AVSnapshot(nil), p.History...)
+	for i := range p.History {
+		p.History[i].Fields = mask(p.History[i].Fields)
+	}
+	return p
+}
+
+func AVPosterValue(p models.AVProfile, value string) (string, bool) {
+	if !strings.HasPrefix(value, avMediaPrefix) {
+		return value, true
+	}
+	if link := p.Fields["poster_url"]; avMediaKey(link) == value {
+		return link, true
+	}
+	for _, h := range p.History {
+		if link := h.Fields["poster_url"]; h.Result == "成功" && avMediaKey(link) == value {
+			return link, true
+		}
+	}
+	return "", false
 }

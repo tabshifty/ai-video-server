@@ -223,7 +223,7 @@ func (a *API) AdminAVScrapePreview(c *gin.Context) {
 		"used_source":        result.UsedSource,
 		"site_category":      result.SiteCategory,
 		"enabled_sources":    result.EnabledSources,
-		"candidates":         result.Candidates,
+		"candidates":         services.AVPreviewView(result.Candidates),
 	})
 }
 

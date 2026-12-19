@@ -42,6 +42,7 @@ func (s *ScraperService) resolveAVPosterAssets(ctx context.Context, videoID uuid
 	}
 	posterFromThumbOnly := false
 	if !isAbsoluteHTTPURL(posterURL) && isAbsoluteHTTPURL(thumbURL) {
+		ctx = avThumbContext(ctx)
 		posterURL = thumbURL
 		posterFromThumbOnly = true
 		if posterQuality == avPosterQualityInvalid {
@@ -78,7 +79,7 @@ func (s *ScraperService) resolveAVPosterAssets(ctx context.Context, videoID uuid
 			}
 		}
 		if !posterFromThumbOnly && assets.SelectedPath == originalPath && isAbsoluteHTTPURL(thumbURL) && thumbURL != posterURL {
-			if thumbPath, thumbErr := s.downloadPosterVariant(ctx, thumbURL, videoID, "thumb"); thumbErr == nil {
+			if thumbPath, thumbErr := s.downloadPosterVariant(avThumbContext(ctx), thumbURL, videoID, "thumb"); thumbErr == nil {
 				if isAVPortraitImage(thumbPath) {
 					assets.SelectedPath = thumbPath
 					assets.ThumbPath = thumbPath

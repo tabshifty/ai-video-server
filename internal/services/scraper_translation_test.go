@@ -161,7 +161,7 @@ func TestScrapeAVUploadStoresLocalizedFieldsAndKeepsActors(t *testing.T) {
 `))
 		case "/covers/abp123.jpg", "/thumbs/abp123.jpg":
 			w.Header().Set("Content-Type", "image/jpeg")
-			_, _ = w.Write([]byte("fake-image"))
+			_, _ = w.Write(testJPEGPortraitBytes(t))
 		default:
 			http.NotFound(w, r)
 		}

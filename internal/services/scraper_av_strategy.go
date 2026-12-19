@@ -40,6 +40,7 @@ type MoviePreviewOptions struct {
 
 type avSearchPlan struct {
 	RawOnly           bool
+	RequireEvidence   bool
 	SiteCategory      string
 	RecommendedSource string
 	Sources           []string
@@ -114,11 +115,13 @@ func normalizeAVSiteCategory(raw string) string {
 
 func detectAVSiteCategory(title string) string {
 	keyword := strings.TrimSpace(title)
-	lower := strings.ToLower(keyword)
-	if strings.Contains(lower, "fc2") || normalizeFC2NumericID(keyword) != "" {
+	// FC2 允许直接输入商品 ID，但普通番号里的连续数字不能作为独立商品 ID。
+	code := OriginalAVCode(keyword)
+	bareID := len(keyword) >= 5 && len(keyword) <= 8 && strings.Trim(keyword, "0123456789") == ""
+	if strings.HasPrefix(code, "FC2-") || bareID || strings.HasPrefix(strings.ToLower(keyword), "fc2") {
 		return avSiteCategoryFC2
 	}
-	if looksLikeWesternAVTitle(keyword) {
+	if isWesternAVNumber(code) || looksLikeWesternAVTitle(keyword) {
 		return avSiteCategoryWestern
 	}
 	return avSiteCategoryJapanese

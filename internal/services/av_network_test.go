@@ -152,3 +152,20 @@ func TestAVConcurrencyAndCancellation(t *testing.T) {
 		t.Fatal("限速或取消失败")
 	}
 }
+
+func TestAVCheckRestrictedPages(t *testing.T) {
+	for _, tc := range []struct{ body, want string }{
+		{`<title>Age Verification JavBus - JavBus</title>`, "访问受限"},
+		{`<nav class="auth-page"><form class="auth-view"><input type="password"></form></nav>`, "需要登录"},
+		{`<main>影片列表</main><div class="modal"><form class="auth-view"><input type="password"><div class="captcha"></div></form></div>`, "可访问"},
+	} {
+		site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(tc.body)) }))
+		svc := NewScraperService(nil, "", "", "", "", time.Second)
+		svc.avBaseURL = site.URL
+		result := svc.CheckAVSite(context.Background(), "javdb")
+		site.Close()
+		if result.Message != tc.want {
+			t.Errorf("检测结果 %s，预期 %s", result.Message, tc.want)
+		}
+	}
+}

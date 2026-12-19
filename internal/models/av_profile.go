@@ -7,11 +7,12 @@ import (
 )
 
 type AVContent struct {
-	Fields  map[string]string   `json:"fields"`
-	Sources map[string]string   `json:"sources"`
-	Locks   map[string]bool     `json:"locks"`
-	Orders  map[string][]string `json:"orders"`
-	Artwork []AVArtwork         `json:"artwork"`
+	OriginalCode string              `json:"original_code,omitempty"`
+	Fields       map[string]string   `json:"fields"`
+	Sources      map[string]string   `json:"sources"`
+	Locks        map[string]bool     `json:"locks"`
+	Orders       map[string][]string `json:"orders"`
+	Artwork      []AVArtwork         `json:"artwork"`
 }
 
 type AVArtwork struct {

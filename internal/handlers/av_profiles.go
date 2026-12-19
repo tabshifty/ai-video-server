@@ -20,12 +20,21 @@ func (a *API) AVImage(c *gin.Context) {
 		return
 	}
 	image, valid := parseUUID(c.Param("image"))
-	if !valid || !a.repo.AVImageAllowed(c.Request.Context(), id, image) {
+	if !valid {
+		c.Status(404)
+		return
+	}
+	kind := a.repo.AVMediaKind(c.Request.Context(), id, image)
+	if kind == "" {
 		c.Status(404)
 		return
 	}
 	c.Header("Cache-Control", "private, max-age=86400")
-	c.File(a.scrapeSvc.AVImagePath(image))
+	c.Header("X-Content-Type-Options", "nosniff")
+	if kind == "trailer" {
+		c.Header("Content-Type", "video/mp4")
+	}
+	c.File(a.scrapeSvc.AVMediaPath(image, kind))
 }
 
 func (a *API) AVJobs(c *gin.Context) {
@@ -44,7 +53,7 @@ func (a *API) AVJobs(c *gin.Context) {
 		Mode, Site string
 		Commit     bool
 	}
-	if c.ShouldBindJSON(&in) != nil || len(in.IDs) < 1 || len(in.IDs) > 100 || !slices.Contains([]string{"missing", "refresh", "retry", "preview"}, in.Mode) {
+	if c.ShouldBindJSON(&in) != nil || len(in.IDs) < 1 || len(in.IDs) > 100 || !slices.Contains([]string{"missing", "refresh", "retry", "preview", "preview_retry"}, in.Mode) {
 		bad(c, "请选择 1 至 100 部影片及操作方式")
 		return
 	}
@@ -116,18 +125,25 @@ func (a *API) AVProfile(c *gin.Context) {
 			bad(c, "读取演员失败")
 			return
 		}
-		ok(c, gin.H{"profile": p, "code": code, "matches": matches, "actors": actors})
+		original := services.AVLookupCode(p, name)
+		if c.Query("code") != "" {
+			original = services.OriginalAVCode(c.Query("code"))
+		}
+		for i := range matches {
+			matches[i] = services.AVMediaView(matches[i])
+		}
+		ok(c, gin.H{"profile": services.AVMediaView(p), "code": code, "original_code": original, "matches": matches, "actors": actors})
 		return
 	}
 	var in struct {
-		Action, Code, Field, Site, Name string
-		Target, From, Profile           uuid.UUID
-		Index                           int
-		Separate, Crop, Confirm         bool
-		Revision                        int64
-		Fields, Sources                 map[string]string
-		Locks                           map[string]bool
-		Orders                          map[string][]string
+		Action, Code, Field, Site, Name, MediaKey string
+		Target, From, Profile                     uuid.UUID
+		Index                                     int
+		Separate, Crop, Confirm                   bool
+		Revision                                  int64
+		Fields, Sources                           map[string]string
+		Locks                                     map[string]bool
+		Orders                                    map[string][]string
 	}
 	if c.ShouldBindJSON(&in) != nil {
 		bad(c, "参数无效")
@@ -145,7 +161,7 @@ func (a *API) AVProfile(c *gin.Context) {
 			bad(c, "请填写唯一有效的番号")
 			return
 		}
-		_, e = a.repo.LinkAV(ctx, id, code, in.Target, in.Separate)
+		_, e = a.repo.LinkAVOriginal(ctx, id, code, in.Target, in.Separate, services.OriginalAVCode(in.Code))
 		if e != nil {
 			bad(c, "关联失败，请重新查询并核对同号发行")
 			return
@@ -168,9 +184,17 @@ func (a *API) AVProfile(c *gin.Context) {
 		p.Orders = in.Orders
 		p.Locks = in.Locks
 		services.AggregateAV(&p)
-		ok(c, p)
+		ok(c, services.AVMediaView(p))
 		return
 	case "save":
+		if value, provided := in.Fields["poster_url"]; provided {
+			resolved, found := services.AVPosterValue(p, value)
+			if !found {
+				bad(c, "海报来源已变化，请刷新")
+				return
+			}
+			in.Fields["poster_url"] = resolved
+		}
 		p.Orders = in.Orders
 		proposal := models.AVProfile{Code: p.Code, AVContent: models.AVContent{Orders: in.Orders}, History: p.History}
 		services.AggregateAV(&proposal)
@@ -203,9 +227,13 @@ func (a *API) AVProfile(c *gin.Context) {
 		ok(c, gin.H{"text": out})
 		return
 	case "download":
-		art, e := a.scrapeSvc.AVImage(ctx, p, in.Site, in.Field, in.Index, in.Crop)
+		art, e := a.scrapeSvc.AVCacheMedia(ctx, p, in.Site, in.Field, in.Index, in.Crop, in.MediaKey)
 		if e != nil {
-			bad(c, "图片下载或解码失败，请检查来源及代理")
+			if in.Field == "trailer_url" {
+				bad(c, "预告片缓存失败，仅支持不超过 64 MiB 的 MP4 直链，请检查来源及代理")
+			} else {
+				bad(c, "图片下载或解码失败，请检查来源及代理")
+			}
 			return
 		}
 		if slices.Contains(p.Artwork, art) {
@@ -214,18 +242,26 @@ func (a *API) AVProfile(c *gin.Context) {
 		}
 		p.Artwork = append(p.Artwork, art)
 		if e = a.repo.SaveAV(ctx, p); e != nil {
-			os.Remove(a.scrapeSvc.AVImagePath(art.ID))
+			os.Remove(a.scrapeSvc.AVMediaPath(art.ID, art.Kind))
 			bad(c, "保存失败，请刷新")
 			return
 		}
 		ok(c, true)
 		return
-	case "cover":
-		if !slices.ContainsFunc(p.Artwork, func(art models.AVArtwork) bool { return art.ID == in.Target && art.Kind == "poster" }) {
-			bad(c, "封面不存在")
+	case "cover", "trailer":
+		if !slices.ContainsFunc(p.Artwork, func(art models.AVArtwork) bool {
+			if art.ID != in.Target {
+				return false
+			}
+			if in.Action == "trailer" {
+				return art.Kind == "trailer"
+			}
+			return art.Kind == "poster" || art.Kind == "cover"
+		}) {
+			bad(c, "缓存资源不存在")
 			return
 		}
-		p.Fields["cover"] = in.Target.String()
+		p.Fields[in.Action] = in.Target.String()
 	case "actor":
 		if !slices.Contains(strings.Split(p.Fields["actors"], "、"), in.Name) || in.Name == "" {
 			bad(c, "演员不在发行资料中")

@@ -229,11 +229,6 @@ const tmdbPreviewDetailLimit = 3
 const avPreviewLimitDefault = 10
 
 var (
-	avCodePattern              = regexp.MustCompile(`(?i)\b([a-z]{2,10})[-_ ]?(\d{2,5})\b`)
-	avFC2CodePattern           = regexp.MustCompile(`(?i)\bFC2(?:-?PPV)?[-_ ]?(\d{5,7})\b`)
-	avHeyzoCodePattern         = regexp.MustCompile(`(?i)\bHEYZO[-_ ]?(\d{3,6})\b`)
-	avSurenCodePattern         = regexp.MustCompile(`(?i)\b(\d{2,}[a-z]{2,})[-_ ]?(\d{2,6}[a-z]?)\b`)
-	avGeneralCodePattern       = regexp.MustCompile(`(?i)\b([a-z]{2,12})[-_ ]?0*(\d{2,6}[a-z]?)\b`)
 	javDBVideoAnchorRe         = regexp.MustCompile(`(?is)<a[^>]*href=["']([^"']*/v/[^"']+)["'][^>]*>(.*?)</a>`)
 	javDBTitleRe               = regexp.MustCompile(`(?is)<h2[^>]*class=["'][^"']*title[^"']*["'][^>]*>(.*?)</h2>`)
 	javDBPageTitleRe           = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
@@ -409,7 +404,8 @@ func (s *ScraperService) PreviewAVSearch(ctx context.Context, title string, opts
 	for _, item := range out {
 		if asString(item["poster_url"]) != "" {
 			key := uuid.NewString()
-			s.setPreviewCache("av-poster:"+key, []map[string]any{{"site": item["scrape_source"], "url": item["poster_url"]}})
+			metadata, _ := item["metadata"].(map[string]any)
+			s.setPreviewCache("av-poster:"+key, []map[string]any{{"site": avFieldSite(asString(item["scrape_source"]), metadata, "poster_url"), "url": item["poster_url"]}})
 			item["poster_key"] = key
 		}
 	}
@@ -454,9 +450,15 @@ func resolveAVPreviewKeyword(title string, opts AVPreviewOptions) string {
 		}
 	}
 	if filePath := strings.TrimSpace(opts.FilePath); filePath != "" {
+		if original := OriginalAVCode(filePath); original != "" {
+			return original
+		}
 		if keyword := normalizeAVKeyword(filePath); keyword != "" {
 			return keyword
 		}
+	}
+	if original := OriginalAVCode(title); original != "" {
+		return original
 	}
 	return normalizeAVKeyword(title)
 }
@@ -581,7 +583,7 @@ func (s *ScraperService) ConfirmAV(ctx context.Context, in ConfirmScrapeInput) e
 		posterQuality = classifyAVPosterURL(posterURL, "")
 	}
 	siteConfig := s.loadAVScraperSiteConfig(ctx)
-	posterAssets, posterDecision, err := s.resolveAVPosterAssets(avSiteContext(ctx, scrapeSource), in.VideoID, video.ThumbnailPath, posterURL, thumbURL, posterSource, posterQuality, siteConfig)
+	posterAssets, posterDecision, err := s.resolveAVPosterAssets(avPosterContext(ctx, scrapeSource, in.Metadata), in.VideoID, video.ThumbnailPath, posterURL, thumbURL, posterSource, posterQuality, siteConfig)
 	if err != nil {
 		return err
 	}
@@ -833,8 +835,8 @@ func (s *ScraperService) ScrapeAVUpload(ctx context.Context, videoID uuid.UUID, 
 
 	base := strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename))
 	keyword := normalizeAVKeyword(base)
-	if code := RecognizeAVCode(filename); code != "" {
-		keyword = normalizeAVKeyword(code)
+	if code := OriginalAVCode(filename); code != "" {
+		keyword = code
 	}
 	if keyword == "" {
 		keyword = normalizeAVKeyword(filePath)
@@ -859,6 +861,10 @@ func (s *ScraperService) ScrapeAVUpload(ctx context.Context, videoID uuid.UUID, 
 	if plan.SiteCategory == avSiteCategoryWestern {
 		return s.scrapeAVWesternUpload(ctx, video, keyword, plan)
 	}
+	if OriginalAVCode(filename) == "" {
+		return ScrapeResult{}, fmt.Errorf("无法确定唯一番号，请人工确认")
+	}
+	plan.RequireEvidence = true
 	candidates, trace, err := s.searchAVCandidatesWithTrace(ctx, keyword, 6, plan)
 	if err != nil {
 		return ScrapeResult{}, err
@@ -866,13 +872,16 @@ func (s *ScraperService) ScrapeAVUpload(ctx context.Context, videoID uuid.UUID, 
 	if len(candidates) == 0 {
 		return ScrapeResult{}, fmt.Errorf("no av result for %q", keyword)
 	}
+	if reason := avReviewReason(candidates); reason != "" || trace["review_reason"] != nil {
+		return ScrapeResult{}, fmt.Errorf("请人工核对候选发行")
+	}
 	candidate := candidates[0]
 	posterSource := avPosterSourceFromCandidate(candidate)
 	posterQuality := candidatePosterQuality(candidate)
 	thumbURL := chooseStr(candidate.ThumbURL, asString(candidate.Raw["thumb_url"]))
 	thumbURL = chooseStr(thumbURL, asString(candidate.Raw["poster_thumb_url"]))
 	siteConfig := s.loadAVScraperSiteConfig(ctx)
-	posterAssets, posterDecision, err := s.resolveAVPosterAssets(avSiteContext(ctx, candidate.Source), videoID, video.ThumbnailPath, candidate.PosterURL, thumbURL, posterSource, posterQuality, siteConfig)
+	posterAssets, posterDecision, err := s.resolveAVPosterAssets(avPosterContext(ctx, candidate.Source, candidate.Raw), videoID, video.ThumbnailPath, candidate.PosterURL, thumbURL, posterSource, posterQuality, siteConfig)
 	if err != nil {
 		return ScrapeResult{}, err
 	}
@@ -1475,50 +1484,7 @@ func normalizeAVKeyword(input string) string {
 }
 
 func extractAVCode(input string) string {
-	raw := strings.ToUpper(strings.TrimSpace(input))
-	if raw == "" {
-		return ""
-	}
-	raw = strings.NewReplacer(".", "-", "_", "-", " ", "-").Replace(raw)
-	for strings.Contains(raw, "--") {
-		raw = strings.ReplaceAll(raw, "--", "-")
-	}
-
-	if mm := avFC2CodePattern.FindStringSubmatch(raw); len(mm) > 1 {
-		number := strings.TrimLeft(strings.TrimSpace(mm[1]), "0")
-		if number == "" {
-			number = "0"
-		}
-		return "FC2-" + number
-	}
-	if mm := avHeyzoCodePattern.FindStringSubmatch(raw); len(mm) > 1 {
-		return "HEYZO-" + strings.TrimSpace(mm[1])
-	}
-	if mm := avSurenCodePattern.FindStringSubmatch(raw); len(mm) > 2 {
-		prefix := strings.TrimSpace(mm[1])
-		number := strings.TrimLeft(strings.TrimSpace(mm[2]), "0")
-		if number == "" {
-			number = "0"
-		}
-		return prefix + "-" + number
-	}
-	if mm := avGeneralCodePattern.FindStringSubmatch(raw); len(mm) > 2 {
-		prefix := strings.TrimSpace(mm[1])
-		number := strings.TrimLeft(strings.TrimSpace(mm[2]), "0")
-		if number == "" {
-			number = "0"
-		}
-		return prefix + "-" + number
-	}
-	if mm := avCodePattern.FindStringSubmatch(raw); len(mm) > 2 {
-		prefix := strings.TrimSpace(mm[1])
-		number := strings.TrimLeft(strings.TrimSpace(mm[2]), "0")
-		if number == "" {
-			number = "0"
-		}
-		return strings.ToUpper(prefix) + "-" + number
-	}
-	return ""
+	return strings.Replace(OriginalAVCode(input), "FC2-PPV-", "FC2-", 1)
 }
 
 func normalizeAVCodeForCompare(input string) string {
@@ -1660,7 +1626,22 @@ func (s *ScraperService) downloadPosterToPath(ctx context.Context, posterURL, ou
 	if err != nil {
 		return fmt.Errorf("create poster request: %w", err)
 	}
-	resp, err := s.clientForContext(ctx).Do(req)
+	_, av := ctx.Value(avSiteKey{}).(string)
+	client := s.clientForContext(ctx)
+	if av {
+		if avPlaceholderImage(imageURL) {
+			return fmt.Errorf("无效的占位海报")
+		}
+		avClient := *client
+		avClient.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+			if len(via) > 5 || !allowedAVImage(r.URL) {
+				return fmt.Errorf("海报跳转地址无效")
+			}
+			return nil
+		}
+		client = &avClient
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("download poster failed: %w", err)
 	}
@@ -1668,6 +1649,13 @@ func (s *ScraperService) downloadPosterToPath(ctx context.Context, posterURL, ou
 	if resp.StatusCode >= 400 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return fmt.Errorf("poster status=%d body=%s", resp.StatusCode, string(body))
+	}
+	if av {
+		_, data, err := readAVImage(resp.Body)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(outputPath, data, 0644)
 	}
 	f, err := os.Create(outputPath)
 	if err != nil {

@@ -14,7 +14,7 @@ var (
 	fc2HubDetailPathRe     = regexp.MustCompile(`^/detail/\d+/?$`)
 	fc2PPVDBDetailPathRe   = regexp.MustCompile(`^/articles/(?:fc2-ppv-)?\d+/?$`)
 	airAVDetailPathRe      = regexp.MustCompile(`^/video/fc2-ppv-\d+/?$`)
-	jav321DetailPathRe     = regexp.MustCompile(`^/video/[a-z0-9]+/?$`)
+	jav321DetailPathRe     = regexp.MustCompile(`^/video/[a-z0-9]+(?:_[a-z0-9]+)*/?$`)
 	mywifeDetailPathRe     = regexp.MustCompile(`^/teigaku/model/no/\d+/?$`)
 	avsoxDetailPathRe      = regexp.MustCompile(`^/cn/movie/[a-z0-9]+/?$`)
 	freeJAVBTDetailPathRe  = regexp.MustCompile(`^/detail/fc2-ppv-\d+/?$`)
@@ -174,11 +174,29 @@ func (c *minimalHTMLAVCrawler) SearchCandidates(ctx context.Context, run *avScra
 		if err != nil {
 			return nil, err
 		}
-		candidate, err := parseJav321SearchCandidate(content, query, base)
+		if strings.Contains(content, "AVが見つかりませんでした") {
+			return nil, nil
+		}
+		root, err := html.Parse(strings.NewReader(content))
+		if err != nil {
+			return nil, errAVParse
+		}
+		number := jav321LabeledText(root, "品番", "番号", "品號")
+		if number == "" {
+			return nil, errAVParse
+		}
+		if avNumberMatch(number, query) == avMatchNone {
+			return nil, nil
+		}
+		link := jav321DetailLink(root, base)
+		if link == "" {
+			return nil, errAVParse
+		}
+		candidate, err := c.FetchByDetailURL(ctx, run, link)
 		if err != nil {
 			return nil, err
 		}
-		if strings.TrimSpace(candidate.Title) == "" {
+		if avNumberMatch(candidate.Code, number) != avMatchExact {
 			return nil, nil
 		}
 		return []avScrapeCandidate{candidate}, nil
@@ -199,20 +217,13 @@ func (c *minimalHTMLAVCrawler) FetchByDetailURL(ctx context.Context, run *avScra
 		if err != nil {
 			return avScrapeCandidate{}, err
 		}
-		if strings.TrimSpace(candidate.DetailURL) == "" {
-			candidate.DetailURL = strings.TrimSpace(detailURL)
-			if candidate.Raw == nil {
-				candidate.Raw = map[string]any{}
-			}
-			candidate.Raw["detail_url"] = candidate.DetailURL
+		if candidate.Title == "" || candidate.Code == "" {
+			return avScrapeCandidate{}, errAVParse
 		}
-		if strings.TrimSpace(candidate.ExternalID) == "" {
-			candidate.ExternalID = strings.ToLower(extractSingleSitePathID(detailURL))
-			candidate.Raw["external_id"] = candidate.ExternalID
-		}
-		if strings.TrimSpace(candidate.Title) == "" {
-			return avScrapeCandidate{}, fmt.Errorf("empty scrape result for url %q", detailURL)
-		}
+		candidate.DetailURL = detailURL
+		candidate.ExternalID = strings.ToLower(extractSingleSitePathID(detailURL))
+		candidate.Raw["detail_url"] = detailURL
+		candidate.Raw["external_id"] = candidate.ExternalID
 		return candidate, nil
 	}
 	root, err := html.Parse(strings.NewReader(content))
@@ -387,12 +398,10 @@ func parseJav321SearchCandidate(content, query, baseURL string) (avScrapeCandida
 	if title == "" {
 		return avScrapeCandidate{}, nil
 	}
-	detailURL := toAbsoluteURL(baseURL, extractRegexGroup(content, `(?is)<a[^>]+href=["']([^"']*/video/[^"']+)["']`))
+	detailURL := jav321DetailLink(root, baseURL)
 	code := firstNonEmptyString(
 		jav321LabeledText(root, "品番", "番号", "品號"),
 		extractRegexGroup(content, `(?is)(?:品番|番号|品號)\s*[:：]\s*([A-Za-z0-9_-]+)`),
-		extractAVCode(title),
-		extractAVCode(query),
 	)
 	thumb, poster := jav321Images(root, baseURL)
 	actors := jav321Actors(root)
@@ -423,6 +432,7 @@ func parseJav321SearchCandidate(content, query, baseURL string) (avScrapeCandida
 			"actors":      actors,
 		},
 	}
+	jav321Extra(root, &candidate, baseURL)
 	return candidate, nil
 }
 

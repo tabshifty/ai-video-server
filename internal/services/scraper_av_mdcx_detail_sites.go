@@ -42,9 +42,7 @@ type thePornDBAVCrawler struct {
 }
 
 var (
-	dmmNumberPartsPattern = regexp.MustCompile(`(?i)(\d*[a-z]+)-?(\d+)`)
-	dmmDetailURLPattern   = regexp.MustCompile(`(?is)detailUrl\\":\\"(.*?)\\"`)
-	datedNumberPattern    = regexp.MustCompile(`(?i)(?:\[)?([A-Z0-9.-]{2,})(?:\])?[-_. ]+((?:2?0?\d{2}[.-]\d{2}[.-]\d{2})|(?:\d{4}[.-]\d{2}[.-]\d{2}))`)
+	datedNumberPattern = regexp.MustCompile(`(?i)(?:\[)?([A-Z0-9.-]{2,})(?:\])?[-_. ]+((?:2?0?\d{2}[.-]\d{2}[.-]\d{2})|(?:\d{4}[.-]\d{2}[.-]\d{2}))`)
 )
 
 const (
@@ -71,71 +69,6 @@ func (c *xcityAVCrawler) Name() string    { return "xcity" }
 func (c *getchuAVCrawler) Name() string   { return "getchu" }
 func (c *thePornDBAVCrawler) Name() string {
 	return "theporndb"
-}
-
-func (c *dmmAVCrawler) SearchCandidates(ctx context.Context, run *avScrapeRunContext, query string, limit int) ([]avScrapeCandidate, error) {
-	query = strings.TrimSpace(query)
-	if query == "" {
-		return nil, nil
-	}
-	base := strings.TrimRight(c.svc.avSiteBaseURL("dmm", "https://www.dmm.co.jp"), "/")
-	searchURLs := dmmSearchURLs(base, query)
-	if len(searchURLs) == 0 {
-		return nil, nil
-	}
-	var regionErr error
-	var firstErr error
-	for _, searchURL := range searchURLs {
-		if run != nil {
-			run.addSearchURL(searchURL)
-		}
-		content, err := c.fetchDMMHTMLDocumentText(ctx, searchURL, map[string]string{
-			"Cookie": "age_check_done=1",
-		})
-		if err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-			continue
-		}
-		if dmmIsRegionBlocked(content) {
-			regionErr = fmt.Errorf("dmm: content is not available in this region")
-			continue
-		}
-		hits := dmmParseSearchCandidates(content, query, base)
-		if len(hits) == 0 {
-			continue
-		}
-		for _, hit := range hits {
-			candidate, err := c.FetchByDetailURL(ctx, run, hit.URL)
-			if err != nil {
-				if firstErr == nil {
-					firstErr = err
-				}
-				if strings.Contains(err.Error(), "content is not available in this region") {
-					regionErr = err
-				}
-				continue
-			}
-			if candidate.DetailURL == "" {
-				candidate.DetailURL = hit.URL
-			}
-			if candidate.Raw == nil {
-				candidate.Raw = map[string]any{}
-			}
-			if candidate.Raw["category"] == nil {
-				candidate.Raw["category"] = hit.Category
-			}
-			return []avScrapeCandidate{candidate}, nil
-		}
-	}
-	if firstErr != nil {
-		return nil, firstErr
-	}
-	if regionErr != nil {
-		return nil, regionErr
-	}
-	return nil, fmt.Errorf("dmm: no matched detail page for %s", query)
 }
 
 func (c *mgstageAVCrawler) SearchCandidates(ctx context.Context, run *avScrapeRunContext, query string, limit int) ([]avScrapeCandidate, error) {
@@ -231,33 +164,6 @@ func (c *getchuAVCrawler) SearchCandidates(ctx context.Context, run *avScrapeRun
 	return []avScrapeCandidate{candidate}, nil
 }
 
-func (c *dmmAVCrawler) FetchByDetailURL(ctx context.Context, run *avScrapeRunContext, detailURL string) (avScrapeCandidate, error) {
-	detailURL = strings.TrimSpace(detailURL)
-	if detailURL == "" {
-		return avScrapeCandidate{}, fmt.Errorf("detail url is required")
-	}
-	if run != nil {
-		run.addDetailURL(detailURL)
-	}
-	category := dmmParseCategory(detailURL)
-	if category == dmmCategoryFanzaTV || category == dmmCategoryDMMTV {
-		return c.fetchDMMFanzaTV(ctx, detailURL)
-	}
-	root, body, err := c.fetchDMMHTMLDocument(ctx, detailURL, map[string]string{
-		"Cookie": "age_check_done=1",
-	})
-	if err != nil {
-		return avScrapeCandidate{}, err
-	}
-	metadata, err := dmmParseDigitalDetail(root, body, detailURL)
-	if err != nil {
-		return avScrapeCandidate{}, err
-	}
-	metadata.Source = c.Name()
-	metadata.DetailURL = detailURL
-	return metadata, nil
-}
-
 func (c *dmmAVCrawler) fetchDMMHTMLDocument(ctx context.Context, endpoint string, extraHeaders map[string]string) (*html.Node, string, error) {
 	body, err := c.fetchDMMHTMLDocumentText(ctx, endpoint, extraHeaders)
 	if err != nil {
@@ -291,14 +197,20 @@ func (c *dmmAVCrawler) fetchDMMHTMLDocumentText(ctx context.Context, endpoint st
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return "", fmt.Errorf("DMM 站点请求失败，状态码=%d，响应=%s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return "", avHTTPStatusError(resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return "", fmt.Errorf("读取 DMM 响应失败: %w", err)
 	}
-	return string(body), nil
+	content := string(body)
+	if err := validateAVPage(content); err != nil {
+		return "", err
+	}
+	if id := extractDMMContentID(endpoint); id != "" && resp.Request != nil && resp.Request.URL != nil && extractDMMContentID(resp.Request.URL.String()) != id {
+		return "", fmt.Errorf("%w：DMM 详情重定向到了其他内容", errAVParse)
+	}
+	return content, nil
 }
 
 func (c *dmmAVCrawler) dmmHTTPClient() *http.Client {
@@ -333,11 +245,10 @@ func (c *dmmAVCrawler) postDMMJSON(ctx context.Context, endpoint string, body an
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("DMM JSON POST 请求失败，状态码=%d，响应=%s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return avHTTPStatusError(resp.StatusCode)
 	}
-	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-		return fmt.Errorf("解析 DMM JSON POST 响应失败: %w", err)
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(out); err != nil {
+		return fmt.Errorf("%w：DMM 接口响应无效", errAVParse)
 	}
 	return nil
 }
@@ -813,14 +724,17 @@ func (s *ScraperService) fetchAVHTMLDocumentText(ctx context.Context, endpoint s
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return "", fmt.Errorf("AV 站点请求失败，状态码=%d，响应=%s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return "", avHTTPStatusError(resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return "", fmt.Errorf("读取 AV 响应失败: %w", err)
 	}
-	return string(body), nil
+	content := string(body)
+	if err := validateAVPage(content); err != nil {
+		return "", err
+	}
+	return content, nil
 }
 
 func (s *ScraperService) postAVFormText(ctx context.Context, endpoint string, form url.Values, extraHeaders map[string]string) (string, error) {
@@ -845,14 +759,17 @@ func (s *ScraperService) postAVFormText(ctx context.Context, endpoint string, fo
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return "", fmt.Errorf("AV 表单请求失败，状态码=%d，响应=%s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return "", avHTTPStatusError(resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return "", fmt.Errorf("读取 AV 表单响应失败: %w", err)
 	}
-	return string(body), nil
+	content := string(body)
+	if err := validateAVPage(content); err != nil {
+		return "", err
+	}
+	return content, nil
 }
 
 func (s *ScraperService) fetchAVJSON(ctx context.Context, endpoint string, extraHeaders map[string]string, out any) error {
@@ -1029,335 +946,10 @@ func avTableLinksAny(root *html.Node, labels ...string) []string {
 	return nil
 }
 
-type dmmSearchHit struct {
-	URL      string
-	Category string
-}
-
-func dmmSearchURLs(baseURL, input string) []string {
-	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	if baseURL == "" {
-		baseURL = "https://www.dmm.co.jp"
-	}
-	number := strings.ToLower(strings.TrimSpace(input))
-	if match := dmmNumberPartsPattern.FindStringSubmatch(number); len(match) > 2 {
-		digits := match[2]
-		switch {
-		case len(digits) >= 5 && strings.HasPrefix(digits, "00"):
-			number = strings.Replace(number, digits, digits[2:], 1)
-		case len(digits) == 4:
-			number = strings.ReplaceAll(number, "-", "0")
-		}
-	}
-	number00 := strings.ReplaceAll(number, "-", "00")
-	numberNo00 := strings.ReplaceAll(number, "-", "")
-	return []string{
-		baseURL + "/search/=/searchstr=" + number00 + "/sort=ranking/",
-		baseURL + "/search/=/searchstr=" + numberNo00 + "/sort=ranking/",
-		strings.Replace(baseURL, "www.dmm.co.jp", "www.dmm.com", 1) + "/search/=/searchstr=" + numberNo00 + "/sort=ranking/",
-	}
-}
-
 func dmmIsRegionBlocked(body string) bool {
 	return strings.Contains(body, "not available in your region") ||
 		strings.Contains(body, "お住まいの地域から") ||
 		strings.Contains(body, "content is not available in this region")
-}
-
-func dmmParseSearchCandidates(content, input, baseURL string) []dmmSearchHit {
-	hits := dmmParseAnchorCandidates(content, input, baseURL)
-	if len(hits) > 0 {
-		return hits
-	}
-	matches := dmmDetailURLPattern.FindAllStringSubmatch(content, -1)
-	if len(matches) == 0 {
-		return nil
-	}
-	parts := dmmNumberPartsPattern.FindStringSubmatch(strings.ToLower(input))
-	if len(parts) < 3 {
-		return nil
-	}
-	prefix := parts[1]
-	digits := parts[2]
-	n1 := prefix + leftPad(digits, 5)
-	n2 := prefix + digits
-	result := make([]dmmSearchHit, 0, len(matches))
-	seen := map[string]struct{}{}
-	for _, match := range matches {
-		raw := strings.ReplaceAll(match[1], `\u0026`, "&")
-		raw = strings.Split(raw, "?")[0]
-		if !matchesDMMID(raw, n1, n2) {
-			continue
-		}
-		detailURL := toAbsoluteURL(baseURL+"/", raw)
-		if detailURL == "" {
-			continue
-		}
-		key := strings.ToLower(detailURL)
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
-		result = append(result, dmmSearchHit{URL: detailURL, Category: dmmParseCategory(detailURL)})
-	}
-	return result
-}
-
-func dmmParseAnchorCandidates(content, input, baseURL string) []dmmSearchHit {
-	matches := regexp.MustCompile(`(?is)<a[^>]+href=["']([^"']*(?:cid=|content=)[^"']+)["'][^>]*>(.*?)</a>`).FindAllStringSubmatch(content, -1)
-	if len(matches) == 0 {
-		return nil
-	}
-	parts := dmmNumberPartsPattern.FindStringSubmatch(strings.ToLower(input))
-	if len(parts) < 3 {
-		return nil
-	}
-	targetCode := normalizeAVCodeForCompare(input)
-	n1 := parts[1] + leftPad(parts[2], 5)
-	n2 := parts[1] + parts[2]
-	result := make([]dmmSearchHit, 0, len(matches))
-	seen := map[string]struct{}{}
-	for _, match := range matches {
-		if len(match) < 3 {
-			continue
-		}
-		href := strings.TrimSpace(html.UnescapeString(match[1]))
-		if href == "" {
-			continue
-		}
-		if targetCode != "" {
-			candidateCode := normalizeAVCodeForCompare(stripHTMLText(match[2]))
-			if candidateCode == "" {
-				candidateCode = normalizeAVCodeForCompare(href)
-			}
-			if candidateCode != "" && candidateCode != targetCode {
-				continue
-			}
-		}
-		if !matchesDMMID(href, n1, n2) {
-			continue
-		}
-		detailURL := toAbsoluteURL(baseURL+"/", href)
-		if detailURL == "" {
-			continue
-		}
-		key := strings.ToLower(detailURL)
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
-		result = append(result, dmmSearchHit{URL: detailURL, Category: dmmParseCategory(detailURL)})
-	}
-	return result
-}
-
-func dmmParseCategory(rawURL string) string {
-	switch {
-	case strings.Contains(rawURL, "tv.dmm.co.jp"):
-		return dmmCategoryFanzaTV
-	case strings.Contains(rawURL, "tv.dmm.com"):
-		return dmmCategoryDMMTV
-	case strings.Contains(rawURL, "/digital/") || strings.Contains(rawURL, "video.dmm.co.jp"):
-		return dmmCategoryDigital
-	case strings.Contains(rawURL, "/mono/"):
-		return dmmCategoryMono
-	case strings.Contains(rawURL, "/rental/"):
-		return dmmCategoryRental
-	default:
-		return dmmCategoryOther
-	}
-}
-
-func dmmParseDigitalDetail(root *html.Node, body, detailURL string) (avScrapeCandidate, error) {
-	title := strings.TrimSpace(nodeText(findFirst(root, func(n *html.Node) bool {
-		return n.Type == html.ElementNode && n.Data == "h1"
-	})))
-	if title == "" {
-		title = strings.TrimSpace(extractJSONLDString(body, "name"))
-	}
-	if title == "" {
-		return avScrapeCandidate{}, fmt.Errorf("empty scrape result for url %q", detailURL)
-	}
-	code := strings.TrimSpace(avTableValue(root, "Number"))
-	poster := strings.TrimSpace(findFirstAttr(root, func(n *html.Node) bool {
-		return n.Type == html.ElementNode && n.Data == "meta" && strings.EqualFold(attrValue(n, "property"), "og:image")
-	}, "content"))
-	thumb := strings.Replace(poster, "ps.jpg", "pl.jpg", 1)
-	metadata := avScrapeCandidate{
-		ExternalID:  detailURL,
-		Code:        code,
-		Title:       title,
-		Overview:    strings.TrimSpace(extractJSONLDString(body, "description")),
-		PosterURL:   poster,
-		ThumbURL:    thumb,
-		ReleaseDate: normalizeSlashDate(avTableValue(root, "Release Date")),
-		Actors:      extractJSONLDActorNames(body),
-		DetailURL:   detailURL,
-		Raw: map[string]any{
-			"site":            "dmm",
-			"detail_url":      detailURL,
-			"external_id":     detailURL,
-			"av_code":         code,
-			"title":           title,
-			"poster_url":      poster,
-			"thumb_url":       thumb,
-			"release_date":    normalizeSlashDate(avTableValue(root, "Release Date")),
-			"actors":          extractJSONLDActorNames(body),
-			"overview":        strings.TrimSpace(extractJSONLDString(body, "description")),
-			"original_plot":   strings.TrimSpace(extractJSONLDString(body, "description")),
-			"mosaic":          "有码",
-			"mosaic_reason":   "dmm",
-			"external_url":    detailURL,
-			"search_category": dmmParseCategory(detailURL),
-		},
-	}
-	if metadata.ThumbURL == "" && metadata.PosterURL != "" {
-		metadata.ThumbURL = strings.Replace(metadata.PosterURL, "ps.jpg", "pl.jpg", 1)
-	}
-	return metadata, nil
-}
-
-func (c *dmmAVCrawler) fetchDMMFanzaTV(ctx context.Context, detailURL string) (avScrapeCandidate, error) {
-	contentID := extractDMMContentID(detailURL)
-	if contentID == "" {
-		return avScrapeCandidate{}, fmt.Errorf("dmm: cannot extract FANZA TV content id from %s", detailURL)
-	}
-	var resp dmmFanzaTVResponse
-	if err := c.postDMMJSON(ctx, "https://api.tv.dmm.co.jp/graphql", dmmFanzaTVPayload(contentID), map[string]string{
-		"Accept": "application/json",
-	}, &resp); err != nil {
-		return avScrapeCandidate{}, err
-	}
-	candidate, err := dmmParseFanzaTVResponse(resp, detailURL)
-	if err != nil {
-		return avScrapeCandidate{}, err
-	}
-	return candidate, nil
-}
-
-func dmmParseFanzaTVResponse(resp dmmFanzaTVResponse, detailURL string) (avScrapeCandidate, error) {
-	content := resp.Data.FanzaTVPlus.Content
-	if strings.TrimSpace(content.Title) == "" {
-		return avScrapeCandidate{}, fmt.Errorf("dmm: empty FANZA TV content response")
-	}
-	extrafanart := make([]string, 0, len(content.SamplePictures))
-	for _, sample := range content.SamplePictures {
-		if sample.ImageLarge != "" {
-			extrafanart = append(extrafanart, sample.ImageLarge)
-		}
-	}
-	trailer := dmmFanzaTrailer(content.SampleMovie.URL)
-	actors := dmmItemNames(content.Actresses)
-	directors := dmmItemNames(content.Directors)
-	tags := dmmItemNames(content.Genres)
-	release := content.StartDeliveryAt
-	if len(release) >= 10 {
-		release = release[:10]
-	}
-	thumb := content.PackageLargeImage
-	poster := content.PackageImage
-	candidate := avScrapeCandidate{
-		ExternalID:  detailURL,
-		Code:        extractDMMContentID(detailURL),
-		Title:       content.Title,
-		Overview:    content.Description,
-		PosterURL:   poster,
-		ThumbURL:    thumb,
-		ReleaseDate: release,
-		Actors:      actors,
-		DetailURL:   detailURL,
-		Raw: map[string]any{
-			"site":           "dmm",
-			"detail_url":     detailURL,
-			"external_id":    detailURL,
-			"av_code":        extractDMMContentID(detailURL),
-			"title":          content.Title,
-			"original_title": content.Title,
-			"outline":        content.Description,
-			"original_plot":  content.Description,
-			"poster_url":     poster,
-			"thumb_url":      thumb,
-			"trailer_url":    trailer,
-			"release_date":   release,
-			"actors":         actors,
-			"directors":      directors,
-			"tags":           tags,
-			"extrafanart":    extrafanart,
-			"mosaic":         "有码",
-		},
-	}
-	return candidate, nil
-}
-
-func dmmFanzaTVPayload(cid string) map[string]any {
-	return map[string]any{
-		"operationName": "FetchFanzaTvPlusContent",
-		"variables": map[string]any{
-			"id":         cid,
-			"device":     "BROWSER",
-			"isForeign":  false,
-			"withResume": false,
-		},
-		"query": `query FetchFanzaTvPlusContent($id: ID!, $device: Device!, $withResume: Boolean!, $isForeign: Boolean) {
-  fanzaTvPlus(device: $device) {
-    content(id: $id, isForeign: $isForeign) {
-      title
-      description(format: HTML)
-      packageImage
-      packageLargeImage
-      startDeliveryAt
-      sampleMovie { url }
-      samplePictures { imageLarge }
-      actresses { name }
-      directors { name }
-      series { name }
-      maker { name }
-      label { name }
-      genres { name }
-      reviewSummary { averagePoint }
-      playInfo(withResume: $withResume, device: $device) { duration }
-    }
-  }
-}`,
-	}
-}
-
-type dmmFanzaTVResponse struct {
-	Data struct {
-		FanzaTVPlus struct {
-			Content dmmFanzaTVContent `json:"content"`
-		} `json:"fanzaTvPlus"`
-	} `json:"data"`
-}
-
-type dmmFanzaTVContent struct {
-	Title             string              `json:"title"`
-	Description       string              `json:"description"`
-	PackageImage      string              `json:"packageImage"`
-	PackageLargeImage string              `json:"packageLargeImage"`
-	StartDeliveryAt   string              `json:"startDeliveryAt"`
-	SampleMovie       dmmFanzaTVMovie     `json:"sampleMovie"`
-	SamplePictures    []dmmFanzaTVPicture `json:"samplePictures"`
-	Actresses         []dmmFanzaTVItem    `json:"actresses"`
-	Directors         []dmmFanzaTVItem    `json:"directors"`
-	Series            dmmFanzaTVItem      `json:"series"`
-	Maker             dmmFanzaTVItem      `json:"maker"`
-	Label             dmmFanzaTVItem      `json:"label"`
-	Genres            []dmmFanzaTVItem    `json:"genres"`
-	ReviewSummary     struct {
-		AveragePoint float64 `json:"averagePoint"`
-	} `json:"reviewSummary"`
-	PlayInfo struct {
-		Duration int `json:"duration"`
-	} `json:"playInfo"`
-}
-
-type dmmFanzaTVMovie struct {
-	URL string `json:"url"`
-}
-
-type dmmFanzaTVPicture struct {
-	ImageLarge string `json:"imageLarge"`
 }
 
 type dmmFanzaTVItem struct {
@@ -1391,66 +983,6 @@ func leftPad(value string, size int) string {
 		value = "0" + value
 	}
 	return value
-}
-
-func extractDMMContentID(rawURL string) string {
-	matches := regexp.MustCompile(`(?:content|cid)=([a-zA-Z0-9_]+)`).FindStringSubmatch(rawURL)
-	if len(matches) == 2 {
-		return strings.ToLower(matches[1])
-	}
-	return extractSingleSitePathID(rawURL)
-}
-
-func matchesDMMID(rawURL string, numbers ...string) bool {
-	lower := strings.ToLower(rawURL)
-	for _, number := range numbers {
-		if number == "" {
-			continue
-		}
-		if strings.Contains(lower, "cid="+number) ||
-			strings.Contains(lower, "content="+number) ||
-			strings.Contains(lower, "/"+number+"/") {
-			return true
-		}
-	}
-	return false
-}
-
-func parseDMMDetailURLs(content, query, baseURL string) []string {
-	matches := regexp.MustCompile(`(?is)<a[^>]+href=["']([^"']*cid=[^"']+)["'][^>]*>(.*?)</a>`).FindAllStringSubmatch(content, -1)
-	if len(matches) == 0 {
-		return nil
-	}
-	targetCode := normalizeAVCodeForCompare(query)
-	out := make([]string, 0, len(matches))
-	seen := map[string]struct{}{}
-	for _, match := range matches {
-		if len(match) < 3 {
-			continue
-		}
-		href := strings.TrimSpace(html.UnescapeString(match[1]))
-		anchorText := stripHTMLText(match[2])
-		if targetCode != "" {
-			candidateCode := normalizeAVCodeForCompare(anchorText)
-			if candidateCode == "" {
-				candidateCode = normalizeAVCodeForCompare(href)
-			}
-			if candidateCode != "" && candidateCode != targetCode {
-				continue
-			}
-		}
-		detailURL := toAbsoluteURL(baseURL+"/", href)
-		if detailURL == "" {
-			continue
-		}
-		key := strings.ToLower(detailURL)
-		if _, exists := seen[key]; exists {
-			continue
-		}
-		seen[key] = struct{}{}
-		out = append(out, detailURL)
-	}
-	return out
 }
 
 func findAll(root *html.Node, predicate func(*html.Node) bool) []*html.Node {
@@ -1550,22 +1082,6 @@ func dedupeStrings(values []string) []string {
 func normalizeSlashDate(value string) string {
 	value = strings.ReplaceAll(strings.TrimSpace(value), "/", "-")
 	return regexp.MustCompile(`\d{4}-\d{1,2}-\d{1,2}`).FindString(value)
-}
-
-func dmmNormalizeImageURL(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return ""
-	}
-	return strings.Replace(value, "ps.jpg", "pl.jpg", 1)
-}
-
-func extractDMMCID(rawURL string) string {
-	matches := regexp.MustCompile(`cid=([a-zA-Z0-9_]+)`).FindStringSubmatch(rawURL)
-	if len(matches) == 2 {
-		return strings.ToLower(matches[1])
-	}
-	return extractSingleSitePathID(rawURL)
 }
 
 func extractJSONLDString(raw, key string) string {

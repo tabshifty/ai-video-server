@@ -423,7 +423,7 @@ func (a *API) Register(r *gin.Engine) {
 					bad(c, "文件名无效")
 					return
 				}
-				ok(c, gin.H{"code": services.RecognizeAVCode(req.Filename)})
+				ok(c, gin.H{"code": services.RecognizeAVCode(req.Filename), "original_code": services.OriginalAVCode(req.Filename)})
 			})
 			admin.GET("/av-scrape/config", a.AdminAVScrapeConfig)
 			admin.PUT("/av-scrape/config", a.AdminAVScrapeConfig)

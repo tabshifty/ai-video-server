@@ -48,14 +48,17 @@ func shouldCompleteActorAvatar(actor models.AdminVideoActor) bool {
 }
 
 func (s *ScraperService) completeActorAvatar(ctx context.Context, actorID uuid.UUID, actorName string) error {
-	candidate, source, err := s.findActorAvatarCandidate(avSiteContext(ctx, "javdb"), actorName)
+	candidate, source, err := s.findActorAvatarCandidate(ctx, actorName)
 	if err != nil {
 		return err
 	}
 	if strings.TrimSpace(candidate.AvatarURL) == "" {
 		return nil
 	}
-	localURL, err := s.downloadActorAvatar(avSiteContext(ctx, "javdb"), actorID, candidate.AvatarURL)
+	if source == "scrape_av" {
+		ctx = avSiteContext(ctx, "javdb")
+	}
+	localURL, err := s.downloadActorAvatar(ctx, actorID, candidate.AvatarURL)
 	if err != nil {
 		return err
 	}
@@ -82,21 +85,19 @@ func (s *ScraperService) previewActorAvatarCandidate(ctx context.Context, actorN
 
 func chooseActorAvatarCandidate(actorName string, items []ActorScrapeCandidate) (ActorScrapeCandidate, bool) {
 	normalizedName := normalizeActorAvatarName(actorName)
+	var selected ActorScrapeCandidate
+	found := false
 	for _, item := range items {
-		if strings.TrimSpace(item.AvatarURL) == "" {
+		if normalizedName == "" || normalizeActorAvatarName(item.Name) != normalizedName {
 			continue
 		}
-		if normalizeActorAvatarName(item.Name) == normalizedName {
-			return item, true
+		if found {
+			return ActorScrapeCandidate{}, false
 		}
+		selected = item
+		found = true
 	}
-	for _, item := range items {
-		if strings.TrimSpace(item.AvatarURL) == "" {
-			continue
-		}
-		return item, true
-	}
-	return ActorScrapeCandidate{}, false
+	return selected, found && strings.TrimSpace(selected.AvatarURL) != ""
 }
 
 func normalizeActorAvatarName(raw string) string {

@@ -1,0 +1,136 @@
+package services
+
+import (
+	"slices"
+	"strconv"
+	"testing"
+)
+
+func TestAVNumberOriginalAndProfileKey(t *testing.T) {
+	for _, tc := range []struct{ input, original, key string }{
+		{"ABC-001_2024-03-10.1080p.mp4", "ABC-001", "ABC-1"},
+		{"X-Art_24_02_29_1080p.mp4", "X-ART_24_02_29", "X-ART.2024.02.29"},
+		{"X-Art_2024_02_29_1080p.mp4", "X-ART_2024_02_29", "X-ART.2024.02.29"},
+		{"T28123.mp4", "T28-123", "T28-123"},
+		{"T28-123.mp4", "T28-123", "T28-123"},
+		{"ABC-001_ABC-123.mp4", "", ""},
+		{"300MIUM0002.mkv", "300MIUM-0002", "300MIUM-2"},
+		{"2024-02-29 - ABC-001.mkv", "ABC-001", "ABC-1"},
+		{"abc-001-1080p-HEVC-10bit-CD02.mkv", "ABC-001", "ABC-1"},
+		{"ABC-001.mp4", "ABC-001", "ABC-1"},
+		{"ABC001_1080p.mkv", "ABC-001", "ABC-1"},
+		{"ABC001_2024-03-10.mp4", "ABC-001", "ABC-1"},
+		{"abc_001-中文字幕-CD1.2160p.mkv", "ABC-001", "ABC-1"},
+		{"259LUXU-013.mkv", "259LUXU-013", "259LUXU-13"},
+		{"390jac079 -4K", "390JAC-079", "390JAC-79"},
+		{"c:\\abc-001\\fc2_ppv_123456.mp4", "FC2-PPV-123456", "FC2-123456"},
+		{"FC2-1234567", "FC2-1234567", "FC2-1234567"},
+		{"HEYZO-0123", "HEYZO-0123", "HEYZO-0123"},
+		{"R18-292", "R18-292", "R18-292"},
+		{"010115_001.mkv", "010115_001", "010115_001"},
+		{"010115-001.mkv", "010115-001", "010115-001"},
+		{"X-Art.24.02.29.1080p.mp4", "X-ART.24.02.29", "X-ART.2024.02.29"},
+		{"Studio.2023.02.29.mp4", "", ""},
+		{"abc-001 ABC-01", "", ""},
+		{"abc-001 XYZ_003", "", ""},
+		{"2024.12.01.1080p.mp4", "", ""},
+		{"movie 2024.mp4", "", ""},
+		{"abc-123 CD02 part-02 x265 HEVC-10bit.mkv", "ABC-123", "ABC-123"},
+		{"ABC-1", "ABC-1", "ABC-1"},
+	} {
+		if orig, key := OriginalAVCode(tc.input), RecognizeAVCode(tc.input); orig != tc.original || key != tc.key {
+			t.Errorf("%q => (%q,%q), want (%q,%q)", tc.input, orig, key, tc.original, tc.key)
+		}
+	}
+	if got := extractAVCode("ABC-001"); got != "ABC-001" {
+		t.Fatalf("站点返回的原号不应截断为 %q", got)
+	}
+}
+
+func TestAVNumberSiteVariants(t *testing.T) {
+	for _, tc := range []struct {
+		site, input string
+		wanted      []string
+	}{
+		{"javdb", "X-Art_24_02_29", []string{"X-ART_24_02_29", "X-ART_2024_02_29"}},
+		{"javdb", "X-Art-2024-02-29", []string{"X-ART-2024-02-29", "X-ART-24-02-29"}},
+		{"javbus", "390jac-079.mp4", []string{"390JAC-079", "JAC-079"}},
+		{"jav321", "MIUM-009", []string{"MIUM-009", "300MIUM-009"}},
+		{"javdb", "FC2_PPV_123456", []string{"FC2-PPV-123456", "FC2-123456"}},
+		{"javdb", "FC2-123456", []string{"FC2-123456", "FC2-PPV-123456"}},
+		{"javdb", "X-Art.24.02.29", []string{"X-ART.24.02.29", "X-ART.2024.02.29"}},
+		{"javdb", "ABC-001", []string{"ABC-001"}},
+		{"dmm", "ABC-001.mp4", []string{"ABC-001"}},
+	} {
+		q := AVSearchQueriesForSite(tc.site, tc.input, RecognizeAVCode(tc.input))
+		if len(q) < len(tc.wanted) || !slices.Equal(q[:len(tc.wanted)], tc.wanted) {
+			t.Errorf("%s %q: %v want prefix %v", tc.site, tc.input, q, tc.wanted)
+		}
+		for i, v := range q {
+			if v == "" || slices.Contains(q[:i], v) || v == "ABC-1" {
+				t.Errorf("变体不应为空、重复或丢失位数: %v", q)
+			}
+		}
+	}
+}
+
+func TestAVNumberSelection(t *testing.T) {
+	for _, tc := range []struct {
+		query string
+		found []string
+		want  []int
+	}{
+		{"JAC-079", []string{"390JAC-079", "JAC079", "JAC-079"}, []int{1, 2}},
+		{"JAC-079", []string{"390JAC-079", "200JAC-079"}, nil},
+		{"JAC-079", []string{"390JAC-079", "JAC-0799"}, []int{0}},
+		{"390JAC-079", []string{"200JAC-079", "JAC-079"}, []int{1}},
+		{"ABC-001", []string{"ABC-1", "ABC-001 title", "ABC-0010", ""}, nil},
+		{"010115-001", []string{"010115_001", "0101150-01", "010115001"}, []int{2}},
+		{"FC2-PPV-123456", []string{"fc2_123456", "FC2-1234567"}, []int{0}},
+		{"X-Art.24.02.29", []string{"xart.2024-02-29", "Other.2024-02-29"}, []int{0}},
+		{"ABC-001", []string{"", "----"}, nil},
+	} {
+		var hits []avScrapeCandidate
+		for i, item := range tc.found {
+			hits = append(hits, avScrapeCandidate{Code: item, ExternalID: strconv.Itoa(i)})
+		}
+		reviewed := avEvidence(hits, tc.query)
+		var got []int
+		if avReviewReason(reviewed) == "" {
+			for _, hit := range reviewed {
+				index, _ := strconv.Atoi(hit.ExternalID)
+				got = append(got, index)
+			}
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s %v => %v, want %v", tc.query, tc.found, got, tc.want)
+		}
+	}
+}
+
+func TestAmbiguousAVCode(t *testing.T) {
+	for value, want := range map[string]bool{
+		"ABC_001_XYZ_002.mp4": true, "ABC-001 ABC-01.mkv": true, "ABC-001_ABC001.mkv": false, "fc2-ppv-123456_FC2_123456.mkv": false,
+		"/abc-001/XYZ-002.mkv": false, "ABC-001-1080p-CD2.mkv": false, "无番号.mp4": false, "300MIUM-001_200MIUM-001": true,
+	} {
+		if got := AmbiguousAVCode(value); got != want {
+			t.Errorf("%s: got %v, want %v", value, got, want)
+		}
+	}
+}
+
+func TestAVNumberCategory(t *testing.T) {
+	for input, want := range map[string]string{
+		"ABC-12345":                avSiteCategoryJapanese,
+		"010115-001":               avSiteCategoryJapanese,
+		"FC2-PPV-1234567":          avSiteCategoryFC2,
+		"fc2_123456.mkv":           avSiteCategoryFC2,
+		"123456":                   avSiteCategoryFC2,
+		"X-Art.24.02.29":           avSiteCategoryWestern,
+		"X-Art.24.02.29.1080p.mp4": avSiteCategoryWestern,
+	} {
+		if got := detectAVSiteCategory(input); got != want {
+			t.Errorf("%q 推断类别 %s，预期 %s", input, got, want)
+		}
+	}
+}

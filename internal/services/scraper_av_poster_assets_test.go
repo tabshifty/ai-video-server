@@ -109,7 +109,7 @@ func TestConfirmAVStoresOriginalAndCroppedPosterAssets(t *testing.T) {
 	}
 }
 
-func TestConfirmAVFallsBackToOriginalPosterWhenCropFails(t *testing.T) {
+func TestConfirmAVRejectsCorruptOriginalPoster(t *testing.T) {
 	t.Parallel()
 
 	videoID := uuid.New()
@@ -159,32 +159,11 @@ func TestConfirmAVFallsBackToOriginalPosterWhenCropFails(t *testing.T) {
 			"detail_url":    server.URL + "/v/ssis-124",
 		},
 	})
-	if err != nil {
-		t.Fatalf("ConfirmAV returned error: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "图片") {
+		t.Fatalf("损坏海报应被拒绝，实际错误 %v", err)
 	}
-
-	originalURL := asString(repo.lastUpdate.metadata["poster_original_path"])
-	croppedURL := asString(repo.lastUpdate.metadata["poster_cropped_path"])
-	originalFilePath := asString(repo.lastUpdate.metadata["poster_original_file_path"])
-	posterFilePath := asString(repo.lastUpdate.metadata["poster"])
-	thumbFilePath := asString(repo.lastUpdate.metadata["thumb"])
-	if strings.TrimSpace(originalURL) == "" {
-		t.Fatalf("expected poster_original_path, metadata=%v", repo.lastUpdate.metadata)
-	}
-	if posterFilePath != originalFilePath {
-		t.Fatalf("expected poster to keep original file, got=%s want=%s", posterFilePath, originalFilePath)
-	}
-	if thumbFilePath != originalFilePath {
-		t.Fatalf("expected thumb to fall back to original file, got=%s want=%s", thumbFilePath, originalFilePath)
-	}
-	if croppedURL != "" {
-		t.Fatalf("expected empty poster_cropped_path on crop failure, got=%s", croppedURL)
-	}
-	if repo.lastUpdate.metadata["poster_variant"] != "original" {
-		t.Fatalf("expected poster_variant original, got=%v", repo.lastUpdate.metadata["poster_variant"])
-	}
-	if repo.lastUpdate.thumbnailPath != originalFilePath {
-		t.Fatalf("expected thumbnail path to fall back to original, got=%s want=%s", repo.lastUpdate.thumbnailPath, originalFilePath)
+	if repo.lastUpdate.thumbnailPath != "" || repo.lastUpdate.metadata != nil {
+		t.Fatalf("损坏海报不得写入正式资料: %+v", repo.lastUpdate)
 	}
 }
 

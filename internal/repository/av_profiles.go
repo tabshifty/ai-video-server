@@ -38,6 +38,10 @@ func (r *VideoRepository) AVMatches(ctx context.Context, code string) ([]models.
 
 // 显式指定发行或新建同号发行。自动任务只允许首次创建，不凭同号覆盖关联。
 func (r *VideoRepository) LinkAV(ctx context.Context, video uuid.UUID, code string, id uuid.UUID, separate bool) (uuid.UUID, error) {
+	return r.LinkAVOriginal(ctx, video, code, id, separate, "")
+}
+
+func (r *VideoRepository) LinkAVOriginal(ctx context.Context, video uuid.UUID, code string, id uuid.UUID, separate bool, original string) (uuid.UUID, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return id, err
@@ -72,7 +76,7 @@ func (r *VideoRepository) LinkAV(ctx context.Context, video uuid.UUID, code stri
 				}
 			}
 			id = uuid.New()
-			if _, err = tx.Exec(ctx, `INSERT INTO av_profiles(id,code) VALUES($1,$2)`, id, code); err != nil {
+			if _, err = tx.Exec(ctx, `INSERT INTO av_profiles(id,code,content) VALUES($1,$2,$3)`, id, code, models.AVContent{OriginalCode: original}); err != nil {
 				return id, err
 			}
 		}
@@ -160,9 +164,20 @@ func (r *VideoRepository) FinishAV(ctx context.Context, j models.AVJob, state, m
 }
 
 func (r *VideoRepository) AVImageAllowed(ctx context.Context, id, image uuid.UUID) bool {
-	var allowed bool
-	e := r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM av_bindings b JOIN videos v ON v.id=b.video_id JOIN av_profiles p ON p.id=b.profile_id WHERE v.id=$1 AND v.status='ready' AND v.type='av' AND p.content->'artwork' @> jsonb_build_array(jsonb_build_object('id',$2::text)))`, id, image.String()).Scan(&allowed)
-	return e == nil && allowed
+	return r.AVMediaKind(ctx, id, image) != ""
+}
+
+// 必须从当前视频绑定的资料取出资源类型，不能用客户端指定的扩展名决定读哪个文件。
+func (r *VideoRepository) AVMediaKind(ctx context.Context, id, image uuid.UUID) string {
+	var kind string
+	err := r.pool.QueryRow(ctx, `SELECT art->>'kind'
+		FROM av_bindings b JOIN videos v ON v.id=b.video_id JOIN av_profiles p ON p.id=b.profile_id
+		CROSS JOIN LATERAL jsonb_array_elements(NULLIF(p.content->'artwork','null'::jsonb)) art
+		WHERE v.id=$1 AND v.status='ready' AND v.type='av' AND art->>'id'=$2 AND art->>'kind' IN ('poster','cover','still','trailer') LIMIT 1`, id, image.String()).Scan(&kind)
+	if err != nil {
+		return ""
+	}
+	return kind
 }
 
 func (r *VideoRepository) AVJobs(ctx context.Context) ([]models.AVJob, error) {
@@ -188,8 +203,11 @@ func (r *VideoRepository) applyAVDetail(ctx context.Context, d *models.VideoDeta
 	if r.pool.QueryRow(ctx, `SELECT code,content FROM av_profiles p JOIN av_bindings b ON p.id=b.profile_id JOIN videos v ON v.id=b.video_id WHERE v.type='av' AND b.video_id=$1`, d.ID).Scan(&code, &content) != nil {
 		return
 	}
+	if content.OriginalCode != "" {
+		code = content.OriginalCode
+	}
 	d.AV = map[string]string{"code": code}
-	for _, k := range []string{"title", "overview", "release_date", "actors", "tags", "studio", "series"} {
+	for _, k := range []string{"title", "overview", "release_date", "actors", "tags", "studio", "series", "publisher", "directors", "runtime", "rating", "distribution_date"} {
 		d.AV[k] = content.Fields[k]
 	}
 	if d.Description == "" {
@@ -213,7 +231,11 @@ func (r *VideoRepository) applyAVDetail(ctx context.Context, d *models.VideoDeta
 	}
 	for _, a := range content.Artwork {
 		url := fmt.Sprintf("/api/v1/videos/%s/av-images/%s", d.ID, a.ID)
-		if a.Kind == "still" {
+		if a.Kind == "trailer" {
+			if a.ID.String() == content.Fields["trailer"] {
+				d.AV["trailer"] = url
+			}
+		} else if a.Kind == "still" {
 			d.AVImages = append(d.AVImages, url)
 		} else if a.ID.String() == content.Fields["cover"] {
 			if d.ThumbnailPath == "" {

@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -18,7 +19,7 @@ import (
 	"video-server/internal/repository"
 )
 
-var AVFields = []string{"title", "overview", "release_date", "actors", "tags", "poster_url", "studio", "series"}
+var AVFields = []string{"title", "overview", "release_date", "actors", "tags", "poster_url", "studio", "series", "publisher", "directors", "runtime", "rating", "distribution_date"}
 
 func avValues(v any) string {
 	switch val := v.(type) {
@@ -39,8 +40,9 @@ func avValues(v any) string {
 }
 
 func avFields(c avScrapeCandidate) map[string]string {
+	sanitizeAVCandidate(&c)
 	fields := map[string]string{"code": c.Code, "external_id": c.ExternalID, "title": c.Title, "overview": c.Overview, "poster_url": c.PosterURL, "thumb_url": c.ThumbURL, "release_date": c.ReleaseDate, "actors": avValues(c.Actors)}
-	for _, k := range []string{"studio", "series", "tags", "genres", "samples", "stills", "screenshots", "sample_images", "fanart", "extrafanart"} {
+	for _, k := range []string{"studio", "series", "publisher", "directors", "runtime", "rating", "distribution_date", "content_id", "category", "selection_reason", "trailer_url", "tags", "genres", "samples", "stills", "screenshots", "sample_images", "fanart", "extrafanart"} {
 		if val := avValues(c.Raw[k]); val != "" {
 			fields[k] = val
 		}
@@ -67,8 +69,8 @@ func AVPending(p models.AVProfile, sites []string, mode, site string) []string {
 	for _, name := range sites {
 		x, ok := latest[name]
 		switch mode {
-		case "retry":
-			if !ok || x.Result == "成功" {
+		case "retry", "preview_retry":
+			if !ok || x.Result == "成功" || site != "" && site != name {
 				continue
 			}
 		case "refresh", "preview":
@@ -101,7 +103,7 @@ func AggregateAV(p *models.AVProfile) {
 	var candidates []avScrapeCandidate
 	for _, name := range names {
 		f := latest[name].Fields
-		candidates = append(candidates, avScrapeCandidate{Source: name, Code: p.Code, Title: f["title"], Overview: f["overview"], PosterURL: f["poster_url"], ReleaseDate: f["release_date"], Actors: strings.Split(f["actors"], "、")})
+		candidates = append(candidates, avScrapeCandidate{Source: name, Code: p.Code, Title: f["title"], Overview: cleanAVField("overview", f["overview"]), PosterURL: cleanAVField("poster_url", f["poster_url"]), ReleaseDate: f["release_date"], Actors: strings.Split(f["actors"], "、")})
 	}
 	merged, _ := mergeAVCandidatesByField(candidates, p.Code, p.Code)
 	best, _ := merged.Raw["field_sources"].(map[string]string)
@@ -118,7 +120,7 @@ func AggregateAV(p *models.AVProfile) {
 		}
 		var values, sources []string
 		for _, name := range order {
-			value := latest[name].Fields[field]
+			value := cleanAVField(field, latest[name].Fields[field])
 			if value == "" {
 				continue
 			}
@@ -139,6 +141,9 @@ func AggregateAV(p *models.AVProfile) {
 		if len(values) > 0 {
 			p.Fields[field] = strings.Join(values, "、")
 			p.Sources[field] = strings.Join(sources, "、")
+		} else if p.Sources[field] != "" && cleanAVField(field, p.Fields[field]) == "" {
+			delete(p.Fields, field)
+			delete(p.Sources, field)
 		}
 	}
 }
@@ -152,14 +157,18 @@ func (s *ScraperService) AVPlan(ctx context.Context, r *repository.VideoReposito
 	if e != nil {
 		return p, nil, e
 	}
-	if p.ID == uuid.Nil {
+	if p.OriginalCode == "" {
 		name, e := r.AVFilename(ctx, id)
 		if e != nil {
 			return p, nil, e
 		}
-		p.Code = RecognizeAVCode(name)
-		if p.Code == "" && len(avFileNumber.FindAllString(strings.ToUpper(name), -1)) < 2 {
+		p.OriginalCode = AVLookupCode(p, name)
+		if p.ID == uuid.Nil {
+			p.Code = RecognizeAVCode(name)
+		}
+		if p.Code == "" && !AmbiguousAVCode(name) {
 			p.Code = RecognizeAVCode(v.Title)
+			p.OriginalCode = OriginalAVCode(v.Title)
 		}
 		if p.Code == "" {
 			return p, nil, errors.New("请手动确认番号")
@@ -181,43 +190,64 @@ func (s *ScraperService) AVPlan(ctx context.Context, r *repository.VideoReposito
 
 func (s *ScraperService) scanSite(ctx context.Context, p models.AVProfile, site string) models.AVSnapshot {
 	x := models.AVSnapshot{Site: site, Result: "没有匹配", Fields: map[string]string{}}
-	plan, e := s.resolveAVSearchPlan(ctx, p.Code, AVPreviewOptions{SiteSource: site})
+	query := AVLookupCode(p, "")
+	plan, e := s.resolveAVSearchPlan(ctx, query, AVPreviewOptions{SiteSource: site})
 	if e != nil {
 		x.Result = "站点配置异常"
 		return x
 	}
 	plan.RawOnly = true
-	hits, _, e := s.searchAVCandidatesWithTrace(ctx, p.Code, 6, plan)
+	hits, trace, e := s.searchAVCandidatesWithTrace(ctx, query, 6, plan)
+	if q, ok := trace["search_queries"].([]string); ok {
+		x.Fields["queries"] = strings.Join(q, "、")
+	}
 	if e != nil {
-		x.Result = "请求失败"
-		if errors.Is(e, context.DeadlineExceeded) || strings.Contains(e.Error(), "timeout") {
-			x.Result = "请求超时"
-		} else if strings.Contains(e.Error(), "代理") {
-			x.Result = "代理请求失败"
-		}
+		x.Result = avSiteFailure(e)
 		return x
 	}
+	if len(hits) == 0 {
+		return x
+	}
+	reason := avReviewReason(hits)
+	var choices []map[string]string
 	for _, hit := range hits {
-		if hit.Code != p.Code && RecognizeAVCode(chooseStr(hit.Code, hit.Title)) != p.Code {
+		if avNumberMatch(hit.Code, query) == avMatchNone {
 			continue
 		}
 		fields := avFields(hit)
-		if x.Result == "成功" {
-			if fields["external_id"] != x.Fields["external_id"] && (fields["studio"] != x.Fields["studio"] || fields["release_date"] != x.Fields["release_date"]) {
-				x.Result = "发行信息冲突"
-				return x
-			}
-			continue
-		}
-		x.Fields = fields
-		x.Result = "成功"
-		for _, k := range []string{"release_date", "studio"} {
-			if value := p.Fields[k]; value != "" && x.Fields[k] != "" && value != x.Fields[k] {
-				x.Result = "发行信息冲突"
-				return x
+		fields["match_reason"] = avValues(hit.Raw["match_reason"])
+		fields["queries"] = x.Fields["queries"]
+		for _, previous := range latestAV(p, true) {
+			other := previous.Fields["code"]
+			if previous.Site != site && avNumberMatch(other, query) != avMatchNone && avNumberMatch(other, hit.Code) == avMatchNone {
+				reason = "发行信息冲突"
 			}
 		}
+		if avReleaseConflict(p.Fields, fields) {
+			reason = "发行信息冲突"
+		}
+		choices = append(choices, fields)
 	}
+	if len(choices) == 0 {
+		return x
+	}
+	if reason != "" {
+		for i, choice := range choices {
+			text := map[string]string{"code": choice["code"]}
+			for _, k := range AVFields {
+				if k != "poster_url" && choice[k] != "" {
+					text[k] = choice[k]
+				}
+			}
+			choices[i] = text
+		}
+		data, _ := json.Marshal(choices)
+		x.Result = reason
+		x.Fields["choices"] = string(data)
+		return x
+	}
+	x.Result = "成功"
+	x.Fields = choices[0]
 	return x
 }
 
@@ -230,7 +260,7 @@ func (s *ScraperService) processAV(ctx context.Context, r *repository.VideoRepos
 		return "失败", "视频关联已变化，请重新提交"
 	}
 	if p.ID == uuid.Nil {
-		if _, e = r.LinkAV(ctx, j.Video, p.Code, uuid.Nil, false); e != nil {
+		if _, e = r.LinkAVOriginal(ctx, j.Video, p.Code, uuid.Nil, false, p.OriginalCode); e != nil {
 			return "失败", "请核对同号发行并手动关联"
 		}
 		p, e = r.AVProfile(ctx, j.Video)
@@ -249,8 +279,7 @@ func (s *ScraperService) processAV(ctx context.Context, r *repository.VideoRepos
 		}
 		return "跳过", "无需重新获取"
 	}
-	state := "成功"
-	var results []string
+	var outcomes, results []string
 	initial := p.Revision
 	for _, site := range sites {
 		if ctx.Err() != nil {
@@ -260,9 +289,15 @@ func (s *ScraperService) processAV(ctx context.Context, r *repository.VideoRepos
 		if e = r.RecordAV(ctx, j, p.ID, x); e != nil {
 			return "失败", "写入来源失败"
 		}
-		results = append(results, site+" "+x.Result)
+		summary := site + " " + x.Result
+		if x.Result == "成功" {
+			if missing := avMissingFields(x.Fields); len(missing) > 0 {
+				summary += "（缺" + strings.Join(missing, "、") + "）"
+			}
+		}
+		results = append(results, summary)
+		outcomes = append(outcomes, x.Result)
 		if x.Result != "成功" {
-			state = "失败"
 			continue
 		}
 		p.History = append([]models.AVSnapshot{x}, p.History...)
@@ -272,8 +307,15 @@ func (s *ScraperService) processAV(ctx context.Context, r *repository.VideoRepos
 	if e != nil || current.ID != p.ID || current.Revision != initial {
 		return "失败", "资料已变化，请重新聚合"
 	}
-	if j.Mode == "preview" {
+	state, gaps := avJobResult(outcomes, p.Fields)
+	if gaps != "" {
+		results = append(results, gaps)
+	}
+	if j.Mode == "preview" || j.Mode == "preview_retry" {
 		return state, "仅保存来源，待人工确认 · " + strings.Join(results, " · ")
+	}
+	if !slices.Contains(outcomes, "成功") {
+		return state, strings.Join(results, " · ")
 	}
 	var created string
 	if p.Fields["cover"] == "" && p.Fields["poster_url"] != "" && !p.Locks["poster_url"] {
@@ -287,6 +329,7 @@ func (s *ScraperService) processAV(ctx context.Context, r *repository.VideoRepos
 				}
 				p.Fields["cover"] = art.ID.String()
 			} else {
+				state = "部分成功"
 				results = append(results, "海报下载失败，可在封面与剧照中重试")
 			}
 		}

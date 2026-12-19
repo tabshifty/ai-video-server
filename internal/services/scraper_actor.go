@@ -247,14 +247,17 @@ func (s *ScraperService) fetchAVHTML(ctx context.Context, endpoint string) (stri
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return "", fmt.Errorf("AV 站点请求失败，状态码=%d，响应=%s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return "", avHTTPStatusError(resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {
 		return "", fmt.Errorf("读取 AV 响应失败: %w", err)
 	}
-	return string(body), nil
+	content := string(body)
+	if err := validateAVPage(content); err != nil {
+		return "", err
+	}
+	return content, nil
 }
 
 func parseJavDBActorCandidates(docHTML, baseURL string, limit int) []ActorScrapeCandidate {

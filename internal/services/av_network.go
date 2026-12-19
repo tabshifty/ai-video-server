@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -262,41 +261,19 @@ func (s *ScraperService) CheckAVSite(ctx context.Context, site string) (out AVCh
 	switch {
 	case e != nil:
 		out.Message = "读取失败"
-	case strings.Contains(body, "captcha") || strings.Contains(body, "cf-chl-") || strings.Contains(body, "just a moment"):
+	case strings.TrimSpace(body) == "captcha" || strings.Contains(body, "cf-chl-") || strings.Contains(body, "just a moment"):
 		out.Message = "需要验证"
-	case resp.StatusCode == 403 || resp.StatusCode == 401:
-		out.Message = "拒绝访问"
+	case resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 429 || resp.StatusCode == 451:
+		out.Message = avSiteFailure(avHTTPStatusError(resp.StatusCode))
 	case resp.StatusCode >= 400:
 		out.Message = fmt.Sprintf("响应异常 %d", resp.StatusCode)
 	default:
 		out.Message = "可访问"
+		if pageErr := validateAVPage(string(data)); pageErr != nil {
+			out.Message = avSiteFailure(pageErr)
+		}
 	}
 	return
-}
-
-var shortAVCode = regexp.MustCompile("^[A-Z]{2,12}-[0-9]$")
-var avFileNumber = regexp.MustCompile("(?i)\\b(?:FC2(?:-?PPV)?-?[0-9]{5,7}|[a-z]{2,12}-?[0-9]{2,6}[a-z]?)\\b")
-var avNoise = regexp.MustCompile("^(?:CD|PART|DISC|DVD|HEVC|AVC|H264|H265|UHD|HD|FPS|MP|BLURAY|WEB|AAC|XVID)-?[0-9]|(?:19|20)[0-9]{2}$|(?:480|720|1080|2160|4320)P$")
-
-func RecognizeAVCode(filename string) string {
-	raw := strings.ToUpper(strings.ReplaceAll(filename, "\\", "/"))
-	raw = raw[strings.LastIndex(raw, "/")+1:]
-	raw = strings.NewReplacer("_", "-", ".", "-", " ", "-").Replace(raw)
-	if shortAVCode.MatchString(raw) && !avNoise.MatchString(raw) {
-		return raw
-	}
-	code := ""
-	for _, match := range avFileNumber.FindAllString(raw, -1) {
-		if avNoise.MatchString(match) && !strings.HasPrefix(match, "FC2") {
-			continue
-		}
-		v := extractAVCode(match)
-		if v == "" || code != "" && code != v {
-			return ""
-		}
-		code = v
-	}
-	return code
 }
 
 var avCheckBases = map[string]string{
