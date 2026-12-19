@@ -22,7 +22,7 @@ onMounted(() => run('load'))
       </el-space>
       <small>在官网完成操作后，打开浏览器开发者工具的“网络”，刷新页面，复制本站页面请求头中 Cookie 的值。仅在可信的管理端填写。</small>
       <el-input v-model="cookie" type="password" autocomplete="new-password" :disabled="!!pending"
-        placeholder="仅粘贴 Cookie 值，已保存的内容不会回显" @keydown.enter.prevent="cookie.trim() && run('save')" />
+        placeholder="仅粘贴 Cookie 值，不会回显" @keydown.enter.prevent="cookie.trim() && run('save')" />
       <el-space wrap>
         <el-button type="primary" plain :loading="pending === 'save'" :disabled="!!pending || !cookie.trim()" @click="run('save')">
           保存本站会话
@@ -33,7 +33,7 @@ onMounted(() => run('load'))
         </el-popconfirm>
         <small>会话单独保存，立即生效。</small>
       </el-space>
-      <el-input v-model="code" maxlength="100" placeholder="填写确认本站已收录的番号" :disabled="!!pending"
+      <el-input v-model="code" maxlength="100" placeholder="输入本站已收录的番号" :disabled="!!pending"
         @input="message = ''; result = null" @keydown.enter.prevent="code.trim() && !cookie && run('check')">
         <template #append>
           <el-button :disabled="!!pending || !code.trim() || !!cookie" :loading="pending === 'check'" @click="run('check')">检测详情</el-button>
@@ -49,7 +49,7 @@ onMounted(() => run('load'))
 </template>
 
 <style scoped>
-.session { display: grid; gap: 8px; width: 100%; line-height: 1.6; }
+.session { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; width: 100%; line-height: 1.6; }
 .session small { color: var(--el-text-color-regular); }
 .session a { color: var(--el-color-primary); }
 </style>

@@ -257,21 +257,38 @@ describe('Precision Ops 第一阶段 rollout', () => {
     expect(style).toMatch(/\.toolbox-page\s*\{[^}]*min-width:\s*0;[^}]*overflow-x:\s*clip;/s)
   })
 
-  it('两页刮削工作台把唯一查询动作合并到壳层页头', () => {
+  it('通用刮削在页头查询，AV 刮削在输入区查询并从页头打开配置', () => {
     for (const file of ['ScrapePreview.vue', 'AVManualScrape.vue']) {
       const template = extractTemplate(readView(file))
-      const headerActions = headerActionsBlock(template)
-      const toolbar = toolbarBlock(template)
+      const header = headerActionsBlock(template)
+      const isAV = file === 'AVManualScrape.vue'
+      const actions = isAV ? template.match(/<el-form\b[^>]*class="av-filter-form"[\s\S]*?<\/el-form>/)?.[0] : header
 
-      expect.soft(template, file).toContain('data-density="form"')
-      expect.soft(template, file).not.toContain('<PageHeader')
-      expect(headerActions, file).toContain('type="primary"')
-      expect(headerActions, file).toContain(':icon="Search"')
-      expect(headerActions, file).toContain(':loading="previewLoading"')
-      expect(headerActions, file).toContain('@click="doPreview">查询预览</el-button>')
+      expect(actions, file).toContain('type="primary"')
+      expect(actions, file).toContain(':icon="Search"')
+      expect(actions, file).toContain(':loading="previewLoading"')
+      expect(actions, file).toContain('@click="doPreview">查询预览</el-button>')
       expect(template.match(/@click="doPreview">查询预览<\/el-button>/g), file).toHaveLength(1)
-      expect(toolbar, file).not.toContain('查询预览')
+      if (isAV) {
+        expect(header).toContain('刮削配置')
+        expect(template).toMatch(/<el-drawer\b[^>]*v-model="configVisible"[\s\S]*?<AVNetworkSettings[\s\S]*?<\/el-drawer>/)
+      } else {
+        expect(toolbarBlock(template)).not.toContain('查询预览')
+      }
     }
+  })
+
+  it('AV 查询、选择和核对按顺序显示，保留手动填写和长文本换行', () => {
+    const source = readView('AVManualScrape.vue')
+    const template = extractTemplate(source)
+    expect(template).toMatch(/查询影片[\s\S]*选择候选[\s\S]*核对并保存/)
+    expect(template).toContain('手动填写')
+    expect(template).toContain('未找到匹配')
+    expect(template).toContain('保存时必填')
+    const style = extractStyle(source)
+    expect(style).toContain('overflow-wrap: anywhere')
+    expect(style).toMatch(/@container [^{]+\{\s*\.query-row,\s*\.query-options\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/)
+    expect(findRule(style, '.json-box')).toContain('white-space: pre-wrap')
   })
 
   it('通用刮削保留完整筛选字段并按 4/2/1 栅格响应', () => {
@@ -330,7 +347,7 @@ describe('Precision Ops 第一阶段 rollout', () => {
     for (const model of ['video_id', 'title', 'site_category', 'site_source', 'bypass_cache']) {
       expect(template).toContain(`v-model="form.${model}"`)
     }
-    expect(template).toContain('<template #title>AV 刮削配置</template>')
+    expect(template).toContain('title="AV 刮削配置"')
     expect(template).toContain('v-model="configForm.enabled_sites"')
     expect(template).toMatch(/<el-tag\s+v-if="index === selectedIndex"[\s\S]*?class="candidate-selected"[\s\S]*?role="status"[\s\S]*?>已选中<\/el-tag>/)
     expect(style).toMatch(/\.result-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+minmax\(0,\s*1fr\);/s)

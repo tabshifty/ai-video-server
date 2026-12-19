@@ -40,10 +40,10 @@ const limits = [
   <el-form-item label="AV 专用代理">
     <el-switch v-model="network.enabled" active-text="启用" />
     <el-input v-model.trim="network.proxy" placeholder="http://127.0.0.1:15732" />
-    <small>仅用于 AV 刮削。请先保存配置再检测，代理失败不会自动直连。</small>
+    <small>代理仅用于 AV 刮削，连接失败时不会自动直连。</small>
   </el-form-item>
   <el-form-item label="站点与会话">
-    <el-select v-model="site" placeholder="选择站点，管理网络或登录验证" @change="select">
+    <el-select v-model="site" placeholder="选择要管理的站点" @change="select">
       <el-option v-for="name in choices" :key="name" :value="name" :label="sites.includes(name) ? name : name + '（未启用）'" />
     </el-select>
     <small>选择 JavDB 管理登录，选择 JavBus 管理年龄验证。</small>
@@ -58,15 +58,15 @@ const limits = [
       </el-radio-group>
       <el-input v-if="policy.mode === 'proxy'" v-model.trim="policy.proxy" placeholder="填写此站点代理地址" />
     </el-form-item>
-    <el-form-item v-for="[key, label, max] in limits" :key="key" :label="label">
-      <el-input-number v-model="policy[key]" :min="0" :max="max" :precision="key === 'rate' ? 1 : 0" :step="key === 'rate' ? 0.1 : 1" />
-      <small
-        >　0 表示{{
-          key === 'retries' ? '不重试' : key === 'rate' || key === 'concurrent' ? '不限制' : '使用默认值'
-        }}</small
-      >
-      <small v-if="key === 'rate'">　填 0.5 表示每 2 秒最多请求一次</small>
-    </el-form-item>
+    <div class="site-limits">
+      <el-form-item v-for="[key, label, max] in limits" :key="key" :label="label">
+        <el-input-number v-model="policy[key]" :min="0" :max="max" :precision="key === 'rate' ? 1 : 0" :step="key === 'rate' ? 0.1 : 1" />
+        <small>
+          0 表示{{ key === 'retries' ? '不重试' : key === 'rate' || key === 'concurrent' ? '不限制' : '使用默认值' }}
+          <span v-if="key === 'rate'">，填 0.5 表示每 2 秒最多请求一次</span>
+        </small>
+      </el-form-item>
+    </div>
   </template>
   <el-form-item label="首页连通性">
     <el-button :disabled="!sites.includes(site) || checks[site]?.pending" @click="check(site)">检测所选站点</el-button>
@@ -79,3 +79,16 @@ const limits = [
     </div>
   </el-form-item>
 </template>
+
+<style scoped>
+.site-limits {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: var(--space-4);
+}
+
+.site-limits .el-input-number,
+.site-limits small {
+  width: 100%;
+}
+</style>
