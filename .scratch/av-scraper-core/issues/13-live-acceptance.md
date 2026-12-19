@@ -4,7 +4,7 @@
 
 **前置依赖** [01 真实样本与刮削质量基线](01-baseline.md)、[06 JavBus 深度重构](06-javbus.md)、[09 DMM / FANZA 详情重构](09-dmm-details.md)、[10 完整影片信息与多源择优](10-field-quality.md)、[11 高清封面、海报与剧照](11-artwork.md)、[12 刮削结果与失败诊断](12-task-diagnostics.md)
 
-**状态** ready-for-agent
+**状态** 部分验证，三站真实详情和双端真机验收未通过 · [验收记录](../../../docs/AV刮削质量基线.md)
 
 ## 验收条件
 

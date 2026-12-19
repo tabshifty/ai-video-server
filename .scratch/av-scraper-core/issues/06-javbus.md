@@ -4,7 +4,7 @@
 
 **前置依赖** [03 候选精确匹配与防误刮](03-candidate-matching.md)、[04 无效内容过滤与质量校验](04-content-validation.md)
 
-**状态** ready-for-agent
+**状态** 已开发，真实直达返回年龄核验页，详情待验 · [验收记录](../../../docs/AV刮削质量基线.md)
 
 ## 验收条件
 
