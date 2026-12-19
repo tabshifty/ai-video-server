@@ -105,6 +105,7 @@ type VideoTagStat struct {
 }
 
 type AdminVideoActor struct {
+	Aliases    []string  `json:"aliases,omitempty"`
 	ID         uuid.UUID `json:"id"`
 	Name       string    `json:"name"`
 	AvatarURL  string    `json:"avatar_url"`

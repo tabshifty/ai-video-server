@@ -661,6 +661,19 @@ async function load() {
     expect(template).toContain('{{ formatFileSize(row.file_size) }}')
   })
 
+  it('同步 AV 关联名单，仅手工修改演员时提交替换字段', () => {
+    expect(template).toContain('@actors-updated="syncAVActors"')
+    const sync = extractBalancedBraceBlock(script, /function syncAVActors\(videoID, actors\)\s*\{/).body
+    expect(sync).toContain('reconcileActorTokens(')
+    expect(sync).toContain('baseline.actor_tokens')
+    expect(sync).not.toContain('captureDetailSnapshot()')
+    const save = extractBalancedBraceBlock(script, /async function saveDetail\(\)\s*\{/).body
+    const guard = extractBalancedBraceBlock(save, /if \(video.type !== 'av' \|\| actorsChanged\(.*\)\) \{/).body
+    expect(guard).toContain('actor_ids: actorIDs')
+    expect(guard).toContain('actor_names: actorNames')
+    expect(save.replace(guard, '')).not.toMatch(/actor_ids|actor_names/)
+  })
+
   it('详情按职责分区，切换标签不卸载表单以保留未保存输入', () => {
     const tabs = template.match(/<el-tabs v-model="detailTab" class="detail-tabs"[^>]*>[\s\S]*?<\/el-tabs>/)?.[0] || ''
 

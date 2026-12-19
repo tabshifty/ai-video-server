@@ -449,7 +449,7 @@ func (r *VideoRepository) UpsertScrapedActorProfile(ctx context.Context, input m
 
 func (r *VideoRepository) ListVideoActors(ctx context.Context, videoID uuid.UUID) ([]models.AdminVideoActor, error) {
 	rows, err := r.pool.Query(ctx, `
-SELECT a.id, a.name, COALESCE(a.avatar_url,''), a.active, COALESCE(va.source,'')
+SELECT a.id, a.name, COALESCE(a.avatar_url,''), a.active, COALESCE(va.source,''), a.aliases
 FROM video_actors va
 JOIN actors a ON a.id = va.actor_id
 WHERE va.video_id=$1
@@ -463,7 +463,7 @@ ORDER BY va.created_at ASC, a.name ASC
 	out := make([]models.AdminVideoActor, 0, 8)
 	for rows.Next() {
 		var item models.AdminVideoActor
-		if err := rows.Scan(&item.ID, &item.Name, &item.AvatarURL, &item.Active, &item.BindSource); err != nil {
+		if err := rows.Scan(&item.ID, &item.Name, &item.AvatarURL, &item.Active, &item.BindSource, &item.Aliases); err != nil {
 			return nil, fmt.Errorf("scan video actor: %w", err)
 		}
 		out = append(out, item)

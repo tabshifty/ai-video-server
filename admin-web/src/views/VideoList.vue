@@ -12,6 +12,7 @@ import VideoQuickPreview from '../components/VideoQuickPreview.vue'
 import AdminTablePagination from '../components/AdminTablePagination.vue'
 import AVJobs from '../components/AVJobs.vue'
 import AVProfile from '../components/AVProfile.vue'
+import { actorsChanged, reconcileActorTokens } from '../components/avActors'
 import Layout from '../components/Layout.vue'
 import VideoRotationBatchPanel from '../components/VideoRotationBatchPanel.vue'
 import VideoRotationPanel from '../components/VideoRotationPanel.vue'
@@ -87,6 +88,8 @@ const detail = ref(null)
 const detailVisible = ref(false)
 const detailTab = ref('basic')
 const detailSnapshot = ref('')
+const actorUpdating = ref(false)
+const savingDetail = ref(false)
 const filterDrawerVisible = ref(false)
 const viewportWidth = ref(readViewportWidth())
 const previewPlayerRef = ref(null)
@@ -557,6 +560,20 @@ function splitActorSelection(values) {
     actorNames.push(value.replace(/\s+/g, ' '))
   }
   return { actorIDs, actorNames }
+}
+
+function syncAVActors(videoID, actors) {
+  const video = detail.value
+  if (!detailVisible.value || video?.id !== videoID || !Array.isArray(actors)) return
+  video.actor_tokens = reconcileActorTokens(video.actors || [], video.actor_tokens, actors)
+  video.actors = actors
+  mergeActorOptions(actors)
+  // 仅更新已落库的演员基线，标题等未保存编辑仍需触发关闭提醒。
+  const baseline = JSON.parse(detailSnapshot.value || '{}')
+  if (baseline.id === videoID) {
+    baseline.actor_tokens = actors.map(actor => actor.id).sort()
+    detailSnapshot.value = JSON.stringify(baseline)
+  }
 }
 
 function mergeActorOptions(actors = []) {
@@ -1048,6 +1065,7 @@ function resetDetailState({ invalidateToken = true } = {}) {
     detailRequestToken.value = nextDetailRequestToken(detailRequestToken.value)
   }
   detail.value = null
+  actorUpdating.value = false
   loadingPlayURL.value = false
   capturingThumbnail.value = false
   detailTab.value = 'basic'
@@ -1470,19 +1488,19 @@ function handleVideoRowAction(command, row) {
 }
 
 async function saveDetail() {
-  if (!detail.value?.id) {
-    return
-  }
-  const { actorIDs, actorNames } = splitActorSelection(detail.value.actor_tokens)
+  if (!detail.value?.id || actorUpdating.value || savingDetail.value) return
+  const video = detail.value
   const payload = {
     title: detail.value.title,
     description: detail.value.description,
     thumbnail: detail.value.thumbnail_path,
     tags: detail.value.tags || [],
-    actor_ids: actorIDs,
-    actor_names: actorNames,
     metadata: detail.value.metadata || {},
     image_collection_id: String(detail.value.image_collection_id || '').trim()
+  }
+  if (video.type !== 'av' || actorsChanged(video.actor_tokens, video.actors || [])) {
+    const { actorIDs, actorNames } = splitActorSelection(video.actor_tokens)
+    Object.assign(payload, { actor_ids: actorIDs, actor_names: actorNames })
   }
   let enqueueAutoScrape = false
   if (detail.value.type === 'short') {
@@ -1499,7 +1517,13 @@ async function saveDetail() {
   if (manualStatusValue) {
     payload.status = manualStatusValue
   }
-  await updateAdminVideo(detail.value.id, payload)
+  savingDetail.value = true
+  try {
+    await updateAdminVideo(video.id, payload)
+  } finally {
+    savingDetail.value = false
+  }
+  if (detail.value !== video) return
   ElMessage.success(enqueueAutoScrape ? '保存成功，已加入自动刮削队列' : '保存成功')
   captureDetailSnapshot()
   detailVisible.value = false
@@ -2240,7 +2264,14 @@ onBeforeUnmount(() => {
 
         <el-tab-pane v-if="detail.type==='av' && detail.status==='ready'" label="AV 资料" name="av-profile">
           <el-alert v-if="detail.metadata?.av_queue_error" title="自动刮削未能排队，请手动补抓" type="warning" />
-          <AVProfile v-if="detailVisible" :key="detail.id" :id="detail.id" />
+          <AVProfile
+            v-if="detailVisible"
+            :key="detail.id"
+            :id="detail.id"
+            :saving="savingDetail"
+            @actors-updated="syncAVActors"
+            @actor-updating="actorUpdating = $event"
+          />
         </el-tab-pane>
         <el-tab-pane label="文件与播放" name="playback">
         <SectionCard dense>
@@ -2432,8 +2463,11 @@ onBeforeUnmount(() => {
       </el-form>
 
       <template #footer>
-        <el-button @click="requestDetailClose">取消</el-button>
-        <el-button type="primary" @click="saveDetail">保存</el-button>
+        <el-button @click="requestDetailClose">{{ detailTab === 'av-profile' ? '关闭' : '取消' }}</el-button>
+        <el-button v-if="detailTab !== 'av-profile' || detailDirty" type="primary"
+          :disabled="actorUpdating" :loading="savingDetail" @click="saveDetail">
+          {{ detail?.type === 'av' ? '保存基本信息' : '保存' }}
+        </el-button>
       </template>
     </el-drawer>
 

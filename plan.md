@@ -1,5 +1,21 @@
 # plan.md
 
+## 2026-12-20 00:13 +0800 完成 AV 演员关联修复与资料布局复验
+- 仅纳入 admin-web/src/components 的 AVProfile、AVActorPanel、avActors 及测试，views 下的 VideoList 与 videoListPage 测试，internal/handlers 的 av_profiles 和 av_profile_actor_test、internal/models/admin.go、internal/repository/actor_repository.go、CONTEXT.md、plan.md。保留原有 docs/examples/。
+- 本地隔离库验证预览不创建演员、头像服务失败、保存标题保留演员和关系来源、合并后别名回填。go test ./... -count=1、go vet ./...、接口与服务定向竞态检查、管理端 1003 项测试和构建通过。模拟浏览器复验核对取消与确认、保存、合并、手工移除及 320、375、768 像素和桌面布局。构建保留大分包提示，未安装 golangci-lint，未部署或修改线上数据。
+
+## 2026-12-20 00:11 +0800 同步 AV 演员关系并重排视频详情
+- internal/handlers、models、repository 返回已提交的演员名单和独立头像提示。AVProfile、AVActorPanel 与 VideoList 同步名单和编辑基线，按是否改动演员决定提交字段。默认打开演员关联，折叠重复演员合并、发行管理和字段来源策略。
+- 隔离库接口测试、前端 26 项定向测试及模拟浏览器通过。复测确认后修改标题再保存，载荷没有演员字段，原演员及新演员均保留。合并后手动移除也生效，继续验证边界和全量测试。
+
+## 2026-12-20 00:07 +0800 复现详情保存覆盖与头像失败误报
+- 浏览器模拟确认演员乙后，详情保存仍只提交演员甲。新增 internal/handlers/av_profile_actor_test.go 和 admin-web/src/components/avActors.spec.js 验证核对、关联、合并和基本信息的草稿处理。
+- 隔离库测试因头像失败返回接口错误，前端测试因同步逻辑缺失而失败，符合预期。
+
+## 2026-12-20 00:05 +0800 计划修复 AV 演员关联被详情保存覆盖及资料排版
+- 检查到 AVProfile.vue 关联成功只更新子组件，VideoList.vue 总是提交旧演员全量列表。拟同步关联和合并结果，保留未提交的基本信息，未修改演员时不重写关联。区分关联与头像补全状态，整理发行、演员、资料来源和媒体布局。
+- 待在隔离库与模拟浏览器复现并验证确认、取消、头像失败、再次保存、手工增删、合并以及窄屏布局。
+
 ## 2026-12-19 22:58 +0800 完成 115 网盘选片关联状态和窄屏复验
 - 提交范围为 internal/handlers/cloud_drive.go、internal/repository/cloud_video.go 及其测试、admin-web/src/components 下的 CloudPicker.vue、cloudPicker.helpers.js、cloudPicker.spec.js，以及 CONTEXT.md 与 plan.md。保留原有 docs/examples/ 未跟踪文件。
 - 隔离 PostgreSQL 下 go test ./... -count=1、go vet ./...、仓储定向竞态测试和管理端 999 项测试、生产构建通过。Chrome 模拟接口验证两入口、长文件名和目录、详情演员、筛选、跨页更新、搜索及提交，320 至 1350 像素未见横向溢出。构建有既有分包提醒，未安装 golangci-lint。未访问真实网盘或部署。

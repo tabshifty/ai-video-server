@@ -295,11 +295,11 @@ func (a *API) AVProfile(c *gin.Context) {
 			bad(c, "关联演员失败")
 			return
 		}
+		warning := ""
 		if e = a.scrapeSvc.CompleteAVActor(ctx, actor); e != nil {
-			bad(c, "已关联，头像补全失败")
-			return
+			warning = "头像暂未补全，可在演员管理中补充"
 		}
-		ok(c, true)
+		a.confirmedAVActors(c, id, actor.ID, warning)
 		return
 	case "merge":
 		actors, e := a.repo.ListVideoActors(ctx, id)
@@ -312,7 +312,11 @@ func (a *API) AVProfile(c *gin.Context) {
 			bad(c, "无法合并，请检查演员及关联类型")
 			return
 		}
-		ok(c, names)
+		if !in.Confirm {
+			ok(c, names)
+			return
+		}
+		a.confirmedAVActors(c, id, in.Target, "")
 		return
 	default:
 		bad(c, "未知操作")
@@ -323,4 +327,14 @@ func (a *API) AVProfile(c *gin.Context) {
 		return
 	}
 	ok(c, true)
+}
+
+// 关联与合并已经独立提交。只返回当前视频实际关联的演员，头像失败不撤销关联。
+func (a *API) confirmedAVActors(c *gin.Context, video, target uuid.UUID, warning string) {
+	actors, err := a.repo.ListVideoActors(c.Request.Context(), video)
+	if err != nil || !slices.ContainsFunc(actors, func(actor models.AdminVideoActor) bool { return actor.ID == target }) {
+		bad(c, "无法确认最新演员关联，请刷新资料核对")
+		return
+	}
+	ok(c, gin.H{"actors": actors, "avatar_warning": warning})
 }
