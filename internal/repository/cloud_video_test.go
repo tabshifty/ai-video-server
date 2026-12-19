@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -363,5 +364,84 @@ func TestCloudPreIngestConcurrentBindingAndRollback(t *testing.T) {
 	check(err)
 	if _, err = videos.CloudSource(ctx, *task.PreVideoID); err != nil {
 		t.Fatal("回滚后已发布视频不可用", err)
+	}
+}
+
+func TestCloudVideoEntries(t *testing.T) {
+	ctx := context.Background()
+	pool := cloudVideoTestPool(t)
+	repo := NewVideoRepository(pool)
+	sha := strings.Repeat("ab", 20)
+	first := cloud.DriveFile{Account: "account-private", ID: "101", Pick: "pick-private", Name: "影片.mp4", SHA: sha}
+	id, _, err := repo.AddCloudVideo(ctx, nil, first, CloudVideoInput{Type: "av"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := first
+	second.ID, second.SHA = "102", ""
+	secondID, _, err := repo.AddCloudVideo(ctx, nil, second, CloudVideoInput{Type: "movie"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, "UPDATE video_cloud_sources SET localized=true WHERE video_id=$1", secondID); err != nil {
+		t.Fatal(err)
+	}
+
+	conflict := second
+	conflict.SHA = sha
+	existing, skipped, err := repo.AddCloudVideo(ctx, nil, conflict, CloudVideoInput{Type: "movie"}, 0)
+	if err != nil || !skipped || existing != secondID {
+		t.Fatalf("入库未优先复用同文件记录 %v %v %v", existing, skipped, err)
+	}
+
+	cases := []struct {
+		name  string
+		file  cloud.DriveFile
+		match string
+		want  uuid.UUID
+	}{
+		{"同文件改名", cloud.DriveFile{ID: "101", Account: first.Account, Name: "已改名.mkv", Token: "preview-token"}, "file_id", id},
+		{"同内容", cloud.DriveFile{ID: "103", Account: first.Account, SHA: " " + strings.ToUpper(sha) + " "}, "sha1", id},
+		{"同名无哈希", cloud.DriveFile{ID: "104", Account: first.Account, Name: first.Name}, "", uuid.Nil},
+		{"不同账号", cloud.DriveFile{ID: "101", Account: "other", SHA: sha}, "", uuid.Nil},
+		{"目录", cloud.DriveFile{ID: "101", Account: first.Account, Folder: true}, "", uuid.Nil},
+		{"已转本地", second, "file_id", secondID},
+		{"文件标识优先", conflict, "file_id", secondID},
+		{"原文件", first, "file_id", id},
+	}
+	files := make([]cloud.DriveFile, len(cases))
+	for i, c := range cases {
+		files[i] = c.file
+	}
+	rows, err := repo.CloudVideoEntries(ctx, files)
+	if err != nil || len(rows) != len(files) {
+		t.Fatalf("查询选片列表 %v %v", rows, err)
+	}
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			row := rows[i]
+			if row.DriveFile != c.file {
+				t.Fatal("文件顺序或原始字段发生改变")
+			}
+			if c.match == "" {
+				if row.Link != nil {
+					t.Fatalf("误关联 %+v", row.Link)
+				}
+			} else if row.Link == nil || row.Link.Match != c.match || row.Link.VideoID != c.want || row.Link.Title != "影片" {
+				t.Fatalf("关联不符 %+v", row.Link)
+			}
+		})
+	}
+	b, err := json.Marshal(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, private := range []string{first.Account, first.Pick, sha, strings.ToUpper(sha)} {
+		if strings.Contains(string(b), private) {
+			t.Fatal("列表泄露网盘内部标识")
+		}
+	}
+	if !strings.Contains(string(b), `"token":"preview-token"`) || !strings.Contains(string(b), `"link":null`) || !strings.Contains(string(b), `"video_id":"`+id.String()+`"`) {
+		t.Fatal("选片返回值不完整")
 	}
 }

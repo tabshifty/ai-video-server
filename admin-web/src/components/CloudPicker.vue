@@ -1,8 +1,10 @@
 <script setup>
-import { computed, ref, reactive } from 'vue'
+import { computed, ref, reactive, watch } from 'vue'
+import { Folder } from '@element-plus/icons-vue'
+import { driveStatus, filterDriveRows, reconcileDriveSelection } from './cloudPicker.helpers'
 import { ElMessage } from 'element-plus'
 import request from '../api/request'
-import { getAdminCollections, getAdminImageCollections, getAdminImages } from '../api/admin'
+import { getAdminCollections, getAdminImageCollections, getAdminImages, getAdminVideoDetail } from '../api/admin'
 import { CLOUD_INGEST_SITE_CATEGORIES } from '../views/ed2kIngest.helpers'
 import CloudPlayer from './CloudPlayer.vue'
 
@@ -29,6 +31,36 @@ const groups = [
   ['image_ids', '关联图片', getAdminImages]
 ]
 const ready = computed(() => selected.value.filter(f => !f.done))
+const unlinkedOnly = ref(false)
+const visibleRows = computed(() => filterDriveRows(rows.value, unlinkedOnly.value))
+const unlinkedCount = computed(() => rows.value.filter(row => driveStatus(row).selectable).length)
+const linkedCount = computed(() => rows.value.filter(row => row.link).length)
+const detailRow = ref(null)
+const detailVisible = computed({
+  get: () => !!detailRow.value,
+  set: open => { if (!open) detailRow.value = null }
+})
+const detail = ref(null)
+const detailError = ref('')
+const detailLoading = ref(false)
+
+watch(detailRow, async (row, _, onCleanup) => {
+  if (!row) return
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  detail.value = null
+  detailError.value = ''
+  detailLoading.value = true
+  try {
+    const data = await getAdminVideoDetail(row.link.video_id, controller.signal)
+    if (!controller.signal.aborted) detail.value = data
+  } catch {
+    if (!controller.signal.aborted) detailError.value = '读取影片详情失败，请关闭后重试。'
+  } finally {
+    if (!controller.signal.aborted) detailLoading.value = false
+  }
+})
+
 let sequence = 0
 async function browse(target = 1) {
   const current = ++sequence
@@ -40,7 +72,13 @@ async function browse(target = 1) {
       params: { dir: crumbs.value.at(-1).id, page: target, q: keyword.value.trim() }
     })
     if (current !== sequence) return
+    if (data.items.some(row => !row.folder && row.link === undefined)) {
+      throw new Error('无法读取关联状态，请确认服务端已更新后重试。')
+    }
     rows.value = data.items
+    const currentSelection = reconcileDriveSelection(selected.value, rows.value)
+    if (currentSelection.length < selected.value.length) ElMessage.info('已从选择中移除已入库的视频')
+    selected.value = currentSelection
     page.value = target
     total.value = data.total
   } catch (e) {
@@ -55,6 +93,7 @@ function navigate(path) {
   browse()
 }
 function open(item = null) {
+  unlinkedOnly.value = false
   binding.value = null
   task.value = item
   selected.value = item ? [{ id: item.id, name: item.declared_name, task_id: item.id }] : []
@@ -71,6 +110,7 @@ function openBinding(row) {
 }
 defineExpose({ open, openBinding })
 function toggle(file) {
+  if (saving.value || !driveStatus(file).selectable) return
   const index = selected.value.findIndex(f => f.id === file.id)
   if (index >= 0) selected.value.splice(index, 1)
   else if (binding.value) selected.value = [{ ...file }]
@@ -84,13 +124,14 @@ async function lookup([key, , load], q = '') {
   } catch (e) { ElMessage.error(e.message) }
 }
 function configure() {
+  if (!task.value && (busy.value || selected.value.some(file => !driveStatus(file).selectable))) return
   if (selected.value.length === 1) form.title = (selected.value[0].name || '').replace(/\.[^.]+$/, '').slice(0, 200)
   else form.title = ''
   configuring.value = true
   groups.forEach(group => lookup(group))
 }
 async function bindSelected() {
-  if (saving.value || selected.value.length !== 1 || !binding.value) return
+  if (saving.value || busy.value || selected.value.length !== 1 || !binding.value || !driveStatus(selected.value[0]).selectable) return
   saving.value = true
   error.value = ''
   try {
@@ -126,42 +167,53 @@ async function submit() {
   <el-dialog v-model="visible" append-to-body destroy-on-close width="min(860px, 96vw)"
     :title="binding ? '手动关联 115 播放源' : configuring ? '115 云端入库' : '从 115 网盘选择视频'"
     :close-on-click-modal="false" :show-close="!saving" :close-on-press-escape="!saving"
-    @closed="preview = ''; selected = []; sequence++">
+    style="--el-dialog-padding-primary: 0px" top="6vh" @closed="preview = ''; selected = []; busy = false; sequence++">
     <template v-if="!configuring">
-      <el-alert v-if="binding" type="info" :closable="false" :title="'为「' + (binding.ingest_title || binding.declared_name) + '」选择一个视频。关联后将保留原资料并结束此下载任务。'" />
-      <div class="drive-bar">
-        <el-input v-model="keyword" placeholder="在此目录搜索文件名或番号" clearable @keyup.enter="browse()" @clear="browse()" />
-        <el-button type="primary" @click="browse()">搜索</el-button>
+      <el-alert v-if="binding" class="binding-hint" type="info" :closable="false" :title="'为「' + (binding.ingest_title || binding.declared_name) + '」选择一个视频。关联后将保留原资料并结束此下载任务。'" />
+      <div class="drive-browser">
+        <div class="drive-bar">
+          <el-input v-model="keyword" aria-label="搜索文件名或番号" placeholder="搜索文件名或番号" clearable @keyup.enter="browse()" @clear="browse()" />
+          <el-button type="primary" @click="browse()">搜索</el-button>
+        </div>
+        <nav class="drive-path" aria-label="网盘目录">
+          <template v-for="(dir, i) in crumbs" :key="dir.id">
+            <span v-if="i" aria-hidden="true">/</span>
+            <el-button link :title="dir.name" @click="navigate(crumbs.slice(0, i+1))">{{ dir.name }}</el-button>
+          </template>
+        </nav>
+        <div class="drive-filter">
+          <el-checkbox v-model="unlinkedOnly">仅看未关联</el-checkbox>
+          <span role="status">本页 {{ unlinkedCount }} 个未关联 · {{ linkedCount }} 个已关联或重复</span>
+        </div>
+        <el-alert v-if="error" :title="error" type="warning" :closable="false" />
+        <ul v-loading="busy" class="drive-files" aria-label="网盘文件">
+          <li v-for="row in visibleRows" :key="(row.folder ? 'dir-' : 'file-') + row.id" class="drive-row">
+            <el-button v-if="row.folder" class="folder-name" link :title="row.name" :icon="Folder" @click="navigate([...crumbs, row])">
+              {{ row.name }}
+            </el-button>
+            <template v-else>
+              <el-checkbox
+                :disabled="saving || !driveStatus(row).selectable"
+                :aria-label="row.name" :model-value="selected.some(f => f.id === row.id)"
+                @change="toggle(row)"
+              />
+              <div class="file-info">
+                <span class="file-name" :title="row.name">{{ row.name }}</span>
+                <span class="file-size">{{ (row.size / 1048576).toFixed(1) }} MB</span>
+              </div>
+              <div class="file-link">
+                <el-tag size="small" :type="driveStatus(row).type">{{ driveStatus(row).label }}</el-tag>
+                <el-button v-if="row.link" link :title="row.link.title" @click="detailRow = row">查看影片</el-button>
+              </div>
+              <el-button link type="primary" class="file-preview" @click="preview = '/admin/cloud-drive/preview/' + row.token + '/index.m3u8'">预览</el-button>
+            </template>
+          </li>
+          <li v-if="!busy && !error && !visibleRows.length" class="drive-empty">
+            {{ unlinkedOnly && linkedCount ? '本页没有未关联的视频，请翻页或取消筛选。' : '本页没有目录或视频' }}
+          </li>
+        </ul>
+        <el-pagination size="small" layout="prev, pager, next" :pager-count="5" :current-page="page" :page-size="50" :total="total" @current-change="browse" />
       </div>
-      <div class="drive-path">
-        <template v-for="(dir, i) in crumbs" :key="dir.id">
-          <span v-if="i"> / </span>
-          <el-button link @click="navigate(crumbs.slice(0, i+1))">{{ dir.name }}</el-button>
-        </template>
-      </div>
-      <el-alert v-if="error" :title="error" type="warning" />
-      <el-table v-loading="busy" :data="rows" max-height="44vh" empty-text="本页没有目录或视频">
-        <el-table-column width="48">
-          <template #default="{row}">
-            <el-checkbox v-if="!row.folder" :disabled="saving" :aria-label="row.name" :model-value="selected.some(f => f.id === row.id)" @change="toggle(row)" />
-          </template>
-        </el-table-column>
-        <el-table-column label="名称" min-width="200" show-overflow-tooltip>
-          <template #default="{row}">
-            <el-button v-if="row.folder" link type="primary" @click="navigate([...crumbs, row])">目录 · {{ row.name }}</el-button>
-            <span v-else>{{ row.name }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="大小" width="110">
-          <template #default="{row}">{{ row.folder ? '—' : (row.size / 1048576).toFixed(1) + ' MB' }}</template>
-        </el-table-column>
-        <el-table-column width="80">
-          <template #default="{row}">
-            <el-button v-if="!row.folder" link type="primary" @click="preview = '/admin/cloud-drive/preview/' + row.token + '/index.m3u8'">预览</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-      <el-pagination size="small" layout="prev, pager, next" :current-page="page" :page-size="50" :total="total" @current-change="browse" />
     </template>
     <template v-else>
       <el-alert type="info" :closable="false" title="视频保留在 115，仅保存媒体资料。无需下载或转码。已入库的文件将跳过。" />
@@ -188,24 +240,216 @@ async function submit() {
       </el-table>
     </template>
     <template #footer>
-      <el-button :disabled="saving" @click="visible = false">关闭</el-button>
-      <template v-if="binding">
-        <span v-if="selected.length" class="binding-name">已选文件「{{ selected[0].name }}」</span>
-        <el-button type="primary" :loading="saving" :disabled="selected.length !== 1" @click="bindSelected">确认关联</el-button>
-      </template>
-      <el-button v-else-if="!configuring" type="primary" :disabled="!selected.length" @click="configure">确认选择（{{ selected.length }}）</el-button>
-      <template v-else>
-        <el-button v-if="!task && !selected.some(f => f.result)" :disabled="saving" @click="configuring = false">重新选择</el-button>
-        <el-button v-if="ready.length" type="primary" :loading="saving" @click="submit">{{ selected.some(f => f.result) ? '重试失败项' : '确认云端入库' }}</el-button>
-      </template>
+      <div class="drive-footer">
+        <span v-if="binding && selected.length" class="binding-name" :title="selected[0].name">已选文件「{{ selected[0].name }}」</span>
+        <el-button :disabled="saving" @click="visible = false">关闭</el-button>
+        <template v-if="binding">
+          <el-button type="primary" :loading="saving" :disabled="busy || selected.length !== 1" @click="bindSelected">确认关联</el-button>
+        </template>
+        <el-button v-else-if="!configuring" type="primary" :disabled="busy || !selected.length" @click="configure">确认选择（{{ selected.length }}）</el-button>
+        <template v-else>
+          <el-button v-if="!task && !selected.some(f => f.result)" :disabled="saving" @click="configuring = false">重新选择</el-button>
+          <el-button v-if="ready.length" type="primary" :loading="saving" @click="submit">{{ selected.some(f => f.result) ? '重试失败项' : '确认云端入库' }}</el-button>
+        </template>
+      </div>
     </template>
+  </el-dialog>
+  <el-dialog v-model="detailVisible" title="已入库影片" width="min(520px, 94vw)" append-to-body destroy-on-close>
+    <div v-if="detailRow" v-loading="detailLoading" class="drive-detail">
+      <p>{{ detailRow.link.match === 'sha1' ? '此文件与以下影片内容相同。' : '此文件已关联以下影片。' }}</p>
+      <h3>{{ detail?.title || detailRow.link.title || '未命名影片' }}</h3>
+      <el-alert v-if="detailError" type="warning" :title="detailError" :closable="false" />
+      <dl v-else-if="detail">
+        <dt>演员</dt>
+        <dd>{{ detail.actors?.map(actor => actor.name).join('、') || '暂未关联演员' }}</dd>
+        <dt>类型</dt><dd>{{ detail.type === 'av' ? 'AV' : '电影' }}</dd>
+        <dt>片源</dt><dd>{{ detail.cloud_only ? '115 云端' : '已转本地' }}</dd>
+        <dt v-if="detail.tags?.length">标签</dt><dd v-if="detail.tags?.length">{{ detail.tags.join('、') }}</dd>
+        <dt>视频 ID</dt><dd>{{ detail.id }}</dd>
+        <dt v-if="detail.description">简介</dt><dd v-if="detail.description">{{ detail.description }}</dd>
+      </dl>
+    </div>
   </el-dialog>
   <CloudPlayer v-if="preview" :path="preview" @close="preview = ''" />
 </template>
 <style scoped>
-.binding-name { margin:0 12px; overflow-wrap:anywhere }
-.drive-bar { display:flex; gap:10px }
-.drive-path { margin:12px 0; overflow-wrap:anywhere }
-.drive-form { margin-top:16px }
-.el-pagination { margin-top:12px; justify-content:center }
+.drive-browser {
+  container-type: inline-size;
+}
+
+.drive-bar,
+.drive-path,
+.drive-filter,
+.drive-footer,
+.file-link {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.drive-path,
+.drive-filter,
+.drive-footer {
+  flex-wrap: wrap;
+}
+
+.drive-path {
+  margin: var(--space-3) 0;
+  color: var(--text-muted);
+}
+
+.drive-path .el-button,
+.folder-name {
+  white-space: normal;
+  text-align: left;
+  height: auto;
+  min-height: 32px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.drive-filter {
+  justify-content: space-between;
+  padding-bottom: var(--space-2);
+}
+
+.drive-filter span,
+.file-size,
+.drive-empty,
+.drive-detail dt,
+.drive-detail p {
+  font-size: var(--text-small);
+  color: var(--text-secondary);
+}
+
+.drive-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-height: 5rem;
+  max-height: 44vh;
+  overflow-y: auto;
+  border-block: 1px solid var(--line-soft);
+}
+
+.drive-row {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 24px minmax(0, 1fr) 150px auto;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-2);
+}
+
+.drive-row + .drive-row {
+  border-top: 1px solid var(--line-soft);
+}
+
+.drive-row:hover {
+  background: var(--bg-surface-muted);
+}
+
+.drive-row .el-checkbox {
+  margin: 0;
+}
+
+.folder-name {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
+.drive-path .el-button :deep(span),
+.folder-name :deep(span),
+.binding-name,
+.file-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.file-name {
+  color: var(--text-primary);
+}
+
+.file-link .el-tag {
+  min-width: 64px;
+}
+
+.drive-empty {
+  padding: var(--space-6) 0;
+  text-align: center;
+}
+
+.el-pagination {
+  justify-content: center;
+  margin-top: var(--space-3);
+}
+
+.drive-footer {
+  justify-content: flex-end;
+}
+
+.drive-footer .el-button {
+  margin-left: 0;
+}
+
+.binding-hint {
+  margin-bottom: var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.binding-name {
+  flex: 1 1 15rem;
+  text-align: left;
+}
+
+.drive-form {
+  margin-top: var(--space-4);
+}
+
+.drive-detail {
+  min-height: 8rem;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+
+.drive-detail h3 {
+  margin: var(--space-2) 0;
+  color: var(--text-primary);
+}
+
+.drive-detail dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-3) var(--space-4);
+}
+
+.drive-detail dd {
+  margin: 0;
+}
+
+@container (max-width: 520px) {
+  .drive-row {
+    grid-template-columns: 20px minmax(0, 1fr) auto;
+    gap: var(--space-1) var(--space-2);
+    padding-inline: 0;
+  }
+
+  .file-link {
+    grid-column: 2 / -1;
+    grid-row: 2;
+    min-height: 32px;
+  }
+
+  .file-preview {
+    grid-column: 3;
+    grid-row: 1;
+  }
+
+  .drive-filter {
+    gap: 0 var(--space-2);
+  }
+}
 </style>

@@ -26,6 +26,71 @@ type CloudVideoInput struct {
 	ActorIDs    []uuid.UUID `json:"actor_ids"`
 }
 
+// CloudVideoEntry 在网盘文件上附加已有媒体库记录，目录和未关联视频的 link 为空。
+type CloudVideoEntry struct {
+	cloud.DriveFile
+	Link *CloudVideoLink `json:"link"`
+}
+
+// CloudVideoLink 标明是原文件关联还是同账号下的同内容副本。
+type CloudVideoLink struct {
+	VideoID uuid.UUID `json:"video_id"`
+	Title   string    `json:"title"`
+	Match   string    `json:"match"`
+}
+
+func cloudVideoSHA(value string) string {
+	sha := strings.ToLower(strings.TrimSpace(value))
+	if len(sha) != 40 {
+		return ""
+	}
+	return sha
+}
+
+// CloudVideoEntries 一次匹配一页网盘文件，保留上游顺序、选择令牌和分页。
+func (r *VideoRepository) CloudVideoEntries(ctx context.Context, files []cloud.DriveFile) ([]CloudVideoEntry, error) {
+	entries := make([]CloudVideoEntry, len(files))
+	accounts := make([]string, len(files))
+	ids := make([]string, len(files))
+	hashes := make([]string, len(files))
+	hasVideo := false
+	for i, f := range files {
+		entries[i].DriveFile = f
+		if !f.Folder {
+			hasVideo = true
+			accounts[i], ids[i], hashes[i] = f.Account, f.ID, cloudVideoSHA(f.SHA)
+		}
+	}
+	if !hasVideo {
+		return entries, nil
+	}
+
+	// 与入库判重一致，转本地后仍保留来源身份。原文件命中优先于同内容副本。
+	rows, err := r.pool.Query(ctx, `
+SELECT f.pos, v.id, COALESCE(v.title, ''),
+       CASE WHEN direct.video_id IS NOT NULL THEN 'file_id' ELSE 'sha1' END
+FROM unnest($1::text[], $2::text[], $3::text[]) WITH ORDINALITY AS f(account_id, file_id, sha1, pos)
+LEFT JOIN video_cloud_sources direct
+  ON direct.account_id=f.account_id AND direct.file_id=f.file_id
+LEFT JOIN video_cloud_sources same_content
+  ON same_content.account_id=f.account_id AND same_content.sha1=f.sha1 AND same_content.sha1<>''
+JOIN videos v ON v.id=COALESCE(direct.video_id, same_content.video_id)
+WHERE f.file_id<>''`, accounts, ids, hashes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var pos int
+		var link CloudVideoLink
+		if err := rows.Scan(&pos, &link.VideoID, &link.Title, &link.Match); err != nil {
+			return nil, err
+		}
+		entries[pos-1].Link = &link
+	}
+	return entries, rows.Err()
+}
+
 func (r *VideoRepository) CloudSource(ctx context.Context, id uuid.UUID) (cloud.DriveFile, error) {
 	var f cloud.DriveFile
 	err := r.pool.QueryRow(ctx, `SELECT account_id,file_id,pick_code,file_name,file_size,sha1 FROM video_cloud_sources s JOIN videos v ON v.id=s.video_id WHERE video_id=$1 AND NOT localized AND v.status='ready' AND v.type IN ('movie','av')`, id).Scan(&f.Account, &f.ID, &f.Pick, &f.Name, &f.Size, &f.SHA)
@@ -83,14 +148,11 @@ func (r *VideoRepository) publishCloudVideo(ctx context.Context, owner *uuid.UUI
 	if in.Type != "av" && in.Type != "movie" {
 		return uuid.Nil, false, errors.New("仅支持电影和 AV 单视频")
 	}
-	sha := strings.ToLower(strings.TrimSpace(f.SHA))
-	if len(sha) != 40 {
-		sha = ""
-	}
+	sha := cloudVideoSHA(f.SHA)
 	var id uuid.UUID
 	var existingType string
 	err = tx.QueryRow(ctx, `SELECT s.video_id,v.type FROM video_cloud_sources s JOIN videos v ON v.id=s.video_id
- WHERE account_id=$1 AND (file_id=$2 OR ($3<>'' AND sha1=$3)) FOR UPDATE OF v`, f.Account, f.ID, sha).Scan(&id, &existingType)
+ WHERE account_id=$1 AND (file_id=$2 OR ($3<>'' AND sha1=$3)) ORDER BY (file_id=$2) DESC LIMIT 1 FOR UPDATE OF v`, f.Account, f.ID, sha).Scan(&id, &existingType)
 	duplicate := err == nil
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, false, err

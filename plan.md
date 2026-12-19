@@ -1,5 +1,21 @@
 # plan.md
 
+## 2026-12-19 22:58 +0800 完成 115 网盘选片关联状态和窄屏复验
+- 提交范围为 internal/handlers/cloud_drive.go、internal/repository/cloud_video.go 及其测试、admin-web/src/components 下的 CloudPicker.vue、cloudPicker.helpers.js、cloudPicker.spec.js，以及 CONTEXT.md 与 plan.md。保留原有 docs/examples/ 未跟踪文件。
+- 隔离 PostgreSQL 下 go test ./... -count=1、go vet ./...、仓储定向竞态测试和管理端 999 项测试、生产构建通过。Chrome 模拟接口验证两入口、长文件名和目录、详情演员、筛选、跨页更新、搜索及提交，320 至 1350 像素未见横向溢出。构建有既有分包提醒，未安装 golangci-lint。未访问真实网盘或部署。
+
+## 2026-12-19 22:56 +0800 完成 115 选片关联批量匹配和详情查看
+- internal/repository/cloud_video.go 与 internal/handlers/cloud_drive.go 每页批量匹配并返回已有视频，admin-web/src/components/CloudPicker.vue 和 cloudPicker.helpers.js 负责筛选、禁选、跨页更新和按需读取影片详情。
+- 本机隔离 PostgreSQL 的 Go 全量测试、go vet 和仓储定向竞态测试通过。管理端定向测试与模拟浏览器两条选片流程通过，继续复核窄屏和长文本。
+
+## 2026-12-19 22:52 +0800 补充 115 选片身份与跨页选择测试
+- internal/repository/cloud_video_test.go 覆盖同账号文件、同内容、同名、跨账号、目录、转本地、匹配优先级和私有标识。admin-web/src/components/cloudPicker.spec.js 覆盖状态、筛选和跨页刷新。
+- 本机隔离 PostgreSQL 上已有云端生命周期测试通过，新测试因尚无批量匹配方法与前端辅助函数按预期失败。
+
+## 2026-12-19 22:51 +0800 计划展示 115 网盘选片时的入库关联
+- 在 internal/repository 与 internal/handlers 按当前页批量匹配同账号的文件 ID 和 SHA-1，复用云端入库判重规则。admin-web 的 CloudPicker 在视频上传和手动关联入口展示状态，支持筛选、禁选和查看已有影片及演员。保留 115 原始分页和目录导航。
+- 待执行仓储隔离库测试、管理端回归、构建与浏览器交互验证。
+
 ## 2026-12-19 22:44 +0800 完成可变帧率转码修复
 - 提交范围为 internal/services/compression.go 及其测试、pkg/ffmpeg 的 check.go、ffmpeg.go 及 ffmpeg_test.go、CONTEXT.md 和 plan.md。保留原有 docs/examples/ 未跟踪内容。
 - go test ./... -count=1、go vet ./... 通过。启用 TEST_VIDEO_HARDWARE=1 后，长片硬编与 VMAF 复验、受保护 HEVC 及 SDR 转换、可变帧率和异常拦截定向测试均通过。使用本地生成的样片，未部署或重试线上任务。

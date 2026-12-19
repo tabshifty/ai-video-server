@@ -45,7 +45,12 @@ func (a *API) driveBrowse(c *gin.Context) {
 		return
 	}
 	c.Header("Cache-Control", "no-store")
-	ok(c, page)
+	items, err := a.repo.CloudVideoEntries(c.Request.Context(), page.Items)
+	if err != nil {
+		response.Error(c, 500, "读取视频关联状态失败，请刷新重试")
+		return
+	}
+	ok(c, gin.H{"items": items, "total": page.Total})
 }
 
 func (a *API) drivePreview(c *gin.Context) {
