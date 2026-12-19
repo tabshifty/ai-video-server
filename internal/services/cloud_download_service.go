@@ -76,6 +76,7 @@ type cloudDownloadImportSummaryRepository interface {
 // cloudIngestBatchRepository persists batch ingest presets and binds tasks to
 // them. *repository.CloudIngestBatchRepository implements it.
 type cloudIngestBatchRepository interface {
+	CreatePreIngest(ctx context.Context, batch models.CloudIngestBatch, task models.CloudDownloadTask) (models.CloudDownloadTask, bool, error)
 	Create(ctx context.Context, batch models.CloudIngestBatch) (models.CloudIngestBatch, error)
 	AttachTask(ctx context.Context, taskID int64, batchID uuid.UUID, title string, forced bool) (bool, error)
 	Delete(ctx context.Context, id uuid.UUID) error
@@ -952,6 +953,9 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 			return s.fail(ctx, id, "未配置云端入库服务")
 		}
 		if err := importer.FinishCloud(ctx, task, file); err != nil {
+			if errors.Is(err, repository.ErrPreIngestSourceExists) {
+				return s.fail(ctx, id, err.Error())
+			}
 			return s.fail(ctx, id, "云端入库失败，请检查文件、类型和关联资料后重试")
 		}
 		return nil

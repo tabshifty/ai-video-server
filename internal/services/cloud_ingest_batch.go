@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"video-server/internal/cloud"
 	"video-server/internal/models"
 )
 
@@ -25,7 +26,9 @@ const CloudIngestBatchTitleMaxRunes = 200
 // produces the batch preset row plus the confirmed links in display order.
 func normalizeCloudIngestBatchInput(input models.CloudIngestBatchInput) (models.CloudIngestBatch, []models.CloudIngestBatchLink, error) {
 	batch := models.CloudIngestBatch{
-		CloudOnly: input.CloudOnly, AVScrape: input.AVScrape && input.CloudOnly && input.VideoType == "av",
+		PreIngest:         input.PreIngest,
+		CloudOnly:         input.CloudOnly,
+		AVScrape:          input.AVScrape && input.CloudOnly && input.VideoType == "av",
 		TitleMode:         strings.ToLower(strings.TrimSpace(input.TitleMode)),
 		UniformTitle:      strings.TrimSpace(input.UniformTitle),
 		VideoType:         strings.ToLower(strings.TrimSpace(input.VideoType)),
@@ -63,6 +66,9 @@ func normalizeCloudIngestBatchInput(input models.CloudIngestBatchInput) (models.
 		return models.CloudIngestBatch{}, nil, fmt.Errorf("%w: 视频 type 只能是 short/movie/av", models.ErrCloudIngestBatchInvalidInput)
 	}
 	// 视频合集仍只属于短视频：非短视频携带合集会让命中已有视频时静默写入。
+	if batch.PreIngest && !batch.CloudOnly {
+		return models.CloudIngestBatch{}, nil, fmt.Errorf("%w: 预入库需选择 115 云端入库", models.ErrCloudIngestBatchInvalidInput)
+	}
 	if batch.CloudOnly && batch.VideoType == "short" {
 		return models.CloudIngestBatch{}, nil, fmt.Errorf("%w: 云端仅支持电影和 AV", models.ErrCloudIngestBatchInvalidInput)
 	}
@@ -152,7 +158,8 @@ func (s *CloudDownloadService) SubmitIngestBatch(ctx context.Context, input mode
 
 	// 全部链接都无效时不落批行：批不可删除，空批只会变成永远清不掉的孤儿。
 	probe := models.CloudDownloadBatchResult{Items: make([]models.CloudDownloadBatchItem, len(rawLinks))}
-	if len(parseCloudBatchCandidates(rawLinks, &probe)) == 0 {
+	candidates := parseCloudBatchCandidates(rawLinks, &probe)
+	if len(candidates) == 0 {
 		probe.Summary = summarizeCloudDownloadBatch(probe.Items)
 		return models.CloudIngestBatch{}, probe, nil
 	}
@@ -185,11 +192,29 @@ func (s *CloudDownloadService) SubmitIngestBatch(ctx context.Context, input mode
 			source = models.CloudDownloadSourceForumPost
 		}
 		attached := 0
-		for _, candidate := range parseCloudBatchCandidates(rawLinks, &probe) {
+		for _, candidate := range candidates {
 			i, link := candidate.index, candidate.link
 			item := &probe.Items[i]
 			// 模式和入库批必须与创建任务原子写入，避免 worker 先触发本地下载。
-			task, fresh, e := s.repo.CreateOrGet(ctx, models.CloudDownloadTask{PostID: input.PostID, Source: source, Protocol: string(link.Kind), InfoHash: link.InfoHash, SourceURL: link.Raw, DeclaredName: link.Name, DeclaredSize: link.SizeBytes, Status: models.CloudDownloadPending, CreatedBy: createdBy, CloudOnly: true, IngestBatchID: &created.ID, IngestTitle: titles[i], IngestForced: forced[i]})
+			if created.PreIngest && link.Kind != cloud.KindED2K {
+				item.Status = models.CloudBatchInvalid
+				item.Message = "预入库仅支持 ED2K 单文件"
+				continue
+			}
+			candidateTask := models.CloudDownloadTask{
+				PostID: input.PostID, Source: source, Protocol: string(link.Kind),
+				InfoHash: link.InfoHash, SourceURL: link.Raw, DeclaredName: link.Name, DeclaredSize: link.SizeBytes,
+				Status: models.CloudDownloadPending, CreatedBy: createdBy, CloudOnly: true,
+				IngestBatchID: &created.ID, IngestTitle: titles[i], IngestForced: forced[i],
+			}
+			var task models.CloudDownloadTask
+			var fresh bool
+			var e error
+			if created.PreIngest {
+				task, fresh, e = s.batchRepo.CreatePreIngest(ctx, created, candidateTask)
+			} else {
+				task, fresh, e = s.repo.CreateOrGet(ctx, candidateTask)
+			}
 			if e != nil {
 				item.Status = models.CloudBatchFailed
 				item.Message = "创建任务失败"

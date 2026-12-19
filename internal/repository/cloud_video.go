@@ -2,9 +2,7 @@ package repository
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"path/filepath"
 	"strings"
 
 	"github.com/google/uuid"
@@ -35,20 +33,22 @@ func (r *VideoRepository) CloudSource(ctx context.Context, id uuid.UUID) (cloud.
 }
 
 func (r *VideoRepository) AddCloudVideo(ctx context.Context, owner *uuid.UUID, f cloud.DriveFile, in CloudVideoInput, taskID int64) (uuid.UUID, bool, error) {
-	if !f.Valid() || (in.Type != "av" && in.Type != "movie") {
-		return uuid.Nil, false, errors.New("仅支持电影和 AV 单视频")
+	return r.publishCloudVideo(ctx, owner, f, in, taskID, false)
+}
+
+// BindPreIngest uses the saved video and preset. A manual selection cannot
+// override an active worker, a previous binding, or the video's metadata.
+func (r *VideoRepository) BindPreIngest(ctx context.Context, owner uuid.UUID, taskID int64, f cloud.DriveFile) (uuid.UUID, error) {
+	if taskID <= 0 {
+		return uuid.Nil, errors.New("请选择预入库任务")
 	}
-	if in.Type == "movie" {
-		in.Site = ""
-	} else if in.Site != "western" && in.Site != "fc2" {
-		in.Site = "japanese"
-	}
-	title := strings.TrimSpace(in.Title)
-	if title == "" {
-		title = strings.TrimSuffix(f.Name, filepath.Ext(f.Name))
-	}
-	if len([]rune(title)) > 200 {
-		title = string([]rune(title)[:200])
+	id, _, err := r.publishCloudVideo(ctx, &owner, f, CloudVideoInput{}, taskID, true)
+	return id, err
+}
+
+func (r *VideoRepository) publishCloudVideo(ctx context.Context, owner *uuid.UUID, f cloud.DriveFile, in CloudVideoInput, taskID int64, manual bool) (uuid.UUID, bool, error) {
+	if !f.Valid() {
+		return uuid.Nil, false, errors.New("请选择单个视频")
 	}
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -63,6 +63,26 @@ func (r *VideoRepository) AddCloudVideo(ctx context.Context, owner *uuid.UUID, f
 	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cloud_download_file_deletions WHERE file_id=$1 AND status IN ('deleting','deleted'))`, f.ID).Scan(&deleting); err != nil || deleting {
 		return uuid.Nil, false, errors.New("云盘文件已清理或正在清理")
 	}
+	// 先认领任务。视频、播放源和回执全部写入成功后才提交完成状态。
+	var pending *uuid.UUID
+	if taskID > 0 {
+		var preIngest bool
+		err = tx.QueryRow(ctx, `UPDATE cloud_download_tasks t
+ SET status='completed',blocked_reason=NULL,error_message=NULL,progress_percent=100,finished_at=now(),updated_at=now(),
+     cloud_file_id=$3,cloud_user_id=$4,pick_code=$5,cloud_file_category=1,
+     cloud_parent_id=CASE WHEN $2 THEN NULL ELSE t.cloud_parent_id END
+ FROM cloud_ingest_batches b
+ WHERE t.id=$1 AND t.cloud_only AND b.id=t.ingest_batch_id AND b.cloud_only
+   AND ((NOT $2 AND t.status='ready' AND t.cloud_file_id=$3 AND t.cloud_user_id=$4)
+     OR ($2 AND b.pre_ingest AND t.status IN ('failed','blocked')))
+ RETURNING t.pre_video_id,b.pre_ingest,b.video_type,b.av_scrape`, taskID, manual, f.ID, f.Account, f.Pick).Scan(&pending, &preIngest, &in.Type, &in.AVScrape)
+		if err != nil || preIngest != (pending != nil) {
+			return uuid.Nil, false, errors.New("任务状态已变化或预入库视频已删除")
+		}
+	}
+	if in.Type != "av" && in.Type != "movie" {
+		return uuid.Nil, false, errors.New("仅支持电影和 AV 单视频")
+	}
 	sha := strings.ToLower(strings.TrimSpace(f.SHA))
 	if len(sha) != 40 {
 		sha = ""
@@ -75,26 +95,28 @@ func (r *VideoRepository) AddCloudVideo(ctx context.Context, owner *uuid.UUID, f
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, false, err
 	}
+	if pending != nil && duplicate {
+		return uuid.Nil, false, ErrPreIngestSourceExists
+	}
 	if duplicate && existingType != in.Type {
 		return uuid.Nil, false, errors.New("已有不同类型的视频")
 	}
 	if !duplicate {
-		id = uuid.New()
-		meta, _ := json.Marshal(map[string]any{"source": "cloud_drive", "site_category": in.Site})
-		var album *uuid.UUID
-		if len(in.Albums) > 0 {
-			album = &in.Albums[0]
-		}
-		_, err = tx.Exec(ctx, `INSERT INTO videos(id,user_id,type,title,description,status,original_path,transcoded_path,thumbnail_path,duration_seconds,width,height,metadata,image_collection_id)
- VALUES($1,$2,$3,$4,$5,'ready','','','',$6,0,0,$7,$8)`, id, owner, in.Type, title, in.Description, f.Duration, meta, album)
-		if err != nil {
-			return uuid.Nil, false, err
+		if pending != nil {
+			id = *pending
+			tag, e := tx.Exec(ctx, `UPDATE videos SET status='ready',duration_seconds=$2,updated_at=now()
+ WHERE id=$1 AND status='cloud_pending' AND type=$3`, id, f.Duration, in.Type)
+			if e != nil || tag.RowsAffected() != 1 {
+				return uuid.Nil, false, errors.New("预入库视频已变化")
+			}
+		} else {
+			id, err = insertCloudVideo(ctx, tx, owner, in, f.Name, "ready", f.Duration)
+			if err != nil {
+				return uuid.Nil, false, err
+			}
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO video_cloud_sources(video_id,account_id,file_id,pick_code,file_name,file_size,sha1) VALUES($1,$2,$3,$4,$5,$6,$7)`, id, f.Account, f.ID, f.Pick, f.Name, f.Size, sha)
 		if err != nil {
-			return uuid.Nil, false, err
-		}
-		if err = attachCloudMetadata(ctx, tx, id, in); err != nil {
 			return uuid.Nil, false, err
 		}
 	}
@@ -104,13 +126,9 @@ func (r *VideoRepository) AddCloudVideo(ctx context.Context, owner *uuid.UUID, f
 			status = "skipped_existing"
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO cloud_download_imports(task_id,kind,status,video_id,created_by,imported_at)
- VALUES($1,'video',$2,$3,$4,now()) ON CONFLICT(task_id) DO NOTHING`, taskID, status, id, owner)
+ VALUES($1,'video',$2,$3,$4,now())`, taskID, status, id, owner)
 		if err != nil {
 			return uuid.Nil, false, err
-		}
-		tag, e := tx.Exec(ctx, `UPDATE cloud_download_tasks SET status='completed',finished_at=now(),updated_at=now() WHERE id=$1 AND cloud_only AND status='ready' AND cloud_file_id=$2 AND cloud_user_id=$3`, taskID, f.ID, f.Account)
-		if e != nil || tag.RowsAffected() != 1 {
-			return uuid.Nil, false, errors.New("云端任务已变化")
 		}
 	}
 	if in.AVScrape && in.Type == "av" && !duplicate {
@@ -193,13 +211,7 @@ func (r *CloudIngestBatchRepository) FinishCloud(ctx context.Context, t models.C
 	if err != nil {
 		return err
 	}
-	in := CloudVideoInput{AVScrape: b.AVScrape, Type: b.VideoType, Title: t.IngestTitle, Description: b.Description, Tags: b.Tags, Collections: b.CollectionIDs, Actors: b.ActorNames, ActorIDs: b.ActorIDs, Site: b.SiteCategory}
-	if b.TitleMode == models.CloudIngestTitleUniform {
-		in.Title = b.UniformTitle
-	}
-	if b.ImageCollectionID != nil {
-		in.Albums = []uuid.UUID{*b.ImageCollectionID}
-	}
+	in := cloudBatchVideoInput(b, t)
 	_, _, err = NewVideoRepository(r.pool).AddCloudVideo(ctx, t.CreatedBy, f, in, t.ID)
 	return err
 }

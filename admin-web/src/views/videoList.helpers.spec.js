@@ -357,3 +357,10 @@ describe('videoList helpers', () => {
     expect(source).toContain("ElMessage.warning(`${failedTargets.join('、')}选项加载失败，可稍后重试`)")
   })
 })
+
+it('预入库记录在播放源关联前不可预览或手动发布', () => {
+  expect(getVideoStatusMeta('cloud_pending').label).toBe('待关联 115')
+  expect(canPreviewVideoStatus('cloud_pending')).toBe(false)
+  expect(canManuallyEditVideoStatus('cloud_pending')).toBe(false)
+  expect(getManualVideoStatusValue('cloud_pending')).toBe('')
+})

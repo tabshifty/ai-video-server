@@ -1,6 +1,7 @@
 export function getVideoStatusMeta(status) {
   const normalized = String(status || '').trim().toLowerCase()
   const map = {
+    cloud_pending: { label: '待关联 115', tagType: 'warning' },
     uploaded: { label: '已上传', tagType: 'info' },
     scraping: { label: '刮削中', tagType: 'info' },
     av_scrape_pending: { label: '欧美 AV 待确认', tagType: 'warning' },
@@ -62,7 +63,7 @@ export function getManualVideoStatusOptions() {
 
 export function canManuallyEditVideoStatus(status) {
   const normalized = normalizeVideoStatus(status)
-  return normalized !== 'processing' && normalized !== 'pending_delete'
+  return normalized !== 'processing' && normalized !== 'pending_delete' && normalized !== 'cloud_pending'
 }
 
 export function getManualVideoStatusValue(status) {

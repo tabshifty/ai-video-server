@@ -36,7 +36,7 @@ const emit = defineEmits(['update:modelValue', 'submitted', 'closed'])
 const PREVIEW_PAGE_SIZE = 10
 
 const form = reactive({
-  cloudOnly: false, avScrape:false,
+  cloudOnly: false, preIngest: false, avScrape: false,
   titleMode: 'filename',
   uniformTitle: '',
   videoType: 'short',
@@ -122,7 +122,8 @@ function clearForce() {
 
 function resetForm() {
   form.cloudOnly = false
-  form.avScrape=false
+  form.preIngest = false
+  form.avScrape = false
   form.titleMode = 'filename'
   form.uniformTitle = ''
   form.videoType = 'short'
@@ -312,8 +313,6 @@ async function submit() {
   errorMessage.value = ''
   try {
     const payload = buildEd2kIngestPayload({ links: items.value, form })
-    if (!isShortType.value && form.cloudOnly) payload.cloud_only = true
-    if (payload.cloud_only && isAVType.value && form.avScrape) payload.av_scrape=true
     if (props.forum) payload.post_id = props.forum.id
     const data = await createCloudIngestBatch(payload)
     if (props.forum) {
@@ -327,11 +326,18 @@ async function submit() {
     }
     const summary = data?.summary || {}
     const forced = summary.forced || 0
-    ElMessage.success(
-      forced > 0
-        ? `已创建入库批，共 ${summary.total || items.value.length} 条（其中强制放行 ${forced} 条，下载后仍可能入库失败）`
-        : `已创建入库批，共 ${summary.total || items.value.length} 条`
-    )
+    if (payload.pre_ingest) {
+      const skipped = summary.total - summary.submitted
+      const message = `已预入库 ${summary.submitted} 条，等待关联 115 播放源`
+      if (skipped) ElMessage.warning(`${message}，另有 ${skipped} 条重复或未提交`)
+      else ElMessage.success(message)
+    } else {
+      ElMessage.success(
+        forced > 0
+          ? `已创建入库批，共 ${summary.total || items.value.length} 条（其中强制放行 ${forced} 条，下载后仍可能入库失败）`
+          : `已创建入库批，共 ${summary.total || items.value.length} 条`
+      )
+    }
     emit('submitted', { batchId: data?.batch?.id || '', result: data })
     emit('update:modelValue', false)
   } catch (error) {
@@ -426,7 +432,11 @@ async function submit() {
             <el-radio-button :value="true">115 云端入库</el-radio-button>
           </el-radio-group>
           <div v-if="form.cloudOnly">新任务完成后保留在网盘，不下载到本地。已有任务保留原方式。</div>
-          <el-checkbox v-if="form.cloudOnly && isAVType" v-model="form.avScrape">入库后自动刮削 AV 资料</el-checkbox>
+          <div v-if="form.cloudOnly">
+            <el-checkbox v-model="form.preIngest">先入库，下载完成后关联 115 播放源</el-checkbox>
+            <div v-if="form.preIngest">提交后可在视频管理中编辑资料。关联前仅管理员可见，下载失败可在 115 云下载任务中重试或手动关联。</div>
+            <el-checkbox v-if="isAVType" v-model="form.avScrape">{{ form.preIngest ? '关联成功后自动刮削 AV 资料' : '入库后自动刮削 AV 资料' }}</el-checkbox>
+          </div>
         </el-form-item>
         <el-form-item v-if="isAVType" label="AV 地区">
           <el-radio-group v-model="form.siteCategory" aria-label="AV 地区">

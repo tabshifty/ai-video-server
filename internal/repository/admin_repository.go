@@ -357,6 +357,9 @@ func (r *VideoRepository) AdminUpdateVideo(ctx context.Context, videoID uuid.UUI
 			return errors.New("云端视频仅支持电影或 AV")
 		}
 	}
+	if video.Status == "cloud_pending" && nextType != video.Type {
+		return errors.New("待关联视频不能修改类型")
+	}
 	if video.Status == "pending_delete" && nextType != "short" {
 		return ErrAdminPendingDeleteStatusEdit
 	}
@@ -660,6 +663,9 @@ func (r *VideoRepository) AdminUpdateVideoStatus(ctx context.Context, videoID uu
 
 func validateAdminVideoStatusEdit(video models.Video, status string) error {
 	status = strings.ToLower(strings.TrimSpace(status))
+	if video.Status == "cloud_pending" || status == "cloud_pending" {
+		return errors.New("待关联状态由 115 播放源绑定管理")
+	}
 	if status == "pending_delete" {
 		return ErrAdminPendingDeleteStatusEdit
 	}

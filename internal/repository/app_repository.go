@@ -536,14 +536,14 @@ LIMIT $2 OFFSET $3
 
 func (r *VideoRepository) GetUploadedVideos(ctx context.Context, userID uuid.UUID, limit, offset int) ([]models.VideoListItem, int, error) {
 	var total int
-	if err := r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM videos WHERE user_id=$1 AND status<>'pending_delete' AND type<>'drama'`, userID).Scan(&total); err != nil {
+	if err := r.pool.QueryRow(ctx, `SELECT COUNT(*) FROM videos WHERE user_id=$1 AND status<>'pending_delete' AND status<>'cloud_pending' AND type<>'drama'`, userID).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("count uploaded videos: %w", err)
 	}
 
 	rows, err := r.pool.Query(ctx, `
 SELECT id, title, type, thumbnail_path, transcoded_path, duration_seconds, created_at, COALESCE(metadata, '{}'::jsonb)
 FROM videos
-WHERE user_id=$1 AND status<>'pending_delete' AND type<>'drama'
+WHERE user_id=$1 AND status<>'pending_delete' AND status<>'cloud_pending' AND type<>'drama'
 ORDER BY created_at DESC
 LIMIT $2 OFFSET $3
 `, userID, limit, offset)

@@ -92,6 +92,7 @@ func CloudDownloadTerminal(status string) bool {
 
 // CloudDownloadTask is one ed2k/magnet link tracked through 115 cloud download.
 type CloudDownloadTask struct {
+	PreVideoID    *uuid.UUID `json:"pre_video_id,omitempty"`
 	CloudOnly     bool       `json:"cloud_only,omitempty"`
 	ID            int64      `json:"id"`
 	PostID        *uuid.UUID `json:"post_id"`

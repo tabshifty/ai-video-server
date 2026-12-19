@@ -16,7 +16,8 @@ import (
 	"video-server/internal/models"
 )
 
-func TestCloudVideoLifecycle(t *testing.T) {
+func cloudVideoTestPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
 	dsn := os.Getenv("CLOUD_VIDEO_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("需要隔离 PostgreSQL 测试库")
@@ -34,10 +35,10 @@ func TestCloudVideoLifecycle(t *testing.T) {
 	cfg.ConnConfig.RuntimeParams["search_path"] = schema
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	check(err)
-	defer pool.Close()
+	t.Cleanup(pool.Close)
 	exec := func(sql string, args ...any) { t.Helper(); _, err := pool.Exec(ctx, sql, args...); check(err) }
 	exec("CREATE SCHEMA " + schema)
-	defer exec("DROP SCHEMA " + schema + " CASCADE")
+	t.Cleanup(func() { exec("DROP SCHEMA " + schema + " CASCADE") })
 	paths, err := filepath.Glob("../../migrations/*.up.sql")
 	check(err)
 	for _, path := range paths {
@@ -45,6 +46,19 @@ func TestCloudVideoLifecycle(t *testing.T) {
 		check(err)
 		exec(strings.TrimPrefix(string(b), "\uFEFF"))
 	}
+	return pool
+}
+
+func TestCloudVideoLifecycle(t *testing.T) {
+	ctx := context.Background()
+	pool := cloudVideoTestPool(t)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec := func(sql string, args ...any) { t.Helper(); _, err := pool.Exec(ctx, sql, args...); check(err) }
 	r := NewVideoRepository(pool)
 	c := NewCloudDownloadRepository(pool)
 	b := NewCloudIngestBatchRepository(pool)
@@ -175,5 +189,179 @@ func TestCloudVideoLifecycle(t *testing.T) {
 	check(err)
 	if len(batches) != 1 || batches[0].Counts.Imported != 1 {
 		t.Fatal(batches)
+	}
+}
+
+func TestCloudPreIngestLifecycle(t *testing.T) {
+	ctx := context.Background()
+	pool := cloudVideoTestPool(t)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	videos := NewVideoRepository(pool)
+	tasks := NewCloudDownloadRepository(pool)
+	batches := NewCloudIngestBatchRepository(pool)
+	batch, err := batches.Create(ctx, models.CloudIngestBatch{CloudOnly: true, PreIngest: true, AVScrape: true, VideoType: "av", TitleMode: "filename", Tags: []string{"标签"}, ActorNames: []string{"演员"}})
+	check(err)
+	uploader := uuid.New()
+	_, err = pool.Exec(ctx, `INSERT INTO users(id,username,email,password_hash,role) VALUES($1,'pre-ingest','pre-ingest@localhost','unused','admin')`, uploader)
+	check(err)
+	newTask := func(hash string) models.CloudDownloadTask {
+		return models.CloudDownloadTask{CloudOnly: true, IngestBatchID: &batch.ID, InfoHash: strings.Repeat(hash, 32), SourceURL: "ed2k://test", DeclaredName: "原文件.mp4", CreatedBy: &uploader, IngestTitle: "标题", Protocol: "ed2k", Status: "pending", Source: "toolbox"}
+	}
+	count := func(query string, want int, args ...any) {
+		t.Helper()
+		var got int
+		check(pool.QueryRow(ctx, query, args...).Scan(&got))
+		if got != want {
+			t.Fatalf("%s 返回 %d，预期 %d", query, got, want)
+		}
+	}
+	// 关联失败时不能留下没有视频的任务或不完整的视频。
+	invalid := batch
+	invalid.ActorIDs = []uuid.UUID{uuid.New()}
+	if _, _, e := batches.CreatePreIngest(ctx, invalid, newTask("b")); e == nil {
+		t.Fatal("失效演员应回滚")
+	}
+	count("SELECT count(*) FROM cloud_download_tasks", 0)
+	count("SELECT count(*) FROM videos", 0)
+	task, created, err := batches.CreatePreIngest(ctx, batch, newTask("b"))
+	check(err)
+	if !created || task.PreVideoID == nil {
+		t.Fatal("未预建视频")
+	}
+	id := *task.PreVideoID
+	again, created, err := batches.CreatePreIngest(ctx, batch, newTask("b"))
+	check(err)
+	if created || again.ID != task.ID || again.PreVideoID == nil || *again.PreVideoID != id {
+		t.Fatal("重复任务未复用")
+	}
+	count("SELECT count(*) FROM videos", 1)
+	count("SELECT count(*) FROM av_jobs", 0)
+	count("SELECT count(*) FROM video_cloud_sources", 0)
+	count("SELECT count(*) FROM cloud_download_imports", 0)
+	admin, err := videos.AdminVideoDetail(ctx, id)
+	check(err)
+	if admin.Status != "cloud_pending" || admin.Title != "标题" || len(admin.Tags) != 1 || len(admin.Actors) != 1 {
+		t.Fatal(admin)
+	}
+	if _, e := videos.GetVideoDetail(ctx, id, uuid.New()); !errors.Is(e, pgx.ErrNoRows) {
+		t.Fatalf("过早发布 %v", e)
+	}
+	uploads, total, err := videos.GetUploadedVideos(ctx, uploader, 10, 0)
+	check(err)
+	if total != 0 || len(uploads) != 0 {
+		t.Fatal("待关联记录出现在我的上传")
+	}
+	if e := videos.AdminUpdateVideoStatus(ctx, id, "ready"); e == nil {
+		t.Fatal("允许提前发布")
+	}
+	check(videos.AdminUpdateVideo(ctx, id, "修改后", "简介", "", []string{"编辑后"}, nil, "", nil, nil, false, nil, false, nil, false, ""))
+	f := cloud.DriveFile{Account: "123", ID: "500", Pick: "pick", Name: "视频.mp4", Duration: 123}
+	if _, e := videos.BindPreIngest(ctx, uuid.New(), task.ID, f); e == nil {
+		t.Fatal("进行中允许手动抢占")
+	}
+	check(tasks.SetStatus(ctx, task.ID, "failed", "", "下载失败"))
+	won, err := tasks.BumpRetry(ctx, task.ID)
+	check(err)
+	if !won {
+		t.Fatal("重试失败")
+	}
+	check(tasks.SetReady(ctx, task.ID, f.Pick, f.ID, "1", f.Account, 1))
+	check(batches.FinishCloud(ctx, task, f))
+	detail, err := videos.GetVideoDetail(ctx, id, uuid.New())
+	check(err)
+	if !detail.CloudOnly || detail.Title != "修改后" || detail.Duration != 123 || len(detail.Tags) != 1 || detail.Tags[0] != "编辑后" {
+		t.Fatal(detail)
+	}
+	count("SELECT count(*) FROM videos", 1)
+	count("SELECT count(*) FROM av_jobs WHERE video_id=$1", 1, id)
+	count("SELECT count(*) FROM cloud_download_imports WHERE video_id=$1 AND task_id=$2", 1, id, task.ID)
+
+	batch, err = batches.Create(ctx, models.CloudIngestBatch{CloudOnly: true, PreIngest: true, VideoType: "movie", TitleMode: "uniform", UniformTitle: "电影"})
+	check(err)
+	second, _, err := batches.CreatePreIngest(ctx, batch, newTask("c"))
+	check(err)
+	check(tasks.SetStatus(ctx, second.ID, "blocked", "login_required", "未登录"))
+	if _, e := videos.BindPreIngest(ctx, uuid.New(), second.ID, f); !errors.Is(e, ErrPreIngestSourceExists) {
+		t.Fatalf("重复文件未拒绝 %v", e)
+	}
+	count("SELECT count(*) FROM videos WHERE status='cloud_pending' AND title='电影'", 1)
+	f.ID = "501"
+	owner := uuid.New()
+	bound, err := videos.BindPreIngest(ctx, owner, second.ID, f)
+	check(err)
+	if bound != *second.PreVideoID {
+		t.Fatal("手动关联改变视频 ID")
+	}
+	check(tasks.SetReady(ctx, second.ID, "late", "502", "1", f.Account, 1))
+	check(tasks.SetStatus(ctx, second.ID, "failed", "", "迟到的失败"))
+	if _, e := videos.BindPreIngest(ctx, owner, second.ID, f); e == nil {
+		t.Fatal("重复手动关联成功")
+	}
+	count("SELECT count(*) FROM cloud_download_tasks WHERE id=$1 AND status='completed' AND blocked_reason IS NULL AND error_message IS NULL AND cloud_file_id='501' AND cloud_parent_id IS NULL", 1, second.ID)
+	count("SELECT count(*) FROM video_cloud_sources WHERE video_id=$1 AND file_id='501'", 1, bound)
+	count("SELECT count(*) FROM av_jobs", 1)
+
+	third, _, err := batches.CreatePreIngest(ctx, batch, newTask("d"))
+	check(err)
+	_, err = pool.Exec(ctx, "DELETE FROM videos WHERE id=$1", third.PreVideoID)
+	check(err)
+	f.ID = "502"
+	check(tasks.SetReady(ctx, third.ID, f.Pick, f.ID, "1", f.Account, 1))
+	if e := batches.FinishCloud(ctx, third, f); e == nil {
+		t.Fatal("已删除的视频被重新创建")
+	}
+	count("SELECT count(*) FROM videos", 2)
+}
+
+func TestCloudPreIngestConcurrentBindingAndRollback(t *testing.T) {
+	ctx := context.Background()
+	pool := cloudVideoTestPool(t)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	videos := NewVideoRepository(pool)
+	tasks := NewCloudDownloadRepository(pool)
+	batches := NewCloudIngestBatchRepository(pool)
+	b, err := batches.Create(ctx, models.CloudIngestBatch{CloudOnly: true, PreIngest: true, VideoType: "av", TitleMode: "filename"})
+	check(err)
+	task, _, err := batches.CreatePreIngest(ctx, b, models.CloudDownloadTask{CloudOnly: true, IngestBatchID: &b.ID, InfoHash: strings.Repeat("e", 32), SourceURL: "ed2k://test", DeclaredName: "样片.mp4", Protocol: "ed2k", Status: "pending", Source: "toolbox"})
+	check(err)
+	down, err := os.ReadFile("../../migrations/0063_cloud_pre_ingest.down.sql")
+	check(err)
+	if _, err = pool.Exec(ctx, string(down)); err == nil {
+		t.Fatal("仍有待关联视频时允许回滚")
+	}
+	check(tasks.SetStatus(ctx, task.ID, "failed", "", "失败"))
+	results := make(chan error, 2)
+	for _, file := range []string{"601", "602"} {
+		go func() {
+			_, err := videos.BindPreIngest(ctx, uuid.New(), task.ID, cloud.DriveFile{ID: file, Account: "12", Pick: "pick", Name: "样片.mp4"})
+			results <- err
+		}()
+	}
+	if first, second := <-results, <-results; (first == nil) == (second == nil) {
+		t.Fatalf("两次关联应只有一次成功 %v %v", first, second)
+	}
+	var ok bool
+	check(pool.QueryRow(ctx, `SELECT v.status='ready' AND v.title='样片' AND t.cloud_file_id=s.file_id
+ AND NOT EXISTS(SELECT 1 FROM av_jobs WHERE video_id=v.id)
+ FROM videos v JOIN cloud_download_tasks t ON t.pre_video_id=v.id
+ JOIN video_cloud_sources s ON s.video_id=v.id
+ JOIN cloud_download_imports i ON i.task_id=t.id AND i.video_id=v.id WHERE t.id=$1`, task.ID).Scan(&ok))
+	if !ok {
+		t.Fatal("手动关联未保留原视频、未同步文件或意外刮削")
+	}
+	_, err = pool.Exec(ctx, string(down))
+	check(err)
+	if _, err = videos.CloudSource(ctx, *task.PreVideoID); err != nil {
+		t.Fatal("回滚后已发布视频不可用", err)
 	}
 }

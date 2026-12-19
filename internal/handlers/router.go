@@ -371,6 +371,7 @@ func (a *API) Register(r *gin.Engine) {
 			admin.GET("/cloud-drive/files", a.driveBrowse)
 			admin.GET("/cloud-drive/preview/:token/:part", a.drivePreview)
 			admin.POST("/cloud-drive/import", a.driveImport)
+			admin.POST("/cloud-drive/bind", a.driveBind)
 			admin.POST("/cloud-drive/videos/:id/cover", a.cloudCover)
 			admin.POST("/cloud-drive/videos/:id/localize", a.localizeVideo)
 			admin.GET("/cloud-downloads", a.AdminCloudDownloadList)

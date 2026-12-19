@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -146,6 +147,41 @@ func (a *API) driveImport(c *gin.Context) {
 		return
 	}
 	ok(c, gin.H{"id": id, "duplicate": dup})
+}
+
+func (a *API) driveBind(c *gin.Context) {
+	if !a.requireDrive(c) {
+		return
+	}
+	var in struct {
+		Task  int64  `json:"task_id"`
+		Token string `json:"token"`
+	}
+	if c.ShouldBindJSON(&in) != nil || in.Task <= 0 || in.Token == "" {
+		bad(c, "请选择预入库任务和一个网盘文件")
+		return
+	}
+	ctx := c.Request.Context()
+	owner, _ := middleware.UserIDFromContext(c)
+	file, found := a.drive.Selected(owner, in.Token)
+	if !found {
+		bad(c, "选择已过期，请从网盘重新选择")
+		return
+	}
+	if err := a.drive.Check(ctx, file); err != nil {
+		bad(c, err.Error())
+		return
+	}
+	id, err := a.repo.BindPreIngest(ctx, owner, in.Task, file)
+	if errors.Is(err, repository.ErrPreIngestSourceExists) {
+		response.Error(c, 409, err.Error())
+		return
+	}
+	if err != nil {
+		response.Error(c, 409, "关联失败，请确认任务仍为失败或阻塞、视频仍待关联且文件可用")
+		return
+	}
+	ok(c, gin.H{"id": id})
 }
 
 func (a *API) localizeVideo(c *gin.Context) {

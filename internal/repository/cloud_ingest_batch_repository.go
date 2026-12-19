@@ -41,7 +41,7 @@ const cloudIngestBatchColumns = `
     image_collection_id,
     forced_count,
     created_by,
-    created_at,cloud_only,av_scrape`
+    created_at,cloud_only,av_scrape,pre_ingest`
 
 func scanCloudIngestBatch(row interface{ Scan(...any) error }) (models.CloudIngestBatch, error) {
 	var batch models.CloudIngestBatch
@@ -59,7 +59,7 @@ func scanCloudIngestBatch(row interface{ Scan(...any) error }) (models.CloudInge
 		&batch.ImageCollectionID,
 		&batch.ForcedCount,
 		&batch.CreatedBy,
-		&batch.CreatedAt, &batch.CloudOnly, &batch.AVScrape,
+		&batch.CreatedAt, &batch.CloudOnly, &batch.AVScrape, &batch.PreIngest,
 	)
 	return batch, err
 }
@@ -70,14 +70,14 @@ func (r *CloudIngestBatchRepository) Create(ctx context.Context, batch models.Cl
 INSERT INTO cloud_ingest_batches
     (title_mode, uniform_title, video_type, site_category, description,
      tags, collection_ids, actor_ids, actor_names, image_collection_id,
-     forced_count, created_by,cloud_only,av_scrape)
+     forced_count, created_by,cloud_only,av_scrape,pre_ingest)
 VALUES ($1, $2, $3, $4, $5,
         COALESCE($6, '{}'::text[]), COALESCE($7, '{}'::uuid[]),
-        COALESCE($8, '{}'::uuid[]), COALESCE($9, '{}'::text[]), $10, $11, $12,$13,$14)
+        COALESCE($8, '{}'::uuid[]), COALESCE($9, '{}'::text[]), $10, $11, $12,$13,$14,$15)
 RETURNING`+cloudIngestBatchColumns,
 		batch.TitleMode, batch.UniformTitle, batch.VideoType, batch.SiteCategory,
 		batch.Description, batch.Tags, batch.CollectionIDs, batch.ActorIDs,
-		batch.ActorNames, batch.ImageCollectionID, batch.ForcedCount, batch.CreatedBy, batch.CloudOnly, batch.AVScrape)
+		batch.ActorNames, batch.ImageCollectionID, batch.ForcedCount, batch.CreatedBy, batch.CloudOnly, batch.AVScrape, batch.PreIngest)
 	created, err := scanCloudIngestBatch(row)
 	if err != nil {
 		return models.CloudIngestBatch{}, fmt.Errorf("insert cloud ingest batch: %w", err)
@@ -133,7 +133,7 @@ func (r *CloudIngestBatchRepository) ListSummaries(ctx context.Context, limit in
 		limit = 50
 	}
 	rows, err := r.pool.Query(ctx, `
-SELECT b.id,b.title_mode,COALESCE(b.uniform_title,''),b.video_type,COALESCE(b.site_category,''),COALESCE(b.description,''),b.tags,b.collection_ids,b.actor_ids,b.actor_names,b.image_collection_id,b.forced_count,b.created_by,b.created_at,b.cloud_only,
+SELECT b.id,b.title_mode,COALESCE(b.uniform_title,''),b.video_type,COALESCE(b.site_category,''),COALESCE(b.description,''),b.tags,b.collection_ids,b.actor_ids,b.actor_names,b.image_collection_id,b.forced_count,b.created_by,b.created_at,b.cloud_only,b.pre_ingest,
     COUNT(t.id) AS members,
     COUNT(*) FILTER (WHERE i.status = 'imported') AS imported,
     COUNT(*) FILTER (WHERE i.status = 'skipped_existing') AS skipped,
@@ -172,7 +172,7 @@ LIMIT $1`, limit)
 			&item.ImageCollectionID,
 			&item.ForcedCount,
 			&item.CreatedBy,
-			&item.CreatedAt, &item.CloudOnly,
+			&item.CreatedAt, &item.CloudOnly, &item.PreIngest,
 			&item.Counts.Members,
 			&item.Counts.Imported,
 			&item.Counts.Skipped,

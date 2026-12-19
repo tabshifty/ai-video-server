@@ -54,6 +54,10 @@ func (a *API) AdminScrapePreview(c *gin.Context) {
 			response.Error(c, 2, err.Error())
 			return
 		}
+		if video.Status == "cloud_pending" {
+			bad(c, "请先关联 115 播放源再刮削")
+			return
+		}
 		derivedType := "movie"
 		if video.Type == "av" {
 			derivedType = "av"
@@ -187,6 +191,10 @@ func (a *API) AdminAVScrapePreview(c *gin.Context) {
 			response.Error(c, 2, err.Error())
 			return
 		}
+		if video.Status == "cloud_pending" {
+			bad(c, "请先关联 115 播放源再刮削")
+			return
+		}
 		osHash = video.OSHash
 		if strings.TrimSpace(req.SiteCategory) == "" {
 			req.SiteCategory = avSiteCategoryFromAdminVideo(video)
@@ -253,6 +261,10 @@ func (a *API) AdminAVScrapeConfirm(c *gin.Context) {
 	video, err := a.repo.GetVideoByID(c.Request.Context(), videoID)
 	if err != nil {
 		response.Error(c, 2, err.Error())
+		return
+	}
+	if video.Status == "cloud_pending" {
+		bad(c, "请先关联 115 播放源再刮削")
 		return
 	}
 	if video.Type != "av" {
@@ -344,6 +356,10 @@ func (a *API) AdminScrapeConfirm(c *gin.Context) {
 	video, err := a.repo.GetVideoByID(c.Request.Context(), videoID)
 	if err != nil {
 		response.Error(c, 2, err.Error())
+		return
+	}
+	if video.Status == "cloud_pending" {
+		bad(c, "请先关联 115 播放源再刮削")
 		return
 	}
 	if video.Type != "av" && req.TMDBID <= 0 {

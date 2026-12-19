@@ -30,6 +30,13 @@ func (f *fakeIngestBatchRepo) Create(_ context.Context, batch models.CloudIngest
 	return batch, nil
 }
 
+func (f *fakeIngestBatchRepo) CreatePreIngest(_ context.Context, _ models.CloudIngestBatch, task models.CloudDownloadTask) (models.CloudDownloadTask, bool, error) {
+	id := uuid.New()
+	task.PreVideoID = &id
+	task.ID = 15
+	return task, true, nil
+}
+
 func (f *fakeIngestBatchRepo) AttachTask(_ context.Context, taskID int64, _ uuid.UUID, title string, forced bool) (bool, error) {
 	f.attachCalls = append(f.attachCalls, taskID)
 	f.attachTitle = append(f.attachTitle, title)
@@ -397,5 +404,37 @@ func TestForumIngestBatch(t *testing.T) {
 				t.Fatal("未清理空批或缺少原因")
 			}
 		})
+	}
+}
+
+func TestPreIngestRequiresCloudVideo(t *testing.T) {
+	input := models.CloudIngestBatchInput{PreIngest: true, TitleMode: "filename", VideoType: "movie", Links: []models.CloudIngestBatchLink{{Link: testED2KLink("movie.mp4", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")}}}
+	if _, _, err := normalizeCloudIngestBatchInput(input); !errors.Is(err, models.ErrCloudIngestBatchInvalidInput) {
+		t.Fatal("本地模式不允许预入库")
+	}
+	input.CloudOnly = true
+	b, _, err := normalizeCloudIngestBatchInput(input)
+	if err != nil || !b.PreIngest || b.AVScrape {
+		t.Fatalf("预入库默认不刮削 %+v %v", b, err)
+	}
+	input.VideoType = "short"
+	if _, _, err := normalizeCloudIngestBatchInput(input); !errors.Is(err, models.ErrCloudIngestBatchInvalidInput) {
+		t.Fatal("短视频不允许预入库")
+	}
+}
+
+func TestSubmitPreIngestOnlyQueuesNewED2K(t *testing.T) {
+	ctx := context.Background()
+	repo := &fakeCloudRepo{}
+	queue := &fakeCloudEnqueuer{}
+	svc := newCloudTestService(repo, nil, queue, t.TempDir())
+	svc.batchRepo = &fakeIngestBatchRepo{}
+	link := testED2KLink("movie.mp4", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	input := models.CloudIngestBatchInput{CloudOnly: true, PreIngest: true, VideoType: "movie", TitleMode: "filename", Links: []models.CloudIngestBatchLink{
+		{Link: link}, {Link: link}, {Link: "magnet:?xt=urn:btih:1111111111111111111111111111111111111111"},
+	}}
+	b, result, err := svc.SubmitIngestBatch(ctx, input, nil)
+	if err != nil || !b.PreIngest || !result.Items[0].Attached || result.Summary.Submitted != 1 || result.Summary.Duplicate != 1 || result.Summary.Invalid != 1 || len(queue.ids) != 1 || queue.ids[0] != 15 || repo.lastCreate.CloudOnly {
+		t.Fatalf("预入库应只投递同事务新建的 ED2K 任务 %+v %v", result, err)
 	}
 }

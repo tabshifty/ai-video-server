@@ -78,3 +78,9 @@ describe('CloudIngestBatchDialog 结构', () => {
     expect(source).not.toContain('buildTitleFromFilename')
   })
 })
+
+it('只在云端入库时提交预入库，明示延迟刮削', () => {
+  expect(template).toContain('先入库，下载完成后关联 115 播放源')
+  expect(template).toContain('v-model="form.preIngest"')
+  expect(template).toContain('关联成功后自动刮削 AV 资料')
+})

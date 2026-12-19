@@ -298,7 +298,7 @@ export function validateEd2kIngestForm(form) {
 
 export function buildEd2kIngestPayload({ links = [], form = {} } = {}) {
   const titleMode = form.titleMode === 'uniform' ? 'uniform' : 'filename'
-  return {
+  const payload = {
     title_mode: titleMode,
     uniform_title: titleMode === 'uniform' ? String(form.uniformTitle || '').trim() : '',
     video_type: String(form.videoType || 'short'),
@@ -315,6 +315,12 @@ export function buildEd2kIngestPayload({ links = [], form = {} } = {}) {
       forced: Boolean(item.forced)
     }))
   }
+  if (form.cloudOnly && ['movie', 'av'].includes(payload.video_type)) {
+    payload.cloud_only = true
+    if (form.preIngest) payload.pre_ingest = true
+    if (form.avScrape && payload.video_type === 'av') payload.av_scrape = true
+  }
+  return payload
 }
 
 // 入库批成员在任务列表里的派生状态。没有导入记录不等于失败：
@@ -325,8 +331,12 @@ export function resolveIngestStatusMeta(row) {
   }
   const status = String(row.status || '')
   const importStatus = String(row.import?.status || '')
+  if (row.pre_video_id) {
+    if (status === 'completed') return { label: '已关联 115', tone: 'success' }
+    return { label: '待关联 115', tone: 'warning' }
+  }
   if (['pending', 'submitting', 'queued', 'ready', 'downloading'].includes(status)) {
-    return { label: '等待落盘', tone: 'info' }
+    return { label: row.cloud_only ? '等待云端入库' : '等待落盘', tone: 'info' }
   }
   if (status === 'failed' || status === 'blocked') {
     return { label: '下载失败', tone: 'danger' }
@@ -380,7 +390,7 @@ export function ingestBatchLabel(batch) {
   const type = INGEST_VIDEO_TYPE_LABELS[batch?.video_type] || batch?.video_type || ''
   const members = batch?.counts?.members || 0
   const when = ingestBatchWhen(batch?.created_at)
-  return ['入库批', type, `${members} 条`, when].filter(Boolean).join(' · ')
+  return [batch?.pre_ingest ? '预入库批' : '入库批', type, `${members} 条`, when].filter(Boolean).join(' · ')
 }
 
 // 选中项显示文案：从批量入库跳转过来时，选项可能还没到、或该批不在最近若干条里。

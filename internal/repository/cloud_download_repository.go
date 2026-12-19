@@ -41,6 +41,7 @@ const cloudDownloadSelect = `
 SELECT
     t.id,
     t.cloud_only,
+    t.pre_video_id,
     t.post_id,
     COALESCE(p.title, ''),
     t.source,
@@ -80,7 +81,7 @@ func scanCloudDownload(row interface{ Scan(...any) error }) (models.CloudDownloa
 	var task models.CloudDownloadTask
 	err := row.Scan(
 		&task.ID,
-		&task.CloudOnly, &task.PostID,
+		&task.CloudOnly, &task.PreVideoID, &task.PostID,
 		&task.PostTitle,
 		&task.Source,
 		&task.Protocol,
@@ -229,7 +230,7 @@ UPDATE cloud_download_tasks SET
     started_at = CASE WHEN $2 IN ('submitting', 'queued', 'downloading') AND started_at IS NULL THEN now() ELSE started_at END,
     finished_at = CASE WHEN $2 IN ('completed', 'failed') THEN now() ELSE finished_at END,
     updated_at = now()
-WHERE id = $1`, id, status, blockedReason, errorMessage)
+WHERE id = $1 AND NOT (cloud_only AND status='completed')`, id, status, blockedReason, errorMessage)
 	if err != nil {
 		return fmt.Errorf("set cloud download status: %w", err)
 	}
@@ -285,7 +286,7 @@ UPDATE cloud_download_tasks SET
     cloud_status = NULLIF($3, ''),
     progress_updated_at = now(),
     updated_at = now()
-WHERE id = $1`, id, percent, cloudStatus)
+WHERE id = $1 AND NOT (cloud_only AND status='completed')`, id, percent, cloudStatus)
 	if err != nil {
 		return fmt.Errorf("set cloud download progress: %w", err)
 	}
@@ -306,7 +307,7 @@ UPDATE cloud_download_tasks SET
     progress_percent = 100,
     progress_updated_at = now(),
     updated_at = now()
-WHERE id = $1`, id, pickCode, cloudFileID, cloudParentID, cloudUserID, cloudFileCategory, models.CloudDownloadReady)
+WHERE id = $1 AND NOT (cloud_only AND status='completed')`, id, pickCode, cloudFileID, cloudParentID, cloudUserID, cloudFileCategory, models.CloudDownloadReady)
 	if err != nil {
 		return fmt.Errorf("set cloud download ready: %w", err)
 	}

@@ -162,7 +162,7 @@ export function hasActiveImportTasks(tasks) {
 
 // 文件也可能在下载目录中被手动移除，实际是否存在由服务端再次检查。
 export function canRedownloadCloudFile(task) {
-  return task?.status === 'completed' &&
+  return !task?.cloud_only && task?.status === 'completed' &&
     (!task.import || ['failed', 'imported', 'skipped_existing'].includes(task.import.status)) &&
     (!task.drama_import || ['failed', 'completed'].includes(task.drama_import.status)) &&
     task.file_deletion?.status !== 'deleting'

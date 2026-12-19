@@ -633,6 +633,9 @@ function detailStatusOptions(status = detail.value?.status) {
 }
 
 function statusEditHint(status) {
+  if (normalizeVideoStatus(status) === 'cloud_pending') {
+    return '等待 115 下载完成并关联播放源。如下载失败，请在 115 云下载任务中重试或手动关联。'
+  }
   if (normalizeVideoStatus(status) === 'pending_delete') {
     return '待删除状态只能在“待删除短视频”页面保留或最终删除'
   }
@@ -1783,7 +1786,7 @@ onBeforeUnmount(() => {
                   <template #dropdown>
                     <el-dropdown-menu>
                       <el-dropdown-item v-if="!row.cloud_only && row.status === 'ready' && row.duration_seconds >= 1800" command="storage" :disabled="!!estimatingVideo">预估节省空间</el-dropdown-item>
-                      <el-dropdown-item v-if="!row.cloud_only" command="retranscode">重新转码</el-dropdown-item>
+                      <el-dropdown-item v-if="!row.cloud_only && row.status !== 'cloud_pending'" command="retranscode">重新转码</el-dropdown-item>
                       <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
                     </el-dropdown-menu>
                   </template>
@@ -1853,7 +1856,7 @@ onBeforeUnmount(() => {
                     <template #dropdown>
                       <el-dropdown-menu>
                         <el-dropdown-item v-if="!row.cloud_only && row.status === 'ready' && row.duration_seconds >= 1800" command="storage" :disabled="!!estimatingVideo">预估节省空间</el-dropdown-item>
-                        <el-dropdown-item v-if="!row.cloud_only" command="retranscode">重新转码</el-dropdown-item>
+                        <el-dropdown-item v-if="!row.cloud_only && row.status !== 'cloud_pending'" command="retranscode">重新转码</el-dropdown-item>
                         <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
                       </el-dropdown-menu>
                     </template>
@@ -2254,7 +2257,8 @@ onBeforeUnmount(() => {
             <CompressionResult :result="detail.metadata.compression" />
           </el-form-item>
           <el-form-item label="播放预览">
-          <el-button v-if="detail.cloud_only" type="primary" plain @click="openPreview(detail)">预览 115 云端视频</el-button>
+          <span v-if="detail.status === 'cloud_pending'">关联 115 播放源后可预览</span>
+          <el-button v-else-if="detail.cloud_only" type="primary" plain @click="openPreview(detail)">预览 115 云端视频</el-button>
           <div v-else class="play-preview">
             <div class="play-actions">
               <el-button
@@ -2479,6 +2483,7 @@ onBeforeUnmount(() => {
         </el-form-item>
         <el-form-item label="状态">
           <el-select v-model="filterDraft.status" placeholder="状态" clearable style="width: 100%">
+            <el-option label="待关联 115" value="cloud_pending" />
             <el-option label="已上传" value="uploaded" />
             <el-option label="刮削中" value="scraping" />
             <el-option label="欧美 AV 待确认" value="av_scrape_pending" />

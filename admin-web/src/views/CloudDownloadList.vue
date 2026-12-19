@@ -1252,6 +1252,7 @@ onUnmounted(() => {
                       </el-tooltip>
                     </template>
                     <template v-else-if="resolveCloudImportAction(row) === 'retry-download'">
+                      <el-button v-if="row.pre_video_id" size="small" link type="primary" :disabled="retryingId === row.id" @click="cloudPicker.openBinding(row)">手动关联</el-button>
                       <el-button
                         size="small"
                         :loading="retryingId === row.id"

@@ -9,6 +9,7 @@ import CloudPlayer from './CloudPlayer.vue'
 const emit = defineEmits(['completed'])
 const visible = ref(false)
 const task = ref(null)
+const binding = ref(null)
 const crumbs = ref([])
 const keyword = ref('')
 const selected = ref([])
@@ -54,6 +55,7 @@ function navigate(path) {
   browse()
 }
 function open(item = null) {
+  binding.value = null
   task.value = item
   selected.value = item ? [{ id: item.id, name: item.declared_name, task_id: item.id }] : []
   Object.assign(form, { av_scrape:false, type: 'av', site_category: 'japanese', title: '', description: '', tags: [], collection_ids: [], album_ids: [], image_ids: [] })
@@ -63,10 +65,15 @@ function open(item = null) {
   if (item) configure()
   else navigate([{ name: '我的网盘', id: '0' }])
 }
-defineExpose({ open })
+function openBinding(row) {
+  open()
+  binding.value = row
+}
+defineExpose({ open, openBinding })
 function toggle(file) {
   const index = selected.value.findIndex(f => f.id === file.id)
   if (index >= 0) selected.value.splice(index, 1)
+  else if (binding.value) selected.value = [{ ...file }]
   else if (selected.value.length >= 50) ElMessage.warning('每批最多选择 50 个视频')
   else selected.value.push({ ...file })
 }
@@ -81,6 +88,21 @@ function configure() {
   else form.title = ''
   configuring.value = true
   groups.forEach(group => lookup(group))
+}
+async function bindSelected() {
+  if (saving.value || selected.value.length !== 1 || !binding.value) return
+  saving.value = true
+  error.value = ''
+  try {
+    await request.post('/admin/cloud-drive/bind', { task_id: binding.value.id, token: selected.value[0].token })
+    ElMessage.success('已关联 115 播放源')
+    visible.value = false
+    emit('completed')
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    saving.value = false
+  }
 }
 async function submit() {
   saving.value = true
@@ -102,10 +124,11 @@ async function submit() {
 </script>
 <template>
   <el-dialog v-model="visible" append-to-body destroy-on-close width="min(860px, 96vw)"
-    :title="configuring ? '115 云端入库' : '从 115 网盘选择视频'"
+    :title="binding ? '手动关联 115 播放源' : configuring ? '115 云端入库' : '从 115 网盘选择视频'"
     :close-on-click-modal="false" :show-close="!saving" :close-on-press-escape="!saving"
     @closed="preview = ''; selected = []; sequence++">
     <template v-if="!configuring">
+      <el-alert v-if="binding" type="info" :closable="false" :title="'为「' + (binding.ingest_title || binding.declared_name) + '」选择一个视频。关联后将保留原资料并结束此下载任务。'" />
       <div class="drive-bar">
         <el-input v-model="keyword" placeholder="在此目录搜索文件名或番号" clearable @keyup.enter="browse()" @clear="browse()" />
         <el-button type="primary" @click="browse()">搜索</el-button>
@@ -120,7 +143,7 @@ async function submit() {
       <el-table v-loading="busy" :data="rows" max-height="44vh" empty-text="本页没有目录或视频">
         <el-table-column width="48">
           <template #default="{row}">
-            <el-checkbox v-if="!row.folder" :aria-label="row.name" :model-value="selected.some(f => f.id === row.id)" @change="toggle(row)" />
+            <el-checkbox v-if="!row.folder" :disabled="saving" :aria-label="row.name" :model-value="selected.some(f => f.id === row.id)" @change="toggle(row)" />
           </template>
         </el-table-column>
         <el-table-column label="名称" min-width="200" show-overflow-tooltip>
@@ -166,7 +189,11 @@ async function submit() {
     </template>
     <template #footer>
       <el-button :disabled="saving" @click="visible = false">关闭</el-button>
-      <el-button v-if="!configuring" type="primary" :disabled="!selected.length" @click="configure">确认选择（{{ selected.length }}）</el-button>
+      <template v-if="binding">
+        <span v-if="selected.length" class="binding-name">已选文件「{{ selected[0].name }}」</span>
+        <el-button type="primary" :loading="saving" :disabled="selected.length !== 1" @click="bindSelected">确认关联</el-button>
+      </template>
+      <el-button v-else-if="!configuring" type="primary" :disabled="!selected.length" @click="configure">确认选择（{{ selected.length }}）</el-button>
       <template v-else>
         <el-button v-if="!task && !selected.some(f => f.result)" :disabled="saving" @click="configuring = false">重新选择</el-button>
         <el-button v-if="ready.length" type="primary" :loading="saving" @click="submit">{{ selected.some(f => f.result) ? '重试失败项' : '确认云端入库' }}</el-button>
@@ -176,6 +203,7 @@ async function submit() {
   <CloudPlayer v-if="preview" :path="preview" @close="preview = ''" />
 </template>
 <style scoped>
+.binding-name { margin:0 12px; overflow-wrap:anywhere }
 .drive-bar { display:flex; gap:10px }
 .drive-path { margin:12px 0; overflow-wrap:anywhere }
 .drive-form { margin-top:16px }

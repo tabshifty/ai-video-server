@@ -144,6 +144,20 @@ describe('buildEd2kIngestPayload', () => {
     expect(payload.site_category).toBe('')
   })
 
+  it('预入库仅用于显式勾选的云端电影或 AV，刮削需另行勾选', () => {
+    const payload = (settings) => buildEd2kIngestPayload({
+      links, form: { videoType: 'av', cloudOnly: true, preIngest: true, ...settings }
+    })
+    expect(payload({})).toMatchObject({ cloud_only: true, pre_ingest: true })
+    expect(payload({}).av_scrape).toBeUndefined()
+    expect(payload({ avScrape: true }).av_scrape).toBe(true)
+    expect(payload({ videoType: 'movie', avScrape: true }).av_scrape).toBeUndefined()
+    expect(payload({ videoType: 'movie' }).pre_ingest).toBe(true)
+    expect(payload({ videoType: 'short' }).pre_ingest).toBeUndefined()
+    expect(payload({ cloudOnly: false }).pre_ingest).toBeUndefined()
+    expect(payload({ preIngest: false }).pre_ingest).toBeUndefined()
+  })
+
   it('AV 默认带日本地区', () => {
     const payload = buildEd2kIngestPayload({ links, form: { videoType: 'av' } })
     expect(payload.site_category).toBe('japanese')
@@ -165,6 +179,14 @@ describe('validateEd2kIngestForm', () => {
 })
 
 describe('resolveIngestStatusMeta', () => {
+  it('预入库在下载失败时仍待关联，发布后显示已关联', () => {
+    const row = { ingest_batch_id: 'batch', cloud_only: true, pre_video_id: 'video' }
+    for (const status of ['queued', 'ready', 'failed', 'blocked']) {
+      expect(resolveIngestStatusMeta({ ...row, status }).label).toBe('待关联 115')
+    }
+    expect(resolveIngestStatusMeta({ ...row, status: 'completed' }).label).toBe('已关联 115')
+  })
+
   it('非批成员返回 null', () => {
     expect(resolveIngestStatusMeta({ status: 'completed' })).toBeNull()
   })

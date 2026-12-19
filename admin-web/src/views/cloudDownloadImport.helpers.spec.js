@@ -320,6 +320,9 @@ describe('115 压缩包全屏导入恢复', () => {
 
 describe('补回云下载文件', () => {
   const task = { status: 'completed', local_path: '/downloads/movie.zip' }
+  it('预入库视频只关联云端播放源，不显示本地补下载', () => {
+    expect(canRedownloadCloudFile({ status: 'completed', cloud_only: true, pre_video_id: 'video' })).toBe(false)
+  })
   it('兼容目录外手工误删和管理端删除', () => {
     expect(canRedownloadCloudFile(task)).toBe(true)
     expect(redownloadNextStep(task)).toContain('手动导入')

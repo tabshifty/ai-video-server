@@ -1,5 +1,21 @@
 # plan.md
 
+## 2026-12-19 20:49 +0800 完成 ED2K 预入库和 115 延后关联
+- 在 admin-web 的入库参数与任务状态辅助函数中区分预入库、普通云端入库和本地入库，增加参数与状态测试。提交范围为 internal、admin-web/src、迁移 0063、CONTEXT.md 和 plan.md。未纳入原有 docs/examples/。
+- 隔离 PostgreSQL 下 go test ./... -count=1、go vet ./...、云端入库定向竞态测试全部通过。管理端 78 个测试文件共 996 项通过，构建通过并提示部分产物较大。未部署，未使用真实 115 账号联调。
+
+## 2026-12-19 20:46 +0800 接通 ED2K 预入库和云端绑定
+- 迁移 0063 增加批次模式、任务视频引用与待关联状态。internal 的入库仓储原子创建任务和视频，发布时复用原视频。管理端批量入库、视频管理及云下载任务支持选择模式、查看状态、编辑资料和手动关联。
+- 隔离 PostgreSQL 已通过预建、重复、失败重试、延后刮削、并发手动关联与迁移回退测试。管理端 994 项测试与构建通过。首次 Go 全量检查发现“我的上传”条件被源码测试锁定，已保留原条件并验证待关联记录不可见。待复验全量。
+
+## 2026-12-19 20:38 +0800 验证预入库入口缺口
+- 在 internal/services/cloud_ingest_batch_test.go 和 admin-web/src/components/CloudIngestBatchDialog.spec.js 增加模式校验与延迟刮削文案测试。
+- Go 测试缺少预入库字段，管理端测试缺少预入库选项，均符合预期。隔离 PostgreSQL 上原云视频生命周期通过。
+
+## 2026-12-19 20:37 +0800 计划新增 ED2K 预入库与 115 延后关联
+- 在 migrations、internal 和 admin-web 复用云端批量入库。电影和 AV 可显式选择预入库，新任务与待关联视频同事务创建，绑定时保留原视频和编辑资料。失败或阻塞可重试或手动选取网盘文件，绑定前不刮削。
+- 待验证重复、失败、并发、状态保护、资料保留及兼容性，执行 Go、隔离 PostgreSQL 和管理端测试与构建。
+
 ## 2026-12-19 19:51 +0800 完成 AV 资料手动生成竖版靠右裁剪
 - 仅纳入 internal/services/av_artwork.go、internal/services/av_artwork_test.go、CONTEXT.md 和 plan.md，未纳入既有 docs/examples/。未部署。
 - go test ./... -count=1、go vet ./...、Go 格式、差异及乱码检查均通过。
