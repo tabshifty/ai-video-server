@@ -1,4 +1,5 @@
 <script setup>
+import AVCategorySelect from './AVCategorySelect.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
@@ -11,7 +12,6 @@ import {
   getAdminVideoTags
 } from '../api/admin'
 import {
-  CLOUD_INGEST_SITE_CATEGORIES,
   CLOUD_INGEST_TITLE_MAX_RUNES,
   CLOUD_INGEST_TITLE_MODES,
   CLOUD_INGEST_VIDEO_TYPES,
@@ -40,7 +40,7 @@ const form = reactive({
   titleMode: 'filename',
   uniformTitle: '',
   videoType: 'short',
-  siteCategory: 'japanese',
+  siteCategory: 'auto',
   description: '',
   tags: [],
   collectionIDs: [],
@@ -127,7 +127,7 @@ function resetForm() {
   form.titleMode = 'filename'
   form.uniformTitle = ''
   form.videoType = 'short'
-  form.siteCategory = 'japanese'
+  form.siteCategory = 'auto'
   form.description = ''
   form.tags = []
   form.collectionIDs = []
@@ -260,7 +260,7 @@ watch(
       form.collectionIDs = []
     }
     if (type === 'av' && !form.siteCategory) {
-      form.siteCategory = 'japanese'
+      form.siteCategory = 'auto'
     }
   }
 )
@@ -439,15 +439,7 @@ async function submit() {
           </div>
         </el-form-item>
         <el-form-item v-if="isAVType" label="AV 地区">
-          <el-radio-group v-model="form.siteCategory" aria-label="AV 地区">
-            <el-radio-button
-              v-for="option in CLOUD_INGEST_SITE_CATEGORIES"
-              :key="option.value"
-              :value="option.value"
-            >
-              {{ option.label }}
-            </el-radio-button>
-          </el-radio-group>
+          <AVCategorySelect v-model="form.siteCategory" aria-label="AV 地区" :names="items.map(item => item.label)" single-category />
         </el-form-item>
         <el-form-item label="标题模式">
           <el-radio-group v-model="form.titleMode" aria-label="标题模式">

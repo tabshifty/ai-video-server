@@ -2,6 +2,7 @@
 import { computed, ref, reactive } from 'vue'
 import request from '../api/request'
 import AVSiteSession from './AVSiteSession.vue'
+import FC2SiteCheck from './FC2SiteCheck.vue'
 const props = defineProps({ network: Object, sites: Array })
 const site = ref('')
 const checks = reactive({})
@@ -68,6 +69,7 @@ const limits = [
       </el-form-item>
     </div>
   </template>
+  <FC2SiteCheck />
   <el-form-item label="首页连通性">
     <el-button :disabled="!sites.includes(site) || checks[site]?.pending" @click="check(site)">检测所选站点</el-button>
     <el-button :disabled="Object.values(checks).some((x) => x.pending)" @click="sites.forEach(check)"

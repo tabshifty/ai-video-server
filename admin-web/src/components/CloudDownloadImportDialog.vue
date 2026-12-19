@@ -1,4 +1,5 @@
 <script setup>
+import { categoryForFile } from '../views/fc2Category'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import CloudImportFrame from './CloudImportFrame.vue'
@@ -317,7 +318,7 @@ async function saveQuickCollection() {
 
 function resetVideoForm() {
   videoForm.type = 'short'
-  videoForm.site_category = 'japanese'
+  videoForm.site_category = categoryForFile('auto', fileName.value)
   videoForm.title = ''
   videoForm.description = ''
   videoForm.tags = []

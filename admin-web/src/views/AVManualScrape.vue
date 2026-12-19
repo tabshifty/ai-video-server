@@ -447,7 +447,7 @@ async function doSave() {
             </el-form-item>
             <p class="hint">按优先顺序填写站点，用英文逗号分隔。</p>
             <el-form-item label="FC2 默认顺序">
-              <el-input v-model="configForm.fc2_order" placeholder="fc2, fc2club, fc2hub" />
+              <el-input v-model="configForm.fc2_order" placeholder="fc2cmadb, fc2, javdb" />
             </el-form-item>
             <el-form-item label="欧美默认顺序">
               <el-input v-model="configForm.western_order" placeholder="theporndb, javdb" />

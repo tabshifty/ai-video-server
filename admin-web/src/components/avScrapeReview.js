@@ -25,5 +25,6 @@ export function jobCounts(batch) {
 }
 
 export function retryMode(mode) {
+  if (mode === 'fc2_missing') return mode
   return ['preview', 'preview_retry'].includes(mode) ? 'preview_retry' : 'retry'
 }

@@ -5,7 +5,8 @@ import { driveStatus, filterDriveRows, reconcileDriveSelection } from './cloudPi
 import { ElMessage } from 'element-plus'
 import request from '../api/request'
 import { getAdminCollections, getAdminImageCollections, getAdminImages, getAdminVideoDetail } from '../api/admin'
-import { CLOUD_INGEST_SITE_CATEGORIES } from '../views/ed2kIngest.helpers'
+import AVCategorySelect from './AVCategorySelect.vue'
+import { categoryForFile } from '../views/fc2Category'
 import CloudPlayer from './CloudPlayer.vue'
 
 const emit = defineEmits(['completed'])
@@ -97,7 +98,7 @@ function open(item = null) {
   binding.value = null
   task.value = item
   selected.value = item ? [{ id: item.id, name: item.declared_name, task_id: item.id }] : []
-  Object.assign(form, { av_scrape:false, type: 'av', site_category: 'japanese', title: '', description: '', tags: [], collection_ids: [], album_ids: [], image_ids: [] })
+  Object.assign(form, { av_scrape:false, type: 'av', site_category: 'auto', title: '', description: '', tags: [], collection_ids: [], album_ids: [], image_ids: [] })
   error.value = ''
   configuring.value = false
   visible.value = true
@@ -152,7 +153,8 @@ async function submit() {
       file.result = '正在校验'
       try {
         const data = await request.post('/admin/cloud-drive/import', {
-          ...form, token: file.token, task_id: file.task_id
+          ...form, token: file.token, task_id: file.task_id,
+          site_category: form.type === 'av' ? categoryForFile(form.site_category, file.name) : ''
         })
         file.result = data.duplicate ? '已存在，跳过' : '已入库'
         file.done = true
@@ -221,9 +223,7 @@ async function submit() {
         <el-form-item label="类型"><el-radio-group v-model="form.type"><el-radio-button value="av">AV</el-radio-button><el-radio-button value="movie">电影</el-radio-button></el-radio-group></el-form-item>
         <el-form-item v-if="form.type === 'av'" label="影片资料"><el-checkbox v-model="form.av_scrape">入库后自动刮削 AV 资料</el-checkbox></el-form-item>
         <el-form-item v-if="form.type === 'av'" label="AV 地区">
-          <el-radio-group v-model="form.site_category">
-            <el-radio-button v-for="option in CLOUD_INGEST_SITE_CATEGORIES" :key="option.value" :value="option.value">{{ option.label }}</el-radio-button>
-          </el-radio-group>
+          <AVCategorySelect v-model="form.site_category" :names="ready.map(file => file.name)" />
         </el-form-item>
         <el-form-item label="标题"><el-input v-model="form.title" maxlength="200" placeholder="留空时分别使用文件名" /></el-form-item>
         <el-form-item label="简介"><el-input v-model="form.description" type="textarea" /></el-form-item>

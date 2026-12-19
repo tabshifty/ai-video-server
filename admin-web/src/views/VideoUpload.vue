@@ -1,4 +1,6 @@
 <script setup>
+import AVCategorySelect from '../components/AVCategorySelect.vue'
+import { categoryForFile } from './fc2Category'
 import CloudPicker from '../components/CloudPicker.vue'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -53,23 +55,19 @@ const form = reactive({
   actors: [],
   collections: [],
   imageCollectionID: '',
-  siteCategory: 'japanese'
+  siteCategory: 'auto'
 })
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 const isMovieType = computed(() => form.type === 'movie')
 const isShortType = computed(() => form.type === 'short')
 const isAVType = computed(() => form.type === 'av')
-const avSiteCategoryOptions = [
-  { value: 'japanese', label: '日本' },
-  { value: 'western', label: '欧美' },
-  { value: 'fc2', label: 'FC2' }
-]
 const selectedFiles = computed(() =>
   uploadFileList.value
     .map((item) => item.raw)
     .filter((raw) => raw instanceof File)
 )
+const selectedNames = computed(() => selectedFiles.value.map(file => file.name))
 const canClearSelectedFiles = computed(() => !uploading.value && selectedFiles.value.length > 0)
 const completedCount = computed(() => uploadResults.value.length)
 const successCount = computed(() => uploadResults.value.filter((item) => item.status === 'success').length)
@@ -99,9 +97,6 @@ watch(
     }
     if (nextType !== 'short' && form.collections.length > 0) {
       form.collections = []
-    }
-    if (nextType === 'av' && !form.siteCategory) {
-      form.siteCategory = 'japanese'
     }
     if (nextType !== 'movie' || uploadFileList.value.length <= 1) {
       previousType.value = nextType
@@ -407,7 +402,7 @@ async function uploadOneFile(targetFile, sharedPayload) {
       actor_names: sharedPayload.actorNames,
       image_collection_id: sharedPayload.imageCollectionID,
       collection_ids: sharedPayload.collectionIDs,
-      site_category: sharedPayload.siteCategory
+      site_category: sharedPayload.type === 'av' ? categoryForFile(sharedPayload.siteCategory, targetFile.name) : ''
     })
     activeSessionID = initResp.upload_session_id
     sessionId.value = activeSessionID
@@ -476,7 +471,7 @@ async function submit() {
     actorNames,
     collectionIDs: isShortType.value ? normalizeCollectionSelection(form.collections) : [],
     imageCollectionID: resolveImageCollectionID(form.imageCollectionID),
-    siteCategory: isAVType.value ? (form.siteCategory || 'japanese') : ''
+    siteCategory: isAVType.value ? form.siteCategory : ''
   }
 
   for (let index = 0; index < queue.length; index += 1) {
@@ -633,11 +628,7 @@ onMounted(() => {
             </el-select>
           </el-form-item>
           <el-form-item v-if="isAVType" label="AV 地区分类">
-            <el-radio-group v-model="form.siteCategory">
-              <el-radio-button v-for="item in avSiteCategoryOptions" :key="item.value" :value="item.value">
-                {{ item.label }}
-              </el-radio-button>
-            </el-radio-group>
+            <AVCategorySelect v-model="form.siteCategory" :names="selectedNames" />
           </el-form-item>
           <el-form-item label="标题">
             <div class="title-field">

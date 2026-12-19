@@ -9,6 +9,7 @@ export const AV_SITE_OPTIONS = [
   'avsex',
   'getchu',
   'mywife',
+  'fc2cmadb',
   'fc2ppvdb',
   'fc2club',
   'fc2',

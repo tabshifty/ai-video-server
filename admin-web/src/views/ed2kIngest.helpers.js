@@ -1,3 +1,5 @@
+import { categoryForBatch } from './fc2Category'
+
 // ED2K 批量入库的准入判定与标题清洗。
 // 与「发送选中到115」不同：这里只处理单文件视频，并在提交前就确定入库标题。
 import { VIDEO_EXTENSIONS, stripVideoExtension } from './videoUpload.filename'
@@ -302,7 +304,7 @@ export function buildEd2kIngestPayload({ links = [], form = {} } = {}) {
     title_mode: titleMode,
     uniform_title: titleMode === 'uniform' ? String(form.uniformTitle || '').trim() : '',
     video_type: String(form.videoType || 'short'),
-    site_category: String(form.videoType || 'short') === 'av' ? String(form.siteCategory || 'japanese') : '',
+    site_category: String(form.videoType || 'short') === 'av' ? categoryForBatch(form.siteCategory, links) : '',
     description: String(form.description || '').trim(),
     tags: (form.tags || []).map((tag) => String(tag).trim()).filter(Boolean),
     actor_ids: form.actorIDs || [],

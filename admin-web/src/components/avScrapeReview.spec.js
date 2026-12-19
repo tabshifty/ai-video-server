@@ -17,5 +17,6 @@ describe('AV 候选及任务诊断', () => {
     expect(retryMode('preview')).toBe('preview_retry')
     expect(retryMode('preview_retry')).toBe('preview_retry')
     expect(retryMode('refresh')).toBe('retry')
+    expect(retryMode('fc2_missing')).toBe('fc2_missing')
   })
 })

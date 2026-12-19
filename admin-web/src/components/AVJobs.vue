@@ -35,7 +35,8 @@ async function submit(mode, ids = props.ids, source = '') {
     const list = await request.post('/admin/av-scrape/jobs', body)
     const count = list.filter((x) => x.message === '待抓取').length
     await ElMessageBox.confirm(
-      list.map((x) => (x.code || x.id) + ' · ' + x.message + ' ' + (x.sites || []).join('、')).join('\n'),
+      (mode === 'fc2_missing' ? '仅补充 FC2 缺失字段，保留已有资料。非 FC2 影片将跳过。\n' : '') +
+        list.map((x) => (x.code || x.id) + ' · ' + x.message + ' ' + (x.sites || []).join('、')).join('\n'),
       '已选 ' + list.length + ' 项，待抓取 ' + count + ' 项',
       {
         customStyle: { whiteSpace: 'pre-line', maxHeight: '75vh', overflow: 'auto' },
@@ -59,6 +60,7 @@ defineExpose({ load })
     <el-space wrap>
       <template v-if="ids.length">
         <el-button type="primary" :loading="busy" @click="submit('missing')">补抓缺失及过期来源</el-button>
+        <el-button :loading="busy" @click="submit('fc2_missing')">补抓 FC2 缺失字段</el-button>
         <el-button :loading="busy" @click="submit('retry')">重试失败来源</el-button>
         <el-select v-if="sites.length" v-model="site" clearable placeholder="全部站点" style="width: 150px"
           ><el-option v-for="name in sites" :key="name" :value="name"
@@ -85,10 +87,11 @@ defineExpose({ load })
         <el-tag :type="job.state === '失败' ? 'danger' : job.state === '成功' ? 'success' : job.state === '部分成功' ? 'warning' : 'info'">{{
           job.state
         }}</el-tag>
+        <el-tag v-if="job.mode === 'fc2_missing'" size="small" type="info">FC2 补抓</el-tag>
         {{ job.title }}　{{ job.message }}
         <small v-if="/人工确认|发行信息冲突/.test(job.message)">请在共享发行资料的来源历史中核对候选。</small>
         <small v-if="/需要登录|需要年龄验证|需要人机验证|会话不可用/.test(job.message)">
-          请在 <router-link to="/av-scrape">AV 刮削配置</router-link> 的“站点与会话”中更新对应站点的 Cookie，检测通过后重试。
+          请在 <router-link to="/av-scrape">AV 刮削配置</router-link> 的“站点与会话”中核对访问状态。JavDB 和 JavBus 可更新会话后重试。
         </small>
         <small v-else-if="/地区限制|访问受限/.test(job.message)">请核对站点服务范围、访问权限及请求频率。</small>
         <el-button
@@ -97,7 +100,7 @@ defineExpose({ load })
           type="primary"
           :disabled="busy"
           @click="submit(retryMode(job.mode), [job.video], job.site)"
-          >重试未成功来源</el-button
+          >{{ job.mode === 'fc2_missing' ? '重试 FC2 补抓' : '重试未成功来源' }}</el-button
         >
       </div>
     </section>

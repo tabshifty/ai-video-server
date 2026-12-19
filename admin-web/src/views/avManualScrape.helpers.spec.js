@@ -17,6 +17,7 @@ describe('avManualScrape helpers', () => {
       'javdb',
       'jav321',
       'mgstage',
+      'fc2cmadb',
       'fc2ppvdb',
       'fc2club',
       'fc2',
