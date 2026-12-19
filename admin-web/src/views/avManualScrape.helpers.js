@@ -1,6 +1,5 @@
 export const AV_SITE_OPTIONS = [
   'theporndb',
-  'dmm',
   'javdb',
   'jav321',
   'mgstage',

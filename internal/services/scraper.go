@@ -42,6 +42,8 @@ type ScraperService struct {
 	avBaseURL           string
 	avUserAgent         string
 	avSiteURLs          map[string]string
+	avSessionCipher     *PasswordVaultCipher
+	avBlocks            sync.Map // 站点名对应 avSessionBlock
 	avJavDBCookie       string
 	avJavBusCookie      string
 	avThePornDBAPIToken string

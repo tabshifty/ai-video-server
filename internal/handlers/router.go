@@ -416,6 +416,10 @@ func (a *API) Register(r *gin.Engine) {
 				}
 				c.Data(200, "image/jpeg", data)
 			})
+			admin.GET("/av-scrape/session/:site", a.AdminAVSession)
+			admin.PUT("/av-scrape/session/:site", a.AdminAVSession)
+			admin.DELETE("/av-scrape/session/:site", a.AdminAVSession)
+			admin.POST("/av-scrape/session/:site/check", a.AdminAVSession)
 			admin.GET("/av-scrape/check", func(c *gin.Context) { ok(c, a.scrapeSvc.CheckAVSite(c.Request.Context(), c.Query("site"))) })
 			admin.POST("/av-scrape/recognize", func(c *gin.Context) {
 				var req struct{ Filename string }

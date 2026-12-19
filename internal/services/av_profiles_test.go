@@ -21,18 +21,18 @@ import (
 
 func TestAVAggregateAndPending(t *testing.T) {
 	now := time.Now()
-	p := models.AVProfile{Code: "ABC-123", AVContent: models.AVContent{Fields: map[string]string{"overview": "手填", "studio": "已确认"}, Locks: map[string]bool{"overview": true}, Sources: map[string]string{"studio": "手动"}, Orders: map[string][]string{"title": {"dmm", "javdb"}, "actors": {"javdb", "dmm"}}}, History: []models.AVSnapshot{
+	p := models.AVProfile{Code: "ABC-123", AVContent: models.AVContent{Fields: map[string]string{"overview": "手填", "studio": "已确认"}, Locks: map[string]bool{"overview": true}, Sources: map[string]string{"studio": "手动"}, Orders: map[string][]string{"title": {"jav321", "javdb"}, "actors": {"javdb", "jav321"}}}, History: []models.AVSnapshot{
 		{At: now, Site: "javdb", Result: "请求超时"},
 		{At: now, Site: "javdb", Result: "成功", Fields: map[string]string{"actors": "甲、乙", "title": "甲", "overview": "覆盖"}},
-		{At: now.Add(-31 * 24 * time.Hour), Site: "dmm", Result: "成功", Fields: map[string]string{"actors": "乙、丙", "title": "乙", "studio": "覆盖"}},
+		{At: now.Add(-31 * 24 * time.Hour), Site: "jav321", Result: "成功", Fields: map[string]string{"actors": "乙、丙", "title": "乙", "studio": "覆盖"}},
 		{At: now, Site: "fc2", Result: "成功"},
 	}}
 	AggregateAV(&p)
 	if p.Fields["overview"] != "手填" || p.Fields["title"] != "乙" || p.Fields["actors"] != "甲、乙、丙" || p.Fields["studio"] != "已确认" {
 		t.Fatal(p)
 	}
-	sites := []string{"javdb", "dmm", "fc2", "javbus"}
-	if !slices.Equal(AVPending(p, sites, "missing", ""), []string{"javdb", "dmm", "javbus"}) || !slices.Equal(AVPending(p, sites, "retry", ""), []string{"javdb"}) || !slices.Equal(AVPending(p, sites, "refresh", "fc2"), []string{"fc2"}) {
+	sites := []string{"javdb", "jav321", "fc2", "javbus"}
+	if !slices.Equal(AVPending(p, sites, "missing", ""), []string{"javdb", "jav321", "javbus"}) || !slices.Equal(AVPending(p, sites, "retry", ""), []string{"javdb"}) || !slices.Equal(AVPending(p, sites, "refresh", "fc2"), []string{"fc2"}) {
 		t.Fatal("站点范围不对")
 	}
 }
@@ -67,10 +67,32 @@ func TestAVCloudProfileJob(t *testing.T) {
 		exec(strings.TrimPrefix(string(b), "\uFEFF"))
 	}
 	r := repository.NewVideoRepository(db)
-	check(r.UpsertAVScraperConfig(ctx, models.AVScraperSiteConfig{EnabledSites: []string{"javdb", "dmm"}}))
+	check(r.UpsertAVScraperConfig(ctx, models.AVScraperSiteConfig{EnabledSites: []string{"javdb", "jav321"}}))
 	svc := NewScraperService(r, "", "", t.TempDir(), "", time.Second)
+	cipher, e := NewPasswordVaultCipher("test-session")
+	check(e)
+	svc.ConfigureAVSessionCipher(cipher)
+	check(svc.SaveAVSession(ctx, "javdb", "sid=private", false))
+	sealed, e := r.GetAVSession(ctx, "javdb")
+	check(e)
+	if sealed == "" || strings.Contains(sealed, "private") {
+		t.Fatal("会话未加密")
+	}
+	worker := NewScraperService(r, "", "", "", "", time.Second)
+	worker.ConfigureAVSessionCipher(cipher)
+	loaded, e := worker.loadAVSession(ctx, "javdb")
+	check(e)
+	if loaded.cookie != "sid=private" {
+		t.Fatal("工作进程无法读取会话")
+	}
+	check(svc.SaveAVSession(ctx, "javdb", "", true))
+	loaded, e = worker.loadAVSession(ctx, "javdb")
+	check(e)
+	if loaded.cookie != "" {
+		t.Fatal("会话未删除")
+	}
 	ok := &fakeAVCrawlerForExecution{name: "javdb", searchResult: []avScrapeCandidate{{Source: "javdb", Code: "ABC-123", Title: "站点标题", Overview: "共享简介", Actors: []string{"甲"}, Raw: map[string]any{"tags": []string{"标签"}, "extrafanart": []string{"https://images.invalid/still.jpg"}}}}}
-	fail := &fakeAVCrawlerForExecution{name: "dmm", searchErr: errors.New("代理不可达")}
+	fail := &fakeAVCrawlerForExecution{name: "jav321", searchErr: errors.New("代理不可达")}
 	svc.avProvider = &fakeAVCrawlerProviderForExecution{crawlers: []avCrawler{ok, fail}}
 	f := cloud.DriveFile{ID: "1234", Name: "abc_123-C.mp4", Account: "user", Pick: "secret", Size: 1234}
 	in := repository.CloudVideoInput{Type: "av", Site: "japanese", Title: "手填标题", AVScrape: true}

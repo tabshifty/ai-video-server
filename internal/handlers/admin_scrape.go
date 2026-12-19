@@ -137,6 +137,7 @@ func (a *API) AdminAVScrapeConfig(c *gin.Context) {
 			response.Error(c, 2, err.Error())
 			return
 		}
+		services.FilterAVSites(&cfg)
 		ok(c, cfg)
 	case http.MethodPut:
 		var req models.AVScraperSiteConfig
@@ -144,6 +145,7 @@ func (a *API) AdminAVScrapeConfig(c *gin.Context) {
 			bad(c, "invalid payload")
 			return
 		}
+		services.FilterAVSites(&req)
 		if err := services.ValidateAVNetwork(req.Network); err != nil {
 			bad(c, err.Error())
 			return
@@ -508,4 +510,47 @@ func stringFromAny(v any) string {
 		return strings.TrimSpace(s)
 	}
 	return ""
+}
+
+// 会话仅允许管理员单独更新，响应中始终不含 Cookie。
+func (a *API) AdminAVSession(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	ctx, site := c.Request.Context(), c.Param("site")
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10)
+	switch c.Request.Method {
+	case http.MethodPut, http.MethodDelete:
+		var body struct {
+			Cookie string `json:"cookie"`
+		}
+		clear := c.Request.Method == http.MethodDelete
+		if !clear && c.ShouldBindJSON(&body) != nil {
+			bad(c, "会话格式错误")
+			return
+		}
+		if err := a.scrapeSvc.SaveAVSession(ctx, site, body.Cookie, clear); err != nil {
+			bad(c, err.Error())
+			return
+		}
+	case http.MethodPost:
+		var body struct {
+			Code string `json:"code"`
+		}
+		if c.ShouldBindJSON(&body) != nil {
+			bad(c, "请填写番号")
+			return
+		}
+		result, err := a.scrapeSvc.VerifyAVSession(ctx, site, strings.TrimSpace(body.Code))
+		if err != nil {
+			bad(c, err.Error())
+			return
+		}
+		ok(c, result)
+		return
+	}
+	status, err := a.scrapeSvc.AVSessionStatus(ctx, site)
+	if err != nil {
+		bad(c, err.Error())
+		return
+	}
+	ok(c, status)
 }

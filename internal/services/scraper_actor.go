@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"html"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -240,24 +239,7 @@ func (s *ScraperService) fetchAVHTML(ctx context.Context, endpoint string) (stri
 		req.Header.Set("User-Agent", s.avUserAgent)
 	}
 
-	client := s.avHTTPClient
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("AV 演员查询失败: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		return "", avHTTPStatusError(resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if err != nil {
-		return "", fmt.Errorf("读取 AV 响应失败: %w", err)
-	}
-	content := string(body)
-	if err := validateAVPage(content); err != nil {
-		return "", err
-	}
-	return content, nil
+	return s.readAVPage(req, false)
 }
 
 func parseJavDBActorCandidates(docHTML, baseURL string, limit int) []ActorScrapeCandidate {

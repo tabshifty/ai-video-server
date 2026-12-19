@@ -387,11 +387,11 @@ type AVNetwork struct {
 	Sites   map[string]AVSitePolicy `json:"sites"`
 }
 type AVSitePolicy struct {
-	Mode       string `json:"mode"`
-	Proxy      string `json:"proxy"`
-	Connect    int    `json:"connect"`
-	Timeout    int    `json:"timeout"`
-	Retries    int    `json:"retries"`
-	Rate       int    `json:"rate"`
-	Concurrent int    `json:"concurrent"`
+	Mode       string  `json:"mode"`
+	Proxy      string  `json:"proxy"`
+	Connect    int     `json:"connect"`
+	Timeout    int     `json:"timeout"`
+	Retries    int     `json:"retries"`
+	Rate       float64 `json:"rate"`
+	Concurrent int     `json:"concurrent"`
 }

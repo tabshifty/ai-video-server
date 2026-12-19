@@ -42,13 +42,13 @@ func TestDefaultAVScraperSiteConfigIncludesMDCxMigratedSites(t *testing.T) {
 	t.Parallel()
 
 	cfg := defaultAVScraperSiteConfig()
-	for _, site := range []string{"theporndb", "dmm", "javdb", "jav321", "mgstage", "fc2ppvdb", "fc2club", "fc2", "fc2hub"} {
+	for _, site := range []string{"theporndb", "javdb", "jav321", "mgstage", "fc2ppvdb", "fc2club", "fc2", "fc2hub"} {
 		if !stringSliceContains(cfg.EnabledSites, site) {
 			t.Fatalf("expected default enabled sites to include %s, got=%v", site, cfg.EnabledSites)
 		}
 	}
 
-	wantJapanesePrefix := []string{"javdb", "dmm", "jav321", "mgstage", "javbus"}
+	wantJapanesePrefix := []string{"javdb", "jav321", "mgstage", "javbus"}
 	if got := cfg.CategorySiteOrder[avSiteCategoryJapanese]; len(got) < len(wantJapanesePrefix) {
 		t.Fatalf("expected japanese order to include MDCx prefix %v, got=%v", wantJapanesePrefix, got)
 	} else {

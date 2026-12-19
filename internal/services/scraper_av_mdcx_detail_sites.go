@@ -17,10 +17,6 @@ import (
 	"golang.org/x/net/html"
 )
 
-type dmmAVCrawler struct {
-	svc *ScraperService
-}
-
 type mgstageAVCrawler struct {
 	svc *ScraperService
 }
@@ -46,23 +42,15 @@ var (
 )
 
 const (
-	dmmCategoryFanzaTV     = "fanza_tv"
-	dmmCategoryDMMTV       = "dmm_tv"
-	dmmCategoryDigital     = "digital"
-	dmmCategoryMono        = "mono"
-	dmmCategoryRental      = "rental"
-	dmmCategoryOther       = "other"
 	thePornDBMinSimilarity = 0.4
 )
 
-func newDMMAVCrawler(svc *ScraperService) avCrawler       { return &dmmAVCrawler{svc: svc} }
 func newMGStageAVCrawler(svc *ScraperService) avCrawler   { return &mgstageAVCrawler{svc: svc} }
 func newPrestigeAVCrawler(svc *ScraperService) avCrawler  { return &prestigeAVCrawler{svc: svc} }
 func newXCityAVCrawler(svc *ScraperService) avCrawler     { return &xcityAVCrawler{svc: svc} }
 func newGetchuAVCrawler(svc *ScraperService) avCrawler    { return &getchuAVCrawler{svc: svc} }
 func newThePornDBAVCrawler(svc *ScraperService) avCrawler { return &thePornDBAVCrawler{svc: svc} }
 
-func (c *dmmAVCrawler) Name() string      { return "dmm" }
 func (c *mgstageAVCrawler) Name() string  { return "mgstage" }
 func (c *prestigeAVCrawler) Name() string { return "prestige" }
 func (c *xcityAVCrawler) Name() string    { return "xcity" }
@@ -162,95 +150,6 @@ func (c *getchuAVCrawler) SearchCandidates(ctx context.Context, run *avScrapeRun
 		return nil, err
 	}
 	return []avScrapeCandidate{candidate}, nil
-}
-
-func (c *dmmAVCrawler) fetchDMMHTMLDocument(ctx context.Context, endpoint string, extraHeaders map[string]string) (*html.Node, string, error) {
-	body, err := c.fetchDMMHTMLDocumentText(ctx, endpoint, extraHeaders)
-	if err != nil {
-		return nil, "", err
-	}
-	root, err := html.Parse(strings.NewReader(body))
-	if err != nil {
-		return nil, "", fmt.Errorf("解析 DMM 响应失败: %w", err)
-	}
-	return root, body, nil
-}
-
-func (c *dmmAVCrawler) fetchDMMHTMLDocumentText(ctx context.Context, endpoint string, extraHeaders map[string]string) (string, error) {
-	req, err := http.NewRequestWithContext(avSiteContext(ctx, "dmm"), http.MethodGet, endpoint, nil)
-	if err != nil {
-		return "", fmt.Errorf("创建 DMM 刮削请求失败: %w", err)
-	}
-	if strings.TrimSpace(c.svc.avUserAgent) != "" {
-		req.Header.Set("User-Agent", c.svc.avUserAgent)
-	}
-	for key, value := range extraHeaders {
-		if strings.TrimSpace(key) == "" || strings.TrimSpace(value) == "" {
-			continue
-		}
-		req.Header.Set(key, value)
-	}
-	client := c.dmmHTTPClient()
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("DMM 站点请求失败: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		return "", avHTTPStatusError(resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return "", fmt.Errorf("读取 DMM 响应失败: %w", err)
-	}
-	content := string(body)
-	if err := validateAVPage(content); err != nil {
-		return "", err
-	}
-	if id := extractDMMContentID(endpoint); id != "" && resp.Request != nil && resp.Request.URL != nil && extractDMMContentID(resp.Request.URL.String()) != id {
-		return "", fmt.Errorf("%w：DMM 详情重定向到了其他内容", errAVParse)
-	}
-	return content, nil
-}
-
-func (c *dmmAVCrawler) dmmHTTPClient() *http.Client {
-	client := c.svc.avHTTPClient
-	cloned := *client
-	cloned.Timeout = 0
-	return &cloned
-}
-
-func (c *dmmAVCrawler) postDMMJSON(ctx context.Context, endpoint string, body any, extraHeaders map[string]string, out any) error {
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return fmt.Errorf("编码 DMM JSON 请求失败: %w", err)
-	}
-	req, err := http.NewRequestWithContext(avSiteContext(ctx, "dmm"), http.MethodPost, endpoint, strings.NewReader(string(payload)))
-	if err != nil {
-		return fmt.Errorf("创建 DMM JSON POST 请求失败: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if strings.TrimSpace(c.svc.avUserAgent) != "" {
-		req.Header.Set("User-Agent", c.svc.avUserAgent)
-	}
-	for key, value := range extraHeaders {
-		if strings.TrimSpace(key) == "" || strings.TrimSpace(value) == "" {
-			continue
-		}
-		req.Header.Set(key, value)
-	}
-	resp, err := c.dmmHTTPClient().Do(req)
-	if err != nil {
-		return fmt.Errorf("DMM JSON POST 请求失败: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		return avHTTPStatusError(resp.StatusCode)
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(out); err != nil {
-		return fmt.Errorf("%w：DMM 接口响应无效", errAVParse)
-	}
-	return nil
 }
 
 func (c *mgstageAVCrawler) FetchByDetailURL(ctx context.Context, run *avScrapeRunContext, detailURL string) (avScrapeCandidate, error) {
@@ -944,38 +843,6 @@ func avTableLinksAny(root *html.Node, labels ...string) []string {
 		}
 	}
 	return nil
-}
-
-func dmmIsRegionBlocked(body string) bool {
-	return strings.Contains(body, "not available in your region") ||
-		strings.Contains(body, "お住まいの地域から") ||
-		strings.Contains(body, "content is not available in this region")
-}
-
-type dmmFanzaTVItem struct {
-	Name string `json:"name"`
-}
-
-func dmmItemNames(items []dmmFanzaTVItem) []string {
-	names := make([]string, 0, len(items))
-	for _, item := range items {
-		if name := normalizeWhitespace(item.Name); name != "" {
-			names = append(names, name)
-		}
-	}
-	return dedupeStrings(names)
-}
-
-func dmmFanzaTrailer(rawURL string) string {
-	if rawURL == "" {
-		return ""
-	}
-	trailerURL := strings.Replace(rawURL, "hlsvideo", "litevideo", 1)
-	match := regexp.MustCompile(`/([^/]+)/playlist\.m3u8`).FindStringSubmatch(trailerURL)
-	if match == nil {
-		return ""
-	}
-	return strings.Replace(trailerURL, "playlist.m3u8", match[1]+"_sm_w.mp4", 1)
 }
 
 func leftPad(value string, size int) string {

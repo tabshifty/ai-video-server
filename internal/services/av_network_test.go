@@ -60,7 +60,7 @@ func TestAVSitePolicy(t *testing.T) {
 	s := NewScraperService(nil, "", "", "", "", 0)
 	s.avBaseURL = site.URL
 	s.avConfigStore = fakeAVConfigStore{config: AVScraperSiteConfig{Network: models.AVNetwork{Enabled: true, Proxy: "http://127.0.0.1:1", Sites: map[string]models.AVSitePolicy{"javdb": {Mode: "direct", Retries: 1}}}}}
-	if result := s.CheckAVSite(context.Background(), "javdb"); result.Message != "需要验证" || hits.Load() != 2 {
+	if result := s.CheckAVSite(context.Background(), "javdb"); result.Message != "需要人机验证" || hits.Load() != 2 {
 		t.Fatal(result)
 	}
 }
@@ -155,7 +155,7 @@ func TestAVConcurrencyAndCancellation(t *testing.T) {
 
 func TestAVCheckRestrictedPages(t *testing.T) {
 	for _, tc := range []struct{ body, want string }{
-		{`<title>Age Verification JavBus - JavBus</title>`, "访问受限"},
+		{`<title>Age Verification JavBus - JavBus</title>`, "需要年龄验证"},
 		{`<nav class="auth-page"><form class="auth-view"><input type="password"></form></nav>`, "需要登录"},
 		{`<main>影片列表</main><div class="modal"><form class="auth-view"><input type="password"><div class="captcha"></div></form></div>`, "可访问"},
 	} {

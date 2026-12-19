@@ -1897,32 +1897,6 @@ func TestConfirmAVBuildsMDCXDetailURLsForAdditionalSites(t *testing.T) {
 		wantCode     string
 	}{
 		{
-			name:       "dmm",
-			source:     "dmm",
-			externalID: "ssis001",
-			path:       "/mono/dvd/-/detail/=/cid=ssis001/",
-			responseBody: `<!doctype html>
-<html>
-<head>
-  <meta property="og:image" content="https://pics.dmm.co.jp/mono/movie/adult/ssis001/ssis001ps.jpg">
-  <script type="application/ld+json">
-  {
-    "name":"DMM First Impression",
-    "description":"DMM outline.",
-    "brand":{"name":"S1"},
-    "subjectOf":{"contentUrl":"https://video.example.test/ssis001.mp4","uploadDate":"2024-05-02","actor":[{"name":"Yua Mikami"}],"genre":["Drama"]}
-  }
-  </script>
-</head>
-<body>
-  <h1 id="title">DMM First Impression</h1>
-  <table><tr><th>Number</th><td>SSIS-001</td></tr></table>
-</body>
-</html>`,
-			wantTitle: "DMM First Impression",
-			wantCode:  "SSIS-001",
-		},
-		{
 			name:       "mgstage",
 			source:     "mgstage",
 			externalID: "300MIUM-382",

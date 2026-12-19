@@ -87,7 +87,10 @@ defineExpose({ load })
         }}</el-tag>
         {{ job.title }}　{{ job.message }}
         <small v-if="/人工确认|发行信息冲突/.test(job.message)">请在共享发行资料的来源历史中核对候选。</small>
-        <small v-if="/需要登录|访问受限/.test(job.message)">请核对站点访问权限。</small>
+        <small v-if="/需要登录|需要年龄验证|需要人机验证|会话不可用/.test(job.message)">
+          请在 <router-link to="/av-scrape">AV 刮削配置</router-link> 的“站点与会话”中更新对应站点的 Cookie，检测通过后重试。
+        </small>
+        <small v-else-if="/地区限制|访问受限/.test(job.message)">请核对站点服务范围、访问权限及请求频率。</small>
         <el-button
           v-if="['失败', '部分成功', '没有匹配'].includes(job.state)"
           link

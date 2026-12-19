@@ -76,7 +76,7 @@ func TestJavBusFallback(t *testing.T) {
 		{"详情与卡片不符", "", card("right", "ABC-001"), "ABC-010", 0, nil},
 		{"仅标题含番号", `<h3>ABC-001</h3>`, "", "", 0, nil},
 		{"无匹配", "", "", "", 0, nil},
-		{"年龄限制", "<title>Age Verification JavBus - JavBus</title>", "", "", 0, errAVAccessRestricted},
+		{"年龄限制", "<title>Age Verification JavBus - JavBus</title>", "", "", 0, errAVAgeRequired},
 		{"登录表单", "", `<form class="auth-view"><input type="password"></form>`, "", 0, errAVLoginRequired},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -86,7 +86,7 @@ func TestJavBusFallback(t *testing.T) {
 				case "/ABC-001":
 					data = tc.direct
 				case "/search/ABC-001":
-					if tc.wantErr == errAVAccessRestricted {
+					if tc.wantErr == errAVAgeRequired {
 						t.Error("访问受限仍然发起搜索")
 					}
 					data = tc.search

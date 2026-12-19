@@ -14,7 +14,6 @@ describe('avManualScrape helpers', () => {
   it('exposes all MDCx migrated AV sites', () => {
     expect(AV_SITE_OPTIONS).toEqual(expect.arrayContaining([
       'theporndb',
-      'dmm',
       'javdb',
       'jav321',
       'mgstage',

@@ -141,7 +141,7 @@ func avSeriesSuffix(code string) string {
 	return code
 }
 
-// AVSearchQueriesForSite 保持检索顺序，不用变体修改资料关联。DMM 的 CID 填充由站点自身完成。
+// AVSearchQueriesForSite 保持检索顺序，不用变体修改资料关联。
 func AVSearchQueriesForSite(site, keyword, code string) []string {
 	number := OriginalAVCode(keyword)
 	if number == "" {
@@ -154,9 +154,6 @@ func AVSearchQueriesForSite(site, keyword, code string) []string {
 		return nil
 	}
 	out := []string{number}
-	if site == "dmm" {
-		return out
-	}
 	if m := avFC2Number.FindStringSubmatch(number); m != nil {
 		out = appendUniqueString(out, "FC2-PPV-"+m[2])
 		return appendUniqueString(out, "FC2-"+m[2])

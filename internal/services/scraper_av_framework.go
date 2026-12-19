@@ -63,7 +63,6 @@ func newAVCrawlerProvider(svc *ScraperService) avCrawlerProvider {
 			newHSCangkuAVCrawler(svc),
 			newIQQTVAVCrawler(svc),
 			newSevenMMTVAVCrawler(svc),
-			newDMMAVCrawler(svc),
 			newMGStageAVCrawler(svc),
 			newPrestigeAVCrawler(svc),
 			newXCityAVCrawler(svc),
@@ -572,6 +571,9 @@ func (s *ScraperService) fetchAVCandidateByDetailURLWithTrace(ctx context.Contex
 }
 
 func (s *ScraperService) fetchAVCandidateBySourceAndDetailURLWithTrace(ctx context.Context, sourceHint, detailURL string) (avScrapeCandidate, map[string]any, error) {
+	if retiredAVSite(sourceHint) || retiredAVURL(detailURL) {
+		return avScrapeCandidate{}, nil, errors.New("该站点已移除")
+	}
 	run := newAVScrapeRunContext("", extractAVCode(detailURL))
 	crawler := s.resolveAVCrawlerBySourceOrDetailURL(sourceHint, detailURL)
 	ctx = avSiteContext(ctx, crawler.Name())
@@ -651,6 +653,9 @@ func (s *ScraperService) buildAVDetailURLBySource(source, externalID string) str
 	if externalID == "" {
 		return ""
 	}
+	if retiredAVSite(source) {
+		return ""
+	}
 	switch source {
 	case "airav_cc":
 		return toAbsoluteURL(s.avSiteBaseURL("airav_cc", "https://airav.io"), "/jp/playon.aspx?hid="+url.QueryEscape(externalID))
@@ -664,8 +669,6 @@ func (s *ScraperService) buildAVDetailURLBySource(source, externalID string) str
 		return toAbsoluteURL(s.avSiteBaseURL("iqqtv", "https://iqq5.xyz"), "/jp/player/"+url.PathEscape(externalID))
 	case "7mmtv":
 		return toAbsoluteURL(s.avSiteBaseURL("7mmtv", "https://www.7mmtv.sx"), "/zh/view_video/"+url.PathEscape(externalID)+".html")
-	case "dmm":
-		return toAbsoluteURL(s.avSiteBaseURL("dmm", "https://www.dmm.co.jp"), "/mono/dvd/-/detail/=/cid="+url.PathEscape(strings.ToLower(externalID))+"/")
 	case "mgstage":
 		return toAbsoluteURL(s.avSiteBaseURL("mgstage", "https://www.mgstage.com"), "/product/product_detail/"+url.PathEscape(externalID)+"/")
 	case "prestige":
@@ -783,11 +786,6 @@ func matchAVCrawlerDetailURL(name, host, path string, query url.Values) bool {
 			return true
 		}
 		return strings.Contains(path, "/view_video/")
-	case "dmm":
-		if strings.Contains(host, "dmm.") {
-			return true
-		}
-		return strings.Contains(path, "/mono/dvd/-/detail/")
 	case "mgstage":
 		if strings.Contains(host, "mgstage") {
 			return true
@@ -1002,6 +1000,9 @@ func (c *javDBAVCrawler) SearchCandidates(ctx context.Context, run *avScrapeRunC
 		if err != nil {
 			run.addError(err)
 			detailErr = err
+			if avBlockedResult(avSiteFailure(err)) {
+				break
+			}
 			continue
 		}
 		if candidate.Title == "" || (run.trace.TargetCode != "" && candidate.Code == "") {

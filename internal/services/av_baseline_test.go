@@ -111,7 +111,8 @@ func (s *avBaselineStats) add(outcome string, f, want map[string]string) {
 	}
 }
 
-func TestAVLiveBaseline(t *testing.T) {
+func avBaselineCases(t *testing.T) []avBaselineSample {
+	t.Helper()
 	file := os.Getenv("AV_BASELINE_FILE")
 	if file == "" {
 		t.Skip("未指定本地 AV 质量基线样本，默认不联网")
@@ -124,7 +125,34 @@ func TestAVLiveBaseline(t *testing.T) {
 	if json.Unmarshal(b, &cases) != nil || len(cases) == 0 {
 		t.Fatal("私有样本格式错误")
 	}
-	sites := []string{"javdb", "jav321", "javbus", "dmm"}
+	return cases
+}
+
+// 只读取第一条公开样本，不导入环境里的站点凭据，不写入资料库。
+func TestAVLiveSessionChecks(t *testing.T) {
+	sample := avBaselineCases(t)[0]
+	svc := NewScraperService(nil, "", "", "", "", 10*time.Second)
+	net := models.AVNetwork{Enabled: true, Proxy: "http://127.0.0.1:15732", Sites: map[string]models.AVSitePolicy{
+		"javdb": {Rate: 0.5, Concurrent: 1}, "javbus": {Rate: 0.5, Concurrent: 1},
+	}}
+	svc.avConfigStore = fakeAVConfigStore{config: AVScraperSiteConfig{Network: net}}
+	for _, site := range []string{"javdb", "javbus"} {
+		ctx, cancel := context.WithTimeout(context.Background(), 22*time.Second)
+		out, err := svc.VerifyAVSession(ctx, site, sample.Code)
+		cancel()
+		if err != nil || out.Mode != "代理" {
+			t.Fatalf("%s 未完成代理检测 %v", site, err)
+		}
+		t.Logf("P01 %s %s %s %d 毫秒", site, out.Mode, out.Message, out.Elapsed)
+		if out.Message != "详情可读取" && !avBlockedResult(out.Message) && out.Message != "没有匹配" {
+			t.Errorf("%s 检测未返回明确结果", site)
+		}
+	}
+}
+
+func TestAVLiveBaseline(t *testing.T) {
+	cases := avBaselineCases(t)
+	sites := []string{"javdb", "jav321", "javbus"}
 	n := models.AVNetwork{Enabled: true, Proxy: "http://127.0.0.1:15732", Sites: map[string]models.AVSitePolicy{}}
 	stats := map[string]*avBaselineStats{"合并": {}}
 	for _, site := range sites {
@@ -143,6 +171,9 @@ func TestAVLiveBaseline(t *testing.T) {
 		seen[key] = true
 		known := false
 		for site, id := range c.Expected {
+			if retiredAVSite(site) {
+				continue
+			}
 			if n.Sites[site].Rate != 1 {
 				t.Fatalf("样本 P%02d 站点未配置", i+1)
 			}
@@ -176,7 +207,7 @@ func TestAVLiveBaseline(t *testing.T) {
 				ctx, cancel := context.WithTimeout(context.Background(), 22*time.Second)
 				x = svc.scanSite(ctx, p, site)
 				cancel()
-				if x.Result == "需要登录" || x.Result == "访问受限" {
+				if avBlockedResult(x.Result) {
 					blocked[site] = x.Result
 				}
 			}

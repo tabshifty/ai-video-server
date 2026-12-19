@@ -60,7 +60,6 @@ func TestAVNumberSiteVariants(t *testing.T) {
 		{"javdb", "FC2-123456", []string{"FC2-123456", "FC2-PPV-123456"}},
 		{"javdb", "X-Art.24.02.29", []string{"X-ART.24.02.29", "X-ART.2024.02.29"}},
 		{"javdb", "ABC-001", []string{"ABC-001"}},
-		{"dmm", "ABC-001.mp4", []string{"ABC-001"}},
 	} {
 		q := AVSearchQueriesForSite(tc.site, tc.input, RecognizeAVCode(tc.input))
 		if len(q) < len(tc.wanted) || !slices.Equal(q[:len(tc.wanted)], tc.wanted) {

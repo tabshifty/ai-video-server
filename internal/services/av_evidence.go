@@ -102,7 +102,15 @@ func avSiteFailure(e error) string {
 	switch {
 	case errors.Is(e, errAVLoginRequired), strings.Contains(msg, "状态码=401"):
 		return "需要登录"
-	case errors.Is(e, errAVAccessRestricted), strings.Contains(msg, "cloudflare"), strings.Contains(msg, "状态码=403"), strings.Contains(msg, "not available in this region"):
+	case errors.Is(e, errAVAgeRequired):
+		return "需要年龄验证"
+	case errors.Is(e, errAVRegion), strings.Contains(msg, "not available in this region"):
+		return "地区限制"
+	case errors.Is(e, errAVChallenge), strings.Contains(msg, "cloudflare"):
+		return "需要人机验证"
+	case errors.Is(e, errAVSession):
+		return "会话不可用"
+	case errors.Is(e, errAVAccessRestricted), strings.Contains(msg, "状态码=403"):
 		return "访问受限"
 	case errors.Is(e, errAVEmptyPage), errors.Is(e, errAVParse):
 		return "页面解析失败"

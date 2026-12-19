@@ -46,3 +46,23 @@ DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
 	}
 	return nil
 }
+
+// 会话密文单独保存，避免配置回显和整表单更新覆盖会话。
+func (r *VideoRepository) GetAVSession(ctx context.Context, site string) (string, error) {
+	var sealed string
+	err := r.pool.QueryRow(ctx, `SELECT value->>'sealed' FROM admin_settings WHERE key=$1`, "av_session_"+site).Scan(&sealed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return sealed, err
+}
+func (r *VideoRepository) SetAVSession(ctx context.Context, site, sealed string) error {
+	key := "av_session_" + site
+	if sealed == "" {
+		_, err := r.pool.Exec(ctx, `DELETE FROM admin_settings WHERE key=$1`, key)
+		return err
+	}
+	_, err := r.pool.Exec(ctx, `INSERT INTO admin_settings(key,value,updated_at) VALUES ($1,jsonb_build_object('sealed',$2::text),NOW())
+ ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()`, key, sealed)
+	return err
+}

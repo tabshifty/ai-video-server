@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"net/url"
 	"strings"
 
 	"github.com/google/uuid"
@@ -71,7 +72,7 @@ func defaultAVScraperSiteConfig() AVScraperSiteConfig {
 		CategorySiteOrder: map[string][]string{
 			avSiteCategoryFC2:      {"fc2ppvdb", "fc2club", "fc2", "fc2hub", "javdb"},
 			avSiteCategoryWestern:  {"theporndb", "javdb", "mywife"},
-			avSiteCategoryJapanese: {"javdb", "dmm", "jav321", "mgstage", "javbus", "javlibrary", "airav_cc", "avsex", "getchu", "theporndb"},
+			avSiteCategoryJapanese: {"javdb", "jav321", "mgstage", "javbus", "javlibrary", "airav_cc", "avsex", "getchu", "theporndb"},
 		},
 		PosterCropEnabled: true,
 		PosterCropMode:    avPosterCropModeCenter,
@@ -81,7 +82,6 @@ func defaultAVScraperSiteConfig() AVScraperSiteConfig {
 func defaultAVEnabledSites() []string {
 	return []string{
 		"theporndb",
-		"dmm",
 		"javdb",
 		"jav321",
 		"mgstage",
@@ -212,6 +212,44 @@ func normalizeAVPosterCropMode(raw string) string {
 	}
 }
 
+func retiredAVSite(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "dmm", "fanza":
+		return true
+	}
+	return false
+}
+
+func retiredAVURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return retiredAVHost(u.Hostname())
+}
+
+func retiredAVHost(name string) bool {
+	host := "." + strings.ToLower(strings.TrimSuffix(name, "."))
+	for _, suffix := range []string{".dmm.co.jp", ".dmm.com", ".fanza.co.jp", ".fanza.com"} {
+		if strings.HasSuffix(host, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+func FilterAVSites(cfg *AVScraperSiteConfig) {
+	cfg.EnabledSites = normalizeSourceList(cfg.EnabledSites)
+	for k, list := range cfg.CategorySiteOrder {
+		cfg.CategorySiteOrder[k] = normalizeSourceList(list)
+	}
+	for k := range cfg.Network.Sites {
+		if retiredAVSite(k) {
+			delete(cfg.Network.Sites, k)
+		}
+	}
+}
+
 func normalizeSourceList(raw []string) []string {
 	out := make([]string, 0, len(raw))
 	seen := map[string]struct{}{}
@@ -220,7 +258,7 @@ func normalizeSourceList(raw []string) []string {
 		if source == "" {
 			source = strings.ToLower(strings.TrimSpace(item))
 		}
-		if source == "" {
+		if source == "" || retiredAVSite(source) {
 			continue
 		}
 		if _, ok := seen[source]; ok {
@@ -247,6 +285,9 @@ func (s *ScraperService) resolveAVSearchPlan(ctx context.Context, title string, 
 	if explicitSource == "" {
 		explicitSource = strings.ToLower(strings.TrimSpace(opts.SiteSource))
 	}
+	if retiredAVSite(explicitSource) || retiredAVURL(opts.DetailURL) {
+		return avSearchPlan{}, errors.New("该站点已移除")
+	}
 	if explicitSource != "" {
 		return avSearchPlan{
 			SiteCategory:      category,
@@ -262,7 +303,7 @@ func (s *ScraperService) resolveAVSearchPlan(ctx context.Context, title string, 
 
 	enabled := normalizeSourceList(cfg.EnabledSites)
 	if len(enabled) == 0 {
-		enabled = normalizeSourceList(defaultAVEnabledSites())
+		return avSearchPlan{}, errors.New("请先启用 AV 刮削站点")
 	}
 	enabledSet := map[string]struct{}{}
 	for _, site := range enabled {

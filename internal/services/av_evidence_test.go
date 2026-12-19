@@ -68,8 +68,8 @@ func TestAVJobOutcomes(t *testing.T) {
 }
 
 func TestAVEvidenceMediaAndAttribution(t *testing.T) {
-	ctx := avPosterContext(context.Background(), "jav321", map[string]any{"field_sources": map[string]any{"poster_url": "javdb", "thumb_url": "dmm"}})
-	if ctx.Value(avSiteKey{}) != "javdb" || avThumbContext(ctx).Value(avSiteKey{}) != "dmm" {
+	ctx := avPosterContext(context.Background(), "jav321", map[string]any{"field_sources": map[string]any{"poster_url": "javdb", "thumb_url": "jav321"}})
+	if ctx.Value(avSiteKey{}) != "javdb" || avThumbContext(ctx).Value(avSiteKey{}) != "jav321" {
 		t.Fatal("图片请求未使用来源的网络策略")
 	}
 	c := avScrapeCandidate{Code: "ABC-123", Source: "javdb", Title: "影片甲", Raw: map[string]any{"studio": "片商甲", "rating": "4/5", "match_reason": "番号精确匹配"}}

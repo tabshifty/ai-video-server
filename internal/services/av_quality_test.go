@@ -72,15 +72,15 @@ func TestAVQualityPages(t *testing.T) {
 		{login, "需要登录"},
 		{`<nav class="panel form-panel auth-page"><div class="auth-panel is-page"><form class="auth-view" action="/auth/signin"><input type="password"></form></div></nav>`, "需要登录"},
 		{`window.openAuthModal ? window.openAuthModal('signin') : window.location.href="/login";`, "需要登录"},
-		{`<title>Age Verification JavBus - JavBus</title>`, "访问受限"},
-		{`<title>このページはお住まいの地域からご利用になれません。 - FANZA</title>`, "访问受限"},
+		{`<title>Age Verification JavBus - JavBus</title>`, "需要年龄验证"},
+		{`<title>このページはお住まいの地域からご利用になれません。 - FANZA</title>`, "地区限制"},
 		{`<script>window.openAuthModal ? window.openAuthModal('signin') : window.location.href="/login";</script>`, "需要登录"},
 		{`<nav><a onclick="window.openAuthModal ? window.openAuthModal('signin') : window.location.href='/login';">登录</a></nav><div>正常详情</div>`, ""},
 		{`<div class="modal">` + login + `</div><div>正常详情</div>`, ""},
 		{`<nav><a href="/login">登入</a></nav><a href="/v/abc">ABC-123</a>`, ""},
 		{`<html><body><div id="app"></div><script src="/main.js"></script></body></html>`, "页面为空"},
 		{"", "页面为空"},
-		{`<title>Just a moment...</title><script src="/cdn-cgi/challenge-platform/x"></script>`, "访问受限"},
+		{`<title>Just a moment...</title><script src="/cdn-cgi/challenge-platform/x"></script>`, "需要人机验证"},
 		{`<body><h1>无符合条件的结果</h1></body>`, ""},
 	} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(tc.page)) }))

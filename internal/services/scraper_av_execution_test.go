@@ -27,10 +27,10 @@ func (p *fakeAVCrawlerProviderForExecution) Default() avCrawler {
 }
 
 type fakeAVCrawlerForExecution struct {
-	name         string
-	searchResult []avScrapeCandidate
-	searchErr    error
-	searchCalls  int
+	name          string
+	searchResult  []avScrapeCandidate
+	searchErr     error
+	searchCalls   int
 	searchQueries []string
 	detailCalls   int
 	detailURLs    []string
@@ -239,27 +239,27 @@ func TestPreviewAVSearchDoesNotFallBackToDisabledCategorySource(t *testing.T) {
 			DetailURL:  "https://javdb.com/v/javdb-disabled",
 		}},
 	}
-	dmm := &fakeAVCrawlerForExecution{
-		name: "dmm",
+	jav321 := &fakeAVCrawlerForExecution{
+		name: "jav321",
 		searchResult: []avScrapeCandidate{{
-			Source:     "dmm",
-			ExternalID: "dmm-enabled",
+			Source:     "jav321",
+			ExternalID: "jav321-enabled",
 			Code:       "SSIS-001",
-			Title:      "Enabled DMM Result",
-			DetailURL:  "https://www.dmm.co.jp/digital/videoa/-/detail/=/cid=dmm-enabled/",
+			Title:      "Enabled Jav321 Result",
+			DetailURL:  "https://www.jav321.com/video/abc123",
 		}},
 	}
 
 	svc := NewScraperService(nil, "", "", "", "", 0)
 	svc.avConfigStore = fakeAVConfigStore{
 		config: AVScraperSiteConfig{
-			EnabledSites: []string{"dmm"},
+			EnabledSites: []string{"jav321"},
 			CategorySiteOrder: map[string][]string{
 				avSiteCategoryJapanese: {"javdb"},
 			},
 		},
 	}
-	svc.avProvider = &fakeAVCrawlerProviderForExecution{crawlers: []avCrawler{javDB, dmm}}
+	svc.avProvider = &fakeAVCrawlerProviderForExecution{crawlers: []avCrawler{javDB, jav321}}
 
 	got, err := svc.PreviewAVSearch(context.Background(), "SSIS-001", AVPreviewOptions{
 		BypassCache: true,
@@ -270,11 +270,11 @@ func TestPreviewAVSearchDoesNotFallBackToDisabledCategorySource(t *testing.T) {
 	if javDB.searchCalls != 0 {
 		t.Fatalf("expected disabled category source to stay unused, calls=%d", javDB.searchCalls)
 	}
-	if dmm.searchCalls == 0 {
-		t.Fatal("expected enabled source dmm to be used")
+	if jav321.searchCalls == 0 {
+		t.Fatal("expected enabled source jav321 to be used")
 	}
-	if got.UsedSource != "dmm" {
-		t.Fatalf("expected used_source dmm, got=%s", got.UsedSource)
+	if got.UsedSource != "jav321" {
+		t.Fatalf("expected used_source jav321, got=%s", got.UsedSource)
 	}
 }
 

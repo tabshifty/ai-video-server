@@ -45,7 +45,7 @@ func ValidateAVNetwork(n models.AVNetwork) error {
 		if name == "" || (p.Mode != "" && p.Mode != "inherit" && p.Mode != "direct" && p.Mode != "proxy") || ((p.Mode == "proxy" || p.Proxy != "") && !valid(p.Proxy)) {
 			return errors.New("站点网络方式或代理地址无效")
 		}
-		if p.Connect < 0 || p.Connect > 60 || p.Timeout < 0 || p.Timeout > 180 || p.Retries < 0 || p.Retries > 5 || p.Rate < 0 || p.Rate > 50 || p.Concurrent < 0 || p.Concurrent > 20 {
+		if p.Connect < 0 || p.Connect > 60 || p.Timeout < 0 || p.Timeout > 180 || p.Retries < 0 || p.Retries > 5 || (p.Rate != 0 && p.Rate < 0.1) || p.Rate > 50 || p.Concurrent < 0 || p.Concurrent > 20 {
 			return errors.New("站点网络参数超出范围")
 		}
 	}
@@ -118,6 +118,10 @@ func (b *avBody) Close() error { defer b.once.Do(b.release); return b.ReadCloser
 func (t *avTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()
 	name, _ := ctx.Value(avSiteKey{}).(string)
+	// 其他站点可能引用独立的封面 CDN，移除资料源后仍可加载这些图片。
+	if retiredAVSite(name) || retiredAVHost(req.URL.Hostname()) && !strings.EqualFold(req.URL.Hostname(), "pics.dmm.co.jp") {
+		return nil, errors.New("该站点已移除")
+	}
 	var n models.AVNetwork
 	if store := t.svc.avConfigStore; store != nil {
 		cfg, err := store.GetAVScraperConfig(ctx)
@@ -147,18 +151,14 @@ func (t *avTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			}
 			r.Body = body
 		}
-		timeout := t.svc.avTimeout
-		if name == "dmm" {
-			timeout = 0
-		}
-		resp, err := pool.send(r, timeout)
+		resp, err := pool.send(r, t.svc.avTimeout)
 		if ctx.Err() != nil {
 			if resp != nil {
 				resp.Body.Close()
 			}
 			return nil, ctx.Err()
 		}
-		if attempt < p.Retries && (req.Method == http.MethodGet || req.Method == http.MethodHead) && (req.Body == nil || req.GetBody != nil) && (err != nil || resp.StatusCode == 429 || resp.StatusCode >= 500) {
+		if attempt < p.Retries && (req.Method == http.MethodGet || req.Method == http.MethodHead) && (req.Body == nil || req.GetBody != nil) && (err != nil || (resp.StatusCode == 429 && !avSessionSite(name)) || resp.StatusCode >= 500) {
 			if resp != nil {
 				resp.Body.Close()
 			}
@@ -212,6 +212,7 @@ func (p *avPool) send(req *http.Request, timeout time.Duration) (*http.Response,
 
 type AVCheck struct {
 	Message string    `json:"message"`
+	Session string    `json:"session,omitempty"`
 	Mode    string    `json:"mode"`
 	Elapsed int64     `json:"elapsed"`
 	At      time.Time `json:"at"`
@@ -245,33 +246,9 @@ func (s *ScraperService) CheckAVSite(ctx context.Context, site string) (out AVCh
 		return
 	}
 	req.Header.Set("User-Agent", s.avUserAgent)
-	resp, err := s.avHTTPClient.Do(req)
-	if err != nil {
-		out.Message = "连接失败"
-		if errors.Is(err, context.DeadlineExceeded) {
-			out.Message = "请求超时"
-		} else if out.Mode == "代理" {
-			out.Message = "代理请求失败"
-		}
-		return
-	}
-	defer resp.Body.Close()
-	data, e := io.ReadAll(io.LimitReader(resp.Body, 65536))
-	body := strings.ToLower(string(data))
-	switch {
-	case e != nil:
-		out.Message = "读取失败"
-	case strings.TrimSpace(body) == "captcha" || strings.Contains(body, "cf-chl-") || strings.Contains(body, "just a moment"):
-		out.Message = "需要验证"
-	case resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 429 || resp.StatusCode == 451:
-		out.Message = avSiteFailure(avHTTPStatusError(resp.StatusCode))
-	case resp.StatusCode >= 400:
-		out.Message = fmt.Sprintf("响应异常 %d", resp.StatusCode)
-	default:
-		out.Message = "可访问"
-		if pageErr := validateAVPage(string(data)); pageErr != nil {
-			out.Message = avSiteFailure(pageErr)
-		}
+	out.Message = "可访问"
+	if _, err := s.readAVPage(req, true); err != nil {
+		out.Message = avSiteFailure(err)
 	}
 	return
 }
@@ -284,7 +261,6 @@ var avCheckBases = map[string]string{
 	"avsox":      "https://avsox.host",
 	"cableav":    "https://cableav.tv",
 	"cnmdb":      "https://cnmdb.com",
-	"dmm":        "https://www.dmm.co.jp",
 	"faleno":     "https://faleno.jp",
 	"fantastica": "https://fantastica-vr.com",
 	"fc2":        "https://adult.contents.fc2.com",

@@ -276,6 +276,7 @@ func runServer(cfg config.Config, pool *pgxpool.Pool, repo *repository.VideoRepo
 		return err
 	}
 
+	scrapeSvc.ConfigureAVSessionCipher(passwordVaultCipher)
 	r := gin.New()
 	r.Use(gin.Recovery())
 	r.Use(gin.Logger())
@@ -400,6 +401,11 @@ func runWorker(cfg config.Config, repo *repository.VideoRepository, transSvc *se
 	configureAVScraper(scrapeSvc, cfg)
 	configureContentTranslation(scrapeSvc, cfg)
 	subtitleSvc := services.NewSubtitleService(repo, cfg.StorageRoot, logger)
+	sessionCipher, err := services.NewPasswordVaultCipher(cfg.PasswordVaultKey)
+	if err != nil {
+		return err
+	}
+	scrapeSvc.ConfigureAVSessionCipher(sessionCipher)
 	processor := queue.NewProcessor(repo, transSvc, scrapeSvc, subtitleSvc, enqueuer, logger, cfg.StorageRoot)
 	processor.UploadTempDir = cfg.UploadTempDir
 	archivePoolConfig, err := pgxpool.ParseConfig(cfg.PostgresDSN)
