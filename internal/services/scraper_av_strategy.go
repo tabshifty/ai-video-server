@@ -3,7 +3,9 @@ package services
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -70,7 +72,7 @@ func defaultAVScraperSiteConfig() AVScraperSiteConfig {
 	return AVScraperSiteConfig{
 		EnabledSites: defaultAVEnabledSites(),
 		CategorySiteOrder: map[string][]string{
-			avSiteCategoryFC2:      {"fc2ppvdb", "fc2club", "fc2", "fc2hub", "javdb"},
+			avSiteCategoryFC2:      {"fc2cmadb", "fc2", "javdb", "fc2ppvdb", "fc2hub"},
 			avSiteCategoryWestern:  {"theporndb", "javdb", "mywife"},
 			avSiteCategoryJapanese: {"javdb", "jav321", "mgstage", "javbus", "javlibrary", "airav_cc", "avsex", "getchu", "theporndb"},
 		},
@@ -92,7 +94,7 @@ func defaultAVEnabledSites() []string {
 		"getchu",
 		"mywife",
 		"fc2ppvdb",
-		"fc2club",
+		"fc2cmadb",
 		"fc2",
 		"fc2hub",
 	}
@@ -117,7 +119,7 @@ func detectAVSiteCategory(title string) string {
 	keyword := strings.TrimSpace(title)
 	// FC2 允许直接输入商品 ID，但普通番号里的连续数字不能作为独立商品 ID。
 	code := OriginalAVCode(keyword)
-	bareID := len(keyword) >= 5 && len(keyword) <= 8 && strings.Trim(keyword, "0123456789") == ""
+	bareID := len(keyword) >= 5 && len(keyword) <= 9 && strings.Trim(keyword, "0123456789") == ""
 	if strings.HasPrefix(code, "FC2-") || bareID || strings.HasPrefix(strings.ToLower(keyword), "fc2") {
 		return avSiteCategoryFC2
 	}
@@ -179,6 +181,7 @@ func (s *ScraperService) loadAVScraperSiteConfig(ctx context.Context) AVScraperS
 	if err != nil {
 		return cfg
 	}
+	upgradeDefaultFC2Sites(&stored)
 	if len(stored.EnabledSites) > 0 {
 		cfg.EnabledSites = normalizeSourceList(stored.EnabledSites)
 	}
@@ -238,7 +241,25 @@ func retiredAVHost(name string) bool {
 	return false
 }
 
+// 仅完全保留旧默认列表和顺序的配置随版本升级。管理员更改过的站点选择保持不变。
+func upgradeDefaultFC2Sites(cfg *AVScraperSiteConfig) {
+	legacy := []string{"theporndb", "javdb", "jav321", "mgstage", "javbus", "javlibrary", "airav_cc", "avsex", "getchu", "mywife", "fc2ppvdb", "fc2club", "fc2", "fc2hub"}
+	order := []string{"fc2ppvdb", "fc2club", "fc2", "fc2hub", "javdb"}
+	current := cfg.CategorySiteOrder[avSiteCategoryFC2]
+	if !slices.Equal(cfg.EnabledSites, legacy) || (len(current) > 0 && !slices.Equal(current, order)) {
+		return
+	}
+	defaults := defaultAVScraperSiteConfig()
+	cfg.EnabledSites = defaults.EnabledSites
+	if len(cfg.CategorySiteOrder) == 0 {
+		return
+	}
+	cfg.CategorySiteOrder = maps.Clone(cfg.CategorySiteOrder)
+	cfg.CategorySiteOrder[avSiteCategoryFC2] = defaults.CategorySiteOrder[avSiteCategoryFC2]
+}
+
 func FilterAVSites(cfg *AVScraperSiteConfig) {
+	upgradeDefaultFC2Sites(cfg)
 	cfg.EnabledSites = normalizeSourceList(cfg.EnabledSites)
 	for k, list := range cfg.CategorySiteOrder {
 		cfg.CategorySiteOrder[k] = normalizeSourceList(list)
@@ -311,6 +332,9 @@ func (s *ScraperService) resolveAVSearchPlan(ctx context.Context, title string, 
 	}
 
 	sources := normalizeSourceList(cfg.CategorySiteOrder[category])
+	if len(sources) == 0 && category == avSiteCategoryFC2 {
+		sources = defaultAVScraperSiteConfig().CategorySiteOrder[avSiteCategoryFC2]
+	}
 	if len(sources) == 0 {
 		sources = append([]string(nil), enabled...)
 	}
@@ -324,6 +348,9 @@ func (s *ScraperService) resolveAVSearchPlan(ctx context.Context, title string, 
 		filtered = append(filtered, source)
 	}
 	if len(filtered) == 0 {
+		if category == avSiteCategoryFC2 {
+			return avSearchPlan{}, errors.New("请先启用 FC2 分类下的站点并保存配置")
+		}
 		filtered = append([]string(nil), enabled...)
 	}
 

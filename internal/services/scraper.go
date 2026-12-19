@@ -368,7 +368,7 @@ func (s *ScraperService) PreviewAVSearch(ctx context.Context, title string, opts
 		return AVPreviewResult{}, err
 	}
 	out := make([]map[string]any, 0, len(candidates))
-	usedSource := plan.RecommendedSource
+	usedSource := ""
 	for _, candidate := range candidates {
 		scrapeSource := normalizeAVSourceName(candidate.Source)
 		if scrapeSource == "" {
@@ -390,7 +390,7 @@ func (s *ScraperService) PreviewAVSearch(ctx context.Context, title string, opts
 			"external_id":     candidate.ExternalID,
 			"av_code":         candidate.Code,
 			"title":           candidate.Title,
-			"original_title":  candidate.Title,
+			"original_title":  chooseStr(asString(candidate.Raw["original_title"]), candidate.Title),
 			"overview":        candidate.Overview,
 			"poster_url":      candidate.PosterURL,
 			"thumb_url":       candidate.ThumbURL,
@@ -418,7 +418,7 @@ func (s *ScraperService) PreviewAVSearch(ctx context.Context, title string, opts
 		Candidates:        out,
 		SiteCategory:      plan.SiteCategory,
 		RecommendedSource: plan.RecommendedSource,
-		UsedSource:        usedSource,
+		UsedSource:        chooseStr(usedSource, plan.RecommendedSource),
 		EnabledSources:    append([]string(nil), plan.Config.EnabledSites...),
 	}, nil
 }
@@ -586,7 +586,10 @@ func (s *ScraperService) ConfirmAV(ctx context.Context, in ConfirmScrapeInput) e
 	}
 	siteConfig := s.loadAVScraperSiteConfig(ctx)
 	posterAssets, posterDecision, err := s.resolveAVPosterAssets(avPosterContext(ctx, scrapeSource, in.Metadata), in.VideoID, video.ThumbnailPath, posterURL, thumbURL, posterSource, posterQuality, siteConfig)
-	if err != nil {
+	if err != nil && ctx.Err() == nil && fc2GroupKey(candidate.Code) != "" {
+		posterAssets = avPosterAssets{SelectedPath: video.ThumbnailPath}
+		posterDecision = "download_failed_keep_existing"
+	} else if err != nil {
 		return err
 	}
 	if trace == nil {
@@ -883,7 +886,14 @@ func (s *ScraperService) ScrapeAVUpload(ctx context.Context, videoID uuid.UUID, 
 	thumbURL := chooseStr(candidate.ThumbURL, asString(candidate.Raw["thumb_url"]))
 	thumbURL = chooseStr(thumbURL, asString(candidate.Raw["poster_thumb_url"]))
 	siteConfig := s.loadAVScraperSiteConfig(ctx)
-	posterAssets, posterDecision, err := s.resolveAVPosterAssets(avPosterContext(ctx, candidate.Source, candidate.Raw), videoID, video.ThumbnailPath, candidate.PosterURL, thumbURL, posterSource, posterQuality, siteConfig)
+	var posterAssets avPosterAssets
+	var posterDecision string
+	if plan.SiteCategory == avSiteCategoryFC2 {
+		posterAssets, posterDecision, err = s.fc2UploadPoster(ctx, videoID, video.ThumbnailPath, &candidate, siteConfig)
+		posterSource, posterQuality = avPosterSourceFromCandidate(candidate), candidatePosterQuality(candidate)
+	} else {
+		posterAssets, posterDecision, err = s.resolveAVPosterAssets(avPosterContext(ctx, candidate.Source, candidate.Raw), videoID, video.ThumbnailPath, candidate.PosterURL, thumbURL, posterSource, posterQuality, siteConfig)
+	}
 	if err != nil {
 		return ScrapeResult{}, err
 	}
@@ -927,7 +937,7 @@ func (s *ScraperService) ScrapeAVUpload(ctx context.Context, videoID uuid.UUID, 
 		"poster_source":             posterSource,
 		"poster_quality":            posterQuality,
 		"poster_decision":           posterDecision,
-		"poster_original_path":      utils.VideoThumbnailURLWithVariant(videoID, avPosterVariantOriginal),
+		"poster_original_path":      posterVariantURL(videoID, posterAssets.OriginalPath, avPosterVariantOriginal),
 		"poster_thumb_path":         posterVariantURL(videoID, thumbFilePath, "thumb"),
 		"poster_cropped_path":       posterVariantURL(videoID, posterAssets.CroppedPath, avPosterVariantCropped),
 		"poster_variant":            posterAssets.Variant,

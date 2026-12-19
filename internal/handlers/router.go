@@ -421,6 +421,7 @@ func (a *API) Register(r *gin.Engine) {
 			admin.PUT("/av-scrape/session/:site", a.AdminAVSession)
 			admin.DELETE("/av-scrape/session/:site", a.AdminAVSession)
 			admin.POST("/av-scrape/session/:site/check", a.AdminAVSession)
+			admin.POST("/av-scrape/fc2/check", a.AdminCheckFC2Sources)
 			admin.GET("/av-scrape/check", func(c *gin.Context) { ok(c, a.scrapeSvc.CheckAVSite(c.Request.Context(), c.Query("site"))) })
 			admin.POST("/av-scrape/recognize", func(c *gin.Context) {
 				var req struct{ Filename string }

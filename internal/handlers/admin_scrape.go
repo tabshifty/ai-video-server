@@ -570,3 +570,21 @@ func (a *API) AdminAVSession(c *gin.Context) {
 	}
 	ok(c, status)
 }
+
+func (a *API) AdminCheckFC2Sources(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
+	var body struct {
+		Code string `json:"code"`
+	}
+	if c.ShouldBindJSON(&body) != nil {
+		bad(c, "请填写 FC2 番号")
+		return
+	}
+	results, err := a.scrapeSvc.CheckFC2Sources(c.Request.Context(), body.Code)
+	if err != nil {
+		bad(c, err.Error())
+		return
+	}
+	ok(c, gin.H{"results": results})
+}

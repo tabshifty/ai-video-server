@@ -75,7 +75,7 @@ func javDBExtra(root *html.Node, raw map[string]any, base string) {
 		key := strings.ToLower(strings.TrimRight(normalizeWhitespace(nodeText(label)), "：: "))
 		var field string
 		switch key {
-		case "片商", "製作商", "制作商", "maker", "studio":
+		case "片商", "販賣者", "贩卖者", "販売者", "销售商", "銷售商", "seller", "製作商", "制作商", "maker", "studio":
 			field = "studio"
 		case "發行", "发行", "publisher", "label":
 			field = "publisher"

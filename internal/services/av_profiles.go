@@ -42,7 +42,7 @@ func avValues(v any) string {
 func avFields(c avScrapeCandidate) map[string]string {
 	sanitizeAVCandidate(&c)
 	fields := map[string]string{"code": c.Code, "external_id": c.ExternalID, "title": c.Title, "overview": c.Overview, "poster_url": c.PosterURL, "thumb_url": c.ThumbURL, "release_date": c.ReleaseDate, "actors": avValues(c.Actors)}
-	for _, k := range []string{"studio", "series", "publisher", "directors", "runtime", "rating", "distribution_date", "content_id", "category", "selection_reason", "trailer_url", "tags", "genres", "samples", "stills", "screenshots", "sample_images", "fanart", "extrafanart"} {
+	for _, k := range []string{"original_title", "studio", "series", "publisher", "directors", "runtime", "rating", "distribution_date", "content_id", "category", "selection_reason", "trailer_url", "tags", "genres", "samples", "stills", "screenshots", "sample_images", "fanart", "extrafanart"} {
 		if val := avValues(c.Raw[k]); val != "" {
 			fields[k] = val
 		}
@@ -69,6 +69,10 @@ func AVPending(p models.AVProfile, sites []string, mode, site string) []string {
 	for _, name := range sites {
 		x, ok := latest[name]
 		switch mode {
+		case "fc2_missing":
+			if !fc2NeedsSite(p, name) {
+				continue
+			}
 		case "retry", "preview_retry":
 			if !ok || x.Result == "成功" || site != "" && site != name {
 				continue
@@ -174,7 +178,14 @@ func (s *ScraperService) AVPlan(ctx context.Context, r *repository.VideoReposito
 			return p, nil, errors.New("请手动确认番号")
 		}
 	}
-	plan, e := s.resolveAVSearchPlan(ctx, p.Code, AVPreviewOptions{SiteCategory: avSiteCategoryFromVideo(v, p.Code)})
+	category := avSiteCategoryFromVideo(v, p.Code)
+	if mode == "fc2_missing" {
+		if fc2GroupKey(AVLookupCode(p, "")) == "" {
+			return p, nil, nil
+		}
+		category = avSiteCategoryFC2
+	}
+	plan, e := s.resolveAVSearchPlan(ctx, p.Code, AVPreviewOptions{SiteCategory: category})
 	if e != nil {
 		return p, nil, e
 	}
@@ -189,12 +200,21 @@ func (s *ScraperService) AVPlan(ctx context.Context, r *repository.VideoReposito
 }
 
 func (s *ScraperService) scanSite(ctx context.Context, p models.AVProfile, site string) models.AVSnapshot {
-	x := models.AVSnapshot{Site: site, Result: "没有匹配", Fields: map[string]string{}}
 	query := AVLookupCode(p, "")
+	return s.readAVSite(ctx, query, site).match(p, query)
+}
+
+type avSiteScan struct {
+	snapshot models.AVSnapshot
+	hits     []avScrapeCandidate
+}
+
+func (s *ScraperService) readAVSite(ctx context.Context, query, site string) avSiteScan {
+	x := models.AVSnapshot{Site: site, Result: "没有匹配", Fields: map[string]string{}}
 	plan, e := s.resolveAVSearchPlan(ctx, query, AVPreviewOptions{SiteSource: site})
 	if e != nil {
 		x.Result = "站点配置异常"
-		return x
+		return avSiteScan{snapshot: x}
 	}
 	plan.RawOnly = true
 	hits, trace, e := s.searchAVCandidatesWithTrace(ctx, query, 6, plan)
@@ -203,8 +223,15 @@ func (s *ScraperService) scanSite(ctx context.Context, p models.AVProfile, site 
 	}
 	if e != nil {
 		x.Result = avSiteFailure(e)
-		return x
+		return avSiteScan{snapshot: x}
 	}
+	return avSiteScan{snapshot: x, hits: hits}
+}
+
+// 一次只将一站与最新发行资料比对，避免并行请求完成顺序影响冲突判定。
+func (scan avSiteScan) match(p models.AVProfile, query string) models.AVSnapshot {
+	x, hits := scan.snapshot, scan.hits
+	site := x.Site
 	if len(hits) == 0 {
 		return x
 	}
@@ -256,6 +283,9 @@ func (s *ScraperService) processAV(ctx context.Context, r *repository.VideoRepos
 	if e != nil {
 		return "失败", "请检查视频及番号"
 	}
+	if j.Mode == "fc2_missing" && len(sites) == 0 {
+		return "跳过", "无需补抓 FC2 资料"
+	}
 	if j.Profile != nil && p.ID != *j.Profile {
 		return "失败", "视频关联已变化，请重新提交"
 	}
@@ -281,11 +311,18 @@ func (s *ScraperService) processAV(ctx context.Context, r *repository.VideoRepos
 	}
 	var outcomes, results []string
 	initial := p.Revision
-	for _, site := range sites {
+	query := AVLookupCode(p, "")
+	readCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	read := orderedAVReads(readCtx, len(sites), avFC2Number.MatchString(query), func(i int) avSiteScan {
+		return s.readAVSite(readCtx, query, sites[i])
+	})
+	for i, site := range sites {
+		scan := read(i)
 		if ctx.Err() != nil {
 			return "失败", "任务超时，请补抓缺失来源"
 		}
-		x := s.scanSite(ctx, p, site)
+		x := scan.match(p, query)
 		if e = r.RecordAV(ctx, j, p.ID, x); e != nil {
 			return "失败", "写入来源失败"
 		}
@@ -307,6 +344,15 @@ func (s *ScraperService) processAV(ctx context.Context, r *repository.VideoRepos
 	if e != nil || current.ID != p.ID || current.Revision != initial {
 		return "失败", "资料已变化，请重新聚合"
 	}
+	if j.Mode == "fc2_missing" && slices.Contains(outcomes, "成功") {
+		// 补抓只填空，不替换已发布的有效内容与来源。
+		for k, val := range current.Fields {
+			if cleanAVField(k, val) != "" {
+				p.Fields[k] = val
+				p.Sources[k] = current.Sources[k]
+			}
+		}
+	}
 	state, gaps := avJobResult(outcomes, p.Fields)
 	if gaps != "" {
 		results = append(results, gaps)
@@ -321,7 +367,7 @@ func (s *ScraperService) processAV(ctx context.Context, r *repository.VideoRepos
 	if p.Fields["cover"] == "" && p.Fields["poster_url"] != "" && !p.Locks["poster_url"] {
 		site := p.Sources["poster_url"]
 		if site != "" && site != "手动" {
-			art, err := s.AVImage(ctx, p, site, "poster_url", 0, false)
+			art, err := s.profileCover(ctx, p, site)
 			if err == nil {
 				if !slices.Contains(p.Artwork, art) {
 					created = s.AVImagePath(art.ID)

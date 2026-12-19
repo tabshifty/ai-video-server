@@ -33,8 +33,8 @@ var (
 	fc2MainThumbRe           = regexp.MustCompile(`(?is)<div[^>]*class=["'][^"']*items_article_MainitemThumb[^"']*["'][^>]*>.*?<img[^>]*src=["']([^"']+)["']`)
 	fc2ReleaseFieldRe        = regexp.MustCompile(`(?is)<div[^>]*class=["'][^"']*items_article_Releasedate[^"']*["'][^>]*>.*?<p[^>]*>(.*?)</p>`)
 	fc2OverviewMetaRe        = regexp.MustCompile(`(?is)<meta[^>]+name=["']description["'][^>]*content=["']([^"']+)["']`)
-	fc2ExternalIDPathRe      = regexp.MustCompile(`(?i)/article/(\d{5,8})/?`)
-	fc2NumberRe              = regexp.MustCompile(`(?i)\b(?:FC2(?:-?PPV)?)?[-_ ]?(\d{5,8})\b`)
+	fc2ExternalIDPathRe      = regexp.MustCompile(`(?i)/article/(\d{5,9})/?$`)
+	fc2NumberRe              = regexp.MustCompile(`(?i)\b(?:FC2(?:[-_ ]?PPV)?)?[-_ ]?(\d{5,9})\b`)
 )
 
 type avCrawlerProvider interface {
@@ -71,6 +71,7 @@ func newAVCrawlerProvider(svc *ScraperService) avCrawlerProvider {
 			newJavBusAVCrawler(svc),
 			newJavLibraryAVCrawler(svc),
 			newFC2AVCrawler(svc),
+			&fc2CMADBCrawler{svc: svc},
 			newFC2ClubAVCrawler(svc),
 			newFC2HubAVCrawler(svc),
 			newFC2PPVDBAVCrawler(svc),
@@ -323,10 +324,7 @@ func (s *ScraperService) searchAVCandidatesWithTrace(ctx context.Context, keywor
 		return nil, run.toMap(), err
 	}
 
-	rawLimit := limit * 4
-	if rawLimit < 12 {
-		rawLimit = 12
-	}
+	rawLimit := max(12, limit*4)
 
 	seen := map[string]struct{}{}
 	raw := make([]avScrapeCandidate, 0, rawLimit)
@@ -356,96 +354,51 @@ func (s *ScraperService) searchAVCandidatesWithTrace(ctx context.Context, keywor
 		}
 	}
 
-	for _, crawler := range crawlers {
-		ctx = avSiteContext(ctx, crawler.Name())
-		run.setSource(crawler.Name())
-		crawlerQueries := AVSearchQueriesForSite(crawler.Name(), keyword, targetCode)
-		if len(crawlerQueries) == 0 {
-			crawlerQueries = queries
+	read := orderedAVReads(ctx, len(crawlers), plan.SiteCategory == avSiteCategoryFC2, func(i int) avSourceSearch {
+		crawler := crawlers[i]
+		siteCtx := avSiteContext(ctx, crawler.Name())
+		if plan.SiteCategory == avSiteCategoryFC2 {
+			var cancel context.CancelFunc
+			siteCtx, cancel = context.WithTimeout(siteCtx, s.fc2SiteBudget(plan.Config, crawler.Name()))
+			defer cancel()
 		}
-		if crawler.Name() == "theporndb" && strings.TrimSpace(plan.FilePath) != "" && strings.ContainsAny(strings.TrimSpace(plan.FilePath), `/\`) {
-			crawlerQueries = []string{strings.TrimSpace(plan.FilePath)}
+		siteRun := newAVScrapeRunContext(normalizedKeyword, targetCode)
+		siteRun.setSource(crawler.Name())
+		hits, err := s.searchAVSource(siteCtx, crawler, siteRun, keyword, queries, limit, plan)
+		return avSourceSearch{run: siteRun, hits: hits, err: err}
+	})
+	for i, crawler := range crawlers {
+		if len(raw) >= rawLimit && plan.SiteCategory != avSiteCategoryFC2 {
+			break
 		}
-		if crawler.Name() == "theporndb" && strings.TrimSpace(plan.DetailURL) != "" {
-			detailURL, normErr := normalizeThePornDBDetailURL(plan.DetailURL, s.avSiteBaseURL("theporndb", "https://api.theporndb.net"))
-			if normErr != nil {
-				run.addError(normErr)
-				if firstErr == nil {
-					firstErr = normErr
-				}
-				continue
-			}
-			if detailURL != "" {
-				candidate, err := crawler.FetchByDetailURL(ctx, run, detailURL)
-				if err != nil {
-					run.addError(err)
-					if firstErr == nil {
-						firstErr = err
-					}
-				} else {
-					hit := candidate
-					hit.Source = normalizeAVSourceName(chooseStr(hit.Source, crawler.Name()))
-					key := avCandidateIdentityKey(hit)
-					if key != "" {
-						if _, ok := seen[key]; !ok {
-							seen[key] = struct{}{}
-							raw = append(raw, hit)
-						}
-					}
-				}
-				continue
-			}
+		if ctx.Err() != nil {
+			return nil, run.toMap(), ctx.Err()
 		}
-		for _, query := range crawlerQueries {
+		result := read(i)
+		if ctx.Err() != nil {
+			return nil, run.toMap(), ctx.Err()
+		}
+		run.appendSite(result.run.trace)
+		if len(result.run.trace.SearchQueries) > 0 {
+			queried[crawler.Name()] = result.run.trace.SearchQueries
+		}
+		if isPreferredAVScrapeError(result.err, firstErr) {
+			firstErr = result.err
+		}
+		for _, hit := range result.hits {
 			if len(raw) >= rawLimit {
 				break
 			}
-			term := query
-			if query == plan.FilePath && plan.FilePath != "" {
-				term = "原始文件名"
-			}
-			run.addSearchQuery(term)
-			queried[crawler.Name()] = append(queried[crawler.Name()], term)
-			hits, err := crawler.SearchCandidates(ctx, run, query, limit)
-			if err != nil {
-				run.addError(err)
-				if firstErr == nil || isPreferredAVScrapeError(err, firstErr) {
-					firstErr = err
-				}
-				if !errors.Is(err, errAVNotFound) {
-					break
-				}
+			hit.Source = normalizeAVSourceName(chooseStr(hit.Source, crawler.Name()))
+			key := avCandidateIdentityKey(hit)
+			if key == "" {
 				continue
 			}
-			if crawler.Name() != "theporndb" || plan.RequireEvidence || plan.RawOnly {
-				hits = avEvidence(hits, targetCode)
-			} else if plan.SiteCategory != avSiteCategoryWestern && targetCode != "" {
-				for i := range hits {
-					if avNumberMatch(hits[i].Code, targetCode) != avMatchExact {
-						hits[i].Raw = cloneMetadataMap(hits[i].Raw)
-						hits[i].Raw["match_reason"] = "待人工确认"
-					}
-				}
+			if _, ok := seen[key]; ok {
+				continue
 			}
-			for _, hit := range hits {
-				sanitizeAVCandidate(&hit)
-				if len(raw) >= rawLimit {
-					break
-				}
-				hit.Source = normalizeAVSourceName(chooseStr(hit.Source, crawler.Name()))
-				key := avCandidateIdentityKey(hit)
-				if key == "" {
-					continue
-				}
-				if _, ok := seen[key]; ok {
-					continue
-				}
-				seen[key] = struct{}{}
-				raw = append(raw, hit)
-			}
-			if len(hits) > 0 && targetCode != "" {
-				break
-			}
+			seen[key] = struct{}{}
+			raw = append(raw, hit)
 		}
 	}
 
@@ -473,6 +426,11 @@ func (s *ScraperService) searchAVCandidatesWithTrace(ctx context.Context, keywor
 		for i := range final {
 			if mergedKey != "" && avCandidateIdentityKey(final[i]) == mergedKey {
 				final[i] = merged
+				if plan.SiteCategory == avSiteCategoryFC2 && i > 0 {
+					// 自动上传与预览都以首条为主，不能被较早返回的单站结果遮住。
+					copy(final[1:i+1], final[:i])
+					final[0] = merged
+				}
 				replaced = true
 				break
 			}
@@ -516,6 +474,78 @@ func (s *ScraperService) searchAVCandidatesWithTrace(ctx context.Context, keywor
 		}
 	}
 	return final, trace, nil
+}
+
+func (s *ScraperService) searchAVSource(ctx context.Context, crawler avCrawler, run *avScrapeRunContext, keyword string, queries []string, limit int, plan avSearchPlan) ([]avScrapeCandidate, error) {
+	targetCode := run.trace.TargetCode
+	var raw []avScrapeCandidate
+	rawLimit := max(12, limit*4)
+	var firstErr error
+	crawlerQueries := AVSearchQueriesForSite(crawler.Name(), keyword, targetCode)
+	if len(crawlerQueries) == 0 {
+		crawlerQueries = queries
+	}
+	// FC2 专站按商品 ID 直达，号码变体只会重复相同请求。JavDB 等文字搜索保留变体。
+	if strings.HasPrefix(crawler.Name(), "fc2") && len(crawlerQueries) > 1 && avFC2Number.MatchString(targetCode) {
+		crawlerQueries = crawlerQueries[:1]
+	}
+	if crawler.Name() == "theporndb" && strings.TrimSpace(plan.FilePath) != "" && strings.ContainsAny(strings.TrimSpace(plan.FilePath), `/\`) {
+		crawlerQueries = []string{strings.TrimSpace(plan.FilePath)}
+	}
+	if crawler.Name() == "theporndb" && strings.TrimSpace(plan.DetailURL) != "" {
+		detailURL, normErr := normalizeThePornDBDetailURL(plan.DetailURL, s.avSiteBaseURL("theporndb", "https://api.theporndb.net"))
+		if normErr != nil {
+			run.addError(normErr)
+			return nil, normErr
+		}
+		if detailURL != "" {
+			hit, err := crawler.FetchByDetailURL(ctx, run, detailURL)
+			if err != nil {
+				run.addError(err)
+				return nil, err
+			}
+			return []avScrapeCandidate{hit}, nil
+		}
+	}
+	for _, query := range crawlerQueries {
+		if len(raw) >= rawLimit {
+			break
+		}
+		term := query
+		if query == plan.FilePath && plan.FilePath != "" {
+			term = "原始文件名"
+		}
+		run.addSearchQuery(term)
+		hits, err := crawler.SearchCandidates(ctx, run, query, limit)
+		if err != nil {
+			run.addError(err)
+			if firstErr == nil || isPreferredAVScrapeError(err, firstErr) {
+				firstErr = err
+			}
+			if !errors.Is(err, errAVNotFound) {
+				break
+			}
+			continue
+		}
+		if crawler.Name() != "theporndb" || plan.RequireEvidence || plan.RawOnly {
+			hits = avEvidence(hits, targetCode)
+		} else if plan.SiteCategory != avSiteCategoryWestern && targetCode != "" {
+			for i := range hits {
+				if avNumberMatch(hits[i].Code, targetCode) != avMatchExact {
+					hits[i].Raw = cloneMetadataMap(hits[i].Raw)
+					hits[i].Raw["match_reason"] = "待人工确认"
+				}
+			}
+		}
+		for i := range hits {
+			sanitizeAVCandidate(&hits[i])
+		}
+		raw = append(raw, hits...)
+		if len(hits) > 0 && targetCode != "" {
+			break
+		}
+	}
+	return raw, firstErr
 }
 
 func isPreferredAVScrapeError(candidate, current error) bool {
@@ -698,6 +728,11 @@ func (s *ScraperService) buildAVDetailURLBySource(source, externalID string) str
 			return ""
 		}
 		return toAbsoluteURL(s.avSiteBaseURL("fc2", "https://adult.contents.fc2.com"), "/article/"+number+"/")
+	case "fc2cmadb":
+		if id := normalizeFC2NumericID(externalID); id != "" {
+			return toAbsoluteURL(s.avSiteBaseURL(source, avCheckBases[source]), "/articles/"+id)
+		}
+		return ""
 	case "fc2club":
 		if code := buildFC2PPVPathCode(externalID); code != "" {
 			return toAbsoluteURL(s.avSiteBaseURL("fc2club", "https://fc2club.top"), "/html/"+url.PathEscape(code)+".html")
@@ -815,6 +850,8 @@ func matchAVCrawlerDetailURL(name, host, path string, query url.Values) bool {
 		return strings.HasPrefix(path, "/html/") && strings.HasSuffix(path, ".html")
 	case "fc2hub":
 		return fc2HubDetailPathRe.MatchString(path)
+	case "fc2cmadb":
+		return host == "fc2cmadb.com" && fc2PPVDBDetailPathRe.MatchString(path)
 	case "fc2ppvdb":
 		return fc2PPVDBDetailPathRe.MatchString(path)
 	case "airav":
@@ -1354,6 +1391,9 @@ func (c *fc2AVCrawler) FetchByDetailURL(ctx context.Context, run *avScrapeRunCon
 	}
 	baseURL := c.baseURL()
 	candidate, fieldState := c.parser.Parse(content, detailURL, baseURL)
+	if err := fc2OfficialDetails(content, detailURL, &candidate); err != nil {
+		return avScrapeCandidate{}, err
+	}
 	candidate.Source = c.Name()
 	candidate.DetailURL = chooseStr(candidate.DetailURL, detailURL)
 	if candidate.ExternalID == "" {
@@ -1364,6 +1404,11 @@ func (c *fc2AVCrawler) FetchByDetailURL(ctx context.Context, run *avScrapeRunCon
 	}
 	if candidate.Raw == nil {
 		candidate.Raw = map[string]any{}
+	}
+	for k, v := range map[string]string{"title": candidate.Title, "release_date": candidate.ReleaseDate, "overview": candidate.Overview, "poster_url": candidate.PosterURL} {
+		if v != "" {
+			fieldState[k] = "filled"
+		}
 	}
 	candidate.Raw["field_state"] = fieldState
 	candidate.Raw["source"] = c.Name()
@@ -1480,6 +1525,11 @@ func (p *javDBDetailParser) Parse(content, detailURL, baseURL string) (avScrapeC
 			"actors":          actors,
 		},
 	}
+	if avFC2Number.MatchString(code) {
+		if original := nodeText(avClass(root, "origin-title")); original != "" {
+			candidate.Raw["original_title"] = original
+		}
+	}
 	javDBExtra(root, candidate.Raw, baseURL)
 	return candidate, fieldState
 }
@@ -1503,7 +1553,15 @@ func extractJavDBCodeFromDOM(root *html.Node) string {
 	code := strings.TrimSpace(findFirstAttr(root, func(n *html.Node) bool {
 		return n.Type == html.ElementNode && n.Data == "a" && hasClass(n, "copy-to-clipboard")
 	}, "data-clipboard-text"))
-	return extractAVCode(code)
+	if value := extractAVCode(code); value != "" {
+		return value
+	}
+	// FC2 商品 ID 仅使用详情面板显式给出的 FC2 编号，不能用请求词或标题补全。
+	raw := extractJavDBPanelValue(root, "商品ID:", "商品ID：", "商品編號:", "商品编号:", "Product ID:")
+	if avFC2Number.MatchString(strings.ToUpper(raw)) {
+		return extractAVCode(raw)
+	}
+	return ""
 }
 
 func extractJavDBPosterURLFromDOM(root *html.Node, detailURL, baseURL string) (string, string) {
@@ -2414,10 +2472,16 @@ func mergeAVCandidatesByField(candidates []avScrapeCandidate, targetCode, keywor
 			merged.Raw[key] = value
 		}
 	}
+	if fc2GroupKey(merged.Code) != "" {
+		mergeFC2Extras(merged.Raw, fieldSources, selected)
+	}
 	return merged, true
 }
 
 func avCandidateGroupKey(candidate avScrapeCandidate) string {
+	if key := fc2GroupKey(candidate.Code); key != "" {
+		return key
+	}
 	if code := normalizeAVCodeForCompare(candidate.Code); code != "" {
 		return "code:" + code
 	}
@@ -2497,6 +2561,10 @@ func selectBestTitle(candidates []avScrapeCandidate, targetCode, keyword string)
 			continue
 		}
 		score, _ := scoreAVCandidate(candidate, targetCode, keyword)
+		if fc2GroupKey(candidate.Code) != "" && candidate.Source == "fc2" {
+			// 以商品页的正式名称为准，译名和各站原文仍可在候选中核对。
+			return title, candidate.Source
+		}
 		score += minInt(len([]rune(title)), 80)
 		if strings.TrimSpace(candidate.Code) != "" && strings.Contains(normalizeAVCodeForCompare(title), normalizeAVCodeForCompare(candidate.Code)) {
 			score += 35

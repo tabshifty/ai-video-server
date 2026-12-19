@@ -264,6 +264,11 @@ func (c *minimalHTMLAVCrawler) FetchByDetailURL(ctx context.Context, run *avScra
 			"thumb_url":   posterURL,
 		},
 	}
+	if strings.HasPrefix(c.site, "fc2") {
+		if err := fc2ThirdPartyDetails(root, &candidate); err != nil {
+			return avScrapeCandidate{}, err
+		}
+	}
 	return candidate, nil
 }
 
@@ -327,10 +332,10 @@ func normalizeFC2NumericIDFromDetailPath(rawURL string) string {
 		return ""
 	}
 	patterns := []*regexp.Regexp{
-		regexp.MustCompile(`(?i)/articles/(?:fc2-ppv-)?(\d{5,8})/?$`),
-		regexp.MustCompile(`(?i)/html/fc2-(\d{5,8})\.html$`),
-		regexp.MustCompile(`(?i)/detail/(\d{5,8})/?$`),
-		regexp.MustCompile(`(?i)/video/fc2-ppv-(\d{5,8})/?$`),
+		regexp.MustCompile(`(?i)/articles/(?:fc2-ppv-)?(\d{5,9})/?$`),
+		regexp.MustCompile(`(?i)/html/fc2-(?:ppv-)?(\d{5,9})\.html$`),
+		regexp.MustCompile(`(?i)/detail/(\d{5,9})/?$`),
+		regexp.MustCompile(`(?i)/video/fc2-ppv-(\d{5,9})/?$`),
 	}
 	for _, pattern := range patterns {
 		if matches := pattern.FindStringSubmatch(path); len(matches) > 1 {
@@ -364,20 +369,18 @@ func (c *minimalHTMLAVCrawler) extractPosterURL(root *html.Node, detailURL strin
 
 func parseFC2HubDetailURL(content, number, baseURL string) string {
 	number = normalizeFC2NumericID(number)
-	if number == "" {
+	base, err := url.Parse(baseURL)
+	if err != nil || number == "" {
 		return ""
 	}
-	matches := regexp.MustCompile(`(?is)<(?:a|link)[^>]+href=["']([^"']+)["']`).FindAllStringSubmatch(content, -1)
-	for _, match := range matches {
-		if len(match) < 2 {
+	root, _ := html.Parse(strings.NewReader(content))
+	for _, a := range findAll(root, func(n *html.Node) bool { return n.Data == "a" || n.Data == "link" }) {
+		u, err := url.Parse(attrValue(a, "href"))
+		if err != nil || (u.Host != "" && u.Host != base.Host) || !fc2HubDetailPathRe.MatchString(u.Path) {
 			continue
 		}
-		href := strings.TrimSpace(match[1])
-		if !strings.Contains(href, number) {
-			continue
-		}
-		if detailURL := toAbsoluteURL(baseURL, href); detailURL != "" {
-			return detailURL
+		if strings.TrimSuffix(strings.TrimPrefix(u.Path, "/detail/"), "/") == number {
+			return toAbsoluteURL(baseURL, u.Path)
 		}
 	}
 	return ""

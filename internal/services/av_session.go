@@ -44,6 +44,11 @@ func (s *ScraperService) ConfigureAVSessionCipher(cipher *PasswordVaultCipher) {
 
 func avSessionSite(site string) bool { return site == "javdb" || site == "javbus" }
 
+// FC2 专站同样暂停受限请求，会话凭据仍仅限已支持的站点。
+func avPauseSite(site string) bool {
+	return avSessionSite(site) || strings.HasPrefix(site, "fc2")
+}
+
 func validAVCookie(raw string) bool {
 	if raw == "" || len(raw) > 16384 || strings.ContainsAny(raw, "\r\n\x00") {
 		return false
@@ -195,7 +200,7 @@ func (s *ScraperService) readAVPage(req *http.Request, homepage bool) (string, e
 	site, _ := ctx.Value(avSiteKey{}).(string)
 	client := *s.avHTTPClient
 	origin := avCheckBases[site]
-	scoped := avSessionSite(site) && trustedAVOrigin(req, origin)
+	scoped := avPauseSite(site) && trustedAVOrigin(req, origin)
 	var session avSession
 	probe, _ := ctx.Value(avSessionProbeKey{}).(*avSessionProbe)
 	if scoped {

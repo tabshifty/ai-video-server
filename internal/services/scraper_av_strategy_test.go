@@ -27,13 +27,13 @@ func TestResolveAVSearchPlanUsesDefaultFC2Sites(t *testing.T) {
 	if plan.SiteCategory != avSiteCategoryFC2 {
 		t.Fatalf("expected fc2 category, got=%s", plan.SiteCategory)
 	}
-	if plan.RecommendedSource != "fc2ppvdb" {
-		t.Fatalf("expected recommended source fc2ppvdb, got=%s", plan.RecommendedSource)
+	if plan.RecommendedSource != "fc2cmadb" {
+		t.Fatalf("expected recommended source fc2cmadb, got=%s", plan.RecommendedSource)
 	}
 	if len(plan.Sources) < 4 {
 		t.Fatalf("expected fc2 fallback sources, got=%v", plan.Sources)
 	}
-	if plan.Sources[0] != "fc2ppvdb" || plan.Sources[1] != "fc2club" {
+	if plan.Sources[0] != "fc2cmadb" || plan.Sources[1] != "fc2" {
 		t.Fatalf("unexpected fc2 source order: %v", plan.Sources)
 	}
 }
@@ -42,7 +42,7 @@ func TestDefaultAVScraperSiteConfigIncludesMDCxMigratedSites(t *testing.T) {
 	t.Parallel()
 
 	cfg := defaultAVScraperSiteConfig()
-	for _, site := range []string{"theporndb", "javdb", "jav321", "mgstage", "fc2ppvdb", "fc2club", "fc2", "fc2hub"} {
+	for _, site := range []string{"theporndb", "javdb", "jav321", "mgstage", "fc2cmadb", "fc2", "fc2ppvdb", "fc2hub"} {
 		if !stringSliceContains(cfg.EnabledSites, site) {
 			t.Fatalf("expected default enabled sites to include %s, got=%v", site, cfg.EnabledSites)
 		}
@@ -59,7 +59,7 @@ func TestDefaultAVScraperSiteConfigIncludesMDCxMigratedSites(t *testing.T) {
 		}
 	}
 
-	wantFC2Prefix := []string{"fc2ppvdb", "fc2club", "fc2", "fc2hub"}
+	wantFC2Prefix := []string{"fc2cmadb", "fc2", "javdb", "fc2ppvdb", "fc2hub"}
 	if got := cfg.CategorySiteOrder[avSiteCategoryFC2]; len(got) < len(wantFC2Prefix) {
 		t.Fatalf("expected fc2 order to include MDCx prefix %v, got=%v", wantFC2Prefix, got)
 	} else {
@@ -136,4 +136,23 @@ func stringSliceContains(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestUpgradeFC2SitesRespectsAdminSelection(t *testing.T) {
+	old := AVScraperSiteConfig{EnabledSites: []string{"theporndb", "javdb", "jav321", "mgstage", "javbus", "javlibrary", "airav_cc", "avsex", "getchu", "mywife", "fc2ppvdb", "fc2club", "fc2", "fc2hub"}, CategorySiteOrder: map[string][]string{"fc2": {"fc2ppvdb", "fc2club", "fc2", "fc2hub", "javdb"}}}
+	cfg := old
+	FilterAVSites(&cfg)
+	if cfg.CategorySiteOrder["fc2"][0] != "fc2cmadb" || stringSliceContains(cfg.EnabledSites, "fc2club") {
+		t.Fatal(cfg)
+	}
+	svc := NewScraperService(nil, "", "", "", "", 0)
+	svc.avConfigStore = fakeAVConfigStore{config: old}
+	if svc.loadAVScraperSiteConfig(context.Background()).CategorySiteOrder["fc2"][0] != "fc2cmadb" {
+		t.Fatal("服务端未同步旧默认列表")
+	}
+	old.CategorySiteOrder["fc2"] = []string{"fc2club", "fc2"}
+	FilterAVSites(&old)
+	if old.CategorySiteOrder["fc2"][0] != "fc2club" || stringSliceContains(old.EnabledSites, "fc2cmadb") {
+		t.Fatal("覆盖自定义站点", old)
+	}
 }

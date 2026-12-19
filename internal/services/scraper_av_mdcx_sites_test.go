@@ -34,7 +34,7 @@ func TestMDCxMigratedSitesSearchCandidates(t *testing.T) {
 				<img class="img-responsive" src="` + serverURLFromRequest(r) + `/jav321/poster.jpg">
 			</body></html>`))
 		case r.URL.Path == "/articles/FC2-PPV-3259498" || r.URL.Path == "/articles/3259498":
-			_, _ = w.Write([]byte(`<html><body><h2><a>FC2PPVDB Title</a></h2><img src="` + serverURLFromRequest(r) + `/fc2ppvdb/3259498.jpg"><p>販売日：2024-03-04</p></body></html>`))
+			_, _ = w.Write([]byte(`<html><body><h2><a>FC2PPVDB Title</a></h2><div>ID：<span>3259498</span></div><img src="` + serverURLFromRequest(r) + `/fc2ppvdb/3259498.jpg"><p>販売日：2024-03-04</p></body></html>`))
 		case r.URL.Path == "/html/FC2-743423.html":
 			_, _ = w.Write([]byte(`<html><body><h3>FC2-743423 FC2Club Title</h3><div class="items_article_MainitemThumb"><img src="` + serverURLFromRequest(r) + `/fc2club/743423.jpg"></div><div class="col des">FC2Club outline</div></body></html>`))
 		case r.URL.Path == "/search":

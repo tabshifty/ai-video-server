@@ -158,7 +158,7 @@ func (t *avTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			}
 			return nil, ctx.Err()
 		}
-		if attempt < p.Retries && (req.Method == http.MethodGet || req.Method == http.MethodHead) && (req.Body == nil || req.GetBody != nil) && (err != nil || (resp.StatusCode == 429 && !avSessionSite(name)) || resp.StatusCode >= 500) {
+		if attempt < p.Retries && (req.Method == http.MethodGet || req.Method == http.MethodHead) && (req.Body == nil || req.GetBody != nil) && (err != nil || (resp.StatusCode == 429 && !avPauseSite(name)) || resp.StatusCode >= 500) {
 			if resp != nil {
 				resp.Body.Close()
 			}
@@ -265,6 +265,7 @@ var avCheckBases = map[string]string{
 	"fantastica": "https://fantastica-vr.com",
 	"fc2":        "https://adult.contents.fc2.com",
 	"fc2club":    "https://fc2club.top",
+	"fc2cmadb":   "https://fc2cmadb.com",
 	"fc2hub":     "https://javten.com",
 	"fc2ppvdb":   "https://fc2ppvdb.com",
 	"freejavbt":  "https://freejavbt.com",

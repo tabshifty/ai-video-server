@@ -53,7 +53,7 @@ func (a *API) AVJobs(c *gin.Context) {
 		Mode, Site string
 		Commit     bool
 	}
-	if c.ShouldBindJSON(&in) != nil || len(in.IDs) < 1 || len(in.IDs) > 100 || !slices.Contains([]string{"missing", "refresh", "retry", "preview", "preview_retry"}, in.Mode) {
+	if c.ShouldBindJSON(&in) != nil || len(in.IDs) < 1 || len(in.IDs) > 100 || !slices.Contains([]string{"fc2_missing", "missing", "refresh", "retry", "preview", "preview_retry"}, in.Mode) {
 		bad(c, "请选择 1 至 100 部影片及操作方式")
 		return
 	}

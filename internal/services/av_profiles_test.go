@@ -220,6 +220,46 @@ func TestAVCloudProfileJob(t *testing.T) {
 	if translator.calls != 1 {
 		t.Fatal("未命中译文缓存")
 	}
+	// 旧影片地区即便默认为日本，显式补抓也只处理明确的 FC2，不改变原分类。
+	f.ID = "56789"
+	f.Name = "FC2-PPV-1234567.mp4"
+	fcID, _, e := r.AddCloudVideo(ctx, nil, f, in, 0)
+	check(e)
+	check(r.UpsertAVScraperConfig(ctx, models.AVScraperSiteConfig{EnabledSites: []string{"fc2", "fc2cmadb"}}))
+	official := &fakeAVCrawlerForExecution{name: "fc2", searchResult: []avScrapeCandidate{{Source: "fc2", ExternalID: "1234567", Code: "FC2-1234567", Title: "商品原名", Overview: "真实影片介绍"}}}
+	community := &fakeAVCrawlerForExecution{name: "fc2cmadb", searchResult: []avScrapeCandidate{{Source: "fc2cmadb", ExternalID: "1234567", Code: "FC2-PPV-1234567", Title: "社区资料", Actors: []string{"演员乙"}}}}
+	svc.avProvider = &staticAVCrawlerProvider{crawlers: []avCrawler{community, official}}
+	fill := func(video uuid.UUID) string {
+		check(r.EnqueueAV(ctx, video, uuid.New(), "fc2_missing", ""))
+		j, err := r.ClaimAV(ctx)
+		check(err)
+		state, msg := svc.processAV(ctx, r, j)
+		check(r.FinishAV(ctx, j, state, msg))
+		return state
+	}
+	if fill(id) != "跳过" || fill(fcID) != "部分成功" {
+		t.Fatal("补抓范围或状态异常")
+	}
+	fc, e := r.AVProfile(ctx, fcID)
+	check(e)
+	if fc.Fields["title"] != "商品原名" || fc.Fields["actors"] != "演员乙" || len(fc.History) != 2 {
+		t.Fatalf("FC2 多来源聚合失败 %+v", fc)
+	}
+	community.searchResult[0].Raw = map[string]any{"tags": []string{"新增标签"}}
+	official.searchResult[0].Title = "后来改名"
+	if fill(fcID) != "部分成功" {
+		t.Fatal("缺失标签仍应支持补抓")
+	}
+	fc, e = r.AVProfile(ctx, fcID)
+	check(e)
+	if fc.Fields["title"] != "商品原名" || fc.Fields["tags"] != "新增标签" || fc.Sources["title"] != "fc2" {
+		t.Fatal(fc.Fields, fc.Sources)
+	}
+	detail, e = r.GetVideoDetail(ctx, fcID, uuid.New())
+	check(e)
+	if detail.AV["tags"] != "新增标签" || detail.AV["actors"] != "演员乙" {
+		t.Fatal("详情未读到补抓结果", detail.AV)
+	}
 	down, e := os.ReadFile("../../migrations/0062_av_profiles.down.sql")
 	check(e)
 	exec(string(down))

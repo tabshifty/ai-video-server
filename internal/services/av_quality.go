@@ -109,6 +109,9 @@ func inspectAVPage(content string, probe *avSessionProbe) error {
 	}
 	// 接受站点的明确“无结果”文案及仅由链接组成的搜索列表。只有空外壳时不报未命中。
 	if findFirst(doc, func(n *html.Node) bool {
+		if n.Type == html.ElementNode && attrValue(n, "data-page") != "" && (attrValue(n, "type") == "application/json" || strings.HasPrefix(attrValue(n, "data-page"), "{")) {
+			return true
+		}
 		if n.Type == html.TextNode && strings.TrimSpace(n.Data) != "" {
 			return n.Parent.Data != "style" && n.Parent.Data != "title" && (n.Parent.Data != "script" || strings.Contains(n.Data, "detailUrl") || attrValue(n.Parent, "type") == "application/ld+json")
 		}
