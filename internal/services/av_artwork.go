@@ -64,7 +64,7 @@ func (s *ScraperService) AVCacheMedia(ctx context.Context, p models.AVProfile, s
 		}
 		art.Width = min(cfg.X, cfg.Y*2/3)
 		art.Height = min(cfg.Y, cfg.X*3/2)
-		x, y := (cfg.X-art.Width)/2, (cfg.Y-art.Height)/2
+		x, y := cfg.X-art.Width, (cfg.Y-art.Height)/2
 		src = sub.SubImage(image.Rect(x, y, x+art.Width, y+art.Height))
 	} else if cfg.X > cfg.Y {
 		art.Kind = "cover"

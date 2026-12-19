@@ -1,5 +1,17 @@
 # plan.md
 
+## 2026-12-19 19:51 +0800 完成 AV 资料手动生成竖版靠右裁剪
+- 仅纳入 internal/services/av_artwork.go、internal/services/av_artwork_test.go、CONTEXT.md 和 plan.md，未纳入既有 docs/examples/。未部署。
+- go test ./... -count=1、go vet ./...、Go 格式、差异及乱码检查均通过。
+
+## 2026-12-19 19:51 +0800 修改 AV 竖版海报的水平裁剪位置
+- internal/services/av_artwork_test.go 新增三色图测试，原实现左边缘为红色，未达到预期的绿色。internal/services/av_artwork.go 将横向偏移改为原宽减目标宽，CONTEXT.md 记录手动裁剪规则。
+- AV 媒体缓存、代理图片和刮削裁剪模式的定向测试通过，全量 Go 验证进行中。
+
+## 2026-12-19 19:50 +0800 计划调整 AV 资料手动生成竖版的取景
+- 仅修改 internal/services/av_artwork.go 中的手动裁剪，保留右侧，维持 2:3 比例和纵向居中。已有主图与刮削配置不变。
+- 待在 internal/services/av_artwork_test.go 用三色图验证取景，执行 Go 回归并同步 CONTEXT.md。
+
 ## 2026-12-19 18:56 +0800 完成 TV 端 A 版片库复验
 - TvAvCatalog.kt 将遥控器确认键统一在松开时分派，短按播放、长按收藏。TvAvCatalogViewModel.kt 兼容只返回 id 的旧海报墙。纳入 TV 工程、TV 片库服务与测试、CONTEXT.md 和 plan.md，保留已有 docs/examples/ 不纳入。
 - TV 单测 547 项通过，调试包两种架构构建成功。隔离 Android 35 模拟器连接本地新旧模拟接口，验证 18+ 入口、海报 404 与空地址、缺简介、跨页焦点、一次长按仅切换一次收藏、短按直接播放及返回、发售时间排序和旧服务端提示。未连接真实片库、未部署或在实体电视测试。

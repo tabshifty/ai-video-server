@@ -83,6 +83,30 @@ func TestAVMediaCache(t *testing.T) {
 	}
 }
 
+func TestAVMediaPortraitKeepsRightEdge(t *testing.T) {
+	poster := testJPEGWideAnchorBytes(t)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(poster)
+	}))
+	defer proxy.Close()
+	s := NewScraperService(nil, "", "", t.TempDir(), "", time.Second)
+	s.avConfigStore = fakeAVConfigStore{config: AVScraperSiteConfig{Network: models.AVNetwork{Enabled: true, Proxy: proxy.URL}}}
+	p := models.AVProfile{History: []models.AVSnapshot{{
+		Site: "javdb", Result: "成功", Fields: map[string]string{"poster_url": "http://img.invalid/poster.jpg"},
+	}}}
+	art, err := s.AVImage(context.Background(), p, "javdb", "poster_url", 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img := decodeJPEGFile(t, s.AVImagePath(art.ID))
+	if img.Bounds().Dx() != 600 || img.Bounds().Dy() != 900 {
+		t.Fatalf("竖版海报尺寸错误：%v", img.Bounds())
+	}
+	// 原图从左到右为红、绿、蓝三等份，靠右裁剪应只保留绿色和蓝色。
+	assertNamedEdgeColor(t, img, 10, 450, "green")
+	assertNamedEdgeColor(t, img, 590, 450, "blue")
+}
+
 func TestAVMediaTrailer(t *testing.T) {
 	if _, e := exec.LookPath("ffprobe"); e != nil {
 		t.Skip("需要 ffprobe")
