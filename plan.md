@@ -1,5 +1,13 @@
 # plan.md
 
+## 2026-12-20 00:38 +0800 确认 FC2 刮削增强十二张工单
+- 在 .scratch/fc2-scraper/issues 按依赖建立本地工单。先冻结样本，再并行验证数据源、完善上传及资料保存，接入多源合并、补抓和管理端诊断。影响 internal、admin-web、docs、CONTEXT.md 和 plan.md。
+- 待进行联网对照、单元与集成测试、竞态检查、管理端测试和构建。保持正式资料只读，保留既有 docs/examples/。
+
+## 2026-12-20 00:38 +0800 计划修复转码忽略容器裁剪的尺寸误报
+- 本地生成 2.95 秒 MOV，1920×1440 编码帧含左右各 88、上下各 66 像素的裁剪和 -90° 旋转。ffprobe 报告原宽高，FFmpeg 解码得到 1308×1744，服务只按旋转预计 1440×1920。
+- 拟在 pkg/ffmpeg 探测正片裁剪信息，internal/services 的转码参数、尺寸校验与入库共用裁剪后再旋转的显示尺寸。待补定向回归、样片硬编与转封装验证，更新 CONTEXT.md 并执行 Go 检查。
+
 ## 2026-12-20 00:13 +0800 完成 AV 演员关联修复与资料布局复验
 - 仅纳入 admin-web/src/components 的 AVProfile、AVActorPanel、avActors 及测试，views 下的 VideoList 与 videoListPage 测试，internal/handlers 的 av_profiles 和 av_profile_actor_test、internal/models/admin.go、internal/repository/actor_repository.go、CONTEXT.md、plan.md。保留原有 docs/examples/。
 - 本地隔离库验证预览不创建演员、头像服务失败、保存标题保留演员和关系来源、合并后别名回填。go test ./... -count=1、go vet ./...、接口与服务定向竞态检查、管理端 1003 项测试和构建通过。模拟浏览器复验核对取消与确认、保存、合并、手工移除及 320、375、768 像素和桌面布局。构建保留大分包提示，未安装 golangci-lint，未部署或修改线上数据。
