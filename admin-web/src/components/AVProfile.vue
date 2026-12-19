@@ -3,6 +3,8 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '../api/request'
 import { getAdminActors } from '../api/admin'
+import { candidateDraft, reviewChoices } from './avScrapeReview'
+import { avMediaOptions, avSortedImages } from './avProfileMedia'
 import AVJobs from './AVJobs.vue'
 import { AV_SITE_OPTIONS } from '../views/avManualScrape.helpers'
 const props = defineProps({ id: String })
@@ -20,21 +22,59 @@ const labels = {
   actors: '演员',
   tags: '标签',
   studio: '片商',
+  publisher: '发行商',
+  directors: '导演',
+  runtime: '时长（分钟）',
+  rating: '评分及量表',
+  distribution_date: '上架日期',
   series: '系列',
   release_date: '发行日期',
   poster_url: '海报来源',
 }
+const sourceLabels = {
+  ...labels, queries: '检索词', match_reason: '匹配依据', category: '类别', selection_reason: '选择理由',
+  external_id: '站点标识', content_id: '内容标识', code: '番号', thumb_url: '封面来源', extrafanart: '剧照', trailer_url: '预告片',
+}
+const activeTab = ref('fields')
+function review(choice) {
+  draft.value = candidateDraft(draft.value, choice, Object.keys(labels))
+  activeTab.value = 'fields'
+  ElMessage.success('已填入可修改字段，请核对后保存。锁定值和手填值保持不变')
+}
 const current = computed(() => data.value.profile || {})
 const bound = computed(() => !!current.value.revision)
-const images = computed(() => Object.values(photos.value))
+const mediaOptions = computed(() => avMediaOptions(latest.value))
+const cachedImages = computed(() => avSortedImages(current.value.artwork))
+const cachedTrailers = computed(() => (current.value.artwork || []).filter((art) => art.kind === 'trailer'))
+const images = computed(() => cachedImages.value.map((art) => photos.value[art.id]).filter(Boolean))
+const mediaKinds = { still: '剧照', cover: '横版封面', poster: '海报' }
+const playingTrailer = ref('')
 const latest = computed(() => {
   const m = new Map()
   for (const h of current.value.history || []) if (h.result === '成功' && !m.has(h.site)) m.set(h.site, h)
   return [...m.values()]
 })
 function clearPhotos() {
-  images.value.forEach((url) => URL.revokeObjectURL(url))
+  Object.values(photos.value).forEach((url) => URL.revokeObjectURL(url))
+  playingTrailer.value = ''
   photos.value = {}
+}
+async function previewTrailer(id) {
+  const seq = requestNumber
+  playingTrailer.value = id
+  if (photos.value[id]) return
+  try {
+    const blob = await request.get('/videos/' + props.id + '/av-images/' + id, { responseType: 'blob', timeout: 90000 })
+    if (seq === requestNumber && playingTrailer.value === id) photos.value[id] = URL.createObjectURL(blob)
+  } catch {
+    if (seq === requestNumber) {
+      playingTrailer.value = ''
+      ElMessage.error('读取本地预告片失败，请重新缓存')
+    }
+  }
+}
+function cacheMedia(item, crop = false) {
+  return apply('download', { site: item.site, field: item.field, index: item.index, mediaKey: item.key, crop })
 }
 let requestNumber = 0
 onBeforeUnmount(() => {
@@ -48,7 +88,7 @@ async function load(search = '') {
     const result = await request.get(endpoint, { params: { code: search } })
     if (seq !== requestNumber) return
     data.value = result
-    code.value = data.value.code
+    code.value = data.value.original_code || data.value.code
     const p = current.value
     draft.value = {
       fields: { ...p.fields },
@@ -58,7 +98,7 @@ async function load(search = '') {
     }
     clearPhotos()
     await Promise.allSettled(
-      (p.artwork || []).map(async (art) => {
+      cachedImages.value.map(async (art) => {
         const blob = await request.get('/videos/' + props.id + '/av-images/' + art.id, { responseType: 'blob' })
         if (seq === requestNumber) photos.value[art.id] = URL.createObjectURL(blob)
       }),
@@ -205,6 +245,7 @@ async function merge(person) {
       <el-button v-if="bound" @click="apply('unlink', {}, '只解除当前视频关联？')">解除关联</el-button>
       <AVJobs :ids="[id]" :sites="AV_SITE_OPTIONS" />
     </el-space>
+    <p v-if="data.original_code">原始番号 {{ data.original_code }} · 关联键 {{ data.code }}</p>
     <p v-for="m in data.matches" :key="m.id">
       {{ m.code }} · {{ m.fields?.title || '待补资料' }} · {{ m.fields?.studio }} {{ m.fields?.release_date }} ·
       {{ m.id.slice(0, 8) }}
@@ -218,8 +259,8 @@ async function merge(person) {
     </p>
     <template v-if="bound">
       <p>当前发行 {{ current.code }} · 关联版本 {{ current.versions?.join('、') }}</p>
-      <el-tabs>
-        <el-tab-pane label="字段与来源">
+      <el-tabs v-model="activeTab">
+        <el-tab-pane label="字段与来源" name="fields">
           <p>按选择顺序取值，未选站点排除。点击恢复默认可沿用系统规则。演员、标签按顺序合并。</p>
           <div v-for="(label, key) in labels" :key="key" class="field">
             <strong>{{ label }}</strong>
@@ -274,63 +315,71 @@ async function merge(person) {
               :key="i"
               :title="h.site + ' · ' + h.result + ' · ' + new Date(h.at).toLocaleString()"
             >
-              <p v-for="(value, k) in h.fields" :key="k" class="source">{{ labels[k] || k }}　{{ value }}</p>
+              <template v-for="(value, k) in h.fields" :key="k">
+                <p v-if="k !== 'choices' && value" class="source">{{ sourceLabels[k] || k }}　{{ value }}</p>
+              </template>
+              <div v-for="(choice, index) in reviewChoices(h.fields)" :key="index" class="source">
+                {{ choice.code }} · {{ choice.title }} · {{ choice.studio || '片商未知' }} · {{ choice.release_date || '发行日期未知' }}
+                <el-button link type="primary" @click="review(choice)">选入草稿并核对</el-button>
+              </div>
             </el-collapse-item>
           </el-collapse>
         </el-tab-pane>
-        <el-tab-pane label="封面与剧照">
-          <div v-for="h in latest" :key="h.site">
-            {{ h.site }}
-            <el-space wrap>
-              <el-button
-                v-if="h.fields.poster_url"
-                @click="apply('download', { site: h.site, field: 'poster_url' })"
-                >下载海报</el-button
-              >
-              <el-button
-                v-if="h.fields.thumb_url"
-                @click="apply('download', { site: h.site, field: 'thumb_url' })"
-                >下载封面</el-button
-              >
-              <el-button
-                v-if="h.fields.thumb_url || h.fields.poster_url"
-                @click="
-                  apply('download', {
-                    site: h.site,
-                    field: h.fields.thumb_url ? 'thumb_url' : 'poster_url',
-                    crop: true,
-                  })
-                "
-                >生成竖版</el-button
-              >
-              <el-button
-                v-for="(_, i) in h.fields.extrafanart?.split('、')"
-                :key="i"
-                @click="apply('download', { site: h.site, field: 'extrafanart', index: i })"
-                >剧照 {{ i + 1 }}</el-button
-              >
-            </el-space>
-          </div>
+        <el-tab-pane label="封面与剧照" name="images">
+          <p>选择来源缓存图片。下载失败可单独重试，不会更换当前主图。</p>
           <el-space wrap>
-            <div v-for="art in current.artwork" :key="art.id">
+            <div v-for="item in mediaOptions.images" :key="item.key">
+              <el-button @click="cacheMedia(item)">{{ item.site }} · {{ item.title }}</el-button>
+              <el-button v-if="item.field !== 'extrafanart'" link @click="cacheMedia(item, true)">生成竖版</el-button>
+            </div>
+          </el-space>
+          <p v-if="cachedImages.length">已缓存图片按实际像素从高到低排列，点击查看原图。</p>
+          <el-space wrap>
+            <div v-for="art in cachedImages" :key="art.id">
               <el-image
-                style="width: 140px; height: 180px"
+                v-if="photos[art.id]"
+                style="width: 176px; height: 180px"
                 fit="contain"
                 :src="photos[art.id]"
                 :preview-src-list="images"
                 :initial-index="images.indexOf(photos[art.id])"
                 preview-teleported
               />
-              <div>{{ art.site }} · {{ art.width }}×{{ art.height }}</div>
+              <small v-else>缓存不可用，请重新下载</small>
+              <div>{{ art.site }} · {{ mediaKinds[art.kind] }} · {{ art.width }}×{{ art.height }}</div>
               <el-button
-                v-if="art.kind === 'poster'"
+                v-if="art.kind !== 'still'"
                 link
-                :disabled="current.fields?.cover === art.id"
+                :disabled="!photos[art.id] || current.fields?.cover === art.id"
                 @click="apply('cover', { target: art.id })"
                 >{{ current.fields?.cover === art.id ? '当前主图' : '设为主图' }}</el-button
               >
             </div>
           </el-space>
+        </el-tab-pane>
+        <el-tab-pane label="预告片" name="trailers">
+          <p>仅缓存不超过 64 MiB 的 MP4 直链。选择预告片后，关联版本共享本地文件。</p>
+          <el-space wrap>
+            <el-button v-for="item in mediaOptions.trailers" :key="item.key" @click="cacheMedia(item)">
+              缓存 {{ item.site }} · {{ item.title }}
+            </el-button>
+          </el-space>
+          <el-empty v-if="!cachedTrailers.length && !mediaOptions.trailers.length" description="暂无预告片来源" />
+          <div v-for="art in cachedTrailers" :key="art.id" class="source">
+            <p>
+              {{ art.site }} · {{ art.width }}×{{ art.height }}
+              <el-button link type="primary" @click="previewTrailer(art.id)">预览本地视频</el-button>
+              <el-button link :disabled="current.fields?.trailer === art.id" @click="apply('trailer', { target: art.id })">
+                {{ current.fields?.trailer === art.id ? '当前预告片' : '采用预告片' }}
+              </el-button>
+            </p>
+            <video
+              v-if="activeTab === 'trailers' && playingTrailer === art.id && photos[art.id]"
+              style="width: min(100%, 640px)"
+              controls
+              :src="photos[art.id]"
+            />
+          </div>
         </el-tab-pane>
         <el-tab-pane label="演员关联">
           <el-button

@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue'
+import { jobCounts, retryMode } from './avScrapeReview'
 import request from '../api/request'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
@@ -78,22 +79,22 @@ defineExpose({ load })
         {{ batch.filter((j) => !['等待', '执行中'].includes(j.state)).length }}/{{ batch.length }}</el-divider
       >
       <el-space wrap>
-        <small v-for="state in ['成功', '失败', '跳过', '执行中', '等待']" :key="state"
-          >{{ state }} {{ batch.filter((x) => x.state === state).length }}</small
-        >
+        <small v-for="(count, state) in jobCounts(batch)" :key="state">{{ state }} {{ count }}</small>
       </el-space>
       <div v-for="job in batch" :key="job.id" style="margin: 12px 0">
-        <el-tag :type="job.state === '失败' ? 'danger' : job.state === '成功' ? 'success' : 'info'">{{
+        <el-tag :type="job.state === '失败' ? 'danger' : job.state === '成功' ? 'success' : job.state === '部分成功' ? 'warning' : 'info'">{{
           job.state
         }}</el-tag>
         {{ job.title }}　{{ job.message }}
+        <small v-if="/人工确认|发行信息冲突/.test(job.message)">请在共享发行资料的来源历史中核对候选。</small>
+        <small v-if="/需要登录|访问受限/.test(job.message)">请核对站点访问权限。</small>
         <el-button
-          v-if="job.state === '失败'"
+          v-if="['失败', '部分成功', '没有匹配'].includes(job.state)"
           link
           type="primary"
           :disabled="busy"
-          @click="submit(job.mode === 'preview' ? 'preview' : 'retry', [job.video], job.site)"
-          >重试</el-button
+          @click="submit(retryMode(job.mode), [job.video], job.site)"
+          >重试未成功来源</el-button
         >
       </div>
     </section>

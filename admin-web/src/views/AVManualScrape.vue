@@ -58,11 +58,13 @@ const edit = reactive({
 
 const network = ref({enabled:false,proxy:'http://127.0.0.1:15732',sites:{}})
 const filename = ref('')
+const bindingKey = ref('')
 async function recognize(){
   filename.value = form.title
   try {
-    const {code} = await request.post('/admin/av-scrape/recognize', {filename:filename.value})
-    if(code) form.title=code
+    const {code, original_code} = await request.post('/admin/av-scrape/recognize', {filename:filename.value})
+    bindingKey.value = code || ''
+    if(code) form.title=original_code || code
     else ElMessage.warning('无法确定唯一番号，请手动填写')
   } catch { ElMessage.error('识别失败，请稍后重试') }
 }
@@ -276,7 +278,7 @@ async function doSave() {
               <el-input v-model="form.title" :disabled="previewLoading || saveLoading" @keyup.enter="doPreview">
                 <template #append><el-button @click="recognize">识别番号</el-button></template>
               </el-input>
-              <small v-if="filename">原始输入 {{ filename }}</small>
+              <small v-if="filename">原始输入 {{ filename }} <span v-if="bindingKey">· 关联键 {{ bindingKey }}</span></small>
             </el-form-item>
             <el-form-item label="站点分类">
               <el-select v-model="form.site_category" clearable placeholder="按标题自动判断">
@@ -384,7 +386,9 @@ async function doSave() {
                     role="status"
                   >已选中</el-tag>
                 </div>
-                <div class="candidate-subtitle">{{ toText(item.av_code) }}</div>
+                <div class="candidate-subtitle">{{ toText(item.av_code) }}　{{ item.metadata?.match_reason }}</div>
+                <el-tag v-if="item.metadata?.scrape_trace?.review_reason" type="warning">{{ item.metadata.scrape_trace.review_reason }}</el-tag>
+                <small v-if="item.metadata?.selection_reason">{{ item.metadata.category }} · {{ item.metadata.content_id }} · {{ item.metadata.selection_reason }}</small>
                 <div class="candidate-meta">
                   <span>站点：{{ toText(item.scrape_source) }}</span>
                   <span>日期：{{ toText(item.release_date) }}</span>
@@ -429,6 +433,9 @@ async function doSave() {
             </div>
             <p class="detail-overview">{{ toText(selectedCandidate.overview) }}</p>
             <el-collapse>
+              <el-collapse-item v-if="selectedCandidate?.metadata?.scrape_trace?.site_queries" title="实际检索词" name="search-queries">
+                <p v-for="(terms, site) in selectedCandidate.metadata.scrape_trace.site_queries" :key="site">{{ site }}　{{ terms.join('、') }}</p>
+              </el-collapse-item>
               <el-collapse-item title="查看原始 metadata JSON" name="metadata-json">
                 <pre class="json-box">{{ prettyMetadata }}</pre>
               </el-collapse-item>
