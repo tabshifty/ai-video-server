@@ -21,6 +21,7 @@ var ErrWebPEncodingUnavailable = errors.New("webp encoding unavailable")
 // VideoProbe holds basic media attributes from ffprobe.
 type VideoProbe struct {
 	FPS           float64
+	VideoFrames   int64 `json:"-"`
 	Rotation      int
 	Format        string
 	MajorBrand    string
@@ -151,6 +152,9 @@ func buildTranscodeVideoArgs(inputPath, outputPath string, profile TranscodeProf
 		}
 		args = append(args,
 			"-c:v", encoder,
+			// 保留源时间戳精度，避免混合帧率视频的密集帧被舍入到同一时刻。
+			"-fps_mode:v", "vfr",
+			"-enc_time_base:v", "demux",
 			"-pix_fmt", "yuv420p",
 			"-allow_sw", "0",
 		)
@@ -394,7 +398,7 @@ func ThumbnailAt(ctx context.Context, inputPath, outputPath string, atSeconds fl
 func Probe(ctx context.Context, inputPath string) (VideoProbe, error) {
 	cmd := exec.CommandContext(ctx, "ffprobe",
 		"-v", "error",
-		"-show_entries", "stream=codec_type,width,height,codec_name,bit_rate,channels,duration,start_time,avg_frame_rate,codec_tag_string,profile,pix_fmt,color_transfer,color_primaries,color_space:stream_disposition=attached_pic,timed_thumbnails,still_image:stream_side_data=side_data_type,rotation,dv_profile,dv_level,dv_bl_signal_compatibility_id:format=duration,start_time,bit_rate,format_name:format_tags=major_brand",
+		"-show_entries", "stream=codec_type,width,height,codec_name,bit_rate,channels,duration,start_time,avg_frame_rate,nb_frames,codec_tag_string,profile,pix_fmt,color_transfer,color_primaries,color_space:stream_disposition=attached_pic,timed_thumbnails,still_image:stream_side_data=side_data_type,rotation,dv_profile,dv_level,dv_bl_signal_compatibility_id:format=duration,start_time,bit_rate,format_name:format_tags=major_brand",
 		"-of", "json",
 		inputPath,
 	)
@@ -419,6 +423,7 @@ func parseProbeOutput(raw []byte) (VideoProbe, error) {
 			CodecType   string      `json:"codec_type"`
 			Disposition disposition `json:"disposition"`
 			FPS         string      `json:"avg_frame_rate"`
+			Frames      string      `json:"nb_frames"`
 			Duration    string      `json:"duration"`
 			StartTime   string      `json:"start_time"`
 			Side        []struct {
@@ -463,6 +468,7 @@ func parseProbeOutput(raw []byte) (VideoProbe, error) {
 				continue
 			}
 			found = true
+			probe.VideoFrames, _ = strconv.ParseInt(stream.Frames, 10, 64)
 			probe.VideoDuration, _ = strconv.ParseFloat(stream.Duration, 64)
 			start, videoErr := strconv.ParseFloat(stream.StartTime, 64)
 			base, formatErr := strconv.ParseFloat(payload.Format.StartTime, 64)

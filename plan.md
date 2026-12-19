@@ -1,5 +1,21 @@
 # plan.md
 
+## 2026-12-19 22:44 +0800 完成可变帧率转码修复
+- 提交范围为 internal/services/compression.go 及其测试、pkg/ffmpeg 的 check.go、ffmpeg.go 及 ffmpeg_test.go、CONTEXT.md 和 plan.md。保留原有 docs/examples/ 未跟踪内容。
+- go test ./... -count=1、go vet ./... 通过。启用 TEST_VIDEO_HARDWARE=1 后，长片硬编与 VMAF 复验、受保护 HEVC 及 SDR 转换、可变帧率和异常拦截定向测试均通过。使用本地生成的样片，未部署或重试线上任务。
+
+## 2026-12-19 22:43 +0800 修正硬编时基并复核异常帧率
+- pkg/ffmpeg 的 AVC、HEVC 硬编采用源时基与可变帧率模式。internal/services 在平均帧率超差时复核主视频帧数及同口径时长，补充丢帧、补帧、变速和帧数未知的测试。
+- 两条复现测试、转码参数、兼容视频处理及视频轨提前结束测试通过，待全量验证。
+
+## 2026-12-19 22:41 +0800 复现转封装误报与硬编丢帧
+- 在 internal/services/compression_test.go 增加可变帧率转封装测试，在 pkg/ffmpeg/ffmpeg_test.go 增加 AVC、HEVC 硬编测试。
+- go test ./pkg/ffmpeg ./internal/services -run VariableFrameRate -count=1 如预期失败，转封装报“输出帧率发生变化”，两种硬编均只保留 241/300 帧。
+
+## 2026-12-19 22:40 +0800 计划修复可变帧率视频转码失败
+- 在 pkg/ffmpeg 保留硬编时间戳精度，在 internal/services 对平均帧率超差的成片复核正片帧数和时长。保留原有音轨、色彩和解码校验，补充测试与 CONTEXT.md。
+- 本地样片已复现两种问题。MKV 转封装前后均为 80 帧却被判为帧率变化，混合 30/60 帧的 MP4 默认硬编从 300 帧降到 241 帧。待补回归并运行 Go 测试。
+
 ## 2026-12-19 20:49 +0800 完成 ED2K 预入库和 115 延后关联
 - 在 admin-web 的入库参数与任务状态辅助函数中区分预入库、普通云端入库和本地入库，增加参数与状态测试。提交范围为 internal、admin-web/src、迁移 0063、CONTEXT.md 和 plan.md。未纳入原有 docs/examples/。
 - 隔离 PostgreSQL 下 go test ./... -count=1、go vet ./...、云端入库定向竞态测试全部通过。管理端 78 个测试文件共 996 项通过，构建通过并提示部分产物较大。未部署，未使用真实 115 账号联调。

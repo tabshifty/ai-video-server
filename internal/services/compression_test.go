@@ -562,3 +562,57 @@ func TestPlaybackRejectsShortenedVideoTrack(t *testing.T) {
 		t.Fatal("音频完整不能掩盖视频提前中断")
 	}
 }
+
+func TestVariableFrameRateRemux(t *testing.T) {
+	for _, tool := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(err)
+		}
+	}
+	root := t.TempDir()
+	src := filepath.Join(root, "variable.mkv")
+	// 前两秒 30 fps，后两秒 10 fps。MKV 仍报告 30 fps，转封装后 MP4 按整片计算。
+	if data, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30:duration=4",
+		"-vf", "select='lt(t,2)+not(mod(n,3))'", "-fps_mode", "passthrough", "-c:v", "libx264", src).CombinedOutput(); err != nil {
+		t.Fatal(err, string(data))
+	}
+	result, err := NewTranscodeService(root).Process(context.Background(), uuid.New(), src, "short", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Metadata["transcode_mode"] != "remux" {
+		t.Fatalf("未走转封装路径：%v", result.Metadata)
+	}
+}
+
+func TestPlaybackFrameRateVerification(t *testing.T) {
+	src := ffmpeg.VideoProbe{Width: 320, Height: 240, Duration: 4, VideoDuration: 4, FPS: 30, VideoFrames: 80}
+	for _, tc := range []struct {
+		name     string
+		frames   int64
+		duration float64
+		wantErr  bool
+	}{
+		{"标称帧率不同", 80, 4, false},
+		{"丢帧", 60, 4, true},
+		{"补帧", 100, 4, true},
+		{"短片变速", 80, 3.5, true},
+		{"无法复核帧数", 0, 4, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := src
+			out.FPS, out.VideoFrames, out.VideoDuration = 20, tc.frames, tc.duration
+			err := validatePlaybackFile(context.Background(), "", "", src, out, ffmpeg.TranscodeOptions{})
+			if (err != nil) != tc.wantErr || err != nil && (!strings.Contains(err.Error(), "30.000") || !strings.Contains(err.Error(), "20.000")) {
+				t.Fatalf("帧率复核结果异常：%v", err)
+			}
+		})
+	}
+	// 正常帧率波动无需读取文件。
+	src.VideoFrames = 0
+	out := src
+	out.FPS = 29.97
+	if err := validatePlaybackFile(context.Background(), "", "", src, out, ffmpeg.TranscodeOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}

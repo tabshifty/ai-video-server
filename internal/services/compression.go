@@ -25,6 +25,25 @@ func displaySize(p ffmpeg.VideoProbe) (int, int) {
 	return p.Width, p.Height
 }
 
+func frameRateChanged(src, out float64) bool {
+	return src > 0 && out > 0 && math.Abs(out-src) > math.Max(1, src*.05)
+}
+
+func validatePlaybackFile(ctx context.Context, input, dst string, src, out ffmpeg.VideoProbe, opts ffmpeg.TranscodeOptions) error {
+	if frameRateChanged(src.FPS, out.FPS) {
+		var err error
+		src.VideoFrames, err = ffmpeg.VideoFrameCount(ctx, input, src)
+		if err != nil {
+			return fmt.Errorf("输出帧率发生变化（%.3f → %.3f 帧/秒），无法复核源视频帧数，%w", src.FPS, out.FPS, err)
+		}
+		out.VideoFrames, err = ffmpeg.VideoFrameCount(ctx, dst, out)
+		if err != nil {
+			return fmt.Errorf("输出帧率发生变化（%.3f → %.3f 帧/秒），无法复核输出视频帧数，%w", src.FPS, out.FPS, err)
+		}
+	}
+	return validatePlayback(src, out, opts)
+}
+
 func validatePlayback(src, out ffmpeg.VideoProbe, opts ffmpeg.TranscodeOptions) error {
 	limit := opts.MaxVideoDimension
 	w, h := displaySize(src)
@@ -46,8 +65,16 @@ func validatePlayback(src, out ffmpeg.VideoProbe, opts ffmpeg.TranscodeOptions) 
 			return fmt.Errorf("输出正片时长异常")
 		}
 	}
-	if src.FPS > 0 && out.FPS > 0 && math.Abs(out.FPS-src.FPS) > math.Max(1, src.FPS*.05) {
-		return fmt.Errorf("输出帧率发生变化")
+	if frameRateChanged(src.FPS, out.FPS) {
+		// MKV 的平均帧率可能是标称值。用相同口径的时长复核，避免放过短片变速。
+		srcSeconds, outSeconds := src.VideoDuration, out.VideoDuration
+		if srcSeconds <= 0 || outSeconds <= 0 {
+			srcSeconds, outSeconds = src.Duration, out.Duration
+		}
+		if src.VideoFrames <= 0 || src.VideoFrames != out.VideoFrames ||
+			frameRateChanged(float64(src.VideoFrames)/srcSeconds, float64(out.VideoFrames)/outSeconds) {
+			return fmt.Errorf("输出帧率发生变化，源视频 %.3f 帧/秒（%d 帧），输出 %.3f 帧/秒（%d 帧）", src.FPS, src.VideoFrames, out.FPS, out.VideoFrames)
+		}
 	}
 	if out.AudioTrackCount != min(src.AudioTrackCount, 1) || out.AudioTrackCount > 0 && (out.AudioCodec != "aac" || out.AudioChannels <= 0 || out.AudioChannels < src.AudioChannels) {
 		return fmt.Errorf("输出音轨缺失或声道异常")
@@ -352,7 +379,7 @@ func (s *TranscodeService) prepare(ctx context.Context, id uuid.UUID, input, typ
 			err = fmt.Errorf("输出编码异常")
 		}
 		if err == nil {
-			err = validatePlayback(src, out, d.opts)
+			err = validatePlaybackFile(ctx, input, dst, src, out, d.opts)
 		}
 		if err == nil {
 			err = ffmpeg.CheckSegments(ctx, dst, out)

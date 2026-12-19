@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -711,5 +713,35 @@ func TestSDRFilterForDolbyVision(t *testing.T) {
 		assertArgPair(t, args, "-vf", f+",scale=4096:-2")
 		assertArgPair(t, args, "-color_trc", "bt709")
 		assertArgPair(t, args, "-allow_sw", "0")
+	}
+}
+
+func TestTranscodeVariableFrameRate(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("硬编需要 VideoToolbox")
+	}
+	for _, tool := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(err)
+		}
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "variable.mp4")
+	// 前六秒 30 fps，后两秒 60 fps。默认编码时基可能丢掉最后两秒的高帧率画面。
+	if data, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=60:duration=8",
+		"-vf", "select='gte(t,6)+not(mod(n,2))'", "-fps_mode", "passthrough", "-c:v", "libx264", src).CombinedOutput(); err != nil {
+		t.Fatal(err, string(data))
+	}
+	for _, profile := range []TranscodeProfile{TranscodeProfileAVCCompat, TranscodeProfileHEVCPrimary} {
+		t.Run(string(profile), func(t *testing.T) {
+			dst := filepath.Join(dir, string(profile)+".mp4")
+			if err := TranscodeVideo(context.Background(), src, dst, profile, TranscodeOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := Probe(context.Background(), dst)
+			if err != nil || out.VideoFrames != 300 || out.VideoDuration < 7.95 || out.VideoDuration > 8.05 {
+				t.Fatalf("预计 8 秒 300 帧，实际 %.3f 秒 %d 帧，错误 %v", out.VideoDuration, out.VideoFrames, err)
+			}
+		})
 	}
 }

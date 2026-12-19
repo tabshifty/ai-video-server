@@ -5,8 +5,26 @@ import (
 	"fmt"
 	"math"
 	"os/exec"
+	"strconv"
 	"strings"
 )
+
+// VideoFrameCount 优先读取正片帧数。缺少索引时需要完整解码，仅在帧率存疑时调用。
+func VideoFrameCount(ctx context.Context, path string, p VideoProbe) (int64, error) {
+	if p.VideoFrames > 0 {
+		return p.VideoFrames, nil
+	}
+	data, err := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-select_streams", "V:0",
+		"-count_frames", "-show_entries", "stream=nb_read_frames", "-of", "default=nw=1:nk=1", path).Output()
+	if err != nil {
+		return 0, fmt.Errorf("ffprobe 执行失败，%w", err)
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("ffprobe 未返回有效帧数")
+	}
+	return n, nil
+}
 
 // -ss 以容器起点为零。音轨可能长于正片，不能把音轨尾声当作缺帧。
 func videoCheckPoints(p VideoProbe) []float64 {
