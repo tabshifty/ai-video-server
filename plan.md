@@ -1,5 +1,17 @@
 # plan.md
 
+## 2026-12-20 00:40 +0800 完成容器裁剪转码回归
+- 本次提交仅包含 pkg/ffmpeg 下 ffmpeg.go、primary_test.go，internal/services 下 compression.go、compression_samples.go、compression_test.go、transcode.go，以及 CONTEXT.md 和 plan.md 的转码记录。保留其他并行开发与 docs/examples/ 文件。
+- go test ./... -count=1、go vet ./...、开启 TEST_VIDEO_HARDWARE=1 的转码定向竞态测试通过。另用本机生成的 AVC 和 HEVC 裁剪旋转样片验证硬编、转封装和入库，尺寸、时长、帧数均符合预期。未安装 golangci-lint，未部署或重试原任务。
+
+## 2026-12-20 00:40 +0800 统一按裁剪和旋转后的尺寸校验转码
+- pkg/ffmpeg/ffmpeg.go 读取首条正片的 Frame Cropping，保留原始宽高并拒绝非法裁剪。internal/services 下 compression.go、transcode.go、compression_samples.go 使用显示尺寸选档、缩放、校验和入库。
+- 定向测试和本机 MOV 样片复验通过。硬编与转封装均为 59 帧、2.95 秒，入库 1308×1744。补充探测参数及分辨率分档断言，继续全量和竞态检查。
+
+## 2026-12-20 00:39 +0800 复现裁剪视频硬编误报和转封装入库偏差
+- internal/services/compression_test.go 和 pkg/ffmpeg/primary_test.go 新增裁剪、旋转、异常尺寸与非法边界回归。go test ./pkg/ffmpeg ./internal/services -run FrameCropping -count=1 如预期失败。
+- 用临时 Go 测试载入本机 MOV 样片，硬编复现 1440×1920 与 1308×1744 的原始报错，转封装成功但显示宽高仍为 1440×1920。待修复后复验。
+
 ## 2026-12-20 00:38 +0800 确认 FC2 刮削增强十二张工单
 - 在 .scratch/fc2-scraper/issues 按依赖建立本地工单。先冻结样本，再并行验证数据源、完善上传及资料保存，接入多源合并、补抓和管理端诊断。影响 internal、admin-web、docs、CONTEXT.md 和 plan.md。
 - 待进行联网对照、单元与集成测试、竞态检查、管理端测试和构建。保持正式资料只读，保留既有 docs/examples/。

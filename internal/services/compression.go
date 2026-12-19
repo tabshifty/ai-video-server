@@ -18,13 +18,6 @@ func savesEnough(input, output int64) bool {
 	return input > 0 && output > 0 && output <= input/10*9+input%10*9/10
 }
 
-func displaySize(p ffmpeg.VideoProbe) (int, int) {
-	if p.Rotation == 90 || p.Rotation == 270 {
-		return p.Height, p.Width
-	}
-	return p.Width, p.Height
-}
-
 func frameRateChanged(src, out float64) bool {
 	return src > 0 && out > 0 && math.Abs(out-src) > math.Max(1, src*.05)
 }
@@ -46,8 +39,8 @@ func validatePlaybackFile(ctx context.Context, input, dst string, src, out ffmpe
 
 func validatePlayback(src, out ffmpeg.VideoProbe, opts ffmpeg.TranscodeOptions) error {
 	limit := opts.MaxVideoDimension
-	w, h := displaySize(src)
-	ow, oh := displaySize(out)
+	w, h := src.DisplaySize()
+	ow, oh := out.DisplaySize()
 	if limit > 0 && max(w, h) > limit {
 		ratio := float64(limit) / float64(max(w, h))
 		w = int(math.Round(float64(w)*ratio/2)) * 2
@@ -142,7 +135,7 @@ func (s *TranscodeService) chooseCompression(p ffmpeg.VideoProbe, typ string, ex
 	if hevc {
 		targetType = "movie"
 	}
-	w, h := displaySize(p)
+	w, h := p.DisplaySize()
 	d := compressionDecision{profile: chooseTranscodeOutputProfile("", targetType), plan: buildTranscodePlan(p, nil, targetType), compatible: compatibleVideo(p, hevc)}
 	d.opts = ffmpeg.TranscodeOptions{SourceDuration: probeDurationSeconds(p.Duration), SourceWidth: w, SourceHeight: h, MaxVideoDimension: d.profile.MaxVideoDimension, AudioStreamIndex: p.AudioStreamIndex, VideoBitrateKbps: d.plan.TargetBitrateKbps}
 	if p.AudioChannels > 2 {

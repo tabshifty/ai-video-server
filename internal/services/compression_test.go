@@ -616,3 +616,46 @@ func TestPlaybackFrameRateVerification(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPlaybackFrameCropping(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	const probe = `#!/bin/sh
+for field in crop_left crop_right crop_top crop_bottom; do
+  case "$*" in *"$field"*) ;; *) exit 1 ;; esac
+done
+echo '{"streams":[{"codec_type":"video","codec_name":"hevc","width":1920,"height":1440,
+"side_data_list":[{"side_data_type":"Frame Cropping","crop_left":88,"crop_right":88,"crop_top":66,"crop_bottom":66},
+{"side_data_type":"Display Matrix","rotation":-90}]}],"format":{"duration":"2.95"}}'
+`
+	if err := os.WriteFile(filepath.Join(root, "ffprobe"), []byte(probe), 0755); err != nil {
+		t.Fatal(err)
+	}
+	src, err := ffmpeg.Probe(context.Background(), "input.mov")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := NewTranscodeService(root).chooseCompression(src, "short", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := ffmpeg.VideoProbe{Width: 1308, Height: 1744, Duration: 2.95}
+	if err := validatePlayback(src, out, d.opts); err != nil {
+		t.Fatal(err)
+	}
+	if src.Width != 1920 || src.Height != 1440 || d.opts.SourceWidth != 1308 || d.opts.SourceHeight != 1744 {
+		t.Fatalf("原始尺寸与转码显示尺寸不符，源 %dx%d，转码 %dx%d", src.Width, src.Height, d.opts.SourceWidth, d.opts.SourceHeight)
+	}
+	if d.plan.ResolutionTier != resolutionTier1080 {
+		t.Fatalf("裁剪后分辨率分档错误 %s", d.plan.ResolutionTier)
+	}
+	// 转封装保留裁剪与旋转标记，入库尺寸应与重编码一致。
+	_, w, h, _ := resolveProbeFields(src, nil, d.plan)
+	if w != out.Width || h != out.Height {
+		t.Fatalf("入库尺寸错误 %dx%d", w, h)
+	}
+	uncropped := ffmpeg.VideoProbe{Width: 1440, Height: 1920, Duration: 2.95}
+	if validatePlayback(uncropped, out, d.opts) == nil || validatePlayback(src, uncropped, d.opts) == nil {
+		t.Fatal("不能放过无裁剪标记的等比缩小或丢失裁剪的输出")
+	}
+}

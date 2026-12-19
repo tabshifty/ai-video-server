@@ -50,7 +50,7 @@ func (d *compressionDecision) sample(ctx context.Context, input, base string, p 
 	d.samples = q
 	defer func() { q.Elapsed = time.Since(started).Milliseconds() }()
 	q.Starts = ffmpeg.DifficultWindows(ctx, input, q.Starts, p.Duration, q.Length)
-	q.UHD = classifyResolutionTier(p.Width, p.Height) == resolutionTier4K
+	q.UHD = classifyResolutionTier(p.DisplaySize()) == resolutionTier4K
 
 	fallback := func(err error) error {
 		if ctx.Err() != nil {

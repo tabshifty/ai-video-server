@@ -20,3 +20,12 @@ func TestUncertainContainerRate(t *testing.T) {
 		t.Fatalf("%+v %v", p, e)
 	}
 }
+
+func TestInvalidFrameCropping(t *testing.T) {
+	for _, crop := range []string{`"crop_left":-1`, `"crop_top":8,"crop_bottom":8`, `"crop_right":17`} {
+		raw := []byte(`{"streams":[{"codec_type":"video","width":16,"height":16,"side_data_list":[{"side_data_type":"Frame Cropping",` + crop + `}]}]}`)
+		if _, err := parseProbeOutput(raw); err == nil {
+			t.Errorf("应拒绝无效裁剪 %s", crop)
+		}
+	}
+}

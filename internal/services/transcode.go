@@ -99,7 +99,7 @@ func resolveProbeFields(probe ffmpeg.VideoProbe, probeErr error, plan transcodeP
 	if probe.Duration > 0 {
 		duration = int(math.Round(probe.Duration))
 	}
-	width, height = displaySize(probe)
+	width, height = probe.DisplaySize()
 	width, height = max(width, 0), max(height, 0)
 	if codec := strings.TrimSpace(probe.Codec); codec != "" {
 		metadata["codec"] = codec
@@ -137,9 +137,10 @@ func probeDurationSeconds(duration float64) int {
 
 func buildTranscodePlan(probe ffmpeg.VideoProbe, probeErr error, videoType string) transcodePlan {
 	profile := chooseTranscodeProfileName(videoType)
+	w, h := probe.DisplaySize()
 	defaultPlan := transcodePlan{
 		Mode:                transcodeModeFallback,
-		ResolutionTier:      classifyResolutionTier(probe.Width, probe.Height),
+		ResolutionTier:      classifyResolutionTier(w, h),
 		SourceBitrateKbps:   probe.BitrateKbps,
 		TargetBitrateKbps:   4000,
 		BitrateCapped:       false,
@@ -149,7 +150,7 @@ func buildTranscodePlan(probe ffmpeg.VideoProbe, probeErr error, videoType strin
 	if probeErr != nil || probe.BitrateKbps <= 0 {
 		return defaultPlan
 	}
-	target, tier, capped := decideVideoBitrate(videoType, probe.Width, probe.Height, probe.BitrateKbps)
+	target, tier, capped := decideVideoBitrate(videoType, w, h, probe.BitrateKbps)
 	return transcodePlan{
 		Mode:                transcodeModeBitrate,
 		ResolutionTier:      tier,

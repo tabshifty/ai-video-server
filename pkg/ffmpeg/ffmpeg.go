@@ -23,6 +23,8 @@ type VideoProbe struct {
 	FPS           float64
 	VideoFrames   int64 `json:"-"`
 	Rotation      int
+	croppedWidth  int
+	croppedHeight int
 	Format        string
 	MajorBrand    string
 	VideoTracks   int
@@ -44,6 +46,18 @@ type VideoProbe struct {
 	AudioTrackCount int     `json:"audio_track_count"`
 	// AudioStreamIndex is relative to audio streams; nil means no recognized codec.
 	AudioStreamIndex *int `json:"-"`
+}
+
+// DisplaySize 返回 FFmpeg 应用容器裁剪和旋转矩阵后的显示尺寸。
+func (p VideoProbe) DisplaySize() (int, int) {
+	w, h := p.Width, p.Height
+	if p.croppedWidth > 0 && p.croppedHeight > 0 {
+		w, h = p.croppedWidth, p.croppedHeight
+	}
+	if p.Rotation == 90 || p.Rotation == 270 {
+		return h, w
+	}
+	return w, h
 }
 
 // PlaybackCompatibilityProbe holds playback compatibility attributes from ffprobe.
@@ -398,7 +412,7 @@ func ThumbnailAt(ctx context.Context, inputPath, outputPath string, atSeconds fl
 func Probe(ctx context.Context, inputPath string) (VideoProbe, error) {
 	cmd := exec.CommandContext(ctx, "ffprobe",
 		"-v", "error",
-		"-show_entries", "stream=codec_type,width,height,codec_name,bit_rate,channels,duration,start_time,avg_frame_rate,nb_frames,codec_tag_string,profile,pix_fmt,color_transfer,color_primaries,color_space:stream_disposition=attached_pic,timed_thumbnails,still_image:stream_side_data=side_data_type,rotation,dv_profile,dv_level,dv_bl_signal_compatibility_id:format=duration,start_time,bit_rate,format_name:format_tags=major_brand",
+		"-show_entries", "stream=codec_type,width,height,codec_name,bit_rate,channels,duration,start_time,avg_frame_rate,nb_frames,codec_tag_string,profile,pix_fmt,color_transfer,color_primaries,color_space:stream_disposition=attached_pic,timed_thumbnails,still_image:stream_side_data=side_data_type,rotation,crop_left,crop_right,crop_top,crop_bottom,dv_profile,dv_level,dv_bl_signal_compatibility_id:format=duration,start_time,bit_rate,format_name:format_tags=major_brand",
 		"-of", "json",
 		inputPath,
 	)
@@ -427,7 +441,12 @@ func parseProbeOutput(raw []byte) (VideoProbe, error) {
 			Duration    string      `json:"duration"`
 			StartTime   string      `json:"start_time"`
 			Side        []struct {
-				Rotation int `json:"rotation"`
+				Type     string `json:"side_data_type"`
+				Rotation int    `json:"rotation"`
+				Left     int    `json:"crop_left"`
+				Right    int    `json:"crop_right"`
+				Top      int    `json:"crop_top"`
+				Bottom   int    `json:"crop_bottom"`
 			} `json:"side_data_list"`
 			Width     int    `json:"width"`
 			Height    int    `json:"height"`
@@ -486,6 +505,16 @@ func parseProbeOutput(raw []byte) (VideoProbe, error) {
 				probe.FPS = float64(num) / float64(den)
 			}
 			for _, side := range stream.Side {
+				// MOV 的 clap 在未旋转的帧上定义可见区域，ffprobe 的宽高仍包含被裁去的边缘。
+				if side.Type == "Frame Cropping" {
+					if min(side.Left, side.Right, side.Top, side.Bottom) < 0 ||
+						side.Left >= stream.Width || side.Right >= stream.Width-side.Left ||
+						side.Top >= stream.Height || side.Bottom >= stream.Height-side.Top {
+						return VideoProbe{}, fmt.Errorf("视频裁剪范围无效")
+					}
+					probe.croppedWidth = stream.Width - side.Left - side.Right
+					probe.croppedHeight = stream.Height - side.Top - side.Bottom
+				}
 				if side.Rotation != 0 {
 					probe.Rotation = (side.Rotation%360 + 360) % 360
 				}
