@@ -1,5 +1,17 @@
 # plan.md
 
+## 2026-12-20 00:56 +0800 完成 FC2 刮削增强与首轮真实对照
+- 复核补抓前跳过非 FC2、无交集不跨分类、图片请求保留保存时间、备图来源及无成功快照的处理。仅纳入 internal/services、internal/handlers、admin-web/src 的相关改动、十二张本地工单、docs/FC2刮削验收.md、CONTEXT.md 与 plan.md。保留 docs/examples/，未改动并行提交的转码工作。
+- 通过隔离 PostgreSQL 下 go test ./... -count=1、go vet ./...、FC2 与 AV 定向竞态，管理端 1025 项及构建、模拟浏览器、双端 AV 详情单测。首轮 49/50 有资料、48/50 封面可解码，F44 和 F26 补查成功，未并入首轮。第三方受限、JavDB 登录后与真机展示待验，未部署或修改正式库。
+
+## 2026-12-20 00:48 +0800 接通 FC2 站点、资料补全与管理端操作
+- internal/services 与 handlers 接入 FC2CMADB、官方商品核验、第三方及 JavDB 号段核对、双路查询与受限暂停，支持同号合并、封面失败保留文字及按字段补抓。admin-web 增加分类推荐、真实番号检测和历史补抓。
+- 定向服务及接口测试、并发竞态、隔离数据库原云视频资料任务、管理端 1025 项测试、构建及模拟浏览器操作通过。手机与 TV 详情相关单测通过，暂无真机连接。复核 50 条实际样本中目录与详情的标题差异。
+
+## 2026-12-20 00:43 +0800 冻结 FC2 公开样本并复现资料丢失
+- 独立导出 d349082，将目录中的 50 部影片冻结到本机私有目录。internal/services/fc2_baseline_test.go 通过部署机专用代理只读核对，独立验证标题及封面解码。
+- 旧版本测试复现封面 404 中断文字保存、FC2 前缀变体未合并、近 30 天成功的站点被遗漏。管理端缺少 FC2CMADB，后台单站点串行超时。正在补齐对应路径。
+
 ## 2026-12-20 00:40 +0800 完成容器裁剪转码回归
 - 本次提交仅包含 pkg/ffmpeg 下 ffmpeg.go、primary_test.go，internal/services 下 compression.go、compression_samples.go、compression_test.go、transcode.go，以及 CONTEXT.md 和 plan.md 的转码记录。保留其他并行开发与 docs/examples/ 文件。
 - go test ./... -count=1、go vet ./...、开启 TEST_VIDEO_HARDWARE=1 的转码定向竞态测试通过。另用本机生成的 AVC 和 HEVC 裁剪旋转样片验证硬编、转封装和入库，尺寸、时长、帧数均符合预期。未安装 golangci-lint，未部署或重试原任务。
