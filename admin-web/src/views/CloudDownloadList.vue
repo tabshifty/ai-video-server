@@ -26,7 +26,8 @@ import {
   forceRetryCloudDownload,
   previewCloudDownloadImport,
   redownloadCloudFile,
-  retryCloudDownload
+  retryCloudDownload,
+  setCloudDownloadsArchived
 } from '../api/admin'
 import { formatAdminDateTime } from '../utils/dateTime'
 import {
@@ -90,7 +91,10 @@ const total = ref(0)
 const loading = ref(false)
 const loaded = ref(false)
 const loadError = ref('')
-const query = reactive({ page: 1, page_size: 20, status: '', ingest_batch_id: '' })
+const query = reactive({ page: 1, page_size: 20, status: '', ingest_batch_id: '', archived: false })
+const batchArchiveMode = ref(false)
+const archiveSelection = computed(() => query.archived || batchArchiveMode.value)
+const savingArchive = ref(false)
 const route = useRoute()
 const ingestBatchOptions = ref([])
 const ingestBatchLoading = ref(false)
@@ -190,7 +194,8 @@ async function load(options = {}) {
   try {
     const params = {
       page: query.page,
-      page_size: query.page_size
+      page_size: query.page_size,
+      archived: query.archived
     }
     if (query.status) {
       params.status = query.status
@@ -203,6 +208,12 @@ async function load(options = {}) {
       return
     }
     loadError.value = ''
+    const count = Number(data?.total_count || 0)
+    const lastPage = Math.max(1, Math.ceil(count / query.page_size))
+    if (query.page > lastPage) {
+      query.page = lastPage
+      return load()
+    }
     list.value = Array.isArray(data?.items) ? data.items : []
     // 表格会按 ID 保留旧勾选，云端入库或轮询后需按最新播放关联重新筛选。
     if (selectedCloudFileRows.value.length) {
@@ -218,7 +229,7 @@ async function load(options = {}) {
         if (!deleteCloudFileError.value) ElMessage.warning('文件状态已变化，不能移入 115 回收站')
       }
     }
-    total.value = Number(data?.total_count || 0)
+    total.value = count
     syncPolling()
   } catch (error) {
     if (seq !== loadSeq) {
@@ -277,6 +288,38 @@ function clearStatusFilter() {
   query.status = ''
   query.ingest_batch_id = ''
   applyStatusFilter()
+}
+
+function switchArchiveView() {
+  batchArchiveMode.value = false
+  applyStatusFilter()
+}
+
+function toggleBatchArchive() {
+  clearCloudFileSelection()
+  batchArchiveMode.value = !batchArchiveMode.value
+}
+
+async function changeArchive(rows) {
+  if (!rows.length || savingArchive.value) return
+  const archived = !query.archived
+  savingArchive.value = true
+  try {
+    const data = await setCloudDownloadsArchived(rows.map((row) => row.id), archived)
+    clearCloudFileSelection()
+    batchArchiveMode.value = false
+    const count = data.updated_count
+    if (count) {
+      ElMessage.success(archived ? `已归档 ${count} 项，可在「已归档」中查看` : `已恢复 ${count} 项到任务列表`)
+    } else {
+      ElMessage.info('任务归档状态已变化，已刷新列表')
+    }
+    await load()
+  } catch (error) {
+    ElMessage.error(extractErrorMessage(error, archived ? '归档失败' : '取消归档失败'))
+  } finally {
+    savingArchive.value = false
+  }
 }
 
 function ingestMeta(row) {
@@ -500,6 +543,10 @@ function canDeleteCloudFileRow(row) {
   return canDeleteCloudDownloadFile(row)
 }
 
+function canSelectCloudFileRow(row) {
+  return archiveSelection.value ? Boolean(row?.id) : canDeleteCloudFileRow(row)
+}
+
 const deleteCloudFileWarning = computed(() => {
   const row = deleteCloudFileTask.value
   const imported = ['imported', 'skipped_existing'].includes(String(row?.import?.status || ''))
@@ -510,7 +557,15 @@ const deleteCloudFileWarning = computed(() => {
   return '仅影响 115 云盘源文件，不会删除本地文件或导入记录；可在 115 回收站恢复。移入后不能从 115 重新下载。'
 })
 
-const cloudFileBulkActions = computed(() => [
+const cloudFileBulkActions = computed(() => archiveSelection.value ? [
+  {
+    label: query.archived ? '批量取消归档' : '确认归档',
+    type: 'primary',
+    loading: savingArchive.value,
+    disabled: savingArchive.value,
+    onClick: () => changeArchive(selectedCloudFileRows.value)
+  }
+] : [
   {
     label: '批量移入 115 回收站',
     type: 'danger',
@@ -525,7 +580,7 @@ function onCloudFileSelectionChange(rows) {
   if (selectionSyncing.value) {
     return
   }
-  selectedCloudFileRows.value = Array.isArray(rows) ? rows.filter(canDeleteCloudFileRow) : []
+  selectedCloudFileRows.value = Array.isArray(rows) ? rows.filter(canSelectCloudFileRow) : []
   if (selectedCloudFileRows.value.length === 0) {
     selectionAnchorID.value = ''
   }
@@ -553,7 +608,7 @@ function selectedCloudFileIDs() {
 function applyCloudFileSelectionByIDs(ids) {
   const selectedSet = new Set(ids)
   const computedRows = list.value.filter(
-    (row) => selectedSet.has(cloudDownloadRowKey(row)) && canDeleteCloudFileRow(row)
+    (row) => selectedSet.has(cloudDownloadRowKey(row)) && canSelectCloudFileRow(row)
   )
   selectionSyncing.value = true
   selectedCloudFileRows.value = computedRows
@@ -586,7 +641,7 @@ function onCloudFileRowSelect(selection, row) {
       currentID: rowID,
       selectedIDs: selectedCloudFileIDs(),
       selecting: isSelected,
-      isSelectable: canDeleteCloudFileRow
+      isSelectable: canSelectCloudFileRow
     })
     if (rangeIDs) {
       applyCloudFileSelectionByIDs(rangeIDs)
@@ -603,6 +658,7 @@ function onCloudFileSelectAll(selection) {
 }
 
 function openBatchDeleteCloudFileDialog() {
+  if (archiveSelection.value) return
   const rows = selectedCloudFileRows.value.filter(canDeleteCloudFileRow)
   if (rows.length === 0 || batchDeletingCloudFiles.value) return
   selectedCloudFileRows.value = rows
@@ -611,6 +667,7 @@ function openBatchDeleteCloudFileDialog() {
 }
 
 async function confirmBatchDeleteCloudFiles() {
+  if (archiveSelection.value) return
   const rows = selectedCloudFileRows.value.filter(canDeleteCloudFileRow)
   if (rows.length === 0 || batchDeletingCloudFiles.value) return
   batchDeletingCloudFiles.value = true
@@ -664,15 +721,6 @@ function canForceRetry(row) {
   return row.status === 'failed' || row.status === 'blocked'
 }
 
-function hasCloudMoreActions(row) {
-  return canStartDramaImport(row) ||
-    Boolean(row.drama_import) ||
-    canRedownloadCloudFile(row) ||
-    canForceRetry(row) ||
-    canDeleteLocalFileRow(row) ||
-    canDeleteCloudFileRow(row)
-}
-
 async function redownloadTask(row) {
   if (!row?.id || retryingId.value || !canRedownloadCloudFile(row)) return
   const nextStep = redownloadNextStep(row)
@@ -721,6 +769,10 @@ async function forceRetryTask(row) {
 }
 
 function handleCloudFileDeletionCommand(command, row) {
+  if (command === 'archive') {
+    changeArchive([row])
+    return
+  }
   if (command === 'reimport-archive') {
     openArchiveImport(row, null, row.import.archive_batch_id)
     return
@@ -1018,6 +1070,16 @@ onUnmounted(() => {
       <SectionCard v-else-if="!loadError || list.length > 0" dense>
         <Toolbar dense>
           <template #filters>
+            <el-radio-group
+              v-model="query.archived"
+              class="cloud-archive-filter"
+              aria-label="归档筛选"
+              :disabled="savingArchive"
+              @change="switchArchiveView"
+            >
+              <el-radio-button :value="false">任务列表</el-radio-button>
+              <el-radio-button :value="true">已归档</el-radio-button>
+            </el-radio-group>
             <el-select
               v-model="query.status"
               class="cloud-status-filter"
@@ -1057,17 +1119,31 @@ onUnmounted(() => {
             </el-select>
           </template>
           <template #actions>
+            <el-button
+              v-if="!query.archived && (list.length || batchArchiveMode)"
+              :type="batchArchiveMode ? 'primary' : 'default'"
+              :disabled="savingArchive"
+              @click="toggleBatchArchive"
+            >
+              {{ batchArchiveMode ? '退出批量归档' : '批量归档' }}
+            </el-button>
             <StatusIndicator
               :label="refreshIndicatorLabel"
               :tone="backgroundRefreshing ? 'info' : 'neutral'"
             />
           </template>
         </Toolbar>
+        <el-alert
+          v-if="archiveSelection && list.length"
+          type="info"
+          :closable="false"
+          :title="query.archived ? '勾选任务可批量取消归档，恢复到任务列表。' : '勾选要归档的任务。归档只隐藏任务，下载、去重过滤和云盘播放不受影响。'"
+        />
 
         <EmptyState
           v-if="list.length === 0"
-          :title="hasStatusFilter ? '当前筛选无结果' : '暂无云下载任务'"
-          :description="hasStatusFilter ? '清除筛选后查看全部任务' : '从论坛资源页发送 ED2K 链接后会显示在这里'"
+          :title="hasStatusFilter ? '当前筛选无结果' : query.archived ? '暂无已归档任务' : '暂无云下载任务'"
+          :description="hasStatusFilter ? '清除筛选后查看全部任务' : query.archived ? '归档后的任务会显示在这里' : '从论坛资源页发送 ED2K 链接后会显示在这里'"
         >
           <template v-if="hasStatusFilter" #action>
             <el-button @click="clearStatusFilter">清除筛选</el-button>
@@ -1086,7 +1162,7 @@ onUnmounted(() => {
               @select="onCloudFileRowSelect"
               @select-all="onCloudFileSelectAll"
             >
-              <el-table-column type="selection" width="44" reserve-selection :selectable="canDeleteCloudFileRow" />
+              <el-table-column type="selection" width="44" reserve-selection :selectable="canSelectCloudFileRow" />
               <el-table-column type="expand" width="44">
                 <template #default="{ row }">
                   <dl class="cloud-detail">
@@ -1280,7 +1356,6 @@ onUnmounted(() => {
                     </template>
                     <span v-else class="cloud-empty-action">--</span>
                     <el-dropdown
-                      v-if="hasCloudMoreActions(row)"
                       trigger="click"
                       placement="bottom-end"
                       popper-class="cloud-file-actions-popper"
@@ -1296,6 +1371,9 @@ onUnmounted(() => {
                       />
                       <template #dropdown>
                         <el-dropdown-menu>
+                          <el-dropdown-item command="archive" :disabled="savingArchive">
+                            {{ query.archived ? '取消归档' : '归档' }}
+                          </el-dropdown-item>
                           <el-dropdown-item v-if="canStartDramaImport(row)" command="drama-import">
                             导入为短剧
                           </el-dropdown-item>
@@ -1320,16 +1398,10 @@ onUnmounted(() => {
                           <el-dropdown-item v-if="canDeleteCloudFileRow(row)" command="delete-cloud-file">
                             {{ cloudFileDeletionActionLabel(row) }}
                           </el-dropdown-item>
+                          <el-dropdown-item v-else-if="row.file_deletion?.status === 'deleting'" disabled>移入中</el-dropdown-item>
                         </el-dropdown-menu>
                       </template>
                     </el-dropdown>
-                    <el-button
-                      v-else-if="row.file_deletion?.status === 'deleting'"
-                      size="small"
-                      disabled
-                    >
-                      移入中
-                    </el-button>
                   </div>
                 </template>
               </el-table-column>
@@ -1565,6 +1637,11 @@ onUnmounted(() => {
   gap: var(--space-4);
 }
 
+.cloud-archive-filter {
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+}
+
 .cloud-status-filter {
   width: min(14rem, 60vw);
 }
@@ -1757,6 +1834,10 @@ onUnmounted(() => {
 }
 
 @media (max-width: 63.9375rem) {
+  .cloud-actions {
+    flex-wrap: wrap;
+  }
+
   .cloud-refresh {
     min-height: 44px;
   }

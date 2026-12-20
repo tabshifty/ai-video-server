@@ -81,11 +81,11 @@ func (f *fakeCloudRepo) GetByID(_ context.Context, _ int64) (models.CloudDownloa
 	return f.task, nil
 }
 
-func (f *fakeCloudRepo) ListByBatch(_ context.Context, _ string, _ uuid.UUID, _, _ int) ([]models.CloudDownloadTask, int, error) {
-	return nil, 0, nil
+func (f *fakeCloudRepo) SetArchived(context.Context, []int64, bool) (int64, error) {
+	return 0, nil
 }
 
-func (f *fakeCloudRepo) List(_ context.Context, _ string, _, _ int) ([]models.CloudDownloadTask, int, error) {
+func (f *fakeCloudRepo) List(context.Context, models.CloudDownloadFilter, int, int) ([]models.CloudDownloadTask, int, error) {
 	return f.listTasks, len(f.listTasks), nil
 }
 
@@ -1081,7 +1081,7 @@ func TestListAttachesImportSummary(t *testing.T) {
 	svc := &CloudDownloadService{repo: repo}
 	svc.SetImportSummaryRepository(summaries)
 
-	tasks, total, err := svc.List(context.Background(), "", 1, 20)
+	tasks, total, err := svc.List(context.Background(), models.CloudDownloadFilter{}, 1, 20)
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}

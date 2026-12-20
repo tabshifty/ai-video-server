@@ -233,6 +233,8 @@ export const avScrapePreview = (payload) => request.post('/admin/av-scrape/previ
 export const avScrapeConfirm = (payload) => request.put('/admin/av-scrape/confirm', payload)
 
 export const listCloudDownloads = (params) => request.get('/admin/cloud-downloads', { params })
+export const setCloudDownloadsArchived = (taskIds, archived) =>
+  request.post('/admin/cloud-downloads/batch/archive', { task_ids: taskIds, archived })
 export const createCloudDownload = (data) => request.post('/admin/cloud-downloads', data)
 export const createCloudDownloadBatch = (links) => request.post('/admin/cloud-downloads/batch', { links })
 export const cloudDownloadStatuses = (infoHashes) => request.post('/admin/cloud-downloads/status', { info_hashes: infoHashes })

@@ -90,6 +90,13 @@ func CloudDownloadTerminal(status string) bool {
 	return status == CloudDownloadCompleted || status == CloudDownloadFailed
 }
 
+// CloudDownloadFilter 仅用于管理端列表，归档与下载状态独立。
+type CloudDownloadFilter struct {
+	Status        string
+	IngestBatchID *uuid.UUID
+	Archived      bool
+}
+
 // CloudDownloadTask is one ed2k/magnet link tracked through 115 cloud download.
 type CloudDownloadTask struct {
 	PreVideoID    *uuid.UUID `json:"pre_video_id,omitempty"`
@@ -134,6 +141,7 @@ type CloudDownloadTask struct {
 	UpdatedAt          time.Time  `json:"updated_at"`
 	StartedAt          *time.Time `json:"started_at"`
 	FinishedAt         *time.Time `json:"finished_at"`
+	ArchivedAt         *time.Time `json:"archived_at,omitempty"`
 	// IngestBatchID binds this task to one batch ingest. A task belongs to at
 	// most one batch, mirroring how Source is claimed by the first explicit
 	// action; later batches keep the original binding.

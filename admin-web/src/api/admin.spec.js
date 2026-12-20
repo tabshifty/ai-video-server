@@ -25,6 +25,7 @@ import {
   cancelAdminTelegramAuthorization,
   confirmAdminTelegramSource,
   createCloudDownloadBatch,
+  setCloudDownloadsArchived,
   deleteAdminTVAppReleaseDraft,
   deleteAdminPasswordVaultEntry,
   deleteAdminImage,
@@ -644,6 +645,11 @@ describe('cloud download batch api', () => {
     expect(post).toHaveBeenCalledWith('/admin/cloud-downloads/batch', {
       links: ['ed2k://a', 'ed2k://b']
     })
+  })
+
+  it.each([true, false])('归档与还原通过独立接口显式设置状态 %s', async (archived) => {
+    await setCloudDownloadsArchived([7, 8], archived)
+    expect(post).toHaveBeenCalledWith('/admin/cloud-downloads/batch/archive', { task_ids: [7, 8], archived })
   })
 })
 

@@ -35,8 +35,8 @@ type cloudDownloadRepository interface {
 	ForumED2KLinks(ctx context.Context, postID uuid.UUID) ([]string, error)
 	CreateOrGet(ctx context.Context, task models.CloudDownloadTask) (models.CloudDownloadTask, bool, error)
 	GetByID(ctx context.Context, id int64) (models.CloudDownloadTask, error)
-	List(ctx context.Context, status string, page, pageSize int) ([]models.CloudDownloadTask, int, error)
-	ListByBatch(ctx context.Context, status string, batchID uuid.UUID, page, pageSize int) ([]models.CloudDownloadTask, int, error)
+	List(ctx context.Context, filter models.CloudDownloadFilter, page, pageSize int) ([]models.CloudDownloadTask, int, error)
+	SetArchived(ctx context.Context, ids []int64, archived bool) (int64, error)
 	StatusByHashes(ctx context.Context, hashes []string) (map[string]models.CloudDownloadStatus, error)
 	SetStatus(ctx context.Context, id int64, status, blockedReason, errorMessage string) error
 	Touch(ctx context.Context, id int64) error
@@ -613,8 +613,8 @@ func (s *CloudDownloadService) Get(ctx context.Context, id int64) (models.CloudD
 }
 
 // List returns a filtered page, decorated with explicit import summaries.
-func (s *CloudDownloadService) List(ctx context.Context, status string, page, pageSize int) ([]models.CloudDownloadTask, int, error) {
-	tasks, total, err := s.repo.List(ctx, status, page, pageSize)
+func (s *CloudDownloadService) List(ctx context.Context, filter models.CloudDownloadFilter, page, pageSize int) ([]models.CloudDownloadTask, int, error) {
+	tasks, total, err := s.repo.List(ctx, filter, page, pageSize)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -624,16 +624,9 @@ func (s *CloudDownloadService) List(ctx context.Context, status string, page, pa
 	return tasks, total, nil
 }
 
-// ListByBatch lists tasks bound to one batch ingest.
-func (s *CloudDownloadService) ListByBatch(ctx context.Context, status string, batchID uuid.UUID, page, pageSize int) ([]models.CloudDownloadTask, int, error) {
-	tasks, total, err := s.repo.ListByBatch(ctx, status, batchID, page, pageSize)
-	if err != nil {
-		return nil, 0, err
-	}
-	s.attachImportSummaries(ctx, tasks)
-	s.attachDramaImportSummaries(ctx, tasks)
-	s.attachFileDeletionSummaries(ctx, tasks)
-	return tasks, total, nil
+// SetArchived 只调整任务的列表归属，不触发下载、导入或文件清理。
+func (s *CloudDownloadService) SetArchived(ctx context.Context, ids []int64, archived bool) (int64, error) {
+	return s.repo.SetArchived(ctx, ids, archived)
 }
 
 func (s *CloudDownloadService) attachImportSummaries(ctx context.Context, tasks []models.CloudDownloadTask) {

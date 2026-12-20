@@ -146,7 +146,7 @@ func TestCloudVideoLifecycle(t *testing.T) {
         ('toolbox','ed2k','other','ed2k://other','completed','456',$2)`, f.Account, f.ID)
 	checkPlayback := func(linked bool) {
 		t.Helper()
-		tasks, _, err := c.List(ctx, "completed", 1, 10)
+		tasks, _, err := c.List(ctx, models.CloudDownloadFilter{Status: "completed"}, 1, 10)
 		check(err)
 		if len(tasks) != 2 || tasks[0].CloudPlaybackLinked || tasks[1].CloudPlaybackLinked != linked {
 			t.Fatalf("云盘播放关联应区分账号和转本地状态，期望关联=%t，实际任务=%+v", linked, tasks)

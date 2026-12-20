@@ -18,9 +18,12 @@ import (
 )
 
 type fakeBatchCloudDownloadService struct {
-	result models.CloudDownloadBatchResult
-	err    error
-	links  []string
+	result     models.CloudDownloadBatchResult
+	err        error
+	links      []string
+	filter     models.CloudDownloadFilter
+	archiveIDs []int64
+	archived   bool
 
 	ingestInput  models.CloudIngestBatchInput
 	ingestBatch  models.CloudIngestBatch
@@ -49,12 +52,14 @@ func (f *fakeBatchCloudDownloadService) ForceRetry(context.Context, int64) (mode
 	return models.CloudDownloadTask{}, f.err
 }
 
-func (f *fakeBatchCloudDownloadService) List(context.Context, string, int, int) ([]models.CloudDownloadTask, int, error) {
+func (f *fakeBatchCloudDownloadService) List(_ context.Context, filter models.CloudDownloadFilter, _, _ int) ([]models.CloudDownloadTask, int, error) {
+	f.filter = filter
 	return nil, 0, nil
 }
 
-func (f *fakeBatchCloudDownloadService) ListByBatch(context.Context, string, uuid.UUID, int, int) ([]models.CloudDownloadTask, int, error) {
-	return nil, 0, nil
+func (f *fakeBatchCloudDownloadService) SetArchived(_ context.Context, ids []int64, archived bool) (int64, error) {
+	f.archiveIDs, f.archived = ids, archived
+	return int64(len(ids)), f.err
 }
 
 func (f *fakeBatchCloudDownloadService) SubmitIngestBatch(_ context.Context, input models.CloudIngestBatchInput, _ *uuid.UUID) (models.CloudIngestBatch, models.CloudDownloadBatchResult, error) {
@@ -307,5 +312,44 @@ func TestAdminCloudDownloadRedownload(t *testing.T) {
 		if tc.code == 0 && !strings.Contains(rec.Body.String(), `"id":17`) {
 			t.Fatal(rec.Body.String())
 		}
+	}
+}
+
+func TestAdminCloudDownloadArchive(t *testing.T) {
+	fake := &fakeBatchCloudDownloadService{}
+	api := &API{cloudDownload: fake}
+	router := gin.New()
+	router.GET("/list", api.AdminCloudDownloadList)
+	router.POST("/batch", api.AdminCloudDownloadArchive)
+	for _, body := range []string{
+		`{"task_ids":[1]}`, `{"task_ids":[],"archived":true}`,
+		`{"task_ids":[1,-1],"archived":true}`,
+		`{"task_ids":[` + strings.Repeat("1,", 100) + `1],"archived":true}`,
+	} {
+		if rec := postBatch(t, router, body); decodeCloudImportEnvelope(t, rec).Code != 400 || fake.archiveIDs != nil {
+			t.Fatalf("归档参数校验失败 %s", rec.Body.String())
+		}
+	}
+	for _, archived := range []bool{true, false} {
+		body, err := json.Marshal(gin.H{"task_ids": []int64{7, 8}, "archived": archived})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := postBatch(t, router, string(body))
+		if decodeCloudImportEnvelope(t, rec).Code != 0 || len(fake.archiveIDs) != 2 || fake.archived != archived || !bytes.Contains(rec.Body.Bytes(), []byte(`"updated_count":2`)) {
+			t.Fatalf("归档操作失败 %s", rec.Body.String())
+		}
+	}
+	id := uuid.New()
+	list := func(query string) int {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/list"+query, nil))
+		return decodeCloudImportEnvelope(t, rec).Code
+	}
+	if list("?archived=true&status=failed&ingest_batch_id="+id.String()) != 0 || !fake.filter.Archived || fake.filter.Status != "failed" || fake.filter.IngestBatchID == nil || *fake.filter.IngestBatchID != id {
+		t.Fatalf("归档筛选未传递 %+v", fake.filter)
+	}
+	if list("") != 0 || fake.filter.Archived || list("?archived=invalid") != 400 {
+		t.Fatal("默认范围或非法归档参数处理不正确")
 	}
 }

@@ -77,7 +77,8 @@ SELECT
     t.created_at,
     t.updated_at,
     t.started_at,
-    t.finished_at
+    t.finished_at,
+    t.archived_at
 FROM cloud_download_tasks t
 LEFT JOIN collected_forum_posts p ON p.id = t.post_id`
 
@@ -117,6 +118,7 @@ func scanCloudDownload(row interface{ Scan(...any) error }) (models.CloudDownloa
 		&task.UpdatedAt,
 		&task.StartedAt,
 		&task.FinishedAt,
+		&task.ArchivedAt,
 	)
 	return task, err
 }
@@ -169,30 +171,36 @@ func (r *CloudDownloadRepository) GetByID(ctx context.Context, id int64) (models
 	return task, nil
 }
 
-// List returns a filtered page plus the total count.
-func (r *CloudDownloadRepository) List(ctx context.Context, status string, page, pageSize int) ([]models.CloudDownloadTask, int, error) {
-	return r.list(ctx, status, nil, page, pageSize)
+// SetArchived 只修改列表可见性，不刷新用于判断下载心跳的 updated_at。
+func (r *CloudDownloadRepository) SetArchived(ctx context.Context, ids []int64, archived bool) (int64, error) {
+	tag, err := r.pool.Exec(ctx, `
+UPDATE cloud_download_tasks
+SET archived_at = CASE WHEN $2 THEN now() ELSE NULL END
+WHERE id = ANY($1) AND (archived_at IS NOT NULL) <> $2`, ids, archived)
+	if err != nil {
+		return 0, fmt.Errorf("set cloud download archive: %w", err)
+	}
+	return tag.RowsAffected(), nil
 }
 
-// ListByBatch lists tasks bound to one batch ingest.
-func (r *CloudDownloadRepository) ListByBatch(ctx context.Context, status string, batchID uuid.UUID, page, pageSize int) ([]models.CloudDownloadTask, int, error) {
-	return r.list(ctx, status, &batchID, page, pageSize)
-}
-
-func (r *CloudDownloadRepository) list(ctx context.Context, status string, batchID *uuid.UUID, page, pageSize int) ([]models.CloudDownloadTask, int, error) {
+// List 返回当前或已归档任务，计数和分页共用过滤条件。
+func (r *CloudDownloadRepository) List(ctx context.Context, filter models.CloudDownloadFilter, page, pageSize int) ([]models.CloudDownloadTask, int, error) {
 	if page < 1 {
 		page = 1
 	}
 	if pageSize < 1 || pageSize > 100 {
 		pageSize = 20
 	}
-	where := "WHERE 1=1"
+	where := "WHERE t.archived_at IS NULL"
+	if filter.Archived {
+		where = "WHERE t.archived_at IS NOT NULL"
+	}
 	args := []any{}
-	if status != "" {
+	if status := filter.Status; status != "" {
 		args = append(args, status)
 		where += fmt.Sprintf(" AND t.status = $%d", len(args))
 	}
-	if batchID != nil {
+	if batchID := filter.IngestBatchID; batchID != nil {
 		args = append(args, *batchID)
 		where += fmt.Sprintf(" AND t.ingest_batch_id = $%d", len(args))
 	}

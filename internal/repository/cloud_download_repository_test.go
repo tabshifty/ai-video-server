@@ -8,6 +8,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"video-server/internal/models"
 )
 
 func cloudTestPool(t *testing.T) (context.Context, *pgxpool.Pool) {
@@ -130,6 +132,74 @@ UPDATE cloud_download_tasks SET status='failed' WHERE id=7;`)
 	for _, want := range []bool{true, false} {
 		if won, err := repo.ClaimDownloadTrigger(ctx, 7, &previous); err != nil || won != want {
 			t.Fatalf("claim: won=%v err=%v", won, err)
+		}
+	}
+}
+
+func TestCloudDownloadArchive(t *testing.T) {
+	ctx := context.Background()
+	pool := cloudVideoTestPool(t)
+	repo := NewCloudDownloadRepository(pool)
+	batch, err := NewCloudIngestBatchRepository(pool).Create(ctx, models.CloudIngestBatch{VideoType: "movie", TitleMode: "filename"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed := func(hash, status string, batchID *uuid.UUID) models.CloudDownloadTask {
+		t.Helper()
+		task, created, err := repo.CreateOrGet(ctx, models.CloudDownloadTask{
+			InfoHash: hash, SourceURL: "ed2k://" + hash, Protocol: "ed2k", Status: status, Source: "toolbox", IngestBatchID: batchID,
+		})
+		if err != nil || !created {
+			t.Fatalf("创建任务失败 %v", err)
+		}
+		return task
+	}
+	visible := seed("visible", "completed", &batch.ID)
+	done := seed("done", "completed", &batch.ID)
+	active := seed("active", "downloading", nil)
+	ids := []int64{done.ID, active.ID, done.ID}
+	for _, want := range []int64{2, 0} {
+		if n, err := repo.SetArchived(ctx, ids, true); err != nil || n != want {
+			t.Fatalf("归档变更数 %d，期望 %d，错误 %v", n, want, err)
+		}
+	}
+	for _, tc := range []struct {
+		filter      models.CloudDownloadFilter
+		page, total int
+		id          int64
+	}{
+		{models.CloudDownloadFilter{}, 1, 1, visible.ID},
+		{models.CloudDownloadFilter{Archived: true}, 1, 2, active.ID},
+		{models.CloudDownloadFilter{Archived: true}, 2, 2, done.ID},
+		{models.CloudDownloadFilter{Archived: true, Status: "completed", IngestBatchID: &batch.ID}, 1, 1, done.ID},
+		{models.CloudDownloadFilter{IngestBatchID: &batch.ID}, 1, 1, visible.ID},
+	} {
+		rows, total, err := repo.List(ctx, tc.filter, tc.page, 1)
+		if err != nil || total != tc.total || len(rows) != 1 || rows[0].ID != tc.id || (rows[0].ArchivedAt != nil) != tc.filter.Archived {
+			t.Fatalf("归档分页结果有误 %+v，数量 %d，错误 %v", tc, total, err)
+		}
+	}
+	statuses, err := repo.StatusByHashes(ctx, []string{"active", "done"})
+	if err != nil || statuses["active"].Status != "downloading" || statuses["done"].TaskID != done.ID {
+		t.Fatalf("归档影响云下载过滤 %v %v", statuses, err)
+	}
+	existing, created, err := repo.CreateOrGet(ctx, done)
+	if err != nil || created || existing.ID != done.ID || existing.ArchivedAt == nil {
+		t.Fatalf("重复提交未复用归档任务 %v", err)
+	}
+	pending, err := repo.ListUnfinished(ctx, 10)
+	if err != nil || len(pending) != 1 || pending[0].ID != active.ID || !pending[0].UpdatedAt.Equal(active.UpdatedAt) {
+		t.Fatalf("归档影响任务调度或心跳 %v", err)
+	}
+	if n, err := repo.SetArchived(ctx, ids, false); err != nil || n != 2 {
+		t.Fatalf("取消归档失败 %d %v", n, err)
+	}
+	if _, total, err := repo.List(ctx, models.CloudDownloadFilter{}, 1, 10); err != nil || total != 3 {
+		t.Fatalf("恢复后列表数量 %d %v", total, err)
+	}
+	for _, suffix := range []string{"down", "up"} {
+		if _, err := pool.Exec(ctx, readMigrationForTest(t, "0064_cloud_download_archive."+suffix+".sql")); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

@@ -24,8 +24,8 @@ type cloudDownloadService interface {
 	Retry(ctx context.Context, id int64) (models.CloudDownloadTask, error)
 	Redownload(ctx context.Context, id int64) (models.CloudDownloadTask, error)
 	ForceRetry(ctx context.Context, id int64) (models.CloudDownloadTask, error)
-	List(ctx context.Context, status string, page, pageSize int) ([]models.CloudDownloadTask, int, error)
-	ListByBatch(ctx context.Context, status string, batchID uuid.UUID, page, pageSize int) ([]models.CloudDownloadTask, int, error)
+	List(ctx context.Context, filter models.CloudDownloadFilter, page, pageSize int) ([]models.CloudDownloadTask, int, error)
+	SetArchived(ctx context.Context, ids []int64, archived bool) (int64, error)
 	StatusByHashes(ctx context.Context, hashes []string) (map[string]models.CloudDownloadStatus, error)
 	BrowserState(ctx context.Context) cloud.State
 	LoginQR(ctx context.Context) (string, error)
@@ -64,24 +64,44 @@ func (a *API) AdminCloudDownloadList(c *gin.Context) {
 	page := parsePage(c.Query("page"), 1)
 	pageSize := parsePageSize(c.Query("page_size"), 20)
 	status := strings.TrimSpace(c.Query("status"))
-	batchID, hasBatch, batchErr := parseOptionalUUID(c.Query("ingest_batch_id"))
+	batchID, _, batchErr := parseOptionalUUID(c.Query("ingest_batch_id"))
 	if batchErr != nil {
 		response.Error(c, 400, "ingest_batch_id 无效")
 		return
 	}
-	var items []models.CloudDownloadTask
-	var total int
-	var err error
-	if hasBatch {
-		items, total, err = a.cloudDownload.ListByBatch(c.Request.Context(), status, *batchID, page, pageSize)
-	} else {
-		items, total, err = a.cloudDownload.List(c.Request.Context(), status, page, pageSize)
+	archived, err := strconv.ParseBool(c.DefaultQuery("archived", "false"))
+	if err != nil {
+		response.Error(c, 400, "归档筛选参数无效")
+		return
 	}
+	filter := models.CloudDownloadFilter{Status: status, IngestBatchID: batchID, Archived: archived}
+	items, total, err := a.cloudDownload.List(c.Request.Context(), filter, page, pageSize)
 	if err != nil {
 		response.Error(c, 500, err.Error())
 		return
 	}
 	ok(c, gin.H{"items": items, "total_count": total, "page": page, "page_size": pageSize})
+}
+
+// AdminCloudDownloadArchive 批量归档或取消归档，重复提交不会反转状态。
+func (a *API) AdminCloudDownloadArchive(c *gin.Context) {
+	if !a.requireCloudDownload(c) {
+		return
+	}
+	var req struct {
+		TaskIDs  []int64 `json:"task_ids" binding:"required,min=1,max=100,dive,gt=0"`
+		Archived *bool   `json:"archived" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Error(c, 400, "请选择 1 至 100 个有效任务并指定归档状态")
+		return
+	}
+	updated, err := a.cloudDownload.SetArchived(c.Request.Context(), req.TaskIDs, *req.Archived)
+	if err != nil {
+		response.Error(c, 500, "更新云下载任务归档状态失败")
+		return
+	}
+	ok(c, gin.H{"updated_count": updated})
 }
 
 // AdminCloudDownloadCreate parses one link and schedules it.
