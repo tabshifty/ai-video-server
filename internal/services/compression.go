@@ -23,6 +23,19 @@ func frameRateChanged(src, out float64) bool {
 }
 
 func validatePlaybackFile(ctx context.Context, input, dst string, src, out ffmpeg.VideoProbe, opts ffmpeg.TranscodeOptions) error {
+	// 分片 MP4 可能只在头部声明前几个片段。只在输出偏长时读完整个源文件，
+	// 用实际轨道终点复核，不能拿输出自身的长度放宽校验。
+	if src.VideoFrames == 0 && strings.Contains(src.Format, "mp4") && out.Duration-src.Duration > math.Max(1, src.Duration*.01) {
+		full, err := ffmpeg.ProbePacketDurations(ctx, input)
+		if err != nil {
+			return fmt.Errorf("无法复核源文件时长，%w", err)
+		}
+		if full.VideoDuration > src.VideoDuration && full.VideoStart+full.VideoDuration > src.Duration {
+			src.VideoDuration = full.VideoDuration
+			src.AudioDuration = max(src.AudioDuration, full.AudioDuration)
+			src.Duration = max(full.VideoStart+full.VideoDuration, full.AudioStart+full.AudioDuration)
+		}
+	}
 	if frameRateChanged(src.FPS, out.FPS) {
 		var err error
 		src.VideoFrames, err = ffmpeg.VideoFrameCount(ctx, input, src)
@@ -373,6 +386,15 @@ func (s *TranscodeService) prepare(ctx context.Context, id uuid.UUID, input, typ
 		}
 		if err == nil {
 			err = validatePlaybackFile(ctx, input, dst, src, out, d.opts)
+			// TS 在拼接处可能把可解码的包标成损坏。转封装丢帧时只重试一次，
+			// 保留这些包后仍须通过原有校验，并严格解码完整成片。
+			if err != nil && ctx.Err() == nil && src.Format == "mpegts" && d.opts.CopyVideo && !d.opts.KeepTSPackets {
+				d.opts.KeepTSPackets = true
+				continue
+			}
+		}
+		if err == nil && d.opts.KeepTSPackets {
+			err = ffmpeg.CheckFullDecode(ctx, dst)
 		}
 		if err == nil {
 			err = ffmpeg.CheckSegments(ctx, dst, out)

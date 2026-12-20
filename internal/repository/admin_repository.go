@@ -891,18 +891,22 @@ updated_jobs AS (
         progress_percent = COALESCE(t.progress_percent, 0),
         progress_updated_at = NOW()
     FROM stale_jobs s
-    WHERE t.id = s.id
-    RETURNING t.video_id
+    WHERE t.id = s.id AND t.status = 'running'
+      AND (t.progress_updated_at IS NULL OR t.progress_updated_at <= $2)
+      AND (t.video_id IS NULL OR pg_try_advisory_xact_lock(hashtextextended(t.video_id::text, $5)))
+    RETURNING t.id, t.video_id
 ),
 updated_videos AS (
     UPDATE videos v
     SET status = 'failed',
         metadata = COALESCE(v.metadata, '{}'::jsonb) || jsonb_build_object('error', $4),
         updated_at = NOW()
-    WHERE v.id IN (SELECT video_id FROM updated_jobs WHERE video_id IS NOT NULL)
+    FROM updated_jobs j
+    WHERE v.id = j.video_id AND v.status = 'processing'
+      AND NOT EXISTS (SELECT 1 FROM transcoding_jobs newer WHERE newer.video_id = v.id AND newer.id > j.id)
 )
 SELECT COUNT(*) FROM updated_jobs
-`, startedBefore, progressBefore, limit, reason).Scan(&healed)
+`, startedBefore, progressBefore, limit, reason, videoFileLockNamespace).Scan(&healed)
 	if err != nil {
 		return 0, fmt.Errorf("heal stale running tasks: %w", err)
 	}

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -268,5 +269,56 @@ func TestStorageOrderUsesOnlyPlaybackSize(t *testing.T) {
 		if !strings.Contains(clause, part) {
 			t.Fatalf("缺少 %s，实际 %s", part, clause)
 		}
+	}
+}
+
+func TestHealStaleTranscodeProtectsPublishedAndActiveVideos(t *testing.T) {
+	ctx := context.Background()
+	pool := cloudVideoTestPool(t)
+	repo := NewVideoRepository(pool)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name, state, newer string
+		locked             bool
+		wantState, wantJob string
+	}{
+		{"旧任务晚于成片超时", "ready", "success", false, "ready", "failed"},
+		{"优化时保留原片", "ready", "", false, "ready", "failed"},
+		{"重试正在转码", "processing", "running", false, "processing", "failed"},
+		{"仍持有文件锁", "processing", "", true, "processing", "running"},
+		{"真正中断", "processing", "", false, "failed", "failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := uuid.New()
+			exec("INSERT INTO videos(id,title,type,status,original_path) VALUES($1,'测试','short',$2,'source.mp4')", id, tc.state)
+			defer exec("DELETE FROM videos WHERE id=$1", id)
+			exec("INSERT INTO transcoding_jobs(video_id,status,started_at) VALUES($1,'running',now()-interval '1 hour')", id)
+			if tc.newer != "" {
+				exec("INSERT INTO transcoding_jobs(video_id,status,started_at) VALUES($1,$2,now())", id, tc.newer)
+			}
+			if tc.locked {
+				release, err := repo.LockVideoFiles(ctx, id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer release()
+			}
+			before := time.Now().Add(-5 * time.Minute)
+			if _, err := repo.HealStaleRunningTranscodingJobs(ctx, before, before, 20, "超时"); err != nil {
+				t.Fatal(err)
+			}
+			var state, job string
+			if err := pool.QueryRow(ctx, "SELECT v.status,j.status FROM videos v JOIN transcoding_jobs j ON v.id=j.video_id WHERE v.id=$1 ORDER BY j.id LIMIT 1", id).Scan(&state, &job); err != nil {
+				t.Fatal(err)
+			}
+			if state != tc.wantState || job != tc.wantJob {
+				t.Fatalf("视频 %s，任务 %s", state, job)
+			}
+		})
 	}
 }

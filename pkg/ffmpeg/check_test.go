@@ -8,12 +8,17 @@ import (
 	"testing"
 )
 
-func TestCheckSegmentsAudioTail(t *testing.T) {
+func requireFFmpegTools(t *testing.T) {
+	t.Helper()
 	for _, tool := range []string{"ffmpeg", "ffprobe"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skip(err)
 		}
 	}
+}
+
+func TestCheckSegmentsAudioTail(t *testing.T) {
+	requireFFmpegTools(t)
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "tail.mp4")
 	data, err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=30:duration=4", "-f", "lavfi", "-i", "sine=frequency=440:duration=5.01", "-c:v", "libx264", "-c:a", "aac", path).CombinedOutput()
@@ -48,5 +53,32 @@ func TestVideoCheckPoints(t *testing.T) {
 	}
 	if pts := videoCheckPoints(VideoProbe{Duration: 4, VideoDuration: 1}); len(pts) != 1 || pts[0] != 0 {
 		t.Fatal(pts)
+	}
+}
+
+func TestCheckSegmentsDelayedAudio(t *testing.T) {
+	requireFFmpegTools(t)
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "delayed.mp4")
+	if out, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=size=160x90:duration=4", "-itsoffset", "1.5", "-f", "lavfi", "-i", "sine=duration=2", "-c:v", "libx264", "-c:a", "aac", path).CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	p, err := Probe(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = CheckSegments(ctx, path, p); err != nil {
+		t.Fatalf("延迟出现的音轨应能正常复核 %v", err)
+	}
+}
+
+func TestVideoFrameCountTransportStream(t *testing.T) {
+	requireFFmpegTools(t)
+	path := filepath.Join(t.TempDir(), "video.ts")
+	if out, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=size=160x90:duration=1:rate=25", "-c:v", "libx264", path).CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	if n, err := VideoFrameCount(context.Background(), path, VideoProbe{}); err != nil || n != 25 {
+		t.Fatalf("正片帧数 %d, %v", n, err)
 	}
 }

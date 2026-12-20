@@ -32,6 +32,7 @@ type VideoProbe struct {
 	AudioKbps     int
 	VideoDuration float64
 	VideoStart    float64 // 视频首帧相对容器起点的偏移，单位为秒。
+	AudioStart    float64 // 已选音轨相对容器起点的偏移，单位为秒。
 	AudioDuration float64
 	BitrateSource string
 	Compatibility PlaybackCompatibilityProbe
@@ -87,6 +88,7 @@ type SubtitleProbe struct {
 
 // TranscodeOptions controls video transcoding behavior.
 type TranscodeOptions struct {
+	KeepTSPackets               bool
 	CopyVideo, CopyAudio        bool
 	AudioKbps                   int
 	SampleStart, SampleDuration float64
@@ -140,9 +142,13 @@ func buildTranscodeVideoArgs(inputPath, outputPath string, profile TranscodeProf
 	if options.SampleDuration > 0 {
 		args = append(args, "-ss", fmt.Sprint(options.SampleStart), "-t", fmt.Sprint(options.SampleDuration))
 	}
+	packetFlags := "+discardcorrupt"
+	if options.CopyVideo && options.KeepTSPackets {
+		packetFlags = "-discardcorrupt"
+	}
 	args = append(args,
 		"-max_error_rate", "1.0",
-		"-fflags", "+discardcorrupt",
+		"-fflags", packetFlags,
 		"-err_detect", "ignore_err",
 		// 丢弃音频参数突变帧，避免损坏的 AAC 触发无法完成的声道重采样。
 		dropChanged, "1",
@@ -410,12 +416,24 @@ func ThumbnailAt(ctx context.Context, inputPath, outputPath string, atSeconds fl
 
 // Probe reads media metadata via ffprobe JSON output.
 func Probe(ctx context.Context, inputPath string) (VideoProbe, error) {
-	cmd := exec.CommandContext(ctx, "ffprobe",
+	return probeMedia(ctx, inputPath, false)
+}
+
+// ProbePacketDurations 读至文件末尾，复核分片 MP4 在头部低估的轨道时长。
+func ProbePacketDurations(ctx context.Context, inputPath string) (VideoProbe, error) {
+	return probeMedia(ctx, inputPath, true)
+}
+
+func probeMedia(ctx context.Context, inputPath string, countPackets bool) (VideoProbe, error) {
+	args := []string{
 		"-v", "error",
 		"-show_entries", "stream=codec_type,width,height,codec_name,bit_rate,channels,duration,start_time,avg_frame_rate,nb_frames,codec_tag_string,profile,pix_fmt,color_transfer,color_primaries,color_space:stream_disposition=attached_pic,timed_thumbnails,still_image:stream_side_data=side_data_type,rotation,crop_left,crop_right,crop_top,crop_bottom,dv_profile,dv_level,dv_bl_signal_compatibility_id:format=duration,start_time,bit_rate,format_name:format_tags=major_brand",
 		"-of", "json",
-		inputPath,
-	)
+	}
+	if countPackets {
+		args = append(args, "-count_packets")
+	}
+	cmd := exec.CommandContext(ctx, "ffprobe", append(args, inputPath)...)
 	out, err := cmd.Output()
 	if err != nil {
 		return VideoProbe{}, fmt.Errorf("ffprobe failed: %w", err)
@@ -474,6 +492,7 @@ func parseProbeOutput(raw []byte) (VideoProbe, error) {
 	}
 	probe := VideoProbe{Compatibility: compat, Format: payload.Format.Name, MajorBrand: strings.TrimSpace(payload.Format.Tags.MajorBrand), BitrateSource: "unknown"}
 	remaining := parseBitrateBits(payload.Format.BitRate)
+	base, formatErr := strconv.ParseFloat(payload.Format.StartTime, 64)
 	found := false
 	for _, stream := range payload.Streams {
 		switch strings.TrimSpace(stream.CodecType) {
@@ -490,7 +509,6 @@ func parseProbeOutput(raw []byte) (VideoProbe, error) {
 			probe.VideoFrames, _ = strconv.ParseInt(stream.Frames, 10, 64)
 			probe.VideoDuration, _ = strconv.ParseFloat(stream.Duration, 64)
 			start, videoErr := strconv.ParseFloat(stream.StartTime, 64)
-			base, formatErr := strconv.ParseFloat(payload.Format.StartTime, 64)
 			if videoErr == nil && formatErr == nil && start > base {
 				probe.VideoStart = start - base
 			}
@@ -534,6 +552,9 @@ func parseProbeOutput(raw []byte) (VideoProbe, error) {
 				probe.AudioCodec = codec
 				probe.AudioKbps = int(bits / 1000)
 				probe.AudioDuration, _ = strconv.ParseFloat(stream.Duration, 64)
+				if start, err := strconv.ParseFloat(stream.StartTime, 64); err == nil && formatErr == nil && start > base {
+					probe.AudioStart = start - base
+				}
 				probe.AudioChannels = stream.Channels
 			}
 		default:

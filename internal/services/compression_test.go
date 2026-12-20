@@ -563,12 +563,17 @@ func TestPlaybackRejectsShortenedVideoTrack(t *testing.T) {
 	}
 }
 
-func TestVariableFrameRateRemux(t *testing.T) {
+func requireFFmpegTools(t *testing.T) {
+	t.Helper()
 	for _, tool := range []string{"ffmpeg", "ffprobe"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skip(err)
 		}
 	}
+}
+
+func TestVariableFrameRateRemux(t *testing.T) {
+	requireFFmpegTools(t)
 	root := t.TempDir()
 	src := filepath.Join(root, "variable.mkv")
 	// 前两秒 30 fps，后两秒 10 fps。MKV 仍报告 30 fps，转封装后 MP4 按整片计算。
@@ -657,5 +662,63 @@ echo '{"streams":[{"codec_type":"video","codec_name":"hevc","width":1920,"height
 	uncropped := ffmpeg.VideoProbe{Width: 1440, Height: 1920, Duration: 2.95}
 	if validatePlayback(uncropped, out, d.opts) == nil || validatePlayback(src, uncropped, d.opts) == nil {
 		t.Fatal("不能放过无裁剪标记的等比缩小或丢失裁剪的输出")
+	}
+}
+
+func TestPlaybackRechecksUnderreportedMP4Duration(t *testing.T) {
+	requireFFmpegTools(t)
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "fragmented.mp4")
+	if data, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=size=160x90:rate=25:duration=5", "-c:v", "libx264", "-movflags", "+empty_moov+frag_keyframe", path).CombinedOutput(); err != nil {
+		t.Fatal(err, string(data))
+	}
+	actual, err := ffmpeg.Probe(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := actual
+	src.Duration, src.VideoDuration, src.VideoFrames = 3, 3, 0
+	if err := validatePlaybackFile(ctx, path, "", src, actual, ffmpeg.TranscodeOptions{}); err != nil {
+		t.Errorf("可从源包验证的尾段不应被拒绝 %v", err)
+	}
+	for _, duration := range []float64{1, 8} {
+		out := actual
+		out.Duration, out.VideoDuration = duration, duration
+		if err := validatePlaybackFile(ctx, path, "", src, out, ffmpeg.TranscodeOptions{}); err == nil {
+			t.Fatalf("放过时长异常的成片 %v", duration)
+		}
+	}
+}
+
+func TestRemuxTransportStreamContinuityGaps(t *testing.T) {
+	requireFFmpegTools(t)
+	root := t.TempDir()
+	path := filepath.Join(root, "video.ts")
+	// 仅打断 TS 计数器，保留所有视频负载，模拟拼接时错误标记的完整帧。
+	data, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=1.6", "-c:v", "libx264", "-bf", "0", "-streamid", "0:256", "-f", "mpegts", "-").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	frames := 0
+	for i := 0; i+188 <= len(data); i += 188 {
+		if data[i+1]&31 != 1 || data[i+2] != 0 {
+			continue
+		}
+		if data[i+1]&64 != 0 {
+			frames++
+		}
+		data[i+3] = data[i+3]&0xf0 | (data[i+3]+byte((frames-1)/3))&15
+	}
+	if err = os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	result, err := NewTranscodeService(root).Process(ctx, uuid.New(), path, "short", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := ffmpeg.Probe(ctx, result.TranscodedPath)
+	if err != nil || out.VideoFrames != 16 {
+		t.Fatalf("拼接处出现丢帧，输出 %d 帧，%v", out.VideoFrames, err)
 	}
 }

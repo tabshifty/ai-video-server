@@ -15,10 +15,12 @@ import (
 // ErrVideoMutationBusy indicates another process owns this video's files.
 var ErrVideoMutationBusy = errors.New("视频文件正在处理，请稍后重试")
 
+const videoFileLockNamespace int64 = 49349
+
 // LockVideoFiles holds a PostgreSQL session lock through all file operations.
 // The returned release function must always be called.
 func (r *VideoRepository) LockVideoFiles(ctx context.Context, id uuid.UUID) (func(), error) {
-	return r.lockRotationSession(ctx, id, 49349)
+	return r.lockRotationSession(ctx, id, videoFileLockNamespace)
 }
 
 // LockRotationBatch keeps concurrent coordinators from advancing the same item.

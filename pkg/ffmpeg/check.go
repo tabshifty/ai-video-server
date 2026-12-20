@@ -2,10 +2,10 @@ package ffmpeg
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"os/exec"
-	"strconv"
 	"strings"
 )
 
@@ -15,15 +15,20 @@ func VideoFrameCount(ctx context.Context, path string, p VideoProbe) (int64, err
 		return p.VideoFrames, nil
 	}
 	data, err := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-select_streams", "V:0",
-		"-count_frames", "-show_entries", "stream=nb_read_frames", "-of", "default=nw=1:nk=1", path).Output()
+		"-count_frames", "-show_entries", "stream=nb_read_frames", "-of", "json", path).Output()
 	if err != nil {
 		return 0, fmt.Errorf("ffprobe 执行失败，%w", err)
 	}
-	n, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
-	if err != nil || n <= 0 {
+	// MPEG-TS 还会在 programs 中重复列出相同的流，只读取顶层正片。
+	var result struct {
+		Streams []struct {
+			Frames int64 `json:"nb_read_frames,string"`
+		} `json:"streams"`
+	}
+	if json.Unmarshal(data, &result) != nil || len(result.Streams) != 1 || result.Streams[0].Frames <= 0 {
 		return 0, fmt.Errorf("ffprobe 未返回有效帧数")
 	}
-	return n, nil
+	return result.Streams[0].Frames, nil
 }
 
 // -ss 以容器起点为零。音轨可能长于正片，不能把音轨尾声当作缺帧。
@@ -39,6 +44,15 @@ func videoCheckPoints(p VideoProbe) []float64 {
 		return []float64{start}
 	}
 	return []float64{start, start + duration/2, start + duration - 1}
+}
+
+// CheckFullDecode 对保留了可疑数据包的转封装成片执行整片严格解码。
+func CheckFullDecode(ctx context.Context, path string) error {
+	if err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-xerror", "-i", path,
+		"-map", "0:V:0", "-map", "0:a:0?", "-f", "null", "-").Run(); err != nil {
+		return fmt.Errorf("转封装成片完整解码失败，%w", err)
+	}
+	return nil
 }
 
 // CheckSegments 要求实际解出帧。仅检查进程退出码会漏掉空片段。
@@ -58,6 +72,14 @@ func CheckSegments(ctx context.Context, path string, p VideoProbe) error {
 			return fmt.Errorf("播放文件 %.2f 秒处没有视频帧", at)
 		}
 		if p.AudioTrackCount > 0 && i == 0 && !strings.Contains(frames, "\n1,") {
+			// 有些录制文件在画面出现数秒后才开始录音。按实际音轨起点单独验证。
+			if p.AudioStart > at && p.AudioStart < p.Duration {
+				audio, err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-xerror", "-ss", fmt.Sprintf("%.3f", p.AudioStart),
+					"-i", path, "-t", "0.6", "-map", "0:a:0", "-f", "framehash", "-hash", "adler32", "-").Output()
+				if err == nil && strings.Contains(string(audio), "\n0,") {
+					continue
+				}
+			}
 			return fmt.Errorf("播放文件没有可解码的音频帧")
 		}
 	}
