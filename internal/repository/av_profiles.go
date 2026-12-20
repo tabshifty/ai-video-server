@@ -20,7 +20,7 @@ func (r *VideoRepository) AVFilename(ctx context.Context, id uuid.UUID) (string,
 }
 
 func (r *VideoRepository) AVMatches(ctx context.Context, code string) ([]models.AVProfile, error) {
-	rows, err := r.pool.Query(ctx, `SELECT id,code,content FROM av_profiles WHERE code=$1 ORDER BY id`, code)
+	rows, err := r.pool.Query(ctx, `SELECT id,code,revision,content FROM av_profiles WHERE code=$1 ORDER BY id`, code)
 	if err != nil {
 		return nil, err
 	}
@@ -28,7 +28,7 @@ func (r *VideoRepository) AVMatches(ctx context.Context, code string) ([]models.
 	var out []models.AVProfile
 	for rows.Next() {
 		var p models.AVProfile
-		if err = rows.Scan(&p.ID, &p.Code, &p.AVContent); err != nil {
+		if err = rows.Scan(&p.ID, &p.Code, &p.Revision, &p.AVContent); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -47,16 +47,29 @@ func (r *VideoRepository) LinkAVOriginal(ctx context.Context, video uuid.UUID, c
 		return id, err
 	}
 	defer tx.Rollback(ctx)
-	var current uuid.UUID
-	err = tx.QueryRow(ctx, `SELECT COALESCE((SELECT profile_id FROM av_bindings WHERE video_id=v.id),'00000000-0000-0000-0000-000000000000') FROM videos v WHERE id=$1 AND type='av' AND status='ready' FOR UPDATE`, video).Scan(&current)
+	id, err = linkAVTx(ctx, tx, video, code, id, separate, original, false)
 	if err != nil {
 		return id, err
 	}
-	var active bool
-	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM av_jobs WHERE video_id=$1 AND state IN ('等待','执行中'))`, video).Scan(&active); err != nil {
+	return id, tx.Commit(ctx)
+}
+
+func linkAVTx(ctx context.Context, tx pgx.Tx, video uuid.UUID, code string, id uuid.UUID, separate bool, original string, requireUnbound bool) (uuid.UUID, error) {
+	// 等待并发关联操作提交后，用下一条语句读取最新绑定。
+	var locked uuid.UUID
+	err := tx.QueryRow(ctx, `SELECT id FROM videos WHERE id=$1 AND type='av' AND status='ready' FOR UPDATE`, video).Scan(&locked)
+	if err != nil {
 		return id, err
 	}
-	if active && (separate || id != uuid.Nil || code == "") {
+	var bound, active bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM av_bindings WHERE video_id=$1),
+ EXISTS(SELECT FROM av_jobs WHERE video_id=$1 AND state IN ('等待','执行中'))`, video).Scan(&bound, &active); err != nil {
+		return id, err
+	}
+	if requireUnbound && bound {
+		return id, errors.New("视频关联已变化，请重新核对")
+	}
+	if active && (requireUnbound || separate || id != uuid.Nil || code == "") {
 		return id, errors.New("任务执行中，请稍后调整关联")
 	}
 	if code == "" {
@@ -71,7 +84,7 @@ func (r *VideoRepository) LinkAVOriginal(ctx context.Context, video uuid.UUID, c
 				if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM av_profiles WHERE code=$1)`, code).Scan(&exists); err != nil {
 					return id, err
 				}
-				if current != uuid.Nil || exists {
+				if bound || exists {
 					return id, errors.New("已有同号资料，请核对发行后选择关联")
 				}
 			}
@@ -91,7 +104,35 @@ func (r *VideoRepository) LinkAVOriginal(ctx context.Context, video uuid.UUID, c
 			return id, err
 		}
 	}
-	return id, tx.Commit(ctx)
+	return id, nil
+}
+
+// 首次确认候选时，将发行关联与内容更新一起提交，修订冲突不能留下空关联。
+func (r *VideoRepository) SaveAVSelection(ctx context.Context, video uuid.UUID, unbound, separate bool, p models.AVProfile) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if unbound {
+		if p.ID == uuid.Nil {
+			p.Revision = 1
+		}
+		p.ID, err = linkAVTx(ctx, tx, video, p.Code, p.ID, separate, p.OriginalCode, true)
+		if err != nil {
+			return err
+		}
+	} else {
+		var current uuid.UUID
+		if err = tx.QueryRow(ctx, `SELECT b.profile_id FROM videos v JOIN av_bindings b ON b.video_id=v.id
+ WHERE v.id=$1 AND v.type='av' AND v.status='ready' FOR UPDATE OF v,b`, video).Scan(&current); err != nil || current != p.ID {
+			return errors.New("视频关联已变化，请重新核对")
+		}
+	}
+	if err = saveAVContent(ctx, tx, p); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (r *VideoRepository) AVProfile(ctx context.Context, video uuid.UUID) (models.AVProfile, error) {
@@ -120,7 +161,11 @@ func (r *VideoRepository) AVProfile(ctx context.Context, video uuid.UUID) (model
 }
 
 func (r *VideoRepository) SaveAV(ctx context.Context, p models.AVProfile) error {
-	tag, err := r.pool.Exec(ctx, `UPDATE av_profiles SET content=$3,revision=revision+1 WHERE id=$1 AND revision=$2`, p.ID, p.Revision, p.AVContent)
+	return saveAVContent(ctx, r.pool, p)
+}
+
+func saveAVContent(ctx context.Context, db execer, p models.AVProfile) error {
+	tag, err := db.Exec(ctx, `UPDATE av_profiles SET content=$3,revision=revision+1 WHERE id=$1 AND revision=$2`, p.ID, p.Revision, p.AVContent)
 	if err == nil && tag.RowsAffected() != 1 {
 		return errors.New("共享资料已变化，请刷新后再试")
 	}

@@ -260,6 +260,100 @@ func TestAVCloudProfileJob(t *testing.T) {
 	if detail.AV["tags"] != "新增标签" || detail.AV["actors"] != "演员乙" {
 		t.Fatal("详情未读到补抓结果", detail.AV)
 	}
+	t.Run("云端手动刮削直接保存到发行", func(t *testing.T) {
+		check := func(err error) {
+			t.Helper()
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.ID, f.Name = "78901", "avfan09.com@SONE-573_restored_wm.mp4"
+		video, _, err := r.AddCloudVideo(ctx, nil, f, in, 0)
+		check(err)
+		ok.searchResult = []avScrapeCandidate{{Source: "javdb", Code: "SONE-573", Title: "候选标题", Actors: []string{"甲", "乙"}, Raw: map[string]any{"studio": "片商"}}}
+		svc.avProvider = &staticAVCrawlerProvider{crawlers: []avCrawler{ok}}
+		result, err := svc.PreviewAVSearch(ctx, "SONE-573", AVPreviewOptions{SiteSource: "javdb", BypassCache: true, ForSelection: true})
+		check(err)
+		if len(result.Candidates) != 1 {
+			t.Fatal("缺少候选")
+		}
+		key := asString(AVPreviewView(result.Candidates)[0]["selection_key"])
+		if key == "" {
+			t.Fatal("缺少预览标识")
+		}
+		selection := AVSelection{Key: key, Code: "SONE-573", Fields: map[string]string{"title": "人工修改"}}
+		for _, invalid := range []AVSelection{{Code: "SONE-573", Key: "expired"}, {Code: "ABC-001", Key: key}} {
+			if _, err = svc.AdoptAVSelection(ctx, r, video, models.AVProfile{}, invalid); err == nil {
+				t.Fatal("不能采用过期或异号的候选")
+			}
+		}
+		_, err = svc.AdoptAVSelection(ctx, r, video, models.AVProfile{}, selection)
+		check(err)
+		saved, err := r.AVProfile(ctx, video)
+		check(err)
+		if saved.Fields["actors"] != "甲、乙" || saved.Fields["title"] != "人工修改" || saved.Sources["title"] != "手动" || saved.Fields["studio"] != "片商" {
+			t.Fatal(saved)
+		}
+		d, err := r.AdminVideoDetail(ctx, video)
+		check(err)
+		if !d.CloudOnly || d.Title != "手填标题" || d.Status != "ready" {
+			t.Fatal("改变了播放或基本信息")
+		}
+		saved.Locks = map[string]bool{"studio": true}
+		saved.Fields["studio"] = "锁定片商"
+		check(r.SaveAV(ctx, saved))
+		selection.Fields = map[string]string{"overview": "手填简介"}
+		if _, err = svc.AdoptAVSelection(ctx, r, video, saved, selection); err == nil {
+			t.Fatal("应拒绝过期修订")
+		}
+		saved, err = r.AVProfile(ctx, video)
+		check(err)
+		_, err = svc.AdoptAVSelection(ctx, r, video, saved, selection)
+		check(err)
+		saved, err = r.AVProfile(ctx, video)
+		check(err)
+		if saved.Fields["title"] != "人工修改" || saved.Fields["studio"] != "锁定片商" || saved.Fields["overview"] != "手填简介" {
+			t.Fatal(saved.Fields)
+		}
+		f.ID = "78902"
+		second, _, err := r.AddCloudVideo(ctx, nil, f, in, 0)
+		check(err)
+		if _, err = svc.AdoptAVSelection(ctx, r, second, models.AVProfile{}, selection); err == nil {
+			t.Fatal("不能自动关联合并同号发行")
+		}
+		stale := saved
+		stale.Revision--
+		if err = r.SaveAVSelection(ctx, second, true, false, stale); err == nil {
+			t.Fatal("修订过期时不能绑定")
+		}
+		empty, err := r.AVProfile(ctx, second)
+		check(err)
+		if empty.ID != uuid.Nil {
+			t.Fatal("失败后不能留下关联")
+		}
+		selection.Target, selection.TargetRevision = saved.ID, saved.Revision
+		_, err = svc.AdoptAVSelection(ctx, r, second, empty, selection)
+		check(err)
+		linked, err := r.AVProfile(ctx, second)
+		check(err)
+		if linked.ID != saved.ID {
+			t.Fatal("未关联已确认的同号发行")
+		}
+		selection.Target, selection.Separate = uuid.Nil, true
+		if _, err = svc.AdoptAVSelection(ctx, r, second, empty, selection); err == nil {
+			t.Fatal("不得覆盖并发建立的关联")
+		}
+		f.ID = "78903"
+		third, _, err := r.AddCloudVideo(ctx, nil, f, in, 0)
+		check(err)
+		_, err = svc.AdoptAVSelection(ctx, r, third, empty, selection)
+		check(err)
+		independent, err := r.AVProfile(ctx, third)
+		check(err)
+		if independent.ID == saved.ID || independent.ID == uuid.Nil {
+			t.Fatal("未建立独立发行")
+		}
+	})
 	down, e := os.ReadFile("../../migrations/0062_av_profiles.down.sql")
 	check(e)
 	exec(string(down))

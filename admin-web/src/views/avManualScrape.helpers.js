@@ -110,3 +110,29 @@ function normalizePosterCropMode(value) {
   const mode = normalizeText(value)
   return AV_POSTER_CROP_MODE_OPTIONS.includes(mode) ? mode : 'portrait_center'
 }
+
+export function usesAVProfile(video, profile) {
+  return video?.type === 'av' && video.status === 'ready' &&
+    Boolean(video.cloud_only || video.metadata?.source === 'cloud_drive' || profile?.revision)
+}
+
+export function buildAVSelectionPayload(data, choice, candidate, edit) {
+  const { profile, matches } = data
+  const target = matches?.find(item => item.id === choice)
+  const fields = {}
+  for (const key of ['title', 'overview', 'release_date']) {
+    const value = normalizeText(edit[key])
+    if (value !== normalizeText(candidate?.[key])) fields[key] = value
+  }
+  return {
+    action: 'adopt',
+    profile: profile.id,
+    revision: profile.revision,
+    code: data.original_code || data.code,
+    selection_key: candidate?.selection_key || '',
+    target: target?.id,
+    target_revision: target?.revision,
+    separate: choice === 'new',
+    fields
+  }
+}

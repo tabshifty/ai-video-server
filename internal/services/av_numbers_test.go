@@ -8,6 +8,9 @@ import (
 
 func TestAVNumberOriginalAndProfileKey(t *testing.T) {
 	for _, tc := range []struct{ input, original, key string }{
+		{"avfan09.com@SONE-573_restored_wm.mp4", "SONE-573", "SONE-573"},
+		{"avfan09.com@ABC-123_XYZ-456.mp4", "", ""},
+		{"ABC-123@XYZ-456.mp4", "", ""},
 		{"ABC-001_2024-03-10.1080p.mp4", "ABC-001", "ABC-1"},
 		{"X-Art_24_02_29_1080p.mp4", "X-ART_24_02_29", "X-ART.2024.02.29"},
 		{"X-Art_2024_02_29_1080p.mp4", "X-ART_2024_02_29", "X-ART.2024.02.29"},

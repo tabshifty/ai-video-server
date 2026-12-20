@@ -21,6 +21,7 @@ type avScraperConfigStore interface {
 }
 
 type AVPreviewOptions struct {
+	ForSelection bool
 	BypassCache  bool
 	SiteCategory string
 	SiteSource   string

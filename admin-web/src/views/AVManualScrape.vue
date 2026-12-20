@@ -23,7 +23,9 @@ import {
   AV_SITE_OPTIONS,
   buildAVManualScrapeConfirmPayload,
   buildAVManualScrapePreviewPayload,
-  buildAVScrapeConfigPayload
+  buildAVScrapeConfigPayload,
+  usesAVProfile,
+  buildAVSelectionPayload
 } from './avManualScrape.helpers'
 
 const route = useRoute()
@@ -96,17 +98,67 @@ const prettyMetadata = computed(() => JSON.stringify(selectedCandidate.value?.me
 onMounted(async () => {
   applyAVManualScrapeRouteQuery(form, edit, route.query)
   manualEntry.value = !!edit.external_id
-  if (!form.video_id) {
-    await loadConfig()
+  await loadConfig()
+})
+
+const target = ref(null)
+const targetLoading = ref(false)
+const targetError = ref('')
+const profileCode = ref('')
+const saveReview = ref(null)
+const choice = ref('')
+const shared = computed(() => usesAVProfile(target.value?.video, target.value?.profile))
+const needsChoice = computed(() => !saveReview.value?.profile.revision && !!saveReview.value?.matches?.length)
+const profileEndpoint = computed(() => '/admin/av-scrape/profiles/' + form.video_id.trim())
+const canSave = computed(() => !!target.value && !targetLoading.value && !previewLoading.value &&
+  (shared.value ? !!profileCode.value.trim() : !!edit.external_id.trim()))
+
+watch(() => form.video_id.trim(), async (id, previous, cleanup) => {
+  // 可以先查候选再指定视频，但切换已选视频时不能沿用上一个视频的候选。
+  if (previous && target.value) {
+    candidates.value = []
+    selectedIndex.value = -1
+    manualEntry.value = false
+    previewState.value = 'idle'
+    syncEditFromCandidate(null)
+    form.title = ''
+    form.site_category = ''
+    form.site_source = ''
+  }
+  target.value = null
+  targetError.value = ''
+  saveReview.value = null
+  targetLoading.value = false
+  if (!id) return
+  if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)) {
+    targetError.value = '请填写完整的视频 ID'
     return
   }
-  previewLoading.value = true
+  const controller = new AbortController()
+  const { signal } = controller
+  cleanup(() => controller.abort())
+  targetLoading.value = true
   try {
-    await Promise.all([loadConfig(), loadPendingPreviewFromVideo()])
-    if (selectedCandidate.value) manualEntry.value = false
+    const video = await getAdminVideoDetail(id, signal)
+    if (signal.aborted) return
+    if (video.type !== 'av') throw new Error('请选择 AV 类型的视频')
+    if (video.status === 'cloud_pending') throw new Error('请先关联 115 播放源')
+    const data = video.status === 'ready' ? await request.get(profileEndpoint.value, { signal }) : null
+    if (signal.aborted) return
+    target.value = { video, ...data }
+    if (shared.value && !selectedCandidate.value && (!form.title || form.title === route.query.title)) {
+      form.title = data.original_code || data.code || form.title || video.title
+    }
+    if (!selectedCandidate.value && video.status === 'av_scrape_pending') loadPendingPreviewFromVideo(video)
+  } catch (error) {
+    if (!signal.aborted) targetError.value = extractErrorMessage(error, '读取目标视频失败')
   } finally {
-    previewLoading.value = false
+    if (!signal.aborted) targetLoading.value = false
   }
+})
+
+watch([target, selectedCandidate], ([data, item]) => {
+  profileCode.value = item?.av_code || data?.original_code || data?.code || ''
 })
 
 function extractErrorMessage(error, fallback) {
@@ -144,26 +196,16 @@ watch(selectedCandidate,async (item,_,cleanup)=>{
   } catch { /* 海报不可用时仍能确认文字资料 */ }
 })
 
-async function loadPendingPreviewFromVideo() {
-  try {
-    const video = await getAdminVideoDetail(form.video_id)
-    const metadata = video?.metadata && typeof video.metadata === 'object' ? video.metadata : {}
-    if (video?.status !== 'av_scrape_pending' || !Array.isArray(metadata.scrape_preview)) {
-      return
-    }
-    if (!form.title) {
-      form.title = video.title || ''
-    }
-    if (!form.site_category && typeof metadata.site_category === 'string') {
-      form.site_category = metadata.site_category
-    }
-    candidates.value = metadata.scrape_preview
-    if (candidates.value.length > 0) {
-      selectedIndex.value = 0
-      syncEditFromCandidate(candidates.value[0])
-    }
-  } catch (error) {
-    ElMessage.error(extractErrorMessage(error, '加载待确认候选失败'))
+function loadPendingPreviewFromVideo(video) {
+  const metadata = video.metadata || {}
+  if (!Array.isArray(metadata.scrape_preview)) return
+  if (!form.title) form.title = video.title || ''
+  if (!form.site_category) form.site_category = metadata.site_category || ''
+  candidates.value = metadata.scrape_preview
+  if (candidates.value.length) {
+    manualEntry.value = false
+    selectedIndex.value = 0
+    syncEditFromCandidate(candidates.value[0])
   }
 }
 
@@ -229,7 +271,7 @@ function chooseCandidate(item, index) {
 }
 
 async function doPreview() {
-  if (!canPreview.value || previewLoading.value || saveLoading.value) return
+  if (!canPreview.value || targetLoading.value || previewLoading.value || saveLoading.value) return
   previewLoading.value = true
   recommendedSource.value = ''
   usedSource.value = ''
@@ -264,21 +306,43 @@ async function doPreview() {
 }
 
 async function doSave() {
-  if (!form.video_id.trim()) {
-    videoInput.value?.focus()
-    ElMessage.warning('请先填写视频 ID')
-    return
-  }
-  if (!edit.external_id.trim()) {
-    ElMessage.warning('请填写 AVID')
-    return
-  }
+  if (!canSave.value || saveLoading.value) return
   saveLoading.value = true
   try {
+    if (shared.value) {
+      if (selectedCandidate.value && !selectedCandidate.value.selection_key) {
+        throw new Error('请重新查询预览，再保存到 AV 资料')
+      }
+      const data = await request.get(profileEndpoint.value, { params: { code: profileCode.value } })
+      if (!data.code) throw new Error('请填写唯一有效的发行番号')
+      if (data.profile.revision && data.profile.code !== data.code) {
+        throw new Error('当前视频已关联 ' + data.profile.code + '，请先核对发行番号')
+      }
+      choice.value = ''
+      saveReview.value = data
+      return
+    }
     await avScrapeConfirm(buildAVManualScrapeConfirmPayload(form, edit))
     ElMessage.success('AV 刮削结果已保存')
   } catch (error) {
     ElMessage.error(extractErrorMessage(error, '保存 AV 刮削结果失败'))
+  } finally {
+    saveLoading.value = false
+  }
+}
+
+async function confirmProfile() {
+  if (saveLoading.value || !saveReview.value || (needsChoice.value && !choice.value)) return
+  saveLoading.value = true
+  try {
+    const body = buildAVSelectionPayload(saveReview.value, choice.value, selectedCandidate.value, edit)
+    const result = await request.post(profileEndpoint.value, body, { timeout: 90000 })
+    if (result.warning) ElMessage.warning('AV 资料已保存，' + result.warning)
+    else ElMessage.success('已保存到视频管理的 AV 资料')
+    saveReview.value = null
+  } catch (error) {
+    ElMessage.error(extractErrorMessage(error, '保存 AV 资料失败'))
+    saveReview.value = null
   } finally {
     saveLoading.value = false
   }
@@ -305,8 +369,11 @@ async function doSave() {
             <el-form-item label="视频 ID（保存时必填）">
               <el-input ref="videoInput" v-model="form.video_id" placeholder="输入目标视频 ID" clearable @keyup.enter="doPreview" />
             </el-form-item>
-            <el-button type="primary" :icon="Search" :loading="previewLoading" :disabled="saveLoading || !canPreview" @click="doPreview">查询预览</el-button>
+            <el-button type="primary" :icon="Search" :loading="previewLoading" :disabled="targetLoading || saveLoading || !canPreview" @click="doPreview">查询预览</el-button>
           </div>
+          <p v-if="targetLoading" class="hint" role="status">正在读取目标视频…</p>
+          <p v-else-if="targetError" class="review-note" role="alert">{{ targetError }}</p>
+          <p v-else-if="target" class="hint">目标视频 · {{ target.video.title }} · {{ shared ? '保存到 AV 资料' : '覆盖视频刮削资料' }}</p>
           <details v-if="filename" class="hint">
             <summary>查看原始输入<span v-if="bindingKey"> · 关联键 {{ bindingKey }}</span></summary>
             {{ filename }}
@@ -396,7 +463,7 @@ async function doSave() {
 
         <SectionCard class="save-panel" :class="{ 'manual-entry': !selectedCandidate }">
           <template #title><span class="step">{{ selectedCandidate ? 3 : 2 }}</span>{{ selectedCandidate ? '核对并保存' : '手动填写资料' }}</template>
-          <template #description>保存会覆盖目标视频的刮削资料，请先核对视频 ID 和影片信息。</template>
+          <template #description>{{ shared ? '与视频编辑共用 AV 资料。保留基本信息、播放来源、已有封面、手填和锁定字段。' : '保存会覆盖目标视频的刮削资料，请先核对视频 ID 和影片信息。' }}</template>
           <div v-if="selectedCandidate" class="detail-head">
             <img v-if="previewPoster" :src="previewPoster" :alt="'海报：' + toText(selectedCandidate.title, '未命名')" class="poster" />
             <div>
@@ -409,11 +476,12 @@ async function doSave() {
             请核对：{{ selectedCandidate.metadata.scrape_trace.review_reason }}
           </p>
           <el-form class="edit-form" label-position="top" :disabled="saveLoading" @submit.prevent>
-            <el-form-item label="AVID（必填）"><el-input v-model="edit.external_id" placeholder="影片在来源站点的 ID" /></el-form-item>
+            <el-form-item v-if="shared" label="发行番号（必填）"><el-input v-model="profileCode" placeholder="例如 SONE-573" /></el-form-item>
+            <el-form-item v-else label="AVID（必填）"><el-input v-model="edit.external_id" placeholder="影片在来源站点的 ID" /></el-form-item>
             <el-form-item label="发布日期"><el-input v-model="edit.release_date" placeholder="年-月-日" /></el-form-item>
             <el-form-item class="wide" label="标题"><el-input v-model="edit.title" type="textarea" :autosize="{ minRows: 1, maxRows: 5 }" /></el-form-item>
             <el-form-item class="wide" label="简介"><el-input v-model="edit.overview" type="textarea" :autosize="{ minRows: 3, maxRows: 8 }" /></el-form-item>
-            <el-form-item class="wide" label="海报地址"><el-input v-model="edit.poster_url" placeholder="海报 URL" /></el-form-item>
+            <el-form-item v-if="!shared" class="wide" label="海报地址"><el-input v-model="edit.poster_url" placeholder="海报 URL" /></el-form-item>
           </el-form>
           <el-collapse v-if="selectedCandidate">
             <el-collapse-item v-if="selectedCandidate.metadata?.scrape_trace?.site_queries" title="实际检索词" name="search-queries">
@@ -426,11 +494,35 @@ async function doSave() {
           <div class="save-actions">
             <span v-if="form.video_id.trim()" class="hint">目标视频 ID：{{ form.video_id }}</span>
             <el-button v-else link @click="videoInput.focus()">请先填写视频 ID</el-button>
-            <el-button type="primary" :loading="saveLoading" :disabled="!form.video_id.trim() || !edit.external_id.trim()" @click="doSave">确认覆盖保存</el-button>
+            <el-button type="primary" :loading="saveLoading" :disabled="!canSave" @click="doSave">{{ shared ? '保存到 AV 资料' : '确认覆盖保存' }}</el-button>
           </div>
         </SectionCard>
       </div>
     </div>
+
+    <el-dialog :model-value="!!saveReview" title="确认保存 AV 资料" width="min(520px, 94vw)"
+      append-to-body :close-on-click-modal="false" :show-close="!saveLoading"
+      :close-on-press-escape="!saveLoading" @close="saveReview = null">
+      <div v-if="saveReview" class="profile-review">
+        <strong>{{ target.video.title }} · {{ saveReview.original_code || saveReview.code }}</strong>
+        <p v-if="saveReview.profile.revision">更新当前发行，影响 {{ saveReview.profile.versions?.length || 1 }} 个关联版本。</p>
+        <template v-else-if="needsChoice">
+          <p>已找到同号发行。关联已有发行会同步更新其全部版本，请核对后选择。</p>
+          <el-radio-group v-model="choice" :disabled="saveLoading">
+            <el-radio v-for="item in saveReview.matches" :key="item.id" :value="item.id">
+              {{ [item.fields?.title || '待补资料', item.fields?.studio, item.fields?.release_date, item.id.slice(0,8)].filter(Boolean).join(' · ') }}
+            </el-radio>
+            <el-radio value="new">新建独立发行</el-radio>
+          </el-radio-group>
+        </template>
+        <p v-else>将新建发行并关联当前视频。</p>
+        <p>保存候选中的非空字段，保留手填和锁定值。基本信息及播放来源保持不变。</p>
+      </div>
+      <template #footer>
+        <el-button :disabled="saveLoading" @click="saveReview = null">取消</el-button>
+        <el-button type="primary" :loading="saveLoading" :disabled="needsChoice && !choice" @click="confirmProfile">确认保存</el-button>
+      </template>
+    </el-dialog>
 
     <el-drawer v-model="configVisible" title="AV 刮削配置" size="min(600px, 100vw)" append-to-body>
       <el-form v-loading="configLoading" class="config-form" data-density="form" label-position="top" @submit.prevent>
@@ -477,6 +569,19 @@ async function doSave() {
 </template>
 
 <style scoped>
+.profile-review,
+.profile-review :deep(.el-radio-group) {
+  display: grid;
+  gap: var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.profile-review :deep(.el-radio) {
+  white-space: normal;
+  height: auto;
+  line-height: 1.6;
+}
+
 .av-manual-scrape-page,
 .config-form {
   overflow-wrap: anywhere;

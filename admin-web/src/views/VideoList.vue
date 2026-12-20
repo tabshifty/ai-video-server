@@ -2269,6 +2269,8 @@ onBeforeUnmount(() => {
             :key="detail.id"
             :id="detail.id"
             :saving="savingDetail"
+            :basic-dirty="detailDirty"
+            @manual-scrape="openAVManualScrape"
             @actors-updated="syncAVActors"
             @actor-updating="actorUpdating = $event"
           />

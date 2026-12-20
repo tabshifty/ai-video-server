@@ -352,6 +352,9 @@ func (s *ScraperService) PreviewAVSearch(ctx context.Context, title string, opts
 		return AVPreviewResult{}, err
 	}
 	cacheKey := s.buildAVPreviewCacheKey(keyword, plan)
+	if opts.ForSelection {
+		cacheKey = "manual:" + cacheKey
+	}
 	if !opts.BypassCache {
 		if c, ok := s.getPreviewCache(cacheKey); ok {
 			return AVPreviewResult{
@@ -402,6 +405,13 @@ func (s *ScraperService) PreviewAVSearch(ctx context.Context, title string, opts
 			"scrape_source":   scrapeSource,
 			"site_category":   plan.SiteCategory,
 		})
+		if opts.ForSelection {
+			// 只采用服务端预览过的候选，不重查站点或信任客户端传入的资源地址。
+			key := uuid.NewString()
+			candidate.Source = scrapeSource
+			s.setPreviewCache("av-selection:"+key, []map[string]any{{"candidate": candidate}})
+			out[len(out)-1]["selection_key"] = key
+		}
 	}
 	for _, item := range out {
 		if asString(item["poster_url"]) != "" {

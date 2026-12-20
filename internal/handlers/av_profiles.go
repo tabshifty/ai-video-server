@@ -137,6 +137,8 @@ func (a *API) AVProfile(c *gin.Context) {
 	}
 	var in struct {
 		Action, Code, Field, Site, Name, MediaKey string
+		SelectionKey                              string `json:"selection_key"`
+		TargetRevision                            int64  `json:"target_revision"`
 		Target, From, Profile                     uuid.UUID
 		Index                                     int
 		Separate, Crop, Confirm                   bool
@@ -151,6 +153,18 @@ func (a *API) AVProfile(c *gin.Context) {
 	}
 	if p.ID != in.Profile || p.Revision != in.Revision {
 		bad(c, "资料已变化，请刷新")
+		return
+	}
+	if in.Action == "adopt" {
+		warning, err := a.scrapeSvc.AdoptAVSelection(ctx, a.repo, id, p, services.AVSelection{
+			Key: in.SelectionKey, Code: in.Code, Fields: in.Fields,
+			Target: in.Target, TargetRevision: in.TargetRevision, Separate: in.Separate,
+		})
+		if err != nil {
+			bad(c, err.Error())
+			return
+		}
+		ok(c, gin.H{"warning": warning})
 		return
 	}
 	if in.Action == "link" || in.Action == "unlink" {

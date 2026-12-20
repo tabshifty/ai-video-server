@@ -216,6 +216,7 @@ func (a *API) AdminAVScrapePreview(c *gin.Context) {
 		bypassCache = *req.BypassCache
 	}
 	result, err := a.scrapeSvc.PreviewAVSearch(c.Request.Context(), req.Title, services.AVPreviewOptions{
+		ForSelection: true,
 		BypassCache:  bypassCache,
 		SiteCategory: req.SiteCategory,
 		SiteSource:   req.SiteSource,

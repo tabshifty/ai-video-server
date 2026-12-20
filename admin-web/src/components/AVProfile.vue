@@ -7,8 +7,8 @@ import { candidateDraft, reviewChoices } from './avScrapeReview'
 import { avMediaOptions, avSortedImages } from './avProfileMedia'
 import AVJobs from './AVJobs.vue'
 import { AV_SITE_OPTIONS } from '../views/avManualScrape.helpers'
-const props = defineProps({ id: String, saving: Boolean })
-const emit = defineEmits(['actors-updated', 'actor-updating'])
+const props = defineProps({ id: String, saving: Boolean, basicDirty: Boolean })
+const emit = defineEmits(['actors-updated', 'actor-updating', 'manual-scrape'])
 const actorUpdating = ref(false)
 const endpoint = '/admin/av-scrape/profiles/' + props.id
 const data = ref({}),
@@ -139,15 +139,20 @@ function send(action, args = {}) {
     { timeout: 90000 },
   )
 }
+const fieldsChanged = computed(() => Object.keys(labels).some(key =>
+  draft.value.fields?.[key] !== current.value.fields?.[key] ||
+  !!draft.value.locks?.[key] !== !!current.value.locks?.[key] ||
+  JSON.stringify(draft.value.orders?.[key]) !== JSON.stringify(current.value.orders?.[key])
+))
+function openManualScrape() {
+  if (props.basicDirty || fieldsChanged.value) {
+    ElMessage.warning('请先保存或取消未保存的修改')
+    return
+  }
+  emit('manual-scrape')
+}
 async function apply(action, args = {}, prompt = '') {
-  if (
-    action !== 'save' &&
-    Object.keys(labels).some(
-      (key) =>
-        draft.value.fields?.[key] !== current.value.fields?.[key] ||
-        !!draft.value.locks?.[key] !== !!current.value.locks?.[key],
-    )
-  ) {
+  if (action !== 'save' && fieldsChanged.value) {
     ElMessage.warning('请先保存或取消字段修改')
     return
   }
@@ -200,6 +205,7 @@ async function translate(field) {
       <h3>{{ bound ? current.code : '尚未关联发行' }}</h3>
       <div class="actions">
         <el-button link @click="load()">刷新资料</el-button>
+        <el-button :disabled="saving || busy || actorUpdating" @click="openManualScrape">手动刮削</el-button>
         <AVJobs :ids="[id]" :sites="AV_SITE_OPTIONS" />
       </div>
     </div>

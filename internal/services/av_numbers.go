@@ -17,6 +17,7 @@ var (
 	avStudioSeparator = regexp.MustCompile(`[^A-Z0-9]`)
 	avNumberFold      = strings.NewReplacer("-", "", " ", "")
 	avLeadingDigits   = regexp.MustCompile(`^[0-9]+[A-Z]`)
+	avDomainPrefix    = regexp.MustCompile(`^(?:[A-Z0-9-]+\.)+[A-Z]{2,24}@`)
 	avFileSeparator   = strings.NewReplacer("_", "-", ".", "-", " ", "-")
 )
 
@@ -56,6 +57,8 @@ func AmbiguousAVCode(input string) bool {
 func parseOriginalAVCode(input string) (string, bool) {
 	raw := strings.ToUpper(strings.TrimSpace(input))
 	raw = raw[strings.LastIndexAny(raw, "/\\")+1:]
+	// 仅移除文件名开头的“域名@”，保留正文中的多番号冲突检查。
+	raw = avDomainPrefix.ReplaceAllString(raw, "")
 	var code string
 	if western := avWesternDate.FindStringSubmatch(raw); western != nil && !avFileNumber.MatchString(western[1]) {
 		code = avWesternCode(western)
