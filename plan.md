@@ -1,5 +1,17 @@
 # plan.md
 
+## 2026-12-20 11:15 +0800 完成 115 云下载播放源保护
+- 仅纳入 internal/models、repository、services、handlers 的播放关联查询、清理拦截及测试，admin-web/src/views 云下载列表、清理判断及测试，以及 CONTEXT.md、plan.md。保留原有 docs/examples/。列表标明关联状态，刷新时排除已关联项，实际清理前仍加锁复查。
+- 隔离 PostgreSQL 下 go test ./... -count=1、go vet ./...、相关仓储和清理接口及服务定向竞态测试通过。管理端 1029 项测试和构建通过，模拟浏览器验证禁选、单条菜单、全选、Shift、刷新剔除及批量请求。未安装 golangci-lint，未部署或操作真实云盘。
+
+## 2026-12-20 11:13 +0800 复现播放源被勾选和清理提示不明确
+- internal/models 增加播放关联与专用错误定义，internal/repository、services、handlers 和 admin-web/src/views 补回归测试。
+- 隔离 PostgreSQL 测试复现普通下载任务缺少播放引用，服务测试复现已关联仍认领清理，接口未提示原因，管理端仍允许勾选。待修复复验。
+
+## 2026-12-20 11:12 +0800 保护 115 云下载的云盘播放源
+- 计划在 internal/repository、models、services 和 handlers 按当前云端播放引用提前拦截删除，保留实际删除前的加锁复查。admin-web 云下载列表同步禁选、隐藏单条清理、刷新时剔除失效选择。
+- 待验证普通任务关联、云端入库、转本地、批量与单条错误提示、管理端选择和构建。
+
 ## 2026-12-20 10:46 +0800 完成管理端 AV 手动保存与发行核对
 - admin-web 的 AVManualScrape、AVProfile、VideoList 和辅助函数已接入共享发行，手动保存前核对目标与同号发行。internal 下仅管理端预览生成短期候选标识，事务在取得视频锁后读取最新关联。CONTEXT.md 记录保存边界。未纳入原有 docs/examples/。
 - 隔离 PostgreSQL 下 go test ./... -count=1、go vet ./...、AV 云端资料与预览定向竞态测试通过。管理端 1027 项测试和构建通过。模拟接口浏览器验证编辑入口、首次保存、同号选择、清空目标和欧美待确认。未安装 golangci-lint，未部署或写入正式库。

@@ -108,6 +108,7 @@ func TestAdminCloudDeleteFileMapsErrors(t *testing.T) {
 		{name: "not completed", err: models.ErrCloudFileDeleteNotCompleted, want: 409},
 		{name: "in progress", err: models.ErrCloudFileDeleteInProgress, want: 409},
 		{name: "unavailable", err: models.ErrCloudFileDeleteUnavailable, want: 409},
+		{name: "已关联云盘播放", err: models.ErrCloudFileDeleteReferenced, want: 409},
 		{name: "local missing", err: models.ErrCloudFileDeleteLocalMissing, want: 410},
 		{name: "browser down", err: models.ErrCloudFileDeleteBrowserDown, want: 503},
 		{name: "login required", err: models.ErrCloudFileDeleteLoginRequired, want: 503},
@@ -242,6 +243,14 @@ func TestAdminCloudBatchDeleteFileDeduplicatesAndReturnsPerTaskResults(t *testin
 	}
 	if len(result.Items) != 2 || result.Items[0].TaskID != 7 || result.Items[1].TaskID != 8 {
 		t.Fatalf("items = %+v", result.Items)
+	}
+}
+
+func TestAdminCloudBatchDeleteFileExplainsPlaybackProtection(t *testing.T) {
+	router := newCloudFileDeletionBatchTestRouter(&fakeCloudFileDeletionService{err: models.ErrCloudFileDeleteReferenced})
+	rec := doCloudFileDeletionBatchRequest(t, router, []int64{7}, true)
+	if !bytes.Contains(rec.Body.Bytes(), []byte("已关联云盘播放")) {
+		t.Fatalf("批量清理未提示播放关联：%s", rec.Body.String())
 	}
 }
 

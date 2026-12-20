@@ -223,6 +223,13 @@ describe('115 云下载列表页', () => {
     expect(template).toContain('@click="confirmBatchDeleteCloudFiles"')
   })
 
+  it('刷新后按最新播放关联重算选择，单条确认也需重新校验', () => {
+    expect(template).toContain('v-if="row.cloud_playback_linked"')
+    expect(template).toContain('已关联云盘播放')
+    expect(script).toMatch(/list\.value = Array\.isArray\(data\?\.items\)[\s\S]*applyCloudFileSelectionByIDs\(selectedCloudFileIDs\(\)\)/)
+    expect(script).toContain('if (!canDeleteCloudFileRow(task) || deletingCloudFileId.value) return')
+  })
+
   it('勾选支持 Shift 区间选择，且只覆盖当前页可勾选行', () => {
     expect(script).toContain("from './cloudDownloadSelection.helpers'")
     expect(script).toContain('resolveCloudShiftRangeSelection')

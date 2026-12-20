@@ -204,6 +204,20 @@ async function load(options = {}) {
     }
     loadError.value = ''
     list.value = Array.isArray(data?.items) ? data.items : []
+    // 表格会按 ID 保留旧勾选，云端入库或轮询后需按最新播放关联重新筛选。
+    if (selectedCloudFileRows.value.length) {
+      applyCloudFileSelectionByIDs(selectedCloudFileIDs())
+      if (!selectedCloudFileRows.value.length) batchDeleteCloudFileDialogVisible.value = false
+    }
+    if (deleteCloudFileDialogVisible.value) {
+      const latest = list.value.find((row) => row.id === deleteCloudFileTask.value?.id)
+      if (canDeleteCloudFileRow(latest)) {
+        deleteCloudFileTask.value = latest
+      } else {
+        deleteCloudFileDialogVisible.value = false
+        if (!deleteCloudFileError.value) ElMessage.warning('文件状态已变化，不能移入 115 回收站')
+      }
+    }
     total.value = Number(data?.total_count || 0)
     syncPolling()
   } catch (error) {
@@ -511,7 +525,7 @@ function onCloudFileSelectionChange(rows) {
   if (selectionSyncing.value) {
     return
   }
-  selectedCloudFileRows.value = Array.isArray(rows) ? rows : []
+  selectedCloudFileRows.value = Array.isArray(rows) ? rows.filter(canDeleteCloudFileRow) : []
   if (selectedCloudFileRows.value.length === 0) {
     selectionAnchorID.value = ''
   }
@@ -742,7 +756,7 @@ function applyDeletedTask(updated) {
 
 async function confirmDeleteCloudFile() {
   const task = deleteCloudFileTask.value
-  if (!task?.id || deletingCloudFileId.value) return
+  if (!canDeleteCloudFileRow(task) || deletingCloudFileId.value) return
   deletingCloudFileId.value = task.id
   deleteCloudFileError.value = ''
   try {
@@ -1182,7 +1196,10 @@ onUnmounted(() => {
               <el-table-column label="操作" width="210" fixed="right">
                 <template #default="{ row }">
                   <div class="cloud-actions">
-                    <el-tag v-if="row.cloud_only" type="success" size="small">115 云端</el-tag>
+                    <el-tooltip v-if="row.cloud_playback_linked" content="视频仍需此文件播放，不能移入 115 回收站" placement="top">
+                      <el-tag type="success" size="small">已关联云盘播放</el-tag>
+                    </el-tooltip>
+                    <el-tag v-else-if="row.cloud_only" type="success" size="small">115 云端</el-tag>
                     <el-button v-else-if="row.status === 'completed' && row.pick_code" size="small" link type="primary" @click="cloudPicker.open(row)">云端入库</el-button>
                     <template v-if="resolveCloudImportAction(row) === 'import'">
                       <el-button

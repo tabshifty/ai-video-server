@@ -108,6 +108,8 @@ type CloudDownloadTask struct {
 	ErrorMessage  string     `json:"error_message"`
 	RetryCount    int        `json:"retry_count"`
 	PickCode      string     `json:"pick_code"`
+	// CloudPlaybackLinked 表示该文件仍是视频播放源，与任务创建时的 CloudOnly 模式独立。
+	CloudPlaybackLinked bool `json:"cloud_playback_linked"`
 	// CloudFileID is 115's delete_file_id (the actual cloud file); CloudParentID
 	// is its wp_path_id. They are deliberately separate from the 115 task's
 	// file_id, which can be the parent cloud-download directory.

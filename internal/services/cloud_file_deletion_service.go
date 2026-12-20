@@ -131,6 +131,9 @@ func (s *CloudFileDeletionService) DeleteCloudFile(ctx context.Context, taskID i
 	if task.Status != models.CloudDownloadCompleted {
 		return models.CloudDownloadTask{}, models.ErrCloudFileDeleteNotCompleted
 	}
+	if task.CloudPlaybackLinked {
+		return models.CloudDownloadTask{}, models.ErrCloudFileDeleteReferenced
+	}
 	if !s.localSourceOrImported(opCtx, task) {
 		return models.CloudDownloadTask{}, models.ErrCloudFileDeleteLocalMissing
 	}
@@ -241,13 +244,13 @@ func (s *CloudFileDeletionService) DeleteCloudFile(ctx context.Context, taskID i
 	task.CloudFileCategory = category
 
 	used, checkErr := s.deletions.Referenced(opCtx, session.UserID(), fileID)
-	if checkErr != nil || used {
-		message := "无法确认文件未被媒体库引用，已阻止删除"
-		if used {
-			message = "该文件仍被云端视频引用，请先转为本地或移除媒体记录"
-		}
-		s.finishFailed(ctx, taskID, deletion.Attempt, message)
-		return models.CloudDownloadTask{}, fmt.Errorf("%w: %s", models.ErrCloudFileDeleteUnavailable, message)
+	if checkErr != nil {
+		s.finishFailed(ctx, taskID, deletion.Attempt, "无法确认文件未被媒体库引用，已阻止删除")
+		return models.CloudDownloadTask{}, fmt.Errorf("%w: %w", models.ErrCloudFileDeleteUnavailable, checkErr)
+	}
+	if used {
+		s.finishFailed(ctx, taskID, deletion.Attempt, models.ErrCloudFileDeleteReferenced.Error())
+		return models.CloudDownloadTask{}, models.ErrCloudFileDeleteReferenced
 	}
 	result, err := session.DeleteFile(opCtx, parentID, fileID)
 	if err != nil {

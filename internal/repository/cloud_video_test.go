@@ -140,6 +140,19 @@ func TestCloudVideoLifecycle(t *testing.T) {
 	if !used {
 		t.Fatal("未保护源文件")
 	}
+	// 普通下载任务也能从网盘单独入库，任务本身没有云端导入回执。
+	exec(`INSERT INTO cloud_download_tasks (source,protocol,info_hash,source_url,status,cloud_user_id,cloud_file_id)
+ VALUES ('toolbox','ed2k','local','ed2k://local','completed',$1,$2),
+        ('toolbox','ed2k','other','ed2k://other','completed','456',$2)`, f.Account, f.ID)
+	checkPlayback := func(linked bool) {
+		t.Helper()
+		tasks, _, err := c.List(ctx, "completed", 1, 10)
+		check(err)
+		if len(tasks) != 2 || tasks[0].CloudPlaybackLinked || tasks[1].CloudPlaybackLinked != linked {
+			t.Fatalf("云盘播放关联应区分账号和转本地状态，期望关联=%t，实际任务=%+v", linked, tasks)
+		}
+	}
+	checkPlayback(true)
 	check(r.QueueCloudCopy(ctx, id))
 	rows, _, err := r.AdminListVideos(ctx, models.AdminVideoFilter{Page: 1, PageSize: 10})
 	check(err)
@@ -161,6 +174,7 @@ func TestCloudVideoLifecycle(t *testing.T) {
 	_, attempt, err = r.ClaimCloudCopy(ctx)
 	check(err)
 	check(r.PublishCloudCopy(ctx, id, attempt, "saved.mp4", 12, 11, 640, 360))
+	checkPlayback(false)
 	_, err = r.CloudSource(ctx, id)
 	if !errors.Is(err, pgx.ErrNoRows) {
 		t.Fatal("未切换到本地")
@@ -183,6 +197,9 @@ func TestCloudVideoLifecycle(t *testing.T) {
 	check(b.FinishCloud(ctx, task, f))
 	task, err = c.GetByID(ctx, task.ID)
 	check(err)
+	if !task.CloudPlaybackLinked {
+		t.Fatal("免落盘任务未标记云盘播放关联")
+	}
 	if task.Status != "completed" || task.LocalPath != "" || task.DownloadTriggeredAt != nil {
 		t.Fatal("未免落盘")
 	}

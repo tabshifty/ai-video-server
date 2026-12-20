@@ -28,6 +28,8 @@ const (
 )
 
 var (
+	// ErrCloudFileDeleteReferenced 表示视频仍依赖此云盘文件播放。
+	ErrCloudFileDeleteReferenced = errors.New("该文件已关联云盘播放，不能移入 115 回收站")
 	// ErrCloudFileDeleteNotFound means the download task id does not exist.
 	ErrCloudFileDeleteNotFound = errors.New("cloud: download task not found for file deletion")
 	// ErrCloudFileDeleteNotCompleted means the source file has not finished

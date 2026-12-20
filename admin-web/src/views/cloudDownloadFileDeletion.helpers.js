@@ -34,6 +34,8 @@ export function cloudFileDeletionMeta(row) {
 
 export function canDeleteCloudDownloadFile(row) {
   if (!row || row.status !== 'completed') return false
+  // 旧服务端没有播放关联字段时，保守保护免落盘任务。
+  if (row.cloud_playback_linked ?? row.cloud_only) return false
   const hasLocalFile = Boolean(String(row.local_path || '').trim())
   const imported = TERMINAL_IMPORT_STATUSES.has(String(row?.import?.status || ''))
   // 本地文件被显式删除后，115 云端那份成为唯一清理目标，仍允许移入回收站。

@@ -8,6 +8,18 @@ import {
 } from './cloudDownloadFileDeletion.helpers'
 
 describe('115 云盘源文件清理 helpers', () => {
+  it('云盘播放源禁止清理和重试，转为本地后恢复原有规则', () => {
+    const task = { status: 'completed', cloud_playback_linked: true }
+    expect(canDeleteCloudDownloadFile({ ...task, local_path: '/tmp/movie.mp4' })).toBe(false)
+    expect(canDeleteCloudDownloadFile({ ...task, local_file_deleted_at: '2026-12-20', file_deletion: { status: 'failed' } })).toBe(false)
+    for (const status of ['imported', 'skipped_existing']) {
+      const imported = { status: 'completed', cloud_only: true, import: { status } }
+      expect(canDeleteCloudDownloadFile(imported)).toBe(false)
+      expect(canDeleteCloudDownloadFile({ ...imported, cloud_playback_linked: true })).toBe(false)
+      expect(canDeleteCloudDownloadFile({ ...imported, cloud_playback_linked: false })).toBe(true)
+    }
+  })
+
   it('只允许已完成且本地文件仍存在的任务删除', () => {
     expect(canDeleteCloudDownloadFile({ status: 'completed', local_path: '/tmp/a.zip' })).toBe(true)
     expect(canDeleteCloudDownloadFile({ status: 'downloading', local_path: '/tmp/a.zip' })).toBe(false)

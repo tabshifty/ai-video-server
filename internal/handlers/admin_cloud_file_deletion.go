@@ -120,6 +120,8 @@ func (a *API) AdminCloudDownloadBatchDeleteCloudFile(c *gin.Context) {
 
 func cloudFileDeletionErrorMessage(err error) string {
 	switch {
+	case errors.Is(err, models.ErrCloudFileDeleteReferenced):
+		return models.ErrCloudFileDeleteReferenced.Error()
 	case errors.Is(err, models.ErrCloudFileDeleteNotFound):
 		return "云下载任务不存在"
 	case errors.Is(err, models.ErrCloudFileDeleteNotCompleted):
@@ -152,7 +154,7 @@ func respondCloudFileDeletionError(c *gin.Context, err error) {
 		status = 409
 	case errors.Is(err, models.ErrCloudFileDeleteInProgress):
 		status = 409
-	case errors.Is(err, models.ErrCloudFileDeleteUnavailable):
+	case errors.Is(err, models.ErrCloudFileDeleteReferenced), errors.Is(err, models.ErrCloudFileDeleteUnavailable):
 		status = 409
 	case errors.Is(err, models.ErrCloudFileDeleteLocalMissing):
 		status = 410

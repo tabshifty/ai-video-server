@@ -200,12 +200,24 @@ func (f *fakeCloudFileDeletionRecords) Referenced(context.Context, string, strin
 	return f.referenced, nil
 }
 
+func TestCloudFileDeletionRejectsLinkedTaskBeforeClaim(t *testing.T) {
+	task := completedCloudDeletionTask()
+	task.CloudPlaybackLinked = true
+	task.CloudParentID = ""
+	session := &fakeCloudFileDeletionSession{userID: task.CloudUserID}
+	svc, records, _ := newCloudFileDeletionTestService(t, task, session, nil)
+	_, err := svc.DeleteCloudFile(context.Background(), task.ID, nil)
+	if !errors.Is(err, models.ErrCloudFileDeleteReferenced) || records.startCalls != 0 || session.findCalls != 0 || session.deleteCalls != 0 {
+		t.Fatalf("已关联任务不应认领或查询删除目标，错误=%v，认领次数=%d", err, records.startCalls)
+	}
+}
+
 func TestCloudFileDeletionProtectsVideo(t *testing.T) {
 	session := &fakeCloudFileDeletionSession{userID: "user-1"}
 	svc, records, _ := newCloudFileDeletionTestService(t, completedCloudDeletionTask(), session, nil)
 	records.referenced = true
 	_, err := svc.DeleteCloudFile(context.Background(), 7, nil)
-	if err == nil || records.markedFail != 1 || session.deleteCalls != 0 {
+	if !errors.Is(err, models.ErrCloudFileDeleteReferenced) || records.markedFail != 1 || session.deleteCalls != 0 {
 		t.Fatal("不应删除被引用的媒体源")
 	}
 }

@@ -41,6 +41,10 @@ const cloudDownloadSelect = `
 SELECT
     t.id,
     t.cloud_only,
+    EXISTS (
+        SELECT 1 FROM video_cloud_sources s
+        WHERE s.account_id = t.cloud_user_id AND s.file_id = t.cloud_file_id AND NOT s.localized
+    ) AS cloud_playback_linked,
     t.pre_video_id,
     t.post_id,
     COALESCE(p.title, ''),
@@ -81,7 +85,7 @@ func scanCloudDownload(row interface{ Scan(...any) error }) (models.CloudDownloa
 	var task models.CloudDownloadTask
 	err := row.Scan(
 		&task.ID,
-		&task.CloudOnly, &task.PreVideoID, &task.PostID,
+		&task.CloudOnly, &task.CloudPlaybackLinked, &task.PreVideoID, &task.PostID,
 		&task.PostTitle,
 		&task.Source,
 		&task.Protocol,
