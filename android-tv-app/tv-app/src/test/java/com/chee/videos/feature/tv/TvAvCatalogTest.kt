@@ -37,4 +37,31 @@ class TvAvCatalogTest {
         assertEquals(buildTvLongFormPlayerRoute("1", "av"), buildTvCatalogItemRoute("1", "av"))
         assertEquals(buildTvLongFormDetailRoute("2", "movie"), buildTvCatalogItemRoute("2", "movie"))
     }
+
+    @Test fun posterRowsKeepColumnAndClampShortLastRow() {
+        assertEquals(30, tvAvMoveRow(26, 1, 57, 4))
+        assertEquals(56, tvAvMoveRow(55, 1, 57, 4))
+        assertEquals(52, tvAvMoveRow(56, -1, 57, 4))
+    }
+
+    @Test fun appendAndRefreshPreservePositionAndDeduplicate() {
+        val first = (1..AvPageSize).map { tvAvCard(item.copy(id = it.toString())) }
+        val initial = TvAvState().mergePage(1, first, 25).copy(focus = 20)
+        assertTrue(initial.hasMore)
+        val last = tvAvCard(item.copy(id = "25"))
+        val all = initial.mergePage(2, listOf(first.last(), last), 25)
+        assertEquals(25, all.items.size)
+        assertEquals(20, all.focus)
+        assertFalse(all.hasMore)
+        val removed = all.copy(focus = 24).mergePage(2, emptyList(), 24)
+        assertEquals(23, removed.focus)
+        assertFalse(removed.loading)
+        assertEquals(all.focusRevision + 1, removed.focusRevision)
+    }
+
+    @Test fun directoryCardsHaveCountAndNoVideoActions() {
+        val card = tvAvCard(item.copy(type = "av_collection", videoCount = 12))
+        assertEquals(12, card.count)
+        assertNull(card.saved)
+    }
 }

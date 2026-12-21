@@ -30,6 +30,9 @@ object UrlBuilder {
 
     fun tvCatalogWall(baseUrl: String): String = "${normalizeBaseUrl(baseUrl)}/api/v1/tv/catalog"
 
+    fun tvAvCollections(baseUrl: String, collectionId: String? = null): String =
+        "${normalizeBaseUrl(baseUrl)}/api/v1/tv/av-collections" + (collectionId?.let { "/$it/videos" } ?: "")
+
     fun tvAuthSessions(baseUrl: String): String = "${normalizeBaseUrl(baseUrl)}/api/v1/tv-auth/sessions"
 
     fun tvAuthSession(baseUrl: String, sessionId: String): String =

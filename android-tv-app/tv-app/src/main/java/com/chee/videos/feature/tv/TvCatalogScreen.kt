@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -262,7 +263,9 @@ fun TvCatalogScreen(
             selectedMenu = uiState.selectedMenu,
             menuFocusRequesters = menuFocusRequesters,
             onSelect = { item ->
-                if (item == TvHomeMenuItem.Adult) {
+                if (item == TvHomeMenuItem.AVCollections) {
+                    onOpenCatalogWall(AvDirectoryKind, item.label)
+                } else if (item == TvHomeMenuItem.Adult) {
                     onOpenCatalogWall("av", "AV 片库")
                 } else if (item == uiState.selectedMenu) {
                     if (!uiState.loading && !enterContent()) focusManager.moveFocus(FocusDirection.Right)
@@ -823,6 +826,7 @@ private fun tvHomeMenuIcon(item: TvHomeMenuItem): ImageVector {
     return when (item) {
         TvHomeMenuItem.Movie -> Icons.Filled.LocalMovies
         TvHomeMenuItem.Adult -> Icons.Filled.Warning
+        TvHomeMenuItem.AVCollections -> Icons.Filled.VideoLibrary
         TvHomeMenuItem.Drama -> Icons.Filled.LocalMovies
         TvHomeMenuItem.Shorts -> Icons.Filled.PlayArrow
         TvHomeMenuItem.Search -> Icons.Filled.Search

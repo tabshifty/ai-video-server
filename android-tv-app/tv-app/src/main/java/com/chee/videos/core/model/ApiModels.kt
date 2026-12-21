@@ -134,6 +134,7 @@ data class TvCatalogWallItemDto(
     @SerializedName("quality") val quality: String? = null,
     @SerializedName("release_date") val releaseDate: String? = null,
     @SerializedName("is_favorited") val favorited: Boolean = false,
+    @SerializedName("video_count") val videoCount: Int = 0,
 )
 
 data class TvAuthSessionCreateRequest(

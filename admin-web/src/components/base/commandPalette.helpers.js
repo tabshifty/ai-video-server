@@ -21,6 +21,7 @@ export const adminShellNavGroups = [
       { path: '/short-pending-delete', label: '待删除短视频', title: '待删除短视频', icon: 'Delete', alias: 'short pending delete cleanup dsc dsp dscdsp ql' },
       { path: '/actors', label: '演员管理', title: '演员管理', icon: 'Avatar', alias: 'actor actors yy' },
       { path: '/collections', label: '合集管理', title: '合集管理', icon: 'List', alias: 'collection collections hj' },
+      { path: '/av-collections', label: 'AV 合集', title: 'AV 合集', icon: 'Film', alias: 'av collections avhj' },
       { path: '/images', label: '图片管理', title: '图片管理', icon: 'PictureFilled', alias: 'image images tp' },
       { path: '/image-collections', label: '图片合集', title: '图片合集', icon: 'Files', alias: 'image collection tphj' }
     ]
@@ -162,7 +163,7 @@ export function matchMenuItem(query, item) {
   const label = String(item?.label || '')
   const alias = String(item?.alias || '').toLowerCase()
   if (path.startsWith(q)) return { score: 100, matched: true }
-  if (label.includes(q)) return { score: 80, matched: true }
+  if (label.toLowerCase().includes(q)) return { score: 80, matched: true }
   if (alias.includes(q)) return { score: 60, matched: true }
   if (matchPinyinInitial(label, q)) return { score: 40, matched: true }
   return { score: 0, matched: false }

@@ -1,5 +1,30 @@
 # plan.md
 
+## 2026-12-21 19:23 +0800 完成 AV 手动合集与电视片库交付验证
+- 仅纳入 docs/AV合集与电视片库.md、plan.md、CONTEXT.md、迁移 0065、internal 中的合集和 TV 查询、admin-web 的管理页面与导航、android-tv-app 的 AV 浏览和对应测试。补充取消收藏后焦点回退、上传封面读取保护及鉴权图片范围。保留原有 docs/examples/，没有修改手机端或部署。
+- 最终 go test ./... -count=1、go vet ./...、定向竞态测试通过。后台 1040 项测试、生产构建通过，保留包体警告。TV 550 项单测与调试构建通过。Chrome 和 Android 模拟器使用模拟数据，服务端使用隔离 PostgreSQL，未连接真实电视或实际片库。环境未安装 golangci-lint。
+
+## 2026-12-21 19:20 +0800 完成 TV 连续浏览并验证跨屏焦点
+- android-tv-app 0.1.156 增加独立菜单、合集中选片、详细与海报视图偏好、按批预加载和返回后局部刷新。模拟器复现网格跨屏跳回第一列，改为按目标行列移动，实测第 23、27、31 项连续跨批，返回目录定位第 31 项。TV 单测与调试构建通过。
+- Chrome 模拟接口验证后台新建、批量添加、移出、删除和 375 像素布局。临时 PostgreSQL 全量迁移和 HTTP 管理端到 TV 查询、停用、删除、回滚通过。复核发现历史影片标题可为空，internal/repository/av_collection.go 已加入回退。待收尾复验。
+
+## 2026-12-21 19:10 +0800 完成后台 AV 合集页和批量选片
+- admin-web/src 的路由、命令面板、AVCollections、AVCollectionMembers、AVCollectionCover 和接口接入独立管理页面。修复混合大小写菜单搜索，登记新增视图归属。
+- npm test 1040 项通过，构建通过并保留已有包体提示。待浏览器交互复核与 TV 验证。
+
+## 2026-12-21 19:07 +0800 完成 AV 合集服务端首轮实现
+- migrations/0065、internal/models、internal/repository、internal/handlers 增加独立表、鉴权目录和管理接口。TV 使用专用合集路径，旧服务端不会将合集请求解释为完整片库。上传封面限制为 2 MB 的 PNG 或 JPEG，随合集存储。
+- 临时 PostgreSQL 的 TestTVAVCardsPostgres 通过，已覆盖重复追加、跨合集隔离、失效批次回滚、停用隐藏、原片删除级联。待补封面测试和客户端。
+
+## 2026-12-21 19:03 +0800 AV 合集验证基线
+- internal/repository/tv_av_test.go 缺少合集读写与过滤方法，后台 commandPalette.helpers.spec.js 和 TV TvHomeNavigationTest 均因缺少入口按预期失败。已启动隔离的本地临时 PostgreSQL 用于验证迁移和多对多关系。
+
+## 2026-12-21 19:01 +0800 AV 手动合集与 TV 连续浏览方案
+- 后台在 admin-web 独立增加 AV 合集页，支持标题、简介、启停、排序、删除、本地封面或成员海报。按番号、标题、演员、地区和标签筛选，批量添加、移出、标记已加入。同片可进多个合集，删除合集或移出时保留原片。
+- 服务端在 migrations 和 internal 新增独立合集及成员表，保留现有导入和短视频语义。TV 仅展示启用且有可播放 AV 的合集，数量同口径。封面未设置时回退最近可播放成员海报和占位。
+- android-tv-app 首页与 18+ 并列新增 AV 合集，四列封面、标题和数量，进入四列影片墙。原片库支持双列详细和四列海报，记住选择。目录与两种片库均连续预加载、恢复焦点和位置，复用搜索、排序、筛选、进度、确认播放、长按收藏。递增 TV 版本并追加 CONTEXT.md。
+- 首版不做智能规则、手机端改动或部署。待验证数据库关系和接口、后台单测和构建、TV 单测和构建，复查删除与焦点边界。
+
 ## 2026-12-20 22:00 +0800 完成 12 月 17 日以来转码报错复核与恢复
 - 仅纳入 internal/repository 下 admin_repository、video_rotation_repository，internal/services 下 compression，pkg/ffmpeg 下 check、ffmpeg 及相关回归测试、CONTEXT.md、plan.md。沿用缺少 FFmpeg 工具时跳过媒体样本测试的约定。保留既有 docs/examples/。
 - 初查 111 次失败涉及 26 个视频，19 个此前已恢复，本次修正 1 个状态、成功重试 5 个，25 个已就绪。另关闭 2 条已被成功重试取代的旧记录。已核对就绪文件大小，43175 至 43177 抽查三段，43178 至 43182 整片严格解码通过。41447 仍需完整来源。部署机仅运行一次性恢复程序，未更新常驻服务。

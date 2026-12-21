@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -32,7 +33,7 @@ func TestTVAVCardsPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`CREATE TEMP TABLE videos(id uuid, type text, status text,title text,description text,thumbnail_path text, duration_seconds int,height int,created_at timestamptz,metadata jsonb);
+	exec(`CREATE TEMP TABLE videos(id uuid primary key, type text, status text,title text,description text,thumbnail_path text, duration_seconds int,height int,created_at timestamptz,metadata jsonb);
  CREATE TEMP TABLE av_bindings(video_id uuid,profile_id uuid);
  CREATE TEMP TABLE av_profiles(id uuid,code text,content jsonb);
  CREATE TEMP TABLE user_video_actions(user_id uuid,video_id uuid,action_type text,watch_seconds int,updated_at timestamptz);
@@ -76,5 +77,88 @@ func TestTVAVCardsPostgres(t *testing.T) {
 	exec("INSERT INTO user_video_actions VALUES ($1,$2,'completed',100,now())", user, id)
 	if len(fetch(user, models.TVAVFilter{Tab: "continue"}, 0)) != 0 {
 		t.Fatal("已播完仍显示续播")
+	}
+
+	migration, err := os.ReadFile("../../migrations/0065_av_collections.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec(strings.ReplaceAll(string(migration), "CREATE TABLE ", "CREATE TEMP TABLE "))
+	exec("CREATE TEMP TABLE video_tags(video_id uuid,tag text)")
+	a, err := repo.SaveAVCollection(ctx, uuid.Nil, models.AVCollectionInput{Title: "一", Active: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := repo.SaveAVCollection(ctx, uuid.Nil, models.AVCollectionInput{Title: "二", Active: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := repo.AVCollections(ctx, true, "", "", 1, 20)
+	if err != nil || list.TotalCount != 0 {
+		t.Fatal("空合集不应展示", err)
+	}
+	for _, cid := range []uuid.UUID{a, b} {
+		if err := repo.ChangeAVMembers(ctx, cid, []uuid.UUID{id, id}, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repo.ChangeAVMembers(ctx, a, []uuid.UUID{other, uuid.New()}, true); err == nil {
+		t.Fatal("无效成员应整批拒绝")
+	}
+	list, err = repo.AVCollections(ctx, true, "", "", 1, 20)
+	if err != nil || list.TotalCount != 2 || list.Items[0].VideoCount != 1 || list.Items[0].PosterURL != first.PosterURL {
+		t.Fatalf("目录 %+v %v", list, err)
+	}
+	pick, err := repo.AVCandidates(ctx, a, false, "甲", "", "", 1, 20)
+	if err != nil || pick.TotalCount != 1 || !pick.Items[0].Joined {
+		t.Fatalf("选片 %+v %v", pick, err)
+	}
+	exec("UPDATE videos SET metadata=jsonb_build_object('site_category','japanese') WHERE id=$1", id)
+	exec("INSERT INTO video_tags VALUES($1,'专题')", id)
+	pick, err = repo.AVCandidates(ctx, a, true, "ABC", "japanese", "专题", 1, 20)
+	if err != nil || pick.TotalCount != 1 {
+		t.Fatalf("组合筛选 %+v %v", pick, err)
+	}
+	input := models.AVCollectionInput{Title: "一", Active: true, CoverAction: "upload", CoverData: []byte("图片")}
+	if _, err = repo.SaveAVCollection(ctx, a, input); err != nil {
+		t.Fatal(err)
+	}
+	data, err := repo.AVCollectionCover(ctx, a, false)
+	if err != nil || string(data) != "图片" {
+		t.Fatal("读取封面", err)
+	}
+	input.CoverVideoID = &other
+	input.CoverAction = "video"
+	input.CoverData = nil
+	if _, err = repo.SaveAVCollection(ctx, a, input); err == nil {
+		t.Fatal("不能指定合集外的影片")
+	}
+	input.CoverVideoID = &id
+	if _, err = repo.SaveAVCollection(ctx, a, input); err != nil {
+		t.Fatal(err)
+	}
+	list, err = repo.AVCollections(ctx, false, "一", "1", 1, 20)
+	if err != nil || list.TotalCount != 1 || list.Items[0].PosterURL != first.PosterURL {
+		t.Fatal("指定海报", err)
+	}
+	if err := repo.ChangeAVMembers(ctx, a, []uuid.UUID{id}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.DeleteAVCollection(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	cards, n, err := repo.TVAVCards(ctx, user, models.TVAVFilter{CollectionID: &b}, 20, 0)
+	if err != nil || n != 1 || cards[0].ID != id.String() {
+		t.Fatalf("关联隔离 %+v %v", cards, err)
+	}
+	exec("UPDATE av_collections SET active=false")
+	_, n, err = repo.TVAVCards(ctx, user, models.TVAVFilter{CollectionID: &b}, 20, 0)
+	if err != nil || n != 0 {
+		t.Fatalf("停用未隐藏 %d %v", n, err)
+	}
+	exec("DELETE FROM videos WHERE id=$1", id)
+	list, err = repo.AVCollections(ctx, false, "", "", 1, 20)
+	if err != nil || list.TotalCount != 1 || list.Items[0].MemberCount != 0 {
+		t.Fatalf("删除级联 %+v %v", list, err)
 	}
 }

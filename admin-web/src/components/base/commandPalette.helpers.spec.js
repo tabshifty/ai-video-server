@@ -8,6 +8,7 @@ import {
 
 describe('command palette helpers', () => {
   it('matches menu items by label, path, alias and initials', () => {
+    expect(searchMenuItems('AV 合集')[0]?.path).toBe('/av-collections')
     expect(searchMenuItems('上传').map((item) => item.label).slice(0, 1)).toEqual(['上传视频'])
     expect(searchMenuItems('sj').map((item) => item.label).slice(0, 1)).toEqual(['视频管理'])
     expect(searchMenuItems('dscdsp').map((item) => item.label).slice(0, 1)).toEqual(['待删除短视频'])

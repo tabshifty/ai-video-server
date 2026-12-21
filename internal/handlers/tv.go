@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 
 	"video-server/internal/middleware"
 	"video-server/internal/models"
@@ -50,17 +51,21 @@ func (a *API) TVCatalogWall(c *gin.Context) {
 	page := parsePage(c.Query("page"), 1)
 	pageSize := parsePageSize(c.Query("page_size"), 24)
 	if c.Query("kind") == "av" && c.Query("view") == "cards" {
-		payload, err := a.appSvc.TVAVCards(c.Request.Context(), userID, models.TVAVFilter{
-			Tab: c.Query("tab"), Query: c.Query("q"), Filter: c.Query("filter"), SortBy: c.Query("sort_by"), SortOrder: c.Query("sort_order"),
-		}, page, pageSize)
-		if err != nil {
-			response.Error(c, 2104, err.Error())
-			return
-		}
-		ok(c, payload)
+		a.tvAVCards(c, userID, nil, page, pageSize)
 		return
 	}
 	payload, err := a.appSvc.TVCatalogWall(c.Request.Context(), c.Query("kind"), page, pageSize, c.Query("sort_by"), c.Query("sort_order"))
+	if err != nil {
+		response.Error(c, 2104, err.Error())
+		return
+	}
+	ok(c, payload)
+}
+
+func (a *API) tvAVCards(c *gin.Context, userID uuid.UUID, collection *uuid.UUID, page, pageSize int) {
+	payload, err := a.appSvc.TVAVCards(c.Request.Context(), userID, models.TVAVFilter{
+		CollectionID: collection, Tab: c.Query("tab"), Query: c.Query("q"), Filter: c.Query("filter"), SortBy: c.Query("sort_by"), SortOrder: c.Query("sort_order"),
+	}, page, pageSize)
 	if err != nil {
 		response.Error(c, 2104, err.Error())
 		return

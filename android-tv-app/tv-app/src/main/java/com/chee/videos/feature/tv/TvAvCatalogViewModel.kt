@@ -1,5 +1,6 @@
 package com.chee.videos.feature.tv
 
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.chee.videos.core.model.TvCatalogWallItemDto
@@ -14,7 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-internal const val AvPageSize = 4
+internal const val AvPageSize = 24
 
 internal data class TvAvCard(
     val id: String,
@@ -27,6 +28,7 @@ internal data class TvAvCard(
     val quality: String,
     val progress: Int,
     val saved: Boolean?,
+    val count: Int,
 )
 
 internal fun tvAvCard(item: TvCatalogWallItemDto) = TvAvCard(
@@ -39,15 +41,16 @@ internal fun tvAvCard(item: TvCatalogWallItemDto) = TvAvCard(
     duration = item.duration,
     quality = item.quality.orEmpty(),
     progress = item.progressPercent.coerceIn(0, 99),
+    count = item.videoCount,
     // 旧版海报墙只有 id，忽略新的查询参数，也不提供收藏状态。
     saved = item.favorited.takeUnless { item.videoId.isNullOrBlank() },
 )
 
 // 按整份结果的索引移动，跨页保留列，最后一行缺右卡时落在左卡。
-internal fun tvAvMoveRow(index: Int, direction: Int, total: Int): Int {
-    val row = index / 2 + direction
-    if (row < 0 || row * 2 >= total) return index
-    return (row * 2 + index % 2).coerceAtMost(total - 1)
+internal fun tvAvMoveRow(index: Int, direction: Int, total: Int, columns: Int = 2): Int {
+    val row = index / columns + direction
+    if (row < 0 || row * columns >= total) return index
+    return (row * columns + index % columns).coerceAtMost(total - 1)
 }
 
 internal enum class AvSort(val label: String, val field: String, val order: String) {
@@ -58,7 +61,10 @@ internal enum class AvSort(val label: String, val field: String, val order: Stri
 internal data class TvAvState(
     val query: TvAvCardsQuery = TvAvCardsQuery("", "", ""),
     val sort: AvSort = AvSort.New,
-    val page: Int = 1,
+    val page: Int = 0,
+    val fetching: Boolean = false,
+    val retryPage: Int = 1,
+    val focusRevision: Int = 0,
     val total: Int = 0,
     val items: List<TvAvCard> = emptyList(),
     val loading: Boolean = true,
@@ -66,54 +72,83 @@ internal data class TvAvState(
     val focus: Int = 0,
     val legacy: Boolean = false,
 ) {
-    val pages get() = (total + AvPageSize - 1) / AvPageSize
+    val hasMore get() = page * AvPageSize < total
+}
+
+// 追加下一批时保留已有焦点和收藏状态。回看时只重新取当前批，后续批次按需重载。
+internal fun TvAvState.mergePage(number: Int, cards: List<TvAvCard>, count: Int): TvAvState {
+    val previousId = items.getOrNull(focus)?.id
+    val combined = (items.take((number - 1) * AvPageSize) + cards).distinctBy { it.id }.take(count)
+    val restored = combined.indexOfFirst { it.id == previousId }
+    return copy(
+        page = number, items = combined, total = count, loading = false, fetching = false, error = null,
+        // 取消收藏或完成播放可能移除当前项，原焦点节点随之消失。
+        focusRevision = if (previousId != null && restored < 0) focusRevision + 1 else focusRevision,
+        focus = if (restored >= 0) restored else focus.coerceAtMost(combined.lastIndex.coerceAtLeast(0)),
+    )
 }
 
 @HiltViewModel
-internal class TvAvCatalogViewModel @Inject constructor(private val repository: VideoRepository) : ViewModel() {
+internal class TvAvCatalogViewModel @Inject constructor(
+    private val repository: VideoRepository,
+    savedState: SavedStateHandle,
+) : ViewModel() {
+    private val kind = savedState.get<String>(TvCatalogWallKindArg).orEmpty()
+    val directory = kind == AvDirectoryKind
+    val collectionId = kind.takeIf { it.startsWith(AvMemberPrefix) }?.removePrefix(AvMemberPrefix)
+    val title = savedState.get<String>(TvCatalogWallTitleArg).orEmpty().ifBlank { "AV 片库" }
     private val mutable = MutableStateFlow(TvAvState())
     val state = mutable.asStateFlow()
     private var request: Job? = null
     private var saving = false
 
-    init { reload() }
+    init { load(1) }
 
     fun focus(index: Int) = mutable.update { it.copy(focus = index) }
+
     fun change(query: TvAvCardsQuery = state.value.query, sort: AvSort = state.value.sort) {
-        load(TvAvState(query = query, sort = sort, legacy = state.value.legacy))
+        mutable.value = TvAvState(query = query, sort = sort, legacy = state.value.legacy)
+        load(1)
     }
 
-    fun reload() = load(state.value)
-
-    fun go(page: Int, focus: Int = 0) {
-        if (page in 1..state.value.pages) load(state.value.copy(page = page, focus = focus))
+    fun refresh() = load(state.value.focus / AvPageSize + 1)
+    fun retry() {
+        // 有内容时底部重试按钮随请求开始消失，将焦点送回影片。
+        if (state.value.items.isNotEmpty()) mutable.update { it.copy(focusRevision = it.focusRevision + 1) }
+        load(state.value.retryPage)
     }
 
-    private fun load(target: TvAvState) {
+    fun more() {
+        val current = state.value
+        if (current.hasMore && !current.fetching && current.error == null) load(current.page + 1)
+    }
+
+    private fun load(number: Int) {
         request?.cancel()
-        mutable.value = target.copy(loading = true, error = null, items = emptyList())
+        val target = state.value
+        mutable.value = target.copy(fetching = true, retryPage = number, error = null)
         request = viewModelScope.launch {
             val result = repository.fetchTvCatalogWall(
-                "av", target.page, AvPageSize, target.sort.field, target.sort.order, target.query,
+                "av", number, AvPageSize, target.sort.field, target.sort.order,
+                target.query.takeUnless { directory }, collectionId, directory,
             )
             ensureActive()
             result.onSuccess { payload ->
                 val cards = payload.items.map(::tvAvCard)
-                val legacy = cards.isNotEmpty() && cards.all { it.saved == null }
-                if (cards.isEmpty() && target.page > 1) {
-                    // 取消最后一项收藏或播放结束后，旧页可能已不存在。
+                if (cards.isEmpty() && number > 1) {
                     val last = ((payload.totalCount + AvPageSize - 1) / AvPageSize).coerceAtLeast(1)
-                    load(target.copy(page = minOf(target.page - 1, last), focus = 0))
+                    load(minOf(number - 1, last))
                     return@onSuccess
                 }
-                mutable.value = target.copy(
-                    legacy = legacy,
-                    query = if (legacy) TvAvCardsQuery("", "", "") else target.query,
-                    items = cards, total = payload.totalCount, loading = false, error = null,
-                    focus = target.focus.coerceAtMost(cards.lastIndex.coerceAtLeast(0)),
-                )
+                val legacy = !directory && cards.isNotEmpty() && cards.all { it.saved == null }
+                mutable.update { current ->
+                    current.mergePage(number, cards, payload.totalCount).copy(
+                        legacy = legacy,
+                        query = if (legacy) TvAvCardsQuery("", "", "") else current.query,
+                    )
+                }
             }.onFailure {
-                mutable.update { it.copy(loading = false, error = "片库加载失败，请重试") }
+                mutable.update { it.copy(loading = false, fetching = false, error = "加载失败，请重试") }
             }
         }
     }
@@ -124,7 +159,7 @@ internal class TvAvCatalogViewModel @Inject constructor(private val repository: 
         viewModelScope.launch {
             try {
                 repository.toggleFavorite(id).onSuccess { result ->
-                    if (state.value.query.tab == "favorites" && !result.enabled) reload()
+                    if (state.value.query.tab == "favorites" && !result.enabled) refresh()
                     else mutable.update { s ->
                         s.copy(items = s.items.map { if (it.id == id) it.copy(saved = result.enabled) else it })
                     }

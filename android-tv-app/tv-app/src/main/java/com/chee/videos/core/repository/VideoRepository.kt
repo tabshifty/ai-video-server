@@ -193,9 +193,13 @@ class VideoRepository @Inject constructor(
         sortBy: String = "added",
         sortOrder: String = "desc",
         avCards: TvAvCardsQuery? = null,
+        avCollectionId: String? = null,
+        avDirectory: Boolean = false,
     ): Result<TvCatalogWallPayload> {
         return callWithAuth { baseUrl, bearer ->
-            val endpoint = UrlBuilder.tvCatalogWall(baseUrl)
+            val endpoint = if (avDirectory || avCollectionId != null) {
+                UrlBuilder.tvAvCollections(baseUrl, avCollectionId)
+            } else UrlBuilder.tvCatalogWall(baseUrl)
             api.tvCatalogWall(
                 url = if (avCards == null) endpoint else endpoint.toHttpUrl().newBuilder()
                     .addQueryParameter("view", "cards")

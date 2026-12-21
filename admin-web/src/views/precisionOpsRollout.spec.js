@@ -58,6 +58,7 @@ const standaloneViews = {
   'Login.vue': 'form'
 }
 const shellViews = [
+  'AVCollections.vue',
   'AVManualScrape.vue', 'ActorManage.vue', 'CloudDownloadList.vue', 'CollectionManage.vue', 'Dashboard.vue',
   'ForumPostList.vue', 'IPTVManage.vue', 'ImageCollectionManage.vue', 'ImageManage.vue', 'PendingDeleteShorts.vue',
   'ScrapePreview.vue', 'SystemSettings.vue', 'TaskMonitor.vue', 'TelegramManage.vue', 'Toolbox.vue',
@@ -69,7 +70,7 @@ const standalonePageViews = [
   'Login.vue', 'ToolboxArchiveImport.vue', 'ToolboxChinaMap.vue', 'ToolboxEd2k.vue',
   'ToolboxImageWorkbench.vue', 'ToolboxOrphanFiles.vue', 'ToolboxPasswordVault.vue'
 ]
-const componentViews = ['CloudArchiveImport.vue', 'ImageWorkbenchMaskEditor.vue']
+const componentViews = ['AVCollectionMembers.vue', 'CloudArchiveImport.vue', 'ImageWorkbenchMaskEditor.vue']
 
 const crudViews = [
   {
@@ -175,11 +176,11 @@ function exactRoutePattern(component, withCompatibilityMeta) {
 }
 
 describe('Precision Ops 第一阶段 rollout', () => {
-  it('assigns all 31 Vue views to exactly one boundary', () => {
+  it('assigns all 33 Vue views to exactly one boundary', () => {
     const actual = readdirSync(new URL('.', import.meta.url)).filter((name) => name.endsWith('.vue')).sort()
     const assigned = [...shellViews, ...standalonePageViews, ...componentViews].sort()
     expect(actual).toEqual(assigned)
-    expect(assigned).toHaveLength(31)
+    expect(assigned).toHaveLength(33)
   })
 
   it('fully removes the ordinary-page compatibility meta', () => {

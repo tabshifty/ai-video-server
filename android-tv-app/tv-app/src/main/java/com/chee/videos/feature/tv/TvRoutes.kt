@@ -7,6 +7,8 @@ import java.nio.charset.StandardCharsets
 const val TvLongFormVideoIdArg = "videoId"
 const val TvLongFormVideoTypeArg = "videoType"
 const val TvLongFormStartFromBeginningArg = "startFromBeginning"
+internal const val AvDirectoryKind = "av-collections"
+internal const val AvMemberPrefix = "av-members-"
 const val TvCatalogWallKindArg = "kind"
 const val TvCatalogWallTitleArg = "title"
 const val TvShortFeedRoute = "tv/shorts"

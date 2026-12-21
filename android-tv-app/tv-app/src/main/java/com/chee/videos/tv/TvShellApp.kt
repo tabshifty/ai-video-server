@@ -66,6 +66,8 @@ import com.chee.videos.feature.tv.TvLongFormVideoIdArg
 import com.chee.videos.feature.tv.TvLongFormVideoTypeArg
 import com.chee.videos.feature.tv.TvLongFormDetailScreen
 import com.chee.videos.feature.tv.TvLongFormPlayerScreen
+import com.chee.videos.feature.tv.AvDirectoryKind
+import com.chee.videos.feature.tv.AvMemberPrefix
 import com.chee.videos.feature.tv.TvCatalogWallKindArg
 import com.chee.videos.feature.tv.TvCatalogWallRoutePattern
 import com.chee.videos.feature.tv.TvCatalogWallTitleArg
@@ -283,15 +285,20 @@ private fun TvAuthenticatedNav(
                             },
                         ),
                     ) {
-                        if (it.arguments?.getString(TvCatalogWallKindArg) == "av") {
+                        val kind = it.arguments?.getString(TvCatalogWallKindArg).orEmpty()
+                        if (kind == "av" || kind == AvDirectoryKind || kind.startsWith(AvMemberPrefix)) {
                             val leave = {
-                                homeMenuFocusTarget = TvHomeMenuItem.Adult
+                                if (kind == "av") homeMenuFocusTarget = TvHomeMenuItem.Adult
+                                if (kind == AvDirectoryKind) homeMenuFocusTarget = TvHomeMenuItem.AVCollections
                                 navController.popBackStack()
                                 Unit
                             }
                             BackHandler(onBack = leave)
                             com.chee.videos.feature.tv.TvAvCatalog(
                                 baseUrl = baseUrl, accessToken = accessToken, onBack = leave,
+                                onCollection = { id, title ->
+                                    navController.navigate(buildTvCatalogWallRoute(AvMemberPrefix + id, title))
+                                },
                                 onPlay = { id -> navController.navigate(buildTvLongFormPlayerRoute(id, "av")) },
                             )
                             return@composable

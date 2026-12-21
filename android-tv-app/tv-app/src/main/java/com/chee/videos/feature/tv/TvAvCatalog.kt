@@ -15,8 +15,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.ui.draw.scale
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -62,13 +62,14 @@ internal fun TvAvCatalog(
     accessToken: String,
     onBack: () -> Unit,
     onPlay: (String) -> Unit,
+    onCollection: (String, String) -> Unit,
     viewModel: TvAvCatalogViewModel = hiltViewModel(),
 ) {
     // 不同电视可能以不同的逻辑密度输出相同分辨率，按可用的 16:9 区域统一双列字号和间距。
     BoxWithConstraints(Modifier.fillMaxSize().background(AppChrome.CanvasRaised).systemBarsPadding()) {
         val scale = minOf(constraints.maxWidth / 960f, constraints.maxHeight / 540f)
         CompositionLocalProvider(LocalDensity provides Density(scale, LocalDensity.current.fontScale)) {
-            AvLibrary(baseUrl, accessToken, onBack, onPlay, viewModel)
+            AvLibrary(baseUrl, accessToken, onBack, onPlay, onCollection, viewModel)
         }
     }
 }
@@ -79,105 +80,158 @@ private fun AvLibrary(
     accessToken: String,
     onBack: () -> Unit,
     onPlay: (String) -> Unit,
+    onCollection: (String, String) -> Unit,
     viewModel: TvAvCatalogViewModel,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val targets = remember { List(AvPageSize) { FocusRequester() } }
+    val prefs = remember { context.getSharedPreferences("tv_av", android.content.Context.MODE_PRIVATE) }
+    val directory = viewModel.directory
+    val member = viewModel.collectionId != null
+    var compact by remember { mutableStateOf(directory || member || prefs.getBoolean("compact", false)) }
+    val columns = if (compact) 4 else 2
+    val grid = rememberLazyGridState()
+    val target = remember { FocusRequester() }
+    var pending by remember { mutableStateOf<Int?>(null) }
+    val targetIndex = pending ?: state.focus
+    LaunchedEffect(pending) {
+        val index = pending ?: return@LaunchedEffect
+        val row = index / columns
+        val top = grid.firstVisibleItemIndex / columns
+        if (row !in top..top + 1) {
+            grid.scrollToItem((if (row < top) row else row - 1) * columns)
+        }
+        withFrameNanos { }
+        target.tryRequestFocus()
+        pending = null
+    }
     val retry = remember { FocusRequester() }
     var panel by remember { mutableStateOf<Panel?>(null) }
     var returning by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         if (returning) {
             returning = false
-            viewModel.reload()
+            viewModel.refresh()
         }
     }
-    LaunchedTvInitialFocus(state.loading, state.page) {
-        if (!state.loading) {
-            if (state.items.isEmpty()) retry.tryRequestFocus()
-            else targets[state.focus].tryRequestFocus()
+    LaunchedTvInitialFocus(state.loading, compact, state.items.isEmpty(), state.focusRevision) {
+        if (state.loading) return@LaunchedTvInitialFocus
+        if (state.items.isEmpty()) {
+            retry.tryRequestFocus()
+        } else {
+            if (grid.layoutInfo.visibleItemsInfo.none { it.index == state.focus }) {
+                grid.scrollToItem(state.focus)
+                withFrameNanos { }
+            }
+            target.tryRequestFocus()
         }
+    }
+    val nearEnd by remember {
+        derivedStateOf { (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1) >= state.items.size - 8 }
+    }
+    LaunchedEffect(nearEnd, state.page, state.fetching) {
+        if (nearEnd) viewModel.more()
     }
     val q = state.query
-    Column(Modifier.fillMaxSize().background(AppChrome.CanvasRaised).padding(horizontal = 30.dp, vertical = 12.dp)) {
+    Column(Modifier.fillMaxSize().background(AppChrome.CanvasRaised).padding(horizontal = 24.dp, vertical = 10.dp)) {
         Row(Modifier.fillMaxWidth().height(54.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             AvControl("返回", Icons.AutoMirrored.Filled.ArrowBack, iconOnly = true, action = onBack)
-            Icon(Icons.Default.OndemandVideo, null, Modifier.size(30.dp), tint = gold)
-            Text("AV 片库", color = AppChrome.TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.width(10.dp))
-            listOf("" to "全部影片", "continue" to "继续观看", "favorites" to "我的收藏").forEach { (tab, label) ->
-                if (!state.legacy || tab.isEmpty()) {
-                    AvControl(label, selected = q.tab == tab, tab = true) { viewModel.change(q.copy(tab = tab)) }
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            if (!state.legacy) AvControl("搜索", Icons.Default.Search, selected = q.keyword.isNotEmpty(), iconOnly = true) { panel = Panel.Search }
-            AvControl(state.sort.label, Icons.AutoMirrored.Filled.Sort) { panel = Panel.Sort }
-            if (!state.legacy) AvControl(filters[q.filter].takeIf { q.filter.isNotEmpty() } ?: "筛选", Icons.Default.Tune,
-                selected = q.filter.isNotEmpty()) { panel = Panel.Filter }
-        }
-        Spacer(Modifier.height(10.dp))
-        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-            when {
-                state.loading -> TvPageLoadingState(message = "正在加载片库")
-                state.items.isEmpty() -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(state.error ?: "暂无匹配的影片", color = AppChrome.TextMuted, fontSize = 18.sp)
-                    Spacer(Modifier.height(14.dp))
-                    AvControl(if (state.error != null) "重试" else "查看全部影片", modifier = Modifier.focusRequester(retry)) {
-                        if (state.error != null) viewModel.reload() else viewModel.change(q.copy(tab = "", keyword = "", filter = ""))
+            Text(viewModel.title, Modifier.weight(1f), color = AppChrome.TextPrimary, fontSize = 21.sp,
+                fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!directory) {
+                if (!member) {
+                    listOf("" to "全部影片", "continue" to "继续观看", "favorites" to "我的收藏").forEach { (tab, label) ->
+                        if (!state.legacy || tab.isEmpty()) {
+                            AvControl(label, selected = q.tab == tab, tab = true) { viewModel.change(q.copy(tab = tab)) }
+                        }
+                    }
+                    AvControl(if (compact) "详细模式" else "海报模式") {
+                        compact = !compact
+                        prefs.edit().putBoolean("compact", compact).apply()
                     }
                 }
-                else -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(15.dp)) {
-                    repeat(2) { row ->
-                        Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            repeat(2) { col ->
-                                val slot = row * 2 + col
-                                val item = state.items.getOrNull(slot)
-                                if (item == null) Spacer(Modifier.weight(1f))
-                                else key(item.id) {
-                                    AvTile(item, baseUrl, accessToken,
-                                        modifier = Modifier.weight(1f).fillMaxHeight()
-                                            .focusRequester(targets[slot])
-                                            .onFocusChanged { if (it.isFocused) viewModel.focus(slot) }
-                                            .onPreviewKeyEvent { event ->
-                                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                                val direction = when (event.key) {
-                                                    Key.DirectionUp -> -1
-                                                    Key.DirectionDown -> 1
-                                                    else -> return@onPreviewKeyEvent false
-                                                }
-                                                val index = (state.page - 1) * AvPageSize + slot
-                                                val next = tvAvMoveRow(index, direction, state.total)
-                                                if (next == index) return@onPreviewKeyEvent false
-                                                val page = next / AvPageSize + 1
-                                                if (page != state.page) viewModel.go(page, next % AvPageSize)
-                                                else targets[next % AvPageSize].tryRequestFocus()
-                                                true
-                                            },
-                                        play = { viewModel.focus(slot); returning = true; onPlay(item.id) },
-                                        save = { viewModel.toggle(item.id) { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() } },
-                                    )
-                                }
-                            }
+                if (!state.legacy) AvControl("搜索", Icons.Default.Search, selected = q.keyword.isNotEmpty(), iconOnly = true) { panel = Panel.Search }
+                AvControl(state.sort.label, Icons.AutoMirrored.Filled.Sort) { panel = Panel.Sort }
+                if (!state.legacy) AvControl(filters[q.filter].takeIf { q.filter.isNotEmpty() } ?: "筛选", Icons.Default.Tune,
+                    selected = q.filter.isNotEmpty()) { panel = Panel.Filter }
+            }
+            Text(if (directory) "${state.total} 个合集" else "${state.total} 部", color = gold, fontSize = 14.sp)
+        }
+        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+            when {
+                state.loading -> TvPageLoadingState(message = if (directory) "正在加载合集" else "正在加载片库")
+                state.items.isEmpty() -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    val filtered = q.keyword.isNotEmpty() || q.filter.isNotEmpty() || q.tab.isNotEmpty()
+                    val empty = when {
+                        directory -> "暂无可观看的合集"
+                        member && !filtered -> "该合集已下线或暂无可播放影片"
+                        else -> "暂无匹配的影片"
+                    }
+                    Text(state.error ?: empty, color = AppChrome.TextMuted, fontSize = 18.sp)
+                    Spacer(Modifier.height(14.dp))
+                    AvControl(if (state.error != null || !filtered) "重试" else "清除筛选", modifier = Modifier.focusRequester(retry)) {
+                        if (state.error != null || !filtered) viewModel.retry()
+                        else viewModel.change(q.copy(tab = "", keyword = "", filter = ""))
+                    }
+                }
+                else -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val height = (maxHeight - 36.dp) / 2
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(columns), state = grid,
+                        contentPadding = PaddingValues(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        itemsIndexed(state.items, key = { _, card -> card.id }) { index, card ->
+                            AvTile(card, baseUrl, accessToken,
+                                modifier = Modifier.fillMaxWidth().height(height)
+                                    .then(if (index == targetIndex) Modifier.focusRequester(target) else Modifier)
+                                    .onFocusChanged { if (it.isFocused) viewModel.focus(index) }
+                                    .onPreviewKeyEvent { event ->
+                                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                        val direction = when (event.key) {
+                                            Key.DirectionDown -> 1
+                                            Key.DirectionUp -> -1
+                                            else -> return@onPreviewKeyEvent false
+                                        }
+                                        // 网格默认跨屏寻焦可能跳回第一列，按完整索引保留列号。
+                                        val from = pending ?: index
+                                        val next = tvAvMoveRow(from, direction, state.items.size, columns)
+                                        if (next == from) return@onPreviewKeyEvent direction > 0 && state.fetching
+                                        pending = next
+                                        true
+                                    },
+                                compact = compact, directory = directory,
+                                play = {
+                                    viewModel.focus(index)
+                                    returning = true
+                                    if (directory) onCollection(card.id, card.code) else onPlay(card.id)
+                                },
+                                save = { viewModel.toggle(card.id) { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() } },
+                            )
                         }
                     }
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().height(48.dp).padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically,
+        Row(Modifier.fillMaxWidth().height(42.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(if (state.legacy) "确认播放     更新服务端后可使用完整片库功能" else "方向键选片     确认播放     长按确认收藏",
-                fontSize = 13.sp, color = AppChrome.TextMuted)
-            Text(if (q.keyword.isBlank()) "" else "搜索「${q.keyword}」", Modifier.weight(1f), color = gold,
+            val hint = when {
+                directory -> "方向键选择合集     确认查看影片"
+                state.legacy -> "确认播放     更新服务端后可使用完整片库功能"
+                else -> "确认播放     长按确认收藏"
+            }
+            Text(hint, fontSize = 13.sp, color = AppChrome.TextMuted)
+            if (q.keyword.isNotBlank()) Text("搜索「${q.keyword}」", Modifier.widthIn(max = 160.dp), color = gold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
-            if (!state.loading && state.items.isNotEmpty()) {
-                AvControl("上一页", Icons.AutoMirrored.Filled.KeyboardArrowLeft, iconOnly = true,
-                    enabled = state.page > 1) { viewModel.go(state.page - 1) }
-                Text("${state.page}  /  ${state.pages}", color = AppChrome.TextSecondary, fontSize = 14.sp)
-                AvControl("下一页", Icons.AutoMirrored.Filled.KeyboardArrowRight, iconOnly = true,
-                    enabled = state.page < state.pages) { viewModel.go(state.page + 1) }
+            Text(if (compact && !directory) state.items.getOrNull(state.focus)?.summary.orEmpty() else "",
+                Modifier.weight(1f), color = AppChrome.TextSecondary, fontSize = 13.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (state.items.isNotEmpty()) {
+                if (state.error != null) AvControl("加载失败，重试", action = viewModel::retry)
+                else if (state.fetching) CircularProgressIndicator(Modifier.size(18.dp), color = gold)
+                Text("${state.focus + 1} / ${state.total}", color = AppChrome.TextSecondary, fontSize = 13.sp)
             }
         }
     }
@@ -255,6 +309,7 @@ private fun AvControl(
 @Composable
 private fun AvTile(
     item: TvAvCard, baseUrl: String, token: String, modifier: Modifier,
+    compact: Boolean, directory: Boolean,
     play: () -> Unit, save: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -266,6 +321,7 @@ private fun AvTile(
             focused = it.isFocused
             if (!focused) pressing = false
         }
+        .scale(if (compact && focused) 1.04f else 1f)
         .clip(shape).background(if (focused) AppChrome.SurfaceStrong else AppChrome.SurfaceMuted.copy(alpha = 1f))
         .border(2.dp, if (focused) gold else Color.Transparent, shape)
         .onPreviewKeyEvent { event ->
@@ -291,6 +347,27 @@ private fun AvTile(
         }
         .combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
             onClick = play, onLongClickLabel = label, onLongClick = save.takeIf { item.saved != null })) {
+        if (compact) {
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxWidth().weight(1f)) {
+                    AvPoster(item, baseUrl, token, compact = true)
+                    val badge = if (directory) "${item.count} 部" else item.quality
+                    if (badge.isNotBlank()) Text(badge,
+                        Modifier.align(if (directory) Alignment.BottomEnd else Alignment.TopEnd).padding(7.dp)
+                            .background(Color.Black.copy(alpha = .8f), AppChrome.ChipShape).padding(horizontal = 6.dp, vertical = 2.dp),
+                        fontSize = 12.sp, color = Color.White)
+                    if (item.saved == true) Icon(Icons.Default.Favorite, "已收藏",
+                        Modifier.align(Alignment.TopStart).padding(8.dp).size(18.dp), tint = gold)
+                }
+                Column(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 6.dp)) {
+                    Text(item.code, color = AppChrome.TextPrimary, fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!directory) Text(item.actors, color = AppChrome.TextSecondary, fontSize = 12.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            return@Row
+        }
         AvPoster(item, baseUrl, token)
         Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.SpaceBetween) {
@@ -333,17 +410,20 @@ private fun AvTile(
 }
 
 @Composable
-private fun AvPoster(item: TvAvCard, baseUrl: String, token: String) {
+private fun AvPoster(item: TvAvCard, baseUrl: String, token: String, compact: Boolean = false) {
     val context = LocalContext.current
     val request = remember(item.poster, item.id, baseUrl, token) {
         val url = resolveTvResourceUrl(baseUrl, item.poster) ?: return@remember null
         ImageRequest.Builder(context).data(url).apply {
-            if (item.poster?.startsWith("/api/v1/videos/${item.id}/av-images/") == true) {
+            val path = item.poster.orEmpty()
+            if (path.startsWith("/api/v1/videos/${item.id}/av-images/") ||
+                (item.count > 0 && (path.startsWith("/api/v1/videos/") ||
+                    path.startsWith("/api/v1/av-collections/${item.id}/cover")))) {
                 addHeader("Authorization", "Bearer $token")
             }
         }.build()
     }
-    Box(Modifier.fillMaxHeight().fillMaxWidth(.33f).background(AppChrome.TextSubtle.copy(alpha = .16f))) {
+    Box(Modifier.fillMaxHeight().fillMaxWidth(if (compact) 1f else .33f).background(AppChrome.TextSubtle.copy(alpha = .16f))) {
         if (request == null) EmptyPoster()
         else SubcomposeAsyncImage(model = request, contentDescription = null, modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop, error = { EmptyPoster() })

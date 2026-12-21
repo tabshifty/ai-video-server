@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
@@ -10,7 +11,7 @@ import (
 )
 
 // 共享资料、观看进度、收藏均是可选项，不得因缺少其中任一项过滤掉可播放的视频。
-const tvAVSelection = `
+const tvAVCards = `
 WITH cards AS (
  SELECT v.id, v.created_at, v.title AS original_title,
    COALESCE(NULLIF(trim(p.content->>'original_code'),''), NULLIF(trim(p.code),''), NULLIF(trim(v.metadata->>'code'),''), v.title,'') AS code,
@@ -33,7 +34,9 @@ WITH cards AS (
  LEFT JOIN user_video_actions fav ON fav.video_id=v.id AND fav.user_id=$1 AND fav.action_type='favorite'
  LEFT JOIN user_video_actions watched ON watched.video_id=v.id AND watched.user_id=$1 AND watched.action_type='view'
  LEFT JOIN user_video_actions done ON done.video_id=v.id AND done.user_id=$1 AND done.action_type='completed'
- WHERE v.type='av' AND v.status='ready'
+ WHERE v.type='av' AND v.status='ready'`
+
+const tvAVMatches = `
 ), matches AS (
  SELECT * FROM cards
  WHERE ($2='' OR strpos(lower(concat_ws(' ',code,original_title,actors,overview,tags)),lower($2))>0)
@@ -45,8 +48,15 @@ WITH cards AS (
 
 func (r *VideoRepository) TVAVCards(ctx context.Context, user uuid.UUID, f models.TVAVFilter, limit, offset int) ([]models.TvCatalogWallItemDto, int, error) {
 	args := []any{user, strings.TrimSpace(f.Query), f.Tab, f.Filter}
+	selection := tvAVCards
+	if f.CollectionID != nil {
+		selection += ` AND EXISTS (SELECT 1 FROM av_collection_videos m JOIN av_collections c ON c.id=m.collection_id
+    WHERE c.active AND m.collection_id=$5 AND m.video_id=v.id)`
+		args = append(args, *f.CollectionID)
+	}
+	selection += tvAVMatches
 	var total int
-	if err := r.pool.QueryRow(ctx, tvAVSelection+"SELECT count(*) FROM matches", args...).Scan(&total); err != nil {
+	if err := r.pool.QueryRow(ctx, selection+"SELECT count(*) FROM matches", args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	direction := " DESC"
@@ -58,8 +68,8 @@ func (r *VideoRepository) TVAVCards(ctx context.Context, user uuid.UUID, f model
 		// 文本中的未知日期不做强制类型转换，避免一条脏数据导致整页无法加载。
 		order = "CASE WHEN released ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN released END" + direction + " NULLS LAST,created_at DESC"
 	}
-	rows, err := r.pool.Query(ctx, tvAVSelection+`SELECT id,code,actors,overview,thumb,cover,duration,quality,released,saved,seconds
- FROM matches ORDER BY `+order+",id LIMIT $5 OFFSET $6", append(args, limit, offset)...)
+	rows, err := r.pool.Query(ctx, selection+`SELECT id,code,actors,overview,thumb,cover,duration,quality,released,saved,seconds
+ FROM matches ORDER BY `+order+fmt.Sprintf(",id LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2), append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -74,11 +84,7 @@ func (r *VideoRepository) TVAVCards(ctx context.Context, user uuid.UUID, f model
 			return nil, 0, err
 		}
 		item.ID, item.VideoID, item.Type = id.String(), id.String(), "av"
-		if thumb != "" {
-			item.PosterURL = utils.VideoThumbnailURLForPath(id, thumb)
-		} else if art, err := uuid.Parse(cover); err == nil && art != uuid.Nil {
-			item.PosterURL = "/api/v1/videos/" + item.ID + "/av-images/" + art.String()
-		}
+		item.PosterURL = avPosterURL(id, thumb, cover)
 		if seconds > 0 {
 			item.ProgressPercent = 1
 			if item.Duration > 0 {
@@ -88,4 +94,14 @@ func (r *VideoRepository) TVAVCards(ctx context.Context, user uuid.UUID, f model
 		result = append(result, item)
 	}
 	return result, total, rows.Err()
+}
+
+func avPosterURL(id uuid.UUID, thumb, cover string) string {
+	if thumb != "" {
+		return utils.VideoThumbnailURLForPath(id, thumb)
+	}
+	if art, err := uuid.Parse(cover); err == nil && art != uuid.Nil {
+		return "/api/v1/videos/" + id.String() + "/av-images/" + art.String()
+	}
+	return ""
 }

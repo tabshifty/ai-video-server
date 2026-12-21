@@ -15,6 +15,7 @@ import ScrapePreview from '../views/ScrapePreview.vue'
 import AVManualScrape from '../views/AVManualScrape.vue'
 import UserManage from '../views/UserManage.vue'
 import ActorManage from '../views/ActorManage.vue'
+import AVCollections from '../views/AVCollections.vue'
 import CollectionManage from '../views/CollectionManage.vue'
 import ImageManage from '../views/ImageManage.vue'
 import ImageCollectionManage from '../views/ImageCollectionManage.vue'
@@ -46,6 +47,7 @@ const routes = [
   { path: '/scrape', component: ScrapePreview },
   { path: '/av-scrape', component: AVManualScrape },
   { path: '/actors', component: ActorManage },
+  { path: '/av-collections', component: AVCollections },
   { path: '/collections', component: CollectionManage },
   { path: '/images', component: ImageManage },
   { path: '/image-collections', component: ImageCollectionManage },

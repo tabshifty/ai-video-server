@@ -191,10 +191,12 @@ type TvHomeVideoDto struct {
 }
 
 type TVAVFilter struct {
+	CollectionID                          *uuid.UUID
 	Tab, Query, Filter, SortBy, SortOrder string
 }
 
 type TvCatalogWallItemDto struct {
+	VideoCount      int    `json:"video_count,omitempty"`
 	ID              string `json:"id"`
 	Type            string `json:"type"`
 	Title           string `json:"title"`
