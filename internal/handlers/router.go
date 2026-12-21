@@ -213,6 +213,7 @@ func (a *API) Register(r *gin.Engine) {
 		v1.GET("/videos/:id", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.VideoDetail)
 		v1.GET("/videos/:id/av-images/:image", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.AVImage)
 		v1.GET("/videos/:id/cloud/:part", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.cloudVideoPart)
+		v1.HEAD("/videos/:id/cloud/:part", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.cloudVideoPart)
 		v1.GET("/videos/:id/source", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.VideoSource)
 		v1.GET("/videos/:id/source/signed", a.VideoSourceSigned)
 		v1.GET("/videos/:id/thumbnail", a.VideoThumbnail)

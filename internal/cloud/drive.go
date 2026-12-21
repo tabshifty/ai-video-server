@@ -152,6 +152,7 @@ func (d *Drive) Selected(owner uuid.UUID, key string) (DriveFile, bool) {
 }
 
 type Playlist struct {
+	quality string
 	Text    string
 	Parts   []string
 	expires time.Time
@@ -230,44 +231,27 @@ func fetchMedia(ctx context.Context, s *Session, raw string, part bool) ([]byte,
 	return r.Data, nil
 }
 
-func loadPlaylist(ctx context.Context, s *Session, f DriveFile) (*Playlist, error) {
-	base := "https://115.com/api/video/m3u8/" + url.PathEscape(f.Pick) + ".m3u8"
-	b, err := fetchMedia(ctx, s, base, false)
-	if err != nil {
-		return nil, err
-	}
-	lines := strings.Split(string(b), "\n")
-	for i, line := range lines {
-		if strings.HasPrefix(line, "#EXT-X-STREAM-INF:") && i+1 < len(lines) {
-			child, e := mediaURL(base, lines[i+1])
-			if e != nil {
-				return nil, e
-			}
-			b, e = fetchMedia(ctx, s, child, false)
-			if e != nil {
-				return nil, e
-			}
-			return parseMedia(child, string(b))
-		}
-	}
-	return parseMedia(base, string(b))
-}
-
 // Read 使用服务端持有的文件身份和分片序号。每次取片前校验账号，失效只重取一次。
 func (d *Drive) Read(ctx context.Context, f DriveFile, index int) (*Playlist, []byte, error) {
-	return d.read(ctx, f, index, false)
+	return d.read(ctx, f, index, false, "")
 }
 
 // ReadPlayback 在取片并发限制内按需修正音频。转本地仍使用原始输入。
-func (d *Drive) ReadPlayback(ctx context.Context, f DriveFile, index int) (*Playlist, []byte, error) {
-	return d.read(ctx, f, index, true)
+func (d *Drive) ReadPlayback(ctx context.Context, f DriveFile, index int, quality string) (*Playlist, []byte, error) {
+	if quality != "" && !qualityID.MatchString(quality) {
+		return nil, nil, errMedia
+	}
+	return d.read(ctx, f, index, true, quality)
 }
 
-func (d *Drive) read(ctx context.Context, f DriveFile, index int, playback bool) (*Playlist, []byte, error) {
+func (d *Drive) read(ctx context.Context, f DriveFile, index int, playback bool, quality string) (*Playlist, []byte, error) {
 	if !f.Valid() || index < -1 {
 		return nil, nil, errMedia
 	}
-	key := f.Account + ":" + f.ID + ":" + f.Pick
+	key := driveKey(f) + ":local"
+	if playback {
+		key = driveKey(f) + ":play:" + quality
+	}
 	var p *Playlist
 	var data []byte
 	err := d.session(ctx, f.Account, func(s *Session, _ string) error {
@@ -276,11 +260,11 @@ func (d *Drive) read(ctx context.Context, f DriveFile, index int, playback bool)
 		d.mu.Unlock()
 		for attempt := 0; attempt < 2; attempt++ {
 			if p == nil || time.Now().After(p.expires) || attempt > 0 {
-				next, err := loadPlaylist(ctx, s, f)
+				next, err := loadPlaylist(ctx, s, f, quality, playback)
 				if err != nil {
 					return err
 				}
-				if p != nil && next.Text != p.Text {
+				if p != nil && index >= 0 && next.Text != p.Text {
 					return errMedia
 				}
 				p = next
@@ -297,6 +281,9 @@ func (d *Drive) read(ctx context.Context, f DriveFile, index int, playback bool)
 					}
 				}
 				d.playlists[key] = p
+				if playback && quality == "" && p.quality != "" {
+					d.playlists[driveKey(f)+":play:"+p.quality] = p
+				}
 				d.mu.Unlock()
 			}
 			if index == -1 {

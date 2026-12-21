@@ -1,5 +1,12 @@
 # plan.md
 
+## 2026-12-22 04:31 +0800 第二阶段服务端验证完成
+- go test ./... -count=1、go vet ./...、internal/cloud 与 internal/handlers 定向竞态测试通过。仅纳入 Go 取源、清单与处理器、路由、回归测试、CONTEXT.md 及 plan.md，未部署。
+
+## 2026-12-22 04:28 +0800 第二阶段接入鉴权原画代理与分档清单
+- internal/cloud 和 internal/handlers 新增按分辨率及码率选档、分片锁定档位、原画按 8 MiB 分块、单段范围、原画探测和一次失效重取。定向测试先因缺少 parseVariants、originalRange 失败，补齐实现后通过。
+- 部署机独立 TestCloudPlaybackLive 实测一个 MP4 的 HEAD、文件头、跨块中段、尾部、416、1080P 默认清单及分片。此片只有一个在线档位，另以合成清单验证多档排序。正在运行全量 Go 测试和静态检查，待双端接入。
+
 ## 2026-12-22 04:26 +0800 第一阶段完成原文件范围读取
 - 纳入 internal/cloud 下 browser、drive、original 及测试，go.mod、go.sum、CONTEXT.md 和 plan.md。测试先因缺少 Original 失败，当前 go test ./internal/cloud -count=1 通过。保留 docs/examples/。
 - 部署机独立 TestOriginalLive 实测一个大于 100 MB 的 MP4，头部、中部、重新取源后相邻区间、尾部均返回匹配的 206 与 4096 字节。未测自然过期或长播。待接入鉴权代理与客户端。

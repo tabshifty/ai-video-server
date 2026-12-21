@@ -82,7 +82,15 @@ func (a *API) cloudVideoPart(c *gin.Context) {
 		c.Status(404)
 		return
 	}
-	a.drivePart(c, file)
+	c.Header("Cache-Control", "private, no-store")
+	switch c.Param("part") {
+	case "qualities.json":
+		a.cloudQualities(c, file)
+	case "original":
+		a.cloudOriginal(c, file)
+	default:
+		a.drivePart(c, file)
+	}
 }
 
 func (a *API) drivePart(c *gin.Context, file cloud.DriveFile) {
@@ -97,7 +105,7 @@ func (a *API) drivePart(c *gin.Context, file cloud.DriveFile) {
 		}
 		idx = n
 	}
-	p, b, err := a.drive.ReadPlayback(c.Request.Context(), file, idx)
+	p, b, err := a.drive.ReadPlayback(c.Request.Context(), file, idx, c.Query("quality"))
 	if err != nil {
 		c.Status(502)
 		return
