@@ -1,5 +1,18 @@
 # plan.md
 
+## 2026-12-22 04:26 +0800 第一阶段完成原文件范围读取
+- 纳入 internal/cloud 下 browser、drive、original 及测试，go.mod、go.sum、CONTEXT.md 和 plan.md。测试先因缺少 Original 失败，当前 go test ./internal/cloud -count=1 通过。保留 docs/examples/。
+- 部署机独立 TestOriginalLive 实测一个大于 100 MB 的 MP4，头部、中部、重新取源后相邻区间、尾部均返回匹配的 206 与 4096 字节。未测自然过期或长播。待接入鉴权代理与客户端。
+
+## 2026-12-22 04:24 +0800 原画取源验证基线
+- internal/cloud 独立只读探针复现禁止跳转时请求失败、仅传地址时返回 403。复用 115 浏览器发起请求并由服务端处理指定 CDN 跳转，在部署机校验身份并读取文件头 4096 字节，返回 206。
+- go.mod、go.sum 引入与 Go 1.22 兼容的 115driver 协议库。待验证范围边界、中段、末尾和刷新续读。
+
+## 2026-12-22 04:17 +0800 115 原画与多清晰度分期实施方案
+- 第一阶段在 internal/cloud 使用部署机已登录会话只读核验原文件身份、头部和中段范围读取，禁止记录凭证或地址。无法验证时独立保留转码播放。
+- 第二阶段扩展 internal/cloud、internal/handlers 的鉴权代理，按可用清单选择最高档，分档隔离，原画按需转发。第三阶段在 android-app、android-tv-app 接入选档、切换续播和失败回退，更新版本与 CONTEXT.md。
+- 待执行取源实测、Go 测试与静态检查、双端单测与构建。保留已有 docs/examples/，不更新常驻服务。
+
 ## 2026-12-21 19:23 +0800 完成 AV 手动合集与电视片库交付验证
 - 仅纳入 docs/AV合集与电视片库.md、plan.md、CONTEXT.md、迁移 0065、internal 中的合集和 TV 查询、admin-web 的管理页面与导航、android-tv-app 的 AV 浏览和对应测试。补充取消收藏后焦点回退、上传封面读取保护及鉴权图片范围。保留原有 docs/examples/，没有修改手机端或部署。
 - 最终 go test ./... -count=1、go vet ./...、定向竞态测试通过。后台 1040 项测试、生产构建通过，保留包体警告。TV 550 项单测与调试构建通过。Chrome 和 Android 模拟器使用模拟数据，服务端使用隔离 PostgreSQL，未连接真实电视或实际片库。环境未安装 golangci-lint。

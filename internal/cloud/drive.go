@@ -35,6 +35,7 @@ type selection struct {
 }
 type Drive struct {
 	client    *Client
+	original  originalCache
 	slots     chan struct{}
 	mu        sync.Mutex
 	files     map[string]selection

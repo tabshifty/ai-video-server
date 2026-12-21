@@ -123,9 +123,10 @@ func (b *Browser) getJSON(ctx context.Context, path string, out any) error {
 
 // Session is one attached page connection.
 type Session struct {
-	conn *websocket.Conn
-	mu   sync.Mutex
-	seq  int64
+	conn    *websocket.Conn
+	mu      sync.Mutex
+	seq     int64
+	onEvent func([]byte)
 }
 
 // Attach connects to a page target's debugger websocket.
@@ -288,6 +289,9 @@ func (s *Session) call(ctx context.Context, method string, params any) (json.Raw
 			continue
 		}
 		if envelope.ID != id {
+			if s.onEvent != nil {
+				s.onEvent(data)
+			}
 			continue // event or a response to another call
 		}
 		if envelope.Error != nil {

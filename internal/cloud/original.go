@@ -1,0 +1,221 @@
+package cloud
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/SheltonZhu/115driver/pkg/crypto/m115"
+	"golang.org/x/sync/singleflight"
+)
+
+// OriginalSource 只在服务端内存中使用。每份地址和 CDN 凭据必须配套使用。
+type OriginalSource struct {
+	Size             int64
+	addr, ua, cookie string
+	expires          time.Time
+}
+
+type originalCache struct {
+	entries map[string]*OriginalSource
+	loads   singleflight.Group
+}
+
+func driveKey(f DriveFile) string { return f.Account + ":" + f.ID + ":" + f.Pick }
+
+func (d *Drive) Original(ctx context.Context, f DriveFile) (*OriginalSource, error) {
+	if !f.Valid() {
+		return nil, errMedia
+	}
+	key := driveKey(f)
+	var src *OriginalSource
+	err := d.session(ctx, f.Account, func(s *Session, _ string) error {
+		v, e, _ := d.original.loads.Do(key, func() (any, error) {
+			d.mu.Lock()
+			cached := d.original.entries[key]
+			d.mu.Unlock()
+			if cached != nil && time.Now().Before(cached.expires) {
+				return cached, nil
+			}
+			fresh, e := loadOriginal(ctx, s, f)
+			if e != nil {
+				return nil, errMedia
+			}
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			if d.original.entries == nil {
+				d.original.entries = make(map[string]*OriginalSource)
+			}
+			for k, old := range d.original.entries {
+				if time.Now().After(old.expires) || len(d.original.entries) >= 32 {
+					delete(d.original.entries, k)
+				}
+			}
+			d.original.entries[key] = fresh
+			return fresh, nil
+		})
+		if e != nil {
+			return e
+		}
+		src = v.(*OriginalSource)
+		if f.Size > 0 && src.Size != f.Size {
+			return errMedia
+		}
+		return nil
+	})
+	return src, err
+}
+
+func (d *Drive) InvalidateOriginal(f DriveFile, src *OriginalSource) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	key := driveKey(f)
+	if d.original.entries[key] == src {
+		delete(d.original.entries, key)
+	}
+}
+
+// 仅接收本次取源 POST 的跳转，浏览器内的登录信息不会交给 CDN 或客户端。
+func downloadRedirect(ctx context.Context, s *Session, encoded string) (string, string, error) {
+	endpoint := fmt.Sprintf("https://proapi.115.com/app/chrome/downurl?t=%d", time.Now().Unix())
+	if _, err := s.call(ctx, "Network.enable", map[string]any{}); err != nil {
+		return "", "", errMedia
+	}
+	var id, link string
+	s.onEvent = func(data []byte) {
+		var ev struct {
+			Method string
+			Params struct {
+				RequestID  string
+				Request    struct{ URL, Method string }
+				Headers    map[string]string
+				StatusCode int
+			}
+		}
+		if json.Unmarshal(data, &ev) != nil {
+			return
+		}
+		p := ev.Params
+		switch ev.Method {
+		case "Network.requestWillBeSent":
+			if p.Request.URL == endpoint && p.Request.Method == "POST" {
+				id = p.RequestID
+			}
+		case "Network.responseReceivedExtraInfo":
+			if id != "" && p.RequestID == id && p.StatusCode == 302 {
+				for k, v := range p.Headers {
+					if strings.EqualFold(k, "location") && strings.HasPrefix(v, "https://dl.115cdn.net/") {
+						link = v
+					}
+				}
+			}
+		}
+	}
+	defer func() { s.onEvent = nil }()
+	var ua string
+	expr := fmt.Sprintf(`(async()=>{await fetch(%s,{method:"POST",referrerPolicy:"no-referrer",credentials:"include",redirect:"manual",body:new URLSearchParams({data:%s}),signal:AbortSignal.timeout(10000)});return navigator.userAgent})()`, jsString(endpoint), jsString(encoded))
+	if s.Evaluate(ctx, expr, &ua) != nil || ua == "" || link == "" {
+		return "", "", errMedia
+	}
+	return link, ua, nil
+}
+
+var originalClient = &http.Client{
+	Timeout:       90 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+func loadOriginal(ctx context.Context, s *Session, f DriveFile) (*OriginalSource, error) {
+	key := m115.GenerateKey()
+	raw, _ := json.Marshal(map[string]string{"pickcode": f.Pick})
+	link, ua, err := downloadRedirect(ctx, s, m115.Encode(raw, key))
+	if err != nil {
+		return nil, errMedia
+	}
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	get, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
+	if err != nil {
+		return nil, errMedia
+	}
+	get.Header.Set("User-Agent", ua)
+	rsp, err := originalClient.Do(get)
+	if err != nil {
+		return nil, errMedia
+	}
+	defer rsp.Body.Close()
+	var result struct {
+		State bool
+		Data  string
+	}
+	if rsp.StatusCode != 200 || json.NewDecoder(io.LimitReader(rsp.Body, 1<<20)).Decode(&result) != nil || !result.State || result.Data == "" {
+		return nil, errMedia
+	}
+	decoded, err := m115.Decode(result.Data, key)
+	if err != nil {
+		return nil, errMedia
+	}
+	src, err := parseOriginal(f, decoded)
+	if err != nil {
+		return nil, err
+	}
+	src.ua = ua
+	var pairs []string
+	for _, c := range rsp.Cookies() {
+		if strings.EqualFold(strings.TrimPrefix(c.Domain, "."), "115cdn.net") {
+			pairs = append(pairs, c.Name+"="+c.Value)
+		}
+	}
+	src.cookie = strings.Join(pairs, "; ")
+	return src, nil
+}
+
+func parseOriginal(f DriveFile, decoded []byte) (*OriginalSource, error) {
+	var items map[string]struct {
+		URL  struct{ URL string }
+		Size json.Number `json:"file_size"`
+		Pick string      `json:"pick_code"`
+	}
+	if json.Unmarshal(decoded, &items) != nil {
+		return nil, errMedia
+	}
+	info := items[f.ID]
+	size, err := info.Size.Int64()
+	if err != nil || size <= 0 || f.Size > 0 && size != f.Size || info.Pick != f.Pick {
+		return nil, errMedia
+	}
+	u, err := url.Parse(info.URL.URL)
+	if err != nil || u.User != nil || u.Scheme != "https" || u.Port() != "" || !strings.HasSuffix(u.Hostname(), ".115cdn.net") {
+		return nil, errMedia
+	}
+	return &OriginalSource{Size: size, addr: u.String(), expires: time.Now().Add(4 * time.Minute)}, nil
+}
+
+func (src *OriginalSource) Open(ctx context.Context, start, end int64) (io.ReadCloser, error) {
+	if start < 0 || end < start || end >= src.Size {
+		return nil, errMedia
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, src.addr, nil)
+	if err != nil {
+		return nil, errMedia
+	}
+	req.Header.Set("User-Agent", src.ua)
+	req.Header.Set("Cookie", src.cookie)
+	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
+	req.Header.Set("Accept-Encoding", "identity")
+	res, err := originalClient.Do(req)
+	if err != nil {
+		return nil, errMedia
+	}
+	want := fmt.Sprintf("bytes %d-%d/%d", start, end, src.Size)
+	if res.StatusCode != 206 || res.Header.Get("Content-Range") != want || res.ContentLength != end-start+1 {
+		res.Body.Close()
+		return nil, errMedia
+	}
+	return res.Body, nil
+}
