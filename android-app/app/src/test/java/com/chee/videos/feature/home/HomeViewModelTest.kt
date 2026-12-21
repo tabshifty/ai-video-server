@@ -576,6 +576,8 @@ private class FakeHomeApiService(
         authorization: String,
     ): ApiEnvelope<ImageCollectionDetailDto> = error("unused")
 
+    override suspend fun cloudQualities(url: String, authorization: String): ApiEnvelope<List<com.chee.videos.core.model.CloudQuality>> = error("unused")
+
     override suspend fun detail(
         url: String,
         authorization: String,

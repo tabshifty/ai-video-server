@@ -20,6 +20,7 @@ import com.chee.videos.core.model.TvScreensaverImage
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import com.chee.videos.core.model.UserProfileDto
+import com.chee.videos.core.model.CloudQuality
 import com.chee.videos.core.model.VideoDetailDto
 import com.chee.videos.core.model.VideoListItemDto
 import com.chee.videos.core.network.ApiService
@@ -108,6 +109,11 @@ class VideoRepository @Inject constructor(
             )
         }
     }
+
+    suspend fun fetchCloudQualities(videoId: String): Result<List<CloudQuality>> =
+        callWithAuth { baseUrl, bearer ->
+            api.cloudQualities(UrlBuilder.detail(baseUrl, videoId) + "/cloud/qualities.json", bearer)
+        }
 
     suspend fun fetchDetail(videoId: String): Result<VideoDetailDto> {
         return callWithAuth { baseUrl, bearer ->

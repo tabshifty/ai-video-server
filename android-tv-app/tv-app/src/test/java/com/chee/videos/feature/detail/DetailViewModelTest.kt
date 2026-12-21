@@ -217,6 +217,8 @@ private class FakeDetailApiService : ApiService {
 
     val historyRequests = mutableListOf<RecordHistoryRequest>()
 
+    override suspend fun cloudQualities(url: String, authorization: String): ApiEnvelope<List<com.chee.videos.core.model.CloudQuality>> = error("unused")
+
     override suspend fun detail(
         url: String,
         authorization: String,
@@ -419,6 +421,8 @@ private class DelayedDetailApiService : ApiService {
 
     private val pendingDetailRequests = ArrayDeque<CompletableDeferred<ApiEnvelope<VideoDetailDto>>>()
     val historyRequests = mutableListOf<RecordHistoryRequest>()
+
+    override suspend fun cloudQualities(url: String, authorization: String): ApiEnvelope<List<com.chee.videos.core.model.CloudQuality>> = error("unused")
 
     override suspend fun detail(
         url: String,

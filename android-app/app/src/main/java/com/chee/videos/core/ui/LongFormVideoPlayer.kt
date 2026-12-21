@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
@@ -93,6 +94,7 @@ fun LongFormVideoPlayer(
     showStatusBarPadding: Boolean = false,
     posterUrl: String? = null,
     showPoster: Boolean = false,
+    cloud: CloudPlayback? = null,
     subtitleTracks: List<SubtitleTrackDto> = emptyList(),
     selectedSubtitleTrackId: String? = null,
     onSelectSubtitleTrack: (String?) -> Unit = {},
@@ -127,6 +129,7 @@ fun LongFormVideoPlayer(
     var showCenterFeedback by remember { mutableStateOf(false) }
     var centerFeedbackText by remember { mutableStateOf("") }
     var centerFeedbackIcon by remember { mutableStateOf(Icons.Filled.PlayArrow) }
+    var qualitySheetVisible by remember(cloud) { mutableStateOf(false) }
     var subtitleSheetVisible by remember { mutableStateOf(false) }
 
     var hideControlsJob by remember { mutableStateOf<Job?>(null) }
@@ -612,6 +615,16 @@ fun LongFormVideoPlayer(
                             color = Color.White.copy(alpha = 0.68f),
                             style = MaterialTheme.typography.labelSmall,
                         )
+                        if (cloud != null && cloud.choices.isNotEmpty()) {
+                            CompactPlayerControlButton(
+                                icon = Icons.Filled.HighQuality,
+                                contentDescription = "清晰度",
+                                onClick = {
+                                    qualitySheetVisible = true
+                                    showControlsTemporarily()
+                                },
+                            )
+                        }
                         CompactPlayerControlButton(
                             icon = Icons.Filled.Subtitles,
                             contentDescription = "字幕",
@@ -626,6 +639,28 @@ fun LongFormVideoPlayer(
                             onClick = {
                                 onToggleFullscreen()
                                 showControlsTemporarily()
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        if (qualitySheetVisible && cloud != null) {
+            ModalBottomSheet(onDismissRequest = { qualitySheetVisible = false }) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    item { Text("清晰度", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) }
+                    items(cloud.choices, key = { it.id }) { option ->
+                        val highest = option == cloud.choices.first() && option.id != "original"
+                        SubtitleOptionRow(
+                            label = option.label + if (highest) " · 默认最高" else "",
+                            selected = cloud.selectedId == option.id,
+                            onClick = {
+                                cloud.select(option.id)
+                                qualitySheetVisible = false
                             },
                         )
                     }

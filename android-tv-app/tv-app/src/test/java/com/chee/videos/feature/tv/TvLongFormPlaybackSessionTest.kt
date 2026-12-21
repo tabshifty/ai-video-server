@@ -26,6 +26,13 @@ class TvLongFormPlaybackSessionTest {
     }
 
     @Test
+    fun qualityPanelIsAvailableOnlyWithCloudChoices() {
+        val actions = buildTvLongFormVisibleActions(TvLongFormPlaybackCapabilities(hasQualities = true))
+        assertTrue(TvLongFormControlAction.Quality in actions)
+        assertEquals(TvLongFormBackAction.ClosePanel, resolveTvLongFormBackAction(TvLongFormInteractionMode.QualityPanel))
+    }
+
+    @Test
     fun capabilitiesExposeOnlyRealControls() {
         val actions = buildTvLongFormVisibleActions(
             TvLongFormPlaybackCapabilities(

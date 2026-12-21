@@ -41,6 +41,8 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.HighQuality
+import com.chee.videos.core.ui.CloudPlayback
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -150,6 +152,8 @@ internal fun TvLongFormPlaybackChrome(
     onPlayNextEpisode: (() -> Unit)?,
     onExitPlayback: () -> Unit,
     modifier: Modifier = Modifier,
+    cloud: CloudPlayback? = null,
+    onSelectQuality: (String) -> Unit = {},
     resumeNoticeText: String? = null,
     loadingFeedback: TvLongFormLoadingFeedback = TvLongFormLoadingFeedback.Hidden,
     blockingUiVisible: Boolean = false,
@@ -174,10 +178,12 @@ internal fun TvLongFormPlaybackChrome(
     var seekCommitJob by remember { mutableStateOf<Job?>(null) }
     var centerFeedbackJob by remember { mutableStateOf<Job?>(null) }
 
-    val capabilities = remember(subtitleTracks.size, audioTracks.size, seasons, onPlayNextEpisode) {
+    val hasQualities = cloud?.choices?.isNotEmpty() == true
+    val capabilities = remember(hasQualities, subtitleTracks.size, audioTracks.size, seasons, onPlayNextEpisode) {
         TvLongFormPlaybackCapabilities(
             subtitleTrackCount = subtitleTracks.size,
             audioTrackCount = audioTracks.size,
+            hasQualities = hasQualities,
             hasEpisodePicker = seasons.any { it.episodes.isNotEmpty() },
             hasNextEpisode = onPlayNextEpisode != null,
         )
@@ -457,6 +463,7 @@ internal fun TvLongFormPlaybackChrome(
                         TvLongFormControlAction.Forward -> performStepSeek(tvSeekStepSeconds.coerceAtLeast(1) * 1_000L)
                         TvLongFormControlAction.NextEpisode -> onPlayNextEpisode?.invoke()
                         TvLongFormControlAction.Subtitles -> updateMode(TvLongFormInteractionMode.SubtitlePanel)
+                        TvLongFormControlAction.Quality -> updateMode(TvLongFormInteractionMode.QualityPanel)
                         TvLongFormControlAction.AudioTracks -> updateMode(TvLongFormInteractionMode.AudioPanel)
                         TvLongFormControlAction.Episodes -> updateMode(TvLongFormInteractionMode.EpisodePanel)
                     }
@@ -500,6 +507,11 @@ internal fun TvLongFormPlaybackChrome(
         }
 
         TvLongFormRightPanel(
+            cloud = cloud,
+            onSelectQuality = { id ->
+                onSelectQuality(id)
+                closePanel()
+            },
             mode = mode,
             subtitleTracks = subtitleTracks,
             selectedSubtitleTrackId = selectedSubtitleTrackId,
@@ -790,6 +802,8 @@ private fun TvLongFormCenterFeedback(
 
 @Composable
 private fun TvLongFormRightPanel(
+    cloud: CloudPlayback?,
+    onSelectQuality: (String) -> Unit,
     mode: TvLongFormInteractionMode,
     subtitleTracks: List<SubtitleTrackDto>,
     selectedSubtitleTrackId: String?,
@@ -807,6 +821,7 @@ private fun TvLongFormRightPanel(
     val visible = mode in setOf(
         TvLongFormInteractionMode.SubtitlePanel,
         TvLongFormInteractionMode.AudioPanel,
+        TvLongFormInteractionMode.QualityPanel,
         TvLongFormInteractionMode.EpisodePanel,
     )
     AnimatedVisibility(
@@ -836,6 +851,20 @@ private fun TvLongFormRightPanel(
                         preferenceMode = subtitlePreferenceMode,
                         onSelect = onSelectSubtitleTrack,
                     )
+                    TvLongFormInteractionMode.QualityPanel -> if (cloud != null) {
+                        Text("清晰度", color = Color.White, style = MaterialTheme.typography.headlineSmall)
+                        TvLongFormOptionList(
+                            options = cloud.choices.mapIndexed { index, option ->
+                                val hint = when {
+                                    option.id == "original" -> "直接播放网盘文件，需设备支持"
+                                    index == 0 -> "默认最高在线画质"
+                                    else -> "115 在线画质"
+                                }
+                                TvChromePanelOption(option.id, option.label, hint, option.id == cloud.selectedId)
+                            },
+                            onSelect = { option -> option.id?.let(onSelectQuality) },
+                        )
+                    }
                     TvLongFormInteractionMode.AudioPanel -> TvLongFormAudioPanel(
                         tracks = audioTracks,
                         selectedTrackId = selectedAudioTrackId,
@@ -1129,6 +1158,7 @@ private fun TvLongFormControlAction.icon(isPlaying: Boolean): ImageVector = when
     TvLongFormControlAction.Forward -> Icons.Filled.FastForward
     TvLongFormControlAction.NextEpisode -> Icons.Filled.SkipNext
     TvLongFormControlAction.Subtitles -> Icons.Filled.Subtitles
+    TvLongFormControlAction.Quality -> Icons.Filled.HighQuality
     TvLongFormControlAction.AudioTracks -> Icons.Filled.Audiotrack
     TvLongFormControlAction.Episodes -> Icons.AutoMirrored.Filled.List
 }
@@ -1139,6 +1169,7 @@ private fun TvLongFormControlAction.displayLabel(isPlaying: Boolean): String = w
     TvLongFormControlAction.Forward -> "快进"
     TvLongFormControlAction.NextEpisode -> "下一集"
     TvLongFormControlAction.Subtitles -> "字幕"
+    TvLongFormControlAction.Quality -> "清晰度"
     TvLongFormControlAction.AudioTracks -> "音轨"
     TvLongFormControlAction.Episodes -> "选集"
 }

@@ -12,6 +12,7 @@ internal data class TvLongFormPlaybackCapabilities(
     val audioTrackCount: Int = 0,
     val hasEpisodePicker: Boolean = false,
     val hasNextEpisode: Boolean = false,
+    val hasQualities: Boolean = false,
 )
 
 internal enum class TvLongFormControlAction {
@@ -21,6 +22,7 @@ internal enum class TvLongFormControlAction {
     NextEpisode,
     Subtitles,
     AudioTracks,
+    Quality,
     Episodes,
 }
 
@@ -46,6 +48,7 @@ internal fun buildTvLongFormVisibleActions(
     add(TvLongFormControlAction.Forward)
     if (capabilities.hasNextEpisode) add(TvLongFormControlAction.NextEpisode)
     if (capabilities.subtitleTrackCount > 0) add(TvLongFormControlAction.Subtitles)
+    if (capabilities.hasQualities) add(TvLongFormControlAction.Quality)
     if (capabilities.audioTrackCount > 1) add(TvLongFormControlAction.AudioTracks)
     if (capabilities.hasEpisodePicker) add(TvLongFormControlAction.Episodes)
 }
@@ -56,6 +59,7 @@ internal enum class TvLongFormInteractionMode {
     PrecisionSeek,
     SubtitlePanel,
     AudioPanel,
+    QualityPanel,
     EpisodePanel,
     Completed,
     Error,
@@ -73,6 +77,7 @@ internal fun resolveTvLongFormBackAction(
 ): TvLongFormBackAction = when (mode) {
     TvLongFormInteractionMode.SubtitlePanel,
     TvLongFormInteractionMode.AudioPanel,
+    TvLongFormInteractionMode.QualityPanel,
     TvLongFormInteractionMode.EpisodePanel,
     -> TvLongFormBackAction.ClosePanel
 

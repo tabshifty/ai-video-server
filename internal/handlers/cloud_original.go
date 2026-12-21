@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"mime"
@@ -8,24 +9,45 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"video-server/internal/cloud"
 )
 
 func (a *API) cloudQualities(c *gin.Context, file cloud.DriveFile) {
-	ctx := c.Request.Context()
-	list, _ := a.drive.Qualities(ctx, file)
+	// 双端接口超时为 8 秒。为原画探测预留有限时间，单路失败仍返回可用档位。
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 6*time.Second)
+	defer cancel()
+	online := make(chan []cloud.Quality, 1)
+	go func() {
+		list, _ := a.drive.Qualities(ctx, file)
+		online <- list
+	}()
+	original := false
 	if src, err := a.drive.Original(ctx, file); err == nil {
 		body, e := src.Open(ctx, 0, 0)
 		if e == nil {
 			defer body.Close()
 			if n, e := io.Copy(io.Discard, body); e == nil && n == 1 {
-				list = append(list, cloud.Quality{ID: "original", Label: "原画（原文件）"})
+				original = true
 			}
 		} else if ctx.Err() == nil {
 			a.drive.InvalidateOriginal(file, src)
 		}
+	}
+	var list []cloud.Quality
+	select {
+	case list = <-online:
+	case <-ctx.Done():
+		// 时间耗尽时仍保留已经完成的在线查询。
+		select {
+		case list = <-online:
+		default:
+		}
+	}
+	if original {
+		list = append(list, cloud.Quality{ID: "original", Label: "原画（原文件）"})
 	}
 	if len(list) == 0 {
 		c.Status(502)
@@ -106,7 +128,13 @@ func (a *API) cloudOriginal(c *gin.Context, file cloud.DriveFile) {
 	const chunk = 8 << 20
 	refreshed := false
 	for pos := start; pos <= end && ctx.Err() == nil; {
-		last := min(end, pos+chunk-1)
+		if src.Expired() {
+			src, err = a.drive.Original(ctx, file)
+			if err != nil || src.Size != size {
+				break
+			}
+		}
+		last := pos + min(end-pos, int64(chunk-1))
 		body, readErr := src.Open(ctx, pos, last)
 		if readErr == nil {
 			if pos == start {

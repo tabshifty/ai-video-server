@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http/httptest"
 	"os"
@@ -31,6 +32,15 @@ func TestCloudPlaybackLive(t *testing.T) {
 		if !f.Valid() || f.Size < 100000000 {
 			continue
 		}
+		response := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(response)
+		c.Request = httptest.NewRequest("GET", "/qualities.json", nil).WithContext(ctx)
+		a.cloudQualities(c, f)
+		var menu struct{ Data []cloud.Quality }
+		if json.Unmarshal(response.Body.Bytes(), &menu) != nil || len(menu.Data) < 2 || menu.Data[len(menu.Data)-1].ID != "original" {
+			t.Fatal("原画探测或在线档位失败")
+		}
+		list := menu.Data[:len(menu.Data)-1]
 		request := func(method, r string) *httptest.ResponseRecorder {
 			w := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(w)
@@ -56,10 +66,6 @@ func TestCloudPlaybackLive(t *testing.T) {
 		}
 		if w := request("GET", fmt.Sprintf("bytes=%d-", f.Size)); w.Code != 416 {
 			t.Fatal("越界范围失败")
-		}
-		list, err := d.Qualities(ctx, f)
-		if err != nil || len(list) == 0 {
-			t.Fatal("读取在线档位失败")
 		}
 		p, _, err := d.ReadPlayback(ctx, f, -1, "")
 		if err != nil || list[0].ID != "" && !strings.Contains(p.Text, "0.ts?quality="+list[0].ID) {

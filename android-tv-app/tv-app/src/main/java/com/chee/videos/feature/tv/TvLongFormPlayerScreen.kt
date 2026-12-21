@@ -27,6 +27,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.chee.videos.core.model.TvSubtitlePreferenceMode
 import com.chee.videos.core.model.TvTrackPreference
 import com.chee.videos.core.ui.KeepScreenOnEffect
+import com.chee.videos.core.ui.rememberCloudPlayback
 import com.chee.videos.core.ui.LongFormAudioTrack
 import com.chee.videos.core.ui.TvErrorState
 import com.chee.videos.core.ui.buildAudioTrackPreference
@@ -94,7 +95,7 @@ fun TvLongFormPlayerScreen(
             media3Available = true,
         )
     }
-    val playUrl = remember(uiState.baseUrl, detail, uiState.preferredPlaybackProfile, playbackRoute.playbackProfile) {
+    val defaultUrl = remember(uiState.baseUrl, detail, uiState.preferredPlaybackProfile, playbackRoute.playbackProfile) {
         resolveTvLongFormPlayUrl(
             baseUrl = uiState.baseUrl,
             detail = detail,
@@ -102,6 +103,8 @@ fun TvLongFormPlayerScreen(
             overridePlaybackProfile = playbackRoute.playbackProfile,
         )
     }
+    val cloud = rememberCloudPlayback(defaultUrl, viewModel::cloudQualities)
+    val playUrl = cloud.url
     val showDolbyVisionDiagnosticsButton = remember(detail.metadata, playbackRoute) {
         isTvDolbyVisionDiagnosticsAvailable(playbackRoute)
     }
@@ -155,6 +158,14 @@ fun TvLongFormPlayerScreen(
 
     fun closeDiagnosticsPanel() {
         showDolbyVisionDiagnostics = false
+    }
+
+    fun changeCloudSource() {
+        media3SeekPositionMs = null
+        scheduledRetry = null
+        completedAutomaticRetries = 0
+        playerErrorMessage = null
+        routeRetryNonce += 1
     }
 
     fun requestPlaybackRetry() {
@@ -355,7 +366,10 @@ fun TvLongFormPlayerScreen(
                 onError = { message, eventIdentity, retryable ->
                     if (eventIdentity == currentPlaybackIdentity) {
                         isPlayerActuallyPlaying = false
-                        when (val action = resolveTvLongFormErrorAction(retryable, completedAutomaticRetries)) {
+                        if (cloud.fallback()) {
+                            changeCloudSource()
+                            android.widget.Toast.makeText(context, "该画质播放失败，已切回最高在线画质", android.widget.Toast.LENGTH_SHORT).show()
+                        } else when (val action = resolveTvLongFormErrorAction(retryable, completedAutomaticRetries)) {
                             is TvLongFormErrorAction.ScheduleRetry -> {
                                 completedAutomaticRetries = action.attempt
                                 scheduledRetry = action
@@ -416,6 +430,13 @@ fun TvLongFormPlayerScreen(
                 },
             )
             TvLongFormPlaybackChrome(
+                cloud = cloud,
+                onSelectQuality = { id ->
+                    if (cloud.selectedId != id) {
+                        cloud.select(id)
+                        changeCloudSource()
+                    }
+                },
                 title = detail.title,
                 secondaryTitle = null,
                 isPlaying = playbackSession.hasStartedPlayback && !playbackSession.isPausedByUser && isPlayerActuallyPlaying,
@@ -480,6 +501,7 @@ fun TvLongFormPlayerScreen(
                     actionLabel = "返回",
                 )
             } else if (!playerErrorMessage.isNullOrBlank()) {
+                val offerOriginal = cloud.selection.isEmpty() && cloud.choices.any { it.id == "original" }
                 TvErrorState(
                     title = "暂不能播放",
                     message = playerErrorMessage.orEmpty(),
@@ -487,8 +509,18 @@ fun TvLongFormPlayerScreen(
                     onAction = ::requestPlaybackRetry,
                     secondaryActionLabel = "返回详情",
                     onSecondaryAction = onBack,
-                    tertiaryActionLabel = if (showDolbyVisionDiagnosticsButton) "诊断信息" else null,
-                    onTertiaryAction = if (showDolbyVisionDiagnosticsButton) {
+                    tertiaryActionLabel = when {
+                        offerOriginal -> "播放原画"
+                        showDolbyVisionDiagnosticsButton -> "诊断信息"
+                        else -> null
+                    },
+                    onTertiaryAction = if (offerOriginal) {
+                        {
+                            cloud.select("original")
+                            media3SeekPositionMs = null
+                            requestPlaybackRetry()
+                        }
+                    } else if (showDolbyVisionDiagnosticsButton) {
                         {
                             showDolbyVisionDiagnostics = true
                         }

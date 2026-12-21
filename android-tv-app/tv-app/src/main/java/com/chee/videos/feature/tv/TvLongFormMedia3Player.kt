@@ -319,6 +319,8 @@ internal fun TvLongFormMedia3Player(
                 isPreparedPlayerCurrent = preparedPlayerSourceKey === playerSourceKey,
             )
         ) {
+            val switchingQuality = preparedIdentity?.mediaId == mediaId &&
+                sourceUrl.contains("/cloud/") && player.currentMediaItem != null
             val nextIdentity = TvLongFormMedia3EventIdentity(mediaId = mediaId, retryKey = retryKey)
             preparedPlayerSourceKey = playerSourceKey
             preparedSourceKey = sourceKey
@@ -335,7 +337,13 @@ internal fun TvLongFormMedia3Player(
                 )
                 .build()
             val mediaSource = DefaultMediaSourceFactory(dataSourceFactory).createMediaSource(mediaItem)
-            player.setMediaSource(mediaSource, true)
+            if (switchingQuality) {
+                val position = player.currentPosition.coerceAtLeast(0L)
+                player.setMediaSource(mediaSource, position)
+                resumeAppliedSourceKey = sourceKey
+            } else {
+                player.setMediaSource(mediaSource, true)
+            }
             player.prepare()
             playbackState = Player.STATE_IDLE
             isMedia3Playing = false
@@ -558,6 +566,7 @@ private fun PlayerView.applyTvLongFormSubtitlePresentation(
         val endPadding = if (
             interactionMode == TvLongFormInteractionMode.SubtitlePanel ||
             interactionMode == TvLongFormInteractionMode.AudioPanel ||
+            interactionMode == TvLongFormInteractionMode.QualityPanel ||
             interactionMode == TvLongFormInteractionMode.EpisodePanel
         ) {
             (440 * context.resources.displayMetrics.density).toInt()

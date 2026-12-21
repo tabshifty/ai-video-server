@@ -21,6 +21,7 @@ import com.chee.videos.core.model.TvRemoteDeviceSessionPayload
 import com.chee.videos.core.model.TvRemoteSessionDto
 import com.chee.videos.core.model.TvSearchPayload
 import com.chee.videos.core.model.UserProfileDto
+import com.chee.videos.core.model.CloudQuality
 import com.chee.videos.core.model.VideoDetailDto
 import retrofit2.http.Body
 import retrofit2.http.GET
@@ -205,6 +206,12 @@ interface ApiService {
         @Query("page") page: Int,
         @Query("page_size") pageSize: Int,
     ): ApiEnvelope<SearchPayload>
+
+    @GET
+    suspend fun cloudQualities(
+        @Url url: String,
+        @Header("Authorization") authorization: String,
+    ): ApiEnvelope<List<CloudQuality>>
 
     @GET
     suspend fun detail(

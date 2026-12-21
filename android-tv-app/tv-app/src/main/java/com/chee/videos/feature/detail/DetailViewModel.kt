@@ -111,6 +111,8 @@ class DetailViewModel @Inject constructor(
         }
     }
 
+    suspend fun cloudQualities() = videoRepository.fetchCloudQualities(videoId).getOrNull().orEmpty()
+
     fun toggleLike() = toggleAction { videoRepository.toggleLike(videoId) }
 
     fun toggleFavorite() = toggleAction { videoRepository.toggleFavorite(videoId) }

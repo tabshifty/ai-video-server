@@ -21,6 +21,10 @@ type OriginalSource struct {
 	expires          time.Time
 }
 
+func (src *OriginalSource) Expired() bool {
+	return !time.Now().Before(src.expires)
+}
+
 type originalCache struct {
 	entries map[string]*OriginalSource
 	loads   singleflight.Group
@@ -39,7 +43,7 @@ func (d *Drive) Original(ctx context.Context, f DriveFile) (*OriginalSource, err
 			d.mu.Lock()
 			cached := d.original.entries[key]
 			d.mu.Unlock()
-			if cached != nil && time.Now().Before(cached.expires) {
+			if cached != nil && !cached.Expired() {
 				return cached, nil
 			}
 			fresh, e := loadOriginal(ctx, s, f)
@@ -52,7 +56,7 @@ func (d *Drive) Original(ctx context.Context, f DriveFile) (*OriginalSource, err
 				d.original.entries = make(map[string]*OriginalSource)
 			}
 			for k, old := range d.original.entries {
-				if time.Now().After(old.expires) || len(d.original.entries) >= 32 {
+				if old.Expired() || len(d.original.entries) >= 32 {
 					delete(d.original.entries, k)
 				}
 			}
@@ -92,7 +96,7 @@ func downloadRedirect(ctx context.Context, s *Session, encoded string) (string, 
 			Method string
 			Params struct {
 				RequestID  string
-				Request    struct{ URL, Method string }
+				Request    struct{ URL, Method, PostData string }
 				Headers    map[string]string
 				StatusCode int
 			}
@@ -103,7 +107,7 @@ func downloadRedirect(ctx context.Context, s *Session, encoded string) (string, 
 		p := ev.Params
 		switch ev.Method {
 		case "Network.requestWillBeSent":
-			if p.Request.URL == endpoint && p.Request.Method == "POST" {
+			if p.Request.URL == endpoint && p.Request.Method == "POST" && p.Request.PostData == "data="+url.QueryEscape(encoded) {
 				id = p.RequestID
 			}
 		case "Network.responseReceivedExtraInfo":

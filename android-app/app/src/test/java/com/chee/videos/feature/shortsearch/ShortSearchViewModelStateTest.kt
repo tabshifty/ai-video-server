@@ -281,6 +281,8 @@ private class FakeShortSearchApiService(
     val likeCalls = mutableListOf<String>()
     val favoriteCalls = mutableListOf<String>()
 
+    override suspend fun cloudQualities(url: String, authorization: String): ApiEnvelope<List<com.chee.videos.core.model.CloudQuality>> = error("unused")
+
     override suspend fun detail(
         url: String,
         authorization: String,

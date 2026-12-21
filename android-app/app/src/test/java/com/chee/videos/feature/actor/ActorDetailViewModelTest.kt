@@ -279,6 +279,8 @@ private class FakeActorApiService(
     override suspend fun imageCollections(url: String, authorization: String, keyword: String?, page: Int, pageSize: Int): ApiEnvelope<ImageCollectionsPayload> = error("unused")
     override suspend fun imageCollectionDetail(url: String, authorization: String): ApiEnvelope<ImageCollectionDetailDto> = error("unused")
     override suspend fun search(url: String, authorization: String, keyword: String, type: String, page: Int, pageSize: Int): ApiEnvelope<SearchPayload> = error("unused")
+    override suspend fun cloudQualities(url: String, authorization: String): ApiEnvelope<List<com.chee.videos.core.model.CloudQuality>> = error("unused")
+
     override suspend fun detail(url: String, authorization: String): ApiEnvelope<VideoDetailDto> = error("unused")
     override suspend fun toggleLike(url: String, authorization: String): ApiEnvelope<ActionTogglePayload> = error("unused")
     override suspend fun toggleFavorite(url: String, authorization: String): ApiEnvelope<ActionTogglePayload> = error("unused")

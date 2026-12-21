@@ -84,6 +84,8 @@ import com.chee.videos.core.model.resolveAvPosterUrl
 import com.chee.videos.core.player.friendlyLongFormPlaybackErrorMessage
 import com.chee.videos.core.ui.AppChrome
 import com.chee.videos.core.ui.KeepScreenOnEffect
+import com.chee.videos.core.ui.CloudPlayback
+import com.chee.videos.core.ui.rememberCloudPlayback
 import com.chee.videos.core.ui.LongFormVideoPlayer
 import com.chee.videos.core.ui.buildLongFormMediaItem
 import com.chee.videos.core.ui.resolveLongFormPlayerUpdate
@@ -192,7 +194,9 @@ fun DetailScreen(
             uiState.detail != null -> {
                 val detail = uiState.detail!!
                 val lifecycleOwner = LocalLifecycleOwner.current
-                val playUrl = resolvePlayUrl(uiState.baseUrl, detail, uiState.preferredPlaybackProfile)
+                val defaultUrl = resolvePlayUrl(uiState.baseUrl, detail, uiState.preferredPlaybackProfile)
+                val cloud = rememberCloudPlayback(defaultUrl, viewModel::cloudQualities)
+                val playUrl = cloud.url
                 val posterUrl = resolvePosterUrl(uiState.baseUrl, detail)
                 val actorModels = remember(uiState.baseUrl, detail) {
                     buildAvDetailActorModels(uiState.baseUrl, detail)
@@ -206,7 +210,7 @@ fun DetailScreen(
                         }
                     }
                 }
-                val exoPlayer = remember(uiState.accessToken) {
+                val exoPlayer = remember(uiState.accessToken, cloud) {
                     ExoPlayer.Builder(context).build()
                 }
                 var hasStartedPlayback by rememberSaveable(detail.id) { mutableStateOf(false) }
@@ -261,7 +265,10 @@ fun DetailScreen(
 
                     if (updateDecision.shouldReplaceSource) {
                         playerErrorMessage = null
-                        val restorePositionMs = if (updateDecision.preservePosition) exoPlayer.currentPosition.coerceAtLeast(0L) else 0L
+                        val switchingQuality = preparedUrl != null && defaultUrl?.endsWith("/cloud/index.m3u8") == true
+                        val restorePositionMs = if (updateDecision.preservePosition || switchingQuality) {
+                            exoPlayer.currentPosition.coerceAtLeast(0L)
+                        } else 0L
                         val mediaItem = buildLongFormMediaItem(
                             sourceUrl = playUrl,
                             mediaId = detail.id,
@@ -323,7 +330,7 @@ fun DetailScreen(
                     }
                 }
 
-                DisposableEffect(exoPlayer) {
+                DisposableEffect(exoPlayer, cloud) {
                     val listener = object : androidx.media3.common.Player.Listener {
                         override fun onIsPlayingChanged(isPlaying: Boolean) {
                             isPlayerActuallyPlaying = isPlaying
@@ -334,7 +341,11 @@ fun DetailScreen(
                         }
 
                         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                            playerErrorMessage = friendlyLongFormPlaybackErrorMessage(error)
+                            if (cloud.fallback()) {
+                                android.widget.Toast.makeText(context, "该画质播放失败，已切回最高在线画质", android.widget.Toast.LENGTH_SHORT).show()
+                            } else {
+                                playerErrorMessage = friendlyLongFormPlaybackErrorMessage(error)
+                            }
                             isPlayerActuallyPlaying = false
                         }
                     }
@@ -372,6 +383,7 @@ fun DetailScreen(
                                         onToggleFullscreen = { isFullscreen = false },
                                         modifier = Modifier.fillMaxSize(),
                                         showStatusBarPadding = false,
+                                        cloud = cloud,
                                         subtitleTracks = detail.subtitleTracks,
                                         selectedSubtitleTrackId = selectedSubtitleTrackId,
                                         onSelectSubtitleTrack = { selectedSubtitleTrackId = it },
@@ -416,6 +428,7 @@ fun DetailScreen(
                             showPlayer = showPlayer,
                             canPlay = canPlay,
                             useLongFormPlayerControls = useLongFormPlayerControls,
+                            cloud = cloud,
                             exoPlayer = exoPlayer,
                             playerErrorMessage = playerErrorMessage,
                             selectedSubtitleTrackId = selectedSubtitleTrackId,
@@ -472,6 +485,7 @@ fun DetailScreen(
                                                 onToggleFullscreen = { isFullscreen = true },
                                                 modifier = Modifier.fillMaxSize(),
                                                 showStatusBarPadding = false,
+                                                cloud = cloud,
                                                 subtitleTracks = detail.subtitleTracks,
                                                 selectedSubtitleTrackId = selectedSubtitleTrackId,
                                                 onSelectSubtitleTrack = { selectedSubtitleTrackId = it },
@@ -592,6 +606,7 @@ private fun AvDetailPage(
     showPlayer: Boolean,
     canPlay: Boolean,
     useLongFormPlayerControls: Boolean,
+    cloud: CloudPlayback,
     exoPlayer: ExoPlayer,
     playerErrorMessage: String?,
     selectedSubtitleTrackId: String?,
@@ -650,6 +665,7 @@ private fun AvDetailPage(
                             onToggleFullscreen = onToggleFullscreen,
                             modifier = Modifier.fillMaxSize(),
                             showStatusBarPadding = false,
+                            cloud = cloud,
                             subtitleTracks = detail.subtitleTracks,
                             selectedSubtitleTrackId = selectedSubtitleTrackId,
                             onSelectSubtitleTrack = onSelectSubtitleTrack,
