@@ -1,0 +1,108 @@
+<script setup lang="ts">
+import { ref } from 'vue'
+import { Folder } from '@element-plus/icons-vue'
+import request from '../api/request'
+
+type FolderRow = { id: string, name: string }
+const emit = defineEmits<{ select: [target: { id: string, path: string, account: string }] }>()
+const visible = ref(false)
+const busy = ref(false)
+const account = ref('')
+const crumbs = ref<FolderRow[]>([])
+const rows = ref<FolderRow[]>([])
+const page = ref(1)
+const total = ref(0)
+const name = ref('')
+const error = ref('')
+const endpoint = '/admin/cloud-drive/folders'
+
+async function browse(path: FolderRow[], next = 1) {
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    const data = await request.get<unknown, { account: string, items: FolderRow[], total: number }>(endpoint, { params: { dir: path.at(-1)?.id, page: next, account: account.value } })
+    account.value = data.account
+    crumbs.value = path
+    rows.value = data.items
+    page.value = next
+    total.value = data.total
+    name.value = ''
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '读取目录失败'
+  } finally {
+    busy.value = false
+  }
+}
+
+function open() {
+  visible.value = true
+  account.value = ''
+  crumbs.value = []
+  rows.value = []
+  total.value = 0
+  name.value = ''
+  browse([{ id: '0', name: '我的云盘' }])
+}
+
+async function create() {
+  if (!name.value.trim() || busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    const folder = await request.post<unknown, FolderRow>(endpoint, { parent: crumbs.value.at(-1)?.id, account: account.value, name: name.value.trim() })
+    crumbs.value.push(folder)
+    rows.value = []
+    total.value = 0
+    page.value = 1
+    name.value = ''
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '创建文件夹失败'
+  } finally {
+    busy.value = false
+  }
+}
+
+function select() {
+  const folder = crumbs.value.at(-1)
+  if (!folder || busy.value) return
+  emit('select', { account: account.value, id: folder.id, path: crumbs.value.map(f => f.name).join(' / ') })
+  visible.value = false
+}
+</script>
+
+<template>
+  <el-button @click="open">选择文件夹</el-button>
+  <el-dialog v-model="visible" append-to-body title="选择 115 保存目录" width="min(92vw, 540px)"
+    :show-close="!busy" :close-on-click-modal="false" :close-on-press-escape="!busy">
+    <el-alert v-if="error" type="error" :title="error" :closable="false" />
+    <el-button v-if="error && !account" :disabled="busy" @click="open">重新加载</el-button>
+    <nav aria-label="当前目录">
+      <span v-for="(folder, i) in crumbs" :key="folder.id">
+        {{ i ? ' / ' : '' }}
+        <el-button link type="primary" :disabled="busy" @click="browse(crumbs.slice(0, i + 1))">{{ folder.name }}</el-button>
+      </span>
+    </nav>
+    <div v-loading="busy" class="folders">
+      <el-button v-if="crumbs.length > 1" text :disabled="busy" @click="browse(crumbs.slice(0, -1))">返回上级</el-button>
+      <el-button v-for="row in rows" :key="row.id" text :icon="Folder" :disabled="busy" @click="browse([...crumbs, row])">{{ row.name }}</el-button>
+      <p v-if="account && !busy && !rows.length">当前页没有子文件夹</p>
+    </div>
+    <el-pagination v-if="total > 50" :disabled="busy" :current-page="page" :page-size="50" :total="total"
+      layout="prev, pager, next" @current-change="browse(crumbs, $event)" />
+    <el-input v-if="account" v-model="name" :disabled="busy" placeholder="输入子文件夹名称" maxlength="255" @keyup.enter="create">
+      <template #append><el-button :disabled="busy || !name.trim()" @click="create">新建并进入</el-button></template>
+    </el-input>
+    <small>新建的文件夹会立即保存在 115 云盘，取消选择后仍会保留。</small>
+    <template #footer>
+      <el-button :disabled="busy" @click="visible = false">取消</el-button>
+      <el-button type="primary" :disabled="busy || !account || !!name.trim()" @click="select">选择当前目录</el-button>
+    </template>
+  </el-dialog>
+</template>
+
+<style scoped>
+.folders { margin: 12px 0; min-height: 100px; max-height: 36vh; overflow: auto; }
+.folders .el-button { display: flex; justify-content: flex-start; width: 100%; margin: 0; height: auto; }
+.el-button { white-space: normal; overflow-wrap: anywhere; }
+</style>

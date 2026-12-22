@@ -303,3 +303,11 @@ describe('入库批筛选标签', () => {
     expect(ingestBatchLabel({ id: batch.id, placeholder: true })).toBe('入库批（当前批）')
   })
 })
+
+it('仅云端批次携带目录，预入库保留长目录编号', () => {
+  const target = { id: '1234567890123456789', path: '我的云盘 / 电影', account: '42' }
+  const form = { videoType: 'movie', cloudOnly: true, preIngest: true, target }
+  expect(buildEd2kIngestPayload({ form })).toMatchObject({ pre_ingest: true, target })
+  form.cloudOnly = false
+  expect(buildEd2kIngestPayload({ form })).not.toHaveProperty('target')
+})

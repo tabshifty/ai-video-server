@@ -319,6 +319,7 @@ export function buildEd2kIngestPayload({ links = [], form = {} } = {}) {
   }
   if (form.cloudOnly && ['movie', 'av'].includes(payload.video_type)) {
     payload.cloud_only = true
+    if (form.target) payload.target = form.target
     if (form.preIngest) payload.pre_ingest = true
     if (form.avScrape && payload.video_type === 'av') payload.av_scrape = true
   }

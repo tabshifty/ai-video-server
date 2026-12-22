@@ -56,6 +56,7 @@ type CloudIngestBatchLink struct {
 // CloudIngestBatchInput is the explicit 批量入库 request: batch-level ingest
 // preset plus the confirmed links in display order.
 type CloudIngestBatchInput struct {
+	Target            CloudTarget            `json:"target"`
 	PreIngest         bool                   `json:"pre_ingest,omitempty"`
 	AVScrape          bool                   `json:"av_scrape,omitempty"`
 	CloudOnly         bool                   `json:"cloud_only,omitempty"`

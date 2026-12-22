@@ -264,3 +264,33 @@ func (a *API) cloudCover(c *gin.Context) {
 	}
 	ok(c, gin.H{"saved": true, "thumbnail_path": path})
 }
+
+func (a *API) driveFolders(c *gin.Context) {
+	if !a.requireDrive(c) {
+		return
+	}
+	page, err := a.drive.Folders(c.Request.Context(), c.DefaultQuery("dir", "0"), c.Query("account"), parsePage(c.Query("page"), 1))
+	if err != nil {
+		response.Error(c, 400, err.Error())
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	ok(c, page)
+}
+
+func (a *API) driveCreateFolder(c *gin.Context) {
+	if !a.requireDrive(c) {
+		return
+	}
+	var input struct{ Account, Parent, Name string }
+	if c.ShouldBindJSON(&input) != nil {
+		response.Error(c, 400, "文件夹参数无效")
+		return
+	}
+	folder, err := a.drive.CreateFolder(c.Request.Context(), input.Account, input.Parent, input.Name)
+	if err != nil {
+		response.Error(c, 400, err.Error())
+		return
+	}
+	ok(c, folder)
+}

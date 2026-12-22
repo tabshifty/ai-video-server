@@ -1,5 +1,14 @@
 # plan.md
 
+## 2026-12-22 17:26 +0800 批量云端目录验证
+- 提交范围为 admin-web 目录选择、批量入库与列表，internal 云盘、接口、任务持久化与测试，0066 正反迁移、CONTEXT.md 和 plan.md。go test ./... -count=1、go vet ./...、管理端 1045 项测试与构建、差异检查通过。未连接真实 115 或隔离 PostgreSQL，未部署。排除原有 docs/examples/。
+
+## 2026-12-22 17:25 +0800 云端目录接入
+- 首轮测试复现前端缺失目录参数、后端缺少任务目录字段。已在 admin-web 批量弹窗、任务列表与 internal/cloud、handlers、services、models、repository 和 0066 迁移接入目录读写，补充提交前目录检查和预入库断言，待复验。
+
+## 2026-12-22 17:22 +0800 批量云端入库目录方案
+- 在 admin-web 共用批量弹窗支持选择、新建和记忆目录，在 internal 云盘会话和任务仓储、migrations 保存每个新任务的目录快照，重试沿用，旧任务不动。待验证目录参数、提交、前端测试及构建。
+
 ## 2026-12-22 16:36 +0800 完成 AV 简介兜底与演员分类过滤
 - internal/services 的 av_quality、av_profiles、av_selection、fc2_recovery、scraper 与 scraper_av_framework 统一处理自动发布和补抓，更新 CONTEXT.md。av_quality_test 先复现空简介、站点宣传和分类混入，再验证真实简介优先、译文复用、锁定保护和 FC2 补抓。go test ./...、go vet ./... 和 git diff --check 通过，未批量改库。
 

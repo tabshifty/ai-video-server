@@ -334,6 +334,16 @@ func (a *API) AdminCloudDownloadIngestBatchCreate(c *gin.Context) {
 	if userID, okUser := middleware.UserIDFromContext(c); okUser {
 		createdBy = &userID
 	}
+	// 记住的目录可能已被删除或属于另一个账号，在创建预入库视频前按批检查一次。
+	if req.CloudOnly && req.Target.ID != "" {
+		if !a.requireDrive(c) {
+			return
+		}
+		if _, err := a.drive.Folders(c.Request.Context(), req.Target.ID, req.Target.Account, 1); err != nil {
+			response.Error(c, 400, "无法确认 115 保存目录，请检查账号并重新选择目录："+err.Error())
+			return
+		}
+	}
 	batch, result, err := a.cloudDownload.SubmitIngestBatch(c.Request.Context(), req, createdBy)
 	if err != nil {
 		if errors.Is(err, models.ErrCloudIngestBatchInvalidInput) {

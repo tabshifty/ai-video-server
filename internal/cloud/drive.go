@@ -25,8 +25,9 @@ type DriveFile struct {
 	Account, Pick, SHA string `json:"-"`
 }
 type Page struct {
-	Items []DriveFile `json:"items"`
-	Total int         `json:"total"`
+	Account string      `json:"account,omitempty"`
+	Items   []DriveFile `json:"items"`
+	Total   int         `json:"total"`
 }
 type selection struct {
 	file  DriveFile
@@ -72,6 +73,14 @@ func (d *Drive) session(ctx context.Context, account string, run func(*Session, 
 }
 
 func (d *Drive) Browse(ctx context.Context, owner uuid.UUID, dir, query string, page int) (Page, error) {
+	return d.browse(ctx, owner, dir, query, page, false, "")
+}
+
+func (d *Drive) Folders(ctx context.Context, dir, account string, page int) (Page, error) {
+	return d.browse(ctx, uuid.Nil, dir, "", page, true, account)
+}
+
+func (d *Drive) browse(ctx context.Context, owner uuid.UUID, dir, query string, page int, folders bool, expectedAccount string) (Page, error) {
 	var out Page
 	if !digits.MatchString(dir) || page < 1 || page > 100000 || len(query) > 500 {
 		return out, errors.New("目录或搜索参数无效")
@@ -87,7 +96,13 @@ func (d *Drive) Browse(ctx context.Context, owner uuid.UUID, dir, query string, 
 		params.Set("show_dir", "1")
 		params.Set("cur", "1")
 	}
-	err := d.session(ctx, "", func(s *Session, account string) error {
+	if folders {
+		params.Set("nf", "1")
+	}
+	err := d.session(ctx, expectedAccount, func(s *Session, account string) error {
+		if folders {
+			out.Account = account
+		}
 		var result struct {
 			Total int
 			Items []struct {
@@ -101,9 +116,10 @@ func (d *Drive) Browse(ctx context.Context, owner uuid.UUID, dir, query string, 
  const r=await fetch(%s,{credentials:'include',cache:'no-store',signal:AbortSignal.timeout(12000)})
  const j=await r.json()
  if(!r.ok||![true,1,'1'].includes(j.state)||!Array.isArray(j.data))throw Error("list")
+ if(%t && j.path?.length && String(j.path.at(-1).cid)!==%s)throw Error("directory")
  return {total:Number(j.count)||j.data.length,items:j.data.map(f=>({
  id:String(f.fid||f.cid||''),folder:!f.fid,name:String(f.n||''),pick:String(f.pc||''),sha:String(f.sha||''),size:Number(f.s)||0,duration:Math.floor(Number(f.play_long)||0)}))}
- })()`, jsString(path+"?"+params.Encode()))
+ })()`, jsString(path+"?"+params.Encode()), folders, jsString(dir))
 		if evalErr := s.Evaluate(ctx, expr, &result); evalErr != nil {
 			return errors.New("读取网盘失败，请检查登录或稍后再试")
 		}
@@ -125,7 +141,7 @@ func (d *Drive) Browse(ctx context.Context, owner uuid.UUID, dir, query string, 
 				continue
 			}
 			if !f.Folder {
-				if !f.Valid() {
+				if folders || !f.Valid() {
 					continue
 				}
 				if len(d.files) >= 5000 {
@@ -328,4 +344,28 @@ func (d *Drive) Check(ctx context.Context, f DriveFile) error {
 		}
 		return nil
 	})
+}
+
+func ValidFolderID(id string) bool { return digits.MatchString(id) }
+
+func (d *Drive) CreateFolder(ctx context.Context, account, parent, name string) (DriveFile, error) {
+	name = strings.TrimSpace(name)
+	var folder DriveFile
+	if !digits.MatchString(account) || account == "0" || !digits.MatchString(parent) || name == "" || name == "." || name == ".." || len([]rune(name)) > 255 || strings.ContainsAny(name, `\/:*?"<>|`) || strings.ContainsAny(name, "\x00\n\r\t") {
+		return folder, errors.New("请检查目录和文件夹名称，名称最多 255 字且不能包含特殊字符")
+	}
+	err := d.session(ctx, account, func(s *Session, _ string) error {
+		body := url.Values{"pid": {parent}, "cname": {name}}.Encode()
+		expr := fmt.Sprintf(`(async()=>{
+ const r=await fetch("https://webapi.115.com/files/add",{method:"POST",credentials:"include",signal:AbortSignal.timeout(12000),body:new URLSearchParams(%s)})
+ const j=await r.json()
+ if(!r.ok||![true,1,'1'].includes(j.state)||typeof j.cid==='number'&&!Number.isSafeInteger(j.cid))throw Error("create")
+ return {id:String(j.cid||''),name:String(j.cname||%s),folder:true}
+ })()`, jsString(body), jsString(name))
+		if err := s.Evaluate(ctx, expr, &folder); err != nil || !digits.MatchString(folder.ID) || folder.ID == "0" {
+			return errors.New("未能确认新建结果，请刷新目录检查是否已存在同名文件夹")
+		}
+		return nil
+	})
+	return folder, err
 }

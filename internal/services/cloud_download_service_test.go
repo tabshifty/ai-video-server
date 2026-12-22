@@ -200,6 +200,7 @@ func (f *fakeCloudRepo) ListUnfinished(_ context.Context, _ int) ([]models.Cloud
 type fakeCloudSession struct {
 	quota         cloud.Quota
 	quotaErr      error
+	submittedDir  string
 	dirID         string
 	dirErr        error
 	submitResult  cloud.SubmitResult
@@ -229,7 +230,8 @@ func (f *fakeCloudSession) TargetDirID(_ context.Context) (string, error) {
 	return f.dirID, f.dirErr
 }
 
-func (f *fakeCloudSession) SubmitURLs(_ context.Context, _ []string, _ string) (cloud.SubmitResult, error) {
+func (f *fakeCloudSession) SubmitURLs(_ context.Context, _ []string, dir string) (cloud.SubmitResult, error) {
+	f.submittedDir = dir
 	f.submitted++
 	if len(f.submitResults) > 0 {
 		result := f.submitResults[0]
@@ -1502,5 +1504,20 @@ func TestDownloadShortensLongLocalName(t *testing.T) {
 	}
 	if filepath.Base(repo.task.LocalPath) != session.triggeredName {
 		t.Fatal("短文件名未正确落盘")
+	}
+}
+
+func TestCloudTargetRetry(t *testing.T) {
+	for _, account := range []string{"42", "43"} {
+		repo := &fakeCloudRepo{task: models.CloudDownloadTask{ID: 1, Status: models.CloudDownloadPending, RetryCount: 1, CloudOnly: true, Target: models.CloudTarget{ID: "1234567890123456789", Account: "42", Path: "电影"}}}
+		session := &fakeCloudSession{dirErr: errors.New("不应读取默认目录"), submitErr: errors.New("提交后停止")}
+		svc := newCloudTestService(repo, session, &fakeCloudEnqueuer{}, t.TempDir())
+		svc.ensureSession = func(context.Context) (cloudSession, cloud.State, error) {
+			return session, cloud.State{UserID: account}, nil
+		}
+		_ = svc.Process(context.Background(), 1)
+		if account == "42" && session.submittedDir != "1234567890123456789" || account == "43" && session.submitted != 0 {
+			t.Fatalf("账号 %s 提交目录 %s", account, session.submittedDir)
+		}
 	}
 }

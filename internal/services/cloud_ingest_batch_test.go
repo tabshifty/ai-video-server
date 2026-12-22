@@ -11,6 +11,7 @@ import (
 )
 
 type fakeIngestBatchRepo struct {
+	preTarget    models.CloudTarget
 	created      models.CloudIngestBatch
 	createErr    error
 	attachCalls  []int64
@@ -32,6 +33,7 @@ func (f *fakeIngestBatchRepo) Create(_ context.Context, batch models.CloudIngest
 
 func (f *fakeIngestBatchRepo) CreatePreIngest(_ context.Context, _ models.CloudIngestBatch, task models.CloudDownloadTask) (models.CloudDownloadTask, bool, error) {
 	id := uuid.New()
+	f.preTarget = task.Target
 	task.PreVideoID = &id
 	task.ID = 15
 	return task, true, nil
@@ -430,11 +432,32 @@ func TestSubmitPreIngestOnlyQueuesNewED2K(t *testing.T) {
 	svc := newCloudTestService(repo, nil, queue, t.TempDir())
 	svc.batchRepo = &fakeIngestBatchRepo{}
 	link := testED2KLink("movie.mp4", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-	input := models.CloudIngestBatchInput{CloudOnly: true, PreIngest: true, VideoType: "movie", TitleMode: "filename", Links: []models.CloudIngestBatchLink{
+	target := models.CloudTarget{Account: "42", ID: "1234567890123456789", Path: "我的云盘 / 电影"}
+	input := models.CloudIngestBatchInput{Target: target, CloudOnly: true, PreIngest: true, VideoType: "movie", TitleMode: "filename", Links: []models.CloudIngestBatchLink{
 		{Link: link}, {Link: link}, {Link: "magnet:?xt=urn:btih:1111111111111111111111111111111111111111"},
 	}}
 	b, result, err := svc.SubmitIngestBatch(ctx, input, nil)
+	if svc.batchRepo.(*fakeIngestBatchRepo).preTarget != target {
+		t.Fatal("预入库未保留目录")
+	}
 	if err != nil || !b.PreIngest || !result.Items[0].Attached || result.Summary.Submitted != 1 || result.Summary.Duplicate != 1 || result.Summary.Invalid != 1 || len(queue.ids) != 1 || queue.ids[0] != 15 || repo.lastCreate.CloudOnly {
 		t.Fatalf("预入库应只投递同事务新建的 ED2K 任务 %+v %v", result, err)
+	}
+}
+
+func TestCloudTargetValidation(t *testing.T) {
+	input := models.CloudIngestBatchInput{VideoType: "movie", TitleMode: "filename", Links: []models.CloudIngestBatchLink{{Link: testED2KLink("movie.mp4", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")}}, Target: models.CloudTarget{ID: "0", Path: "我的云盘", Account: "42"}}
+	if _, _, err := normalizeCloudIngestBatchInput(input); err == nil {
+		t.Fatal("本地任务不能设置云盘目录")
+	}
+	input.CloudOnly = true
+	if _, _, err := normalizeCloudIngestBatchInput(input); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"", "-1", "1&cid=0", "1234567890123456789012345"} {
+		input.Target.ID = id
+		if _, _, err := normalizeCloudIngestBatchInput(input); err == nil {
+			t.Fatalf("未拒绝异常目录 %q", id)
+		}
 	}
 }

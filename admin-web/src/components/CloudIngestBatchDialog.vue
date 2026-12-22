@@ -1,4 +1,5 @@
 <script setup>
+import CloudFolderPicker from './CloudFolderPicker.vue'
 import AVCategorySelect from './AVCategorySelect.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -35,7 +36,9 @@ const emit = defineEmits(['update:modelValue', 'submitted', 'closed'])
 
 const PREVIEW_PAGE_SIZE = 10
 
+const folderKey = 'admin.cloudIngest.folder'
 const form = reactive({
+  target: null, rememberFolder: false,
   cloudOnly: false, preIngest: false, avScrape: false,
   titleMode: 'filename',
   uniformTitle: '',
@@ -228,6 +231,12 @@ async function loadStatuses() {
 
 async function onOpen() {
   resetForm()
+  form.target = null
+  try {
+    const saved = JSON.parse(localStorage.getItem(folderKey))
+    if (saved?.id && saved.account && saved.path) form.target = saved
+  } catch { /* 浏览器不允许存储时使用默认目录 */ }
+  form.rememberFolder = !!form.target
   if (props.forum) {
     form.uniformTitle = truncateTitle(props.forum.title)
     Object.assign(form, props.forum.preset)
@@ -314,7 +323,16 @@ async function submit() {
   try {
     const payload = buildEd2kIngestPayload({ links: items.value, form })
     if (props.forum) payload.post_id = props.forum.id
+    const remember = form.rememberFolder
     const data = await createCloudIngestBatch(payload)
+    if (payload.cloud_only && data?.batch?.id) {
+      try {
+        if (remember && payload.target) localStorage.setItem(folderKey, JSON.stringify(payload.target))
+        else localStorage.removeItem(folderKey)
+      } catch {
+        ElMessage.warning('任务已提交，浏览器未能更新目录偏好')
+      }
+    }
     if (props.forum) {
       emit('submitted', { result: data, preset: { ...form } })
       closeDialog()
@@ -433,6 +451,11 @@ async function submit() {
           </el-radio-group>
           <div v-if="form.cloudOnly">新任务完成后保留在网盘，不下载到本地。已有任务保留原方式。</div>
           <div v-if="form.cloudOnly">
+            <div>保存目录：{{ form.target?.path || '115 默认目录' }}</div>
+            <CloudFolderPicker @select="form.target = $event" />
+            <el-button v-if="form.target" link @click="form.target = null">恢复默认目录</el-button>
+            <div v-if="form.target"><el-checkbox v-model="form.rememberFolder">在此浏览器记住保存目录</el-checkbox></div>
+            <br v-else />
             <el-checkbox v-model="form.preIngest">先入库，下载完成后关联 115 播放源</el-checkbox>
             <div v-if="form.preIngest">提交后可在视频管理中编辑资料。关联前仅管理员可见，下载失败可在 115 云下载任务中重试或手动关联。</div>
             <el-checkbox v-if="isAVType" v-model="form.avScrape">{{ form.preIngest ? '关联成功后自动刮削 AV 资料' : '入库后自动刮削 AV 资料' }}</el-checkbox>

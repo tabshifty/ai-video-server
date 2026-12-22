@@ -99,22 +99,23 @@ type CloudDownloadFilter struct {
 
 // CloudDownloadTask is one ed2k/magnet link tracked through 115 cloud download.
 type CloudDownloadTask struct {
-	PreVideoID    *uuid.UUID `json:"pre_video_id,omitempty"`
-	CloudOnly     bool       `json:"cloud_only,omitempty"`
-	ID            int64      `json:"id"`
-	PostID        *uuid.UUID `json:"post_id"`
-	PostTitle     string     `json:"post_title"`
-	Source        string     `json:"source"`
-	Protocol      string     `json:"protocol"`
-	InfoHash      string     `json:"info_hash"`
-	SourceURL     string     `json:"source_url"`
-	DeclaredName  string     `json:"declared_name"`
-	DeclaredSize  *int64     `json:"declared_size"`
-	Status        string     `json:"status"`
-	BlockedReason string     `json:"blocked_reason"`
-	ErrorMessage  string     `json:"error_message"`
-	RetryCount    int        `json:"retry_count"`
-	PickCode      string     `json:"pick_code"`
+	Target        CloudTarget `json:"target"`
+	PreVideoID    *uuid.UUID  `json:"pre_video_id,omitempty"`
+	CloudOnly     bool        `json:"cloud_only,omitempty"`
+	ID            int64       `json:"id"`
+	PostID        *uuid.UUID  `json:"post_id"`
+	PostTitle     string      `json:"post_title"`
+	Source        string      `json:"source"`
+	Protocol      string      `json:"protocol"`
+	InfoHash      string      `json:"info_hash"`
+	SourceURL     string      `json:"source_url"`
+	DeclaredName  string      `json:"declared_name"`
+	DeclaredSize  *int64      `json:"declared_size"`
+	Status        string      `json:"status"`
+	BlockedReason string      `json:"blocked_reason"`
+	ErrorMessage  string      `json:"error_message"`
+	RetryCount    int         `json:"retry_count"`
+	PickCode      string      `json:"pick_code"`
 	// CloudPlaybackLinked 表示该文件仍是视频播放源，与任务创建时的 CloudOnly 模式独立。
 	CloudPlaybackLinked bool `json:"cloud_playback_linked"`
 	// CloudFileID is 115's delete_file_id (the actual cloud file); CloudParentID
@@ -214,4 +215,11 @@ type CloudDownloadDramaImportSummary struct {
 	DramaTitle    string    `json:"drama_title"`
 	ImportedFiles int       `json:"imported_files"`
 	FailedFiles   int       `json:"failed_files"`
+}
+
+// CloudTarget 是提交时选定的目录，不能替代下载完成后 115 返回的实际父目录。
+type CloudTarget struct {
+	ID      string `json:"id,omitempty"`
+	Path    string `json:"path,omitempty"`
+	Account string `json:"account,omitempty"`
 }

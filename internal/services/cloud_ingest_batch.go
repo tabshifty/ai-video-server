@@ -65,13 +65,20 @@ func normalizeCloudIngestBatchInput(input models.CloudIngestBatchInput) (models.
 	default:
 		return models.CloudIngestBatch{}, nil, fmt.Errorf("%w: 视频 type 只能是 short/movie/av", models.ErrCloudIngestBatchInvalidInput)
 	}
-	// 视频合集仍只属于短视频：非短视频携带合集会让命中已有视频时静默写入。
+	if target := input.Target; target != (models.CloudTarget{}) {
+		if !batch.CloudOnly || !cloud.ValidFolderID(target.ID) ||
+			!cloud.ValidFolderID(target.Account) || target.Account == "0" ||
+			strings.TrimSpace(target.Path) == "" || len(target.Path) > 4096 || strings.ContainsRune(target.Path, 0) {
+			return models.CloudIngestBatch{}, nil, fmt.Errorf("%w: 请重新选择 115 保存目录", models.ErrCloudIngestBatchInvalidInput)
+		}
+	}
 	if batch.PreIngest && !batch.CloudOnly {
 		return models.CloudIngestBatch{}, nil, fmt.Errorf("%w: 预入库需选择 115 云端入库", models.ErrCloudIngestBatchInvalidInput)
 	}
 	if batch.CloudOnly && batch.VideoType == "short" {
 		return models.CloudIngestBatch{}, nil, fmt.Errorf("%w: 云端仅支持电影和 AV", models.ErrCloudIngestBatchInvalidInput)
 	}
+	// 视频合集仍只属于短视频。
 	if batch.VideoType != "short" && len(batch.CollectionIDs) > 0 {
 		return models.CloudIngestBatch{}, nil, fmt.Errorf("%w: 仅短视频支持合集", models.ErrCloudIngestBatchInvalidInput)
 	}
@@ -202,6 +209,7 @@ func (s *CloudDownloadService) SubmitIngestBatch(ctx context.Context, input mode
 				continue
 			}
 			candidateTask := models.CloudDownloadTask{
+				Target: input.Target,
 				PostID: input.PostID, Source: source, Protocol: string(link.Kind),
 				InfoHash: link.InfoHash, SourceURL: link.Raw, DeclaredName: link.Name, DeclaredSize: link.SizeBytes,
 				Status: models.CloudDownloadPending, CreatedBy: createdBy, CloudOnly: true,

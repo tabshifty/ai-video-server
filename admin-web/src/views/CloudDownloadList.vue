@@ -1194,7 +1194,10 @@ onUnmounted(() => {
                 </template>
               </el-table-column>
               <el-table-column label="文件名" min-width="190" show-overflow-tooltip>
-                <template #default="{ row }">{{ row.declared_name || '--' }}</template>
+                <template #default="{ row }">
+                  <div>{{ row.declared_name || '--' }}</div>
+                  <small v-if="row.cloud_only" :title="row.target?.path">提交目录：{{ row.target?.path || '115 默认目录' }}</small>
+                </template>
               </el-table-column>
               <el-table-column label="大小" width="100">
                 <template #default="{ row }">{{ formatBytes(row.declared_size) }}</template>

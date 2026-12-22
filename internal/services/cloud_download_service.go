@@ -821,6 +821,9 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 	}
 	defer session.Close()
 
+	if task.Target.ID != "" && task.Target.Account != state.UserID {
+		return s.fail(ctx, id, "115 保存目录所属账号与当前账号不一致，请切回原账号后重试")
+	}
 	// submitting means an earlier attempt was interrupted somewhere between
 	// SetStatus and the 115 response. A retried pending row can also still be
 	// present on 115 after a manual retry. Ask 115 first: if the task is
@@ -861,7 +864,10 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 		if err := s.repo.SetStatus(ctx, id, models.CloudDownloadSubmitting, "", ""); err != nil {
 			return err
 		}
-		dirID, err := session.TargetDirID(ctx)
+		dirID := task.Target.ID
+		if dirID == "" {
+			dirID, err = session.TargetDirID(ctx)
+		}
 		if err != nil {
 			return err // transient; the next attempt re-submits
 		}
