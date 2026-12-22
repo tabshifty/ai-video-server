@@ -194,17 +194,24 @@ func (r *VideoRepository) publishCloudVideo(ctx context.Context, owner *uuid.UUI
 			return uuid.Nil, false, err
 		}
 	}
-	if in.AVScrape && in.Type == "av" && !duplicate {
+	if !duplicate && (in.Type == "movie" || in.AVScrape && in.Type == "av") {
 		// 保存点隔离任务写入失败，云端播放发布不依赖任务成功。
 		sub, e := tx.Begin(ctx)
 		if e != nil {
 			return id, duplicate, e
 		}
-		if _, e = sub.Exec(ctx, `INSERT INTO av_jobs(video_id,batch,mode) VALUES($1,$2,'missing')`, id, uuid.New()); e != nil {
+		errorKey := "av_queue_error"
+		if in.Type == "movie" {
+			errorKey = "movie_queue_error"
+			_, e = sub.Exec(ctx, `INSERT INTO movie_jobs(video_id,kind,input) VALUES($1,'match',$2)`, id, f.Name)
+		} else {
+			_, e = sub.Exec(ctx, `INSERT INTO av_jobs(video_id,batch,mode) VALUES($1,$2,'missing')`, id, uuid.New())
+		}
+		if e != nil {
 			if err = sub.Rollback(ctx); err != nil {
 				return id, duplicate, err
 			}
-			if _, err = tx.Exec(ctx, `UPDATE videos SET metadata=metadata||'{"av_queue_error":true}'::jsonb WHERE id=$1`, id); err != nil {
+			if _, err = tx.Exec(ctx, `UPDATE videos SET metadata=COALESCE(metadata,'{}'::jsonb)||jsonb_build_object($2::text,true) WHERE id=$1`, id, errorKey); err != nil {
 				return id, duplicate, err
 			}
 		} else if err = sub.Commit(ctx); err != nil {

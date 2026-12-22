@@ -75,8 +75,9 @@ func imageViewURL(prefix string, imageID uuid.UUID, width, height int, fit strin
 func VideoThumbnailURLForPath(videoID uuid.UUID, path string) string {
 	base := VideoThumbnailURL(videoID)
 	filename := filepath.Base(path)
-	if strings.HasPrefix(filename, "rotation-") && strings.HasSuffix(filename, ".jpg") {
-		revision := strings.TrimSuffix(strings.TrimPrefix(filename, "rotation-"), ".jpg")
+	if (strings.HasPrefix(filename, "rotation-") || strings.HasPrefix(filename, "poster-")) && strings.HasSuffix(filename, ".jpg") {
+		_, suffix, _ := strings.Cut(filename, "-")
+		revision := strings.TrimSuffix(suffix, ".jpg")
 		if id, err := uuid.Parse(revision); err == nil {
 			return base + "?v=" + id.String()
 		}

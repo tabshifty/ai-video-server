@@ -41,7 +41,7 @@ const limits = [
   <el-form-item label="AV 专用代理">
     <el-switch v-model="network.enabled" active-text="启用" />
     <el-input v-model.trim="network.proxy" placeholder="http://127.0.0.1:15732" />
-    <small>代理仅用于 AV 刮削，连接失败时不会自动直连。</small>
+    <small>通用刮削中的 TMDB 默认跟随此代理，连接失败时不会自动直连。</small>
   </el-form-item>
   <el-form-item label="站点与会话">
     <el-select v-model="site" placeholder="选择要管理的站点" @change="select">

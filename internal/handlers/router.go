@@ -415,6 +415,7 @@ func (a *API) Register(r *gin.Engine) {
 			admin.GET("/password-vault/:id/password", a.AdminPasswordVaultPassword)
 			admin.POST("/system/cleanup", a.AdminSystemCleanup)
 			admin.GET("/system/logs", a.AdminSystemLogs)
+			a.registerMovieScrape(admin)
 			admin.POST("/scrape/preview", a.AdminScrapePreview)
 			admin.PUT("/scrape/confirm", a.AdminScrapeConfirm)
 			admin.PUT("/scrape/skip", a.AdminScrapeSkip)

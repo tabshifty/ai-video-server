@@ -119,7 +119,7 @@ func (p *Processor) HandleScrapeRetag(ctx context.Context, task *asynq.Task) err
 	var scrapeErr error
 	switch targetType {
 	case "movie":
-		scrapeErr = p.autoScrapeMovie(ctx, videoID, searchTitle)
+		scrapeErr = p.repo.QueueMovieMatch(ctx, videoID, searchTitle)
 	case "av":
 		scrapeErr = p.autoScrapeAV(ctx, videoID, searchTitle, video.OriginalPath)
 	}
@@ -129,6 +129,7 @@ func (p *Processor) HandleScrapeRetag(ctx context.Context, task *asynq.Task) err
 			return scrapeErr
 		}
 		decision := buildScrapeFailureDecision(targetType, scrapeErr)
+		decision.status = "ready"
 		_ = p.repo.MergeVideoMetadata(ctx, videoID, decision.metadata)
 		_ = p.repo.UpdateVideoStatus(ctx, videoID, decision.status)
 		p.logger.Error("retag scrape failed", "video_id", videoID, "target_type", targetType, "status", decision.status, "error", scrapeErr)
@@ -171,7 +172,8 @@ func (p *Processor) handleScrape(ctx context.Context, task *asynq.Task, expected
 
 	var scrapeErr error
 	if expectedType == "movie" {
-		_, scrapeErr = p.scrape.ScrapeMovieUpload(ctx, videoID, payload.FilePath, payload.Filename)
+		name := firstNonEmpty(payload.Filename, payload.FilePath, video.Title)
+		scrapeErr = p.repo.QueueMovieMatch(ctx, videoID, name)
 	} else if expectedType == "av" {
 		_, scrapeErr = p.scrape.ScrapeAVUpload(ctx, videoID, payload.FilePath, payload.Filename)
 	}
@@ -205,31 +207,6 @@ func (p *Processor) handleScrape(ctx context.Context, task *asynq.Task, expected
 		return err
 	}
 	return nil
-}
-
-func (p *Processor) autoScrapeMovie(ctx context.Context, videoID uuid.UUID, title string) error {
-	candidates, err := p.scrape.PreviewMovie(ctx, title, 0)
-	if err != nil {
-		return err
-	}
-	if len(candidates) == 0 {
-		return fmt.Errorf("no movie candidate for %q", title)
-	}
-	first := candidates[0]
-	input := services.ConfirmScrapeInput{
-		VideoID:     videoID,
-		TMDBID:      anyInt(first["tmdb_id"]),
-		Title:       anyString(first["title"]),
-		Overview:    anyString(first["overview"]),
-		PosterURL:   firstNonEmpty(anyString(first["poster_url"]), anyString(first["poster_path"])),
-		BackdropURL: firstNonEmpty(anyString(first["backdrop_url"]), anyString(first["backdrop_path"])),
-		ReleaseDate: anyString(first["release_date"]),
-		Metadata:    anyMap(first["metadata"]),
-	}
-	if input.TMDBID <= 0 {
-		return fmt.Errorf("invalid movie tmdb_id from first candidate")
-	}
-	return p.scrape.ConfirmMovie(ctx, input)
 }
 
 func (p *Processor) autoScrapeAV(ctx context.Context, videoID uuid.UUID, title, filePath string) error {

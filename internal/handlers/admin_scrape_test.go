@@ -18,3 +18,11 @@ func TestShouldEnqueueAdminScrapeConfirmTranscodeSkipsAV(t *testing.T) {
 		t.Fatalf("expected av manual confirm to skip transcode enqueue")
 	}
 }
+
+func TestMovieConfirmNeverTranscodes(t *testing.T) {
+	for _, state := range []string{"ready", "uploaded", "processing", "scraping"} {
+		if shouldEnqueueAdminScrapeConfirmTranscode(models.Video{Type: "movie", Status: state, OriginalPath: "source.mp4"}) {
+			t.Fatal(state)
+		}
+	}
+}

@@ -64,6 +64,7 @@ func effectivePolicy(n models.AVNetwork, name string) models.AVSitePolicy {
 }
 
 type avTransport struct {
+	tmdb  bool
 	svc   *ScraperService
 	mu    sync.Mutex
 	pools map[string]*avPool
@@ -118,6 +119,26 @@ func (b *avBody) Close() error { defer b.once.Do(b.release); return b.ReadCloser
 func (t *avTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()
 	name, _ := ctx.Value(avSiteKey{}).(string)
+	if t.tmdb {
+		base, e := url.Parse(t.svc.baseURL)
+		// 重定向沿用起始资源的代理，其他业务仍走原客户端。
+		origin := req
+		for origin.Response != nil && origin.Response.Request != nil {
+			origin = origin.Response.Request
+		}
+		if !strings.EqualFold(origin.URL.Hostname(), "image.tmdb.org") && (e != nil || !strings.EqualFold(origin.URL.Host, base.Host)) {
+			return http.DefaultTransport.RoundTrip(req)
+		}
+		p, env, err := t.svc.tmdbPolicy(ctx)
+		if err != nil {
+			return nil, errors.New("无法读取 TMDB 网络配置")
+		}
+		if env {
+			return http.DefaultTransport.RoundTrip(req)
+		}
+		return t.send(req, "tmdb", p, t.svc.httpClient.Timeout)
+	}
+
 	// 其他站点可能引用独立的封面 CDN，移除资料源后仍可加载这些图片。
 	if retiredAVSite(name) || retiredAVHost(req.URL.Hostname()) && !strings.EqualFold(req.URL.Hostname(), "pics.dmm.co.jp") {
 		return nil, errors.New("该站点已移除")
@@ -133,7 +154,11 @@ func (t *avTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 	}
-	p := effectivePolicy(n, name)
+	return t.send(req, name, effectivePolicy(n, name), t.svc.avTimeout)
+}
+
+func (t *avTransport) send(req *http.Request, name string, p models.AVSitePolicy, timeout time.Duration) (*http.Response, error) {
+	ctx := req.Context()
 	pool := t.pool(name, p)
 	for attempt := 0; ; attempt++ {
 		if attempt > 0 {
@@ -151,7 +176,7 @@ func (t *avTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			}
 			r.Body = body
 		}
-		resp, err := pool.send(r, t.svc.avTimeout)
+		resp, err := pool.send(r, timeout)
 		if ctx.Err() != nil {
 			if resp != nil {
 				resp.Body.Close()
@@ -165,6 +190,9 @@ func (t *avTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			continue
 		}
 		if err != nil && p.Proxy != "" {
+			if t.tmdb {
+				return nil, fmt.Errorf("TMDB 代理请求失败: %w", err)
+			}
 			return nil, fmt.Errorf("AV 代理请求失败: %w", err)
 		}
 		return resp, err

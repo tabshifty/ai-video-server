@@ -22,6 +22,7 @@ import (
 )
 
 type scraperRepo interface {
+	SaveMovie(context.Context, models.MovieUpdate) error
 	GetVideoByID(ctx context.Context, videoID uuid.UUID) (models.Video, error)
 	UpdateVideoScrapeResult(ctx context.Context, videoID uuid.UUID, tmdbID *int, title, description, thumbnailPath string, metadata map[string]any, status string) error
 	FindVideoByTypeTMDB(ctx context.Context, typ string, tmdbID int, excludeVideoID uuid.UUID) (uuid.UUID, bool, error)
@@ -99,6 +100,7 @@ func NewScraperService(repo scraperRepo, apiKey, baseURL, storageRoot, posterRoo
 	if store, ok := repo.(avScraperConfigStore); ok {
 		svc.avConfigStore = store
 	}
+	svc.httpClient.Transport = &avTransport{tmdb: true, svc: svc, pools: map[string]*avPool{}}
 	svc.avHTTPClient = &http.Client{Transport: &avTransport{svc: svc, pools: map[string]*avPool{}}}
 	svc.avProvider = newAVCrawlerProvider(svc)
 	return svc
@@ -282,43 +284,21 @@ func (s *ScraperService) PreviewMovieWithOptions(ctx context.Context, title stri
 		}
 	}
 
-	q := url.Values{}
-	q.Set("query", strings.TrimSpace(title))
+	m := parseMovie(title)
 	if year > 0 {
-		q.Set("year", fmt.Sprintf("%d", year))
+		m.Year = year
 	}
-	raw, err := s.getTMDBJSON(ctx, "/search/movie", q, tmdbLangChinese)
+	rows, err := s.movieCandidates(ctx, m, 0)
 	if err != nil {
 		return nil, err
 	}
-	rows, _ := raw["results"].([]any)
 	out := make([]map[string]any, 0, len(rows))
-	detailCandidates := 0
-	for _, row := range rows {
-		item, ok := row.(map[string]any)
-		if !ok {
-			continue
-		}
-		id := asInt(item["id"])
-		if id <= 0 {
-			continue
-		}
-		detail := item
-		if detailCandidates < tmdbPreviewDetailLimit {
-			detailCandidates++
-			fetched, dErr := s.getTMDBJSON(ctx, fmt.Sprintf("/movie/%d", id), nil, tmdbLangChinese)
-			if dErr == nil {
-				detail = fetched
-				if needsLocalizedFallback(detail, "movie") {
-					fallback, fErr := s.getTMDBJSON(ctx, fmt.Sprintf("/movie/%d", id), nil, "")
-					if fErr == nil {
-						detail = mergeLocalizedDetail(detail, fallback, "movie")
-					}
-				}
-			}
-		}
+	for _, detail := range rows {
+		id := asInt(detail["id"])
 		out = append(out, map[string]any{
 			"tmdb_id":         id,
+			"id":              id,
+			"match_score":     detail["match_score"],
 			"title":           asString(detail["title"]),
 			"original_title":  asString(detail["original_title"]),
 			"overview":        asString(detail["overview"]),
@@ -486,68 +466,6 @@ func resolveAVPreviewKeyword(title string, opts AVPreviewOptions) string {
 	return normalizeAVKeyword(title)
 }
 
-func (s *ScraperService) ConfirmMovie(ctx context.Context, in ConfirmScrapeInput) error {
-	if in.TMDBID <= 0 {
-		return fmt.Errorf("tmdb_id is required")
-	}
-	video, err := s.repo.GetVideoByID(ctx, in.VideoID)
-	if err != nil {
-		return err
-	}
-	detail, err := s.getTMDBJSON(ctx, fmt.Sprintf("/movie/%d", in.TMDBID), nil, tmdbLangChinese)
-	if err != nil {
-		return err
-	}
-	if needsLocalizedFallback(detail, "movie") {
-		fallback, fErr := s.getTMDBJSON(ctx, fmt.Sprintf("/movie/%d", in.TMDBID), nil, "")
-		if fErr == nil {
-			detail = mergeLocalizedDetail(detail, fallback, "movie")
-		}
-	}
-
-	title := strings.TrimSpace(in.Title)
-	if title == "" {
-		title = asString(detail["title"])
-	}
-	overview := strings.TrimSpace(in.Overview)
-	if overview == "" {
-		overview = asString(detail["overview"])
-	}
-	posterURL := strings.TrimSpace(in.PosterURL)
-	if posterURL == "" {
-		posterURL = asString(detail["poster_path"])
-	}
-	thumbPath, err := s.DownloadPoster(ctx, posterURL, in.VideoID)
-	if err != nil {
-		return err
-	}
-	backdropPath, err := s.downloadMovieBackdrop(ctx, chooseStr(in.BackdropURL, asString(detail["backdrop_path"])), in.VideoID)
-	if err != nil {
-		return err
-	}
-	if backdropPath != "" {
-		detail = cloneMetadataMap(detail)
-		detail["backdrop_path"] = backdropPath
-		detail["backdrop_url"] = backdropPath
-	}
-	meta := map[string]any{
-		"tmdb":         detail,
-		"manual":       in.Metadata,
-		"release_date": chooseStr(in.ReleaseDate, asString(detail["release_date"])),
-	}
-	if backdropPath != "" {
-		meta["backdrop_path"] = backdropPath
-		meta["backdrop_url"] = backdropPath
-	}
-	localized := s.localizeScrapeFields(ctx, title, overview)
-	meta = withLocalizedScrapeMetadata(meta, localized)
-	if err := s.repo.UpdateVideoScrapeResult(ctx, video.ID, &in.TMDBID, localized.titleZH, localized.descriptionZH, thumbPath, meta, "uploaded"); err != nil {
-		return err
-	}
-	s.syncMovieActors(ctx, video.ID, in.TMDBID)
-	return nil
-}
-
 func (s *ScraperService) ConfirmAV(ctx context.Context, in ConfirmScrapeInput) error {
 	video, err := s.repo.GetVideoByID(ctx, in.VideoID)
 	if err != nil {
@@ -678,180 +596,6 @@ func (s *ScraperService) ConfirmAV(ctx context.Context, in ConfirmScrapeInput) e
 	}
 	s.syncAVActors(ctx, video.ID, candidate.Actors)
 	return nil
-}
-
-// SearchMovieCandidates searches TMDB by file title/year pattern.
-func (s *ScraperService) SearchMovieCandidates(ctx context.Context, filePath string) ([]map[string]any, error) {
-	if s.apiKey == "" {
-		return nil, fmt.Errorf("TMDB_API_KEY is empty")
-	}
-
-	filename := filepath.Base(filePath)
-	title, year, ok := utils.ExtractTitleYear(filename)
-	if !ok {
-		title = strings.TrimSuffix(filename, filepath.Ext(filename))
-	}
-
-	query := url.Values{}
-	query.Set("api_key", s.apiKey)
-	query.Set("query", title)
-	if year > 0 {
-		query.Set("year", fmt.Sprintf("%d", year))
-	}
-
-	api := fmt.Sprintf("%s/search/movie?%s", s.baseURL, query.Encode())
-	raw, err := s.getJSON(ctx, api)
-	if err != nil {
-		return nil, err
-	}
-	results, ok := raw["results"].([]any)
-	if !ok {
-		return []map[string]any{}, nil
-	}
-
-	out := make([]map[string]any, 0, len(results))
-	for _, row := range results {
-		item, ok := row.(map[string]any)
-		if !ok {
-			continue
-		}
-		out = append(out, map[string]any{
-			"id":           item["id"],
-			"title":        item["title"],
-			"overview":     item["overview"],
-			"poster_path":  item["poster_path"],
-			"release_date": item["release_date"],
-		})
-	}
-	return out, nil
-}
-
-// SyncMovieMetadata fetches movie details and updates videos metadata JSONB.
-func (s *ScraperService) SyncMovieMetadata(ctx context.Context, videoID uuid.UUID, tmdbID int) error {
-	if s.apiKey == "" {
-		return fmt.Errorf("TMDB_API_KEY is empty")
-	}
-	q := url.Values{}
-	q.Set("api_key", s.apiKey)
-	api := fmt.Sprintf("%s/movie/%d?%s", s.baseURL, tmdbID, q.Encode())
-	raw, err := s.getJSON(ctx, api)
-	if err != nil {
-		return err
-	}
-
-	title, _ := raw["title"].(string)
-	overview, _ := raw["overview"].(string)
-	thumbPath, err := s.downloadTMDBImage(ctx, asString(raw["poster_path"]), videoID)
-	if err != nil {
-		return err
-	}
-	backdropPath, err := s.downloadMovieBackdrop(ctx, asString(raw["backdrop_path"]), videoID)
-	if err != nil {
-		return err
-	}
-	if backdropPath != "" {
-		raw = cloneMetadataMap(raw)
-		raw["backdrop_path"] = backdropPath
-		raw["backdrop_url"] = backdropPath
-	}
-	meta := map[string]any{
-		"tmdb": raw,
-	}
-	if backdropPath != "" {
-		meta["backdrop_path"] = backdropPath
-		meta["backdrop_url"] = backdropPath
-	}
-	localized := s.localizeScrapeFields(ctx, title, overview)
-	meta = withLocalizedScrapeMetadata(meta, localized)
-	if err := s.repo.UpdateVideoScrapeResult(ctx, videoID, &tmdbID, localized.titleZH, localized.descriptionZH, thumbPath, meta, "uploaded"); err != nil {
-		return err
-	}
-	s.syncMovieActors(ctx, videoID, tmdbID)
-	return nil
-}
-
-// SyncTVEpisode syncs tv metadata and binds season/episode to the given video.
-func (s *ScraperService) ScrapeMovieUpload(ctx context.Context, videoID uuid.UUID, filePath, filename string) (ScrapeResult, error) {
-	if s.apiKey == "" {
-		return ScrapeResult{}, fmt.Errorf("TMDB_API_KEY is empty")
-	}
-	if filename == "" {
-		filename = filepath.Base(filePath)
-	}
-	title, year, _, _, ok := utils.ParseFilename(filename)
-	if !ok || strings.TrimSpace(title) == "" {
-		title = strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename))
-	}
-
-	query := url.Values{}
-	query.Set("query", title)
-	if year > 0 {
-		query.Set("year", fmt.Sprintf("%d", year))
-	}
-	searchRaw, err := s.getTMDBJSON(ctx, "/search/movie", query, tmdbLangChinese)
-	if err != nil {
-		return ScrapeResult{}, err
-	}
-	results, _ := searchRaw["results"].([]any)
-	if len(results) == 0 {
-		return ScrapeResult{}, fmt.Errorf("no movie result for %q", title)
-	}
-	first, _ := results[0].(map[string]any)
-	movieID := asInt(first["id"])
-	if movieID <= 0 {
-		return ScrapeResult{}, fmt.Errorf("invalid movie id from tmdb search")
-	}
-	if existingID, exists, err := s.repo.FindVideoByTypeTMDB(ctx, "movie", movieID, videoID); err != nil {
-		return ScrapeResult{}, err
-	} else if exists {
-		return ScrapeResult{}, fmt.Errorf("duplicate movie metadata, existing video_id=%s", existingID)
-	}
-
-	detailRaw, err := s.fetchLocalizedMediaDetail(ctx, fmt.Sprintf("/movie/%d", movieID), "movie")
-	if err != nil {
-		return ScrapeResult{}, err
-	}
-
-	thumbPath, err := s.downloadTMDBImage(ctx, asString(detailRaw["poster_path"]), videoID)
-	if err != nil {
-		return ScrapeResult{}, err
-	}
-	backdropPath, err := s.downloadMovieBackdrop(ctx, asString(detailRaw["backdrop_path"]), videoID)
-	if err != nil {
-		return ScrapeResult{}, err
-	}
-	if backdropPath != "" {
-		detailRaw = cloneMetadataMap(detailRaw)
-		detailRaw["backdrop_path"] = backdropPath
-		detailRaw["backdrop_url"] = backdropPath
-	}
-	scrape := ScrapeResult{
-		TMDBID:        movieID,
-		Title:         asString(detailRaw["title"]),
-		Description:   asString(detailRaw["overview"]),
-		ThumbnailPath: thumbPath,
-		Metadata: map[string]any{
-			"tmdb":        detailRaw,
-			"tmdb_search": first,
-		},
-	}
-	if backdropPath != "" {
-		scrape.Metadata["backdrop_path"] = backdropPath
-		scrape.Metadata["backdrop_url"] = backdropPath
-	}
-	if scrape.Title == "" {
-		scrape.Title = title
-	}
-	localized := s.localizeScrapeFields(ctx, scrape.Title, scrape.Description)
-	scrape.Title = localized.titleZH
-	scrape.Description = localized.descriptionZH
-	scrape.Metadata = withLocalizedScrapeMetadata(scrape.Metadata, localized)
-
-	if err := s.repo.UpdateVideoScrapeResult(ctx, videoID, &scrape.TMDBID, scrape.Title, scrape.Description, scrape.ThumbnailPath, scrape.Metadata, "uploaded"); err != nil {
-		return ScrapeResult{}, err
-	}
-	s.syncMovieActors(ctx, videoID, scrape.TMDBID)
-	return scrape, nil
 }
 
 func (s *ScraperService) ScrapeAVUpload(ctx context.Context, videoID uuid.UUID, filePath, filename string) (ScrapeResult, error) {
@@ -1115,15 +859,6 @@ func avSiteCategoryFromVideo(video models.Video, fallbackTitle string) string {
 	return category
 }
 
-func (s *ScraperService) syncMovieActors(ctx context.Context, videoID uuid.UUID, movieTMDBID int) {
-	if movieTMDBID <= 0 {
-		return
-	}
-	path := fmt.Sprintf("/movie/%d/credits", movieTMDBID)
-	cast := s.tryFetchCastMembers(ctx, path)
-	s.syncTMDBCastActors(ctx, videoID, cast)
-}
-
 func (s *ScraperService) syncAVActors(ctx context.Context, videoID uuid.UUID, actorNames []string) {
 	names := filterActorNames(actorNames)
 	if len(names) == 0 {
@@ -1180,38 +915,6 @@ type tmdbCastMember struct {
 	TMDBID      int
 	Name        string
 	ProfilePath string
-}
-
-func (s *ScraperService) tryFetchCastMembers(ctx context.Context, path string) []tmdbCastMember {
-	raw, err := s.getTMDBJSON(ctx, path, nil, tmdbLangChinese)
-	if err == nil {
-		if cast := extractTMDBCastMembers(raw); len(cast) > 0 {
-			return cast
-		}
-	}
-	fallback, fallbackErr := s.getTMDBJSON(ctx, path, nil, "")
-	if fallbackErr != nil {
-		return nil
-	}
-	return extractTMDBCastMembers(fallback)
-}
-
-func (s *ScraperService) syncTMDBCastActors(ctx context.Context, videoID uuid.UUID, cast []tmdbCastMember) {
-	if len(cast) == 0 {
-		return
-	}
-	actorIDs := make([]uuid.UUID, 0, len(cast))
-	for _, member := range cast {
-		actor, err := s.upsertTMDBActorProfile(ctx, member)
-		if err != nil || actor.ID == uuid.Nil {
-			continue
-		}
-		actorIDs = append(actorIDs, actor.ID)
-	}
-	if len(actorIDs) == 0 {
-		return
-	}
-	_ = s.repo.AddVideoActors(ctx, videoID, actorIDs, "scrape_tmdb")
 }
 
 func (s *ScraperService) upsertTMDBActorProfile(ctx context.Context, member tmdbCastMember) (models.AdminActor, error) {
@@ -1287,9 +990,10 @@ func tmdbActorInputFromDetail(member tmdbCastMember, detail map[string]any) mode
 	} else if member.TMDBID > 0 {
 		externalID = strconv.Itoa(member.TMDBID)
 	}
+	name, aliases := utils.MovieActorName(name, extractStringSlice(detail["also_known_as"]))
 	return models.AdminActorInput{
 		Name:       name,
-		Aliases:    extractStringSlice(detail["also_known_as"]),
+		Aliases:    aliases,
 		Gender:     tmdbGenderText(asInt(detail["gender"])),
 		Country:    normalizeTMDBPlace(asString(detail["place_of_birth"])),
 		BirthDate:  strings.TrimSpace(asString(detail["birthday"])),
@@ -1306,14 +1010,16 @@ func (s *ScraperService) getJSON(ctx context.Context, endpoint string) (map[stri
 	if err != nil {
 		return nil, fmt.Errorf("create request: %w", err)
 	}
-	resp, err := s.clientForContext(ctx).Do(req)
+	resp, err := s.httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("tmdb request failed: %w", err)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("TMDB 请求失败，请检查代理或网络配置")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return nil, fmt.Errorf("tmdb status=%d body=%s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("TMDB 请求失败，状态码 %d", resp.StatusCode)
 	}
 
 	var out map[string]any
@@ -1331,20 +1037,6 @@ func (s *ScraperService) getTMDBJSON(ctx context.Context, path string, q url.Val
 	}
 	endpoint := fmt.Sprintf("%s/%s?%s", s.baseURL, strings.TrimPrefix(path, "/"), query.Encode())
 	return s.getJSON(ctx, endpoint)
-}
-
-func (s *ScraperService) fetchLocalizedMediaDetail(ctx context.Context, path, mediaType string) (map[string]any, error) {
-	detail, err := s.getTMDBJSON(ctx, path, nil, tmdbLangChinese)
-	if err != nil {
-		return nil, err
-	}
-	if needsLocalizedFallback(detail, mediaType) {
-		fallback, fallbackErr := s.getTMDBJSON(ctx, path, nil, "")
-		if fallbackErr == nil {
-			detail = mergeLocalizedDetail(detail, fallback, mediaType)
-		}
-	}
-	return detail, nil
 }
 
 func cloneURLValues(in url.Values) url.Values {
@@ -1680,14 +1372,6 @@ func (s *ScraperService) downloadPosterToPath(ctx context.Context, posterURL, ou
 	return nil
 }
 
-func (s *ScraperService) downloadTMDBImage(ctx context.Context, relativePath string, videoID uuid.UUID) (string, error) {
-	return s.downloadTMDBImageFile(ctx, relativePath, videoID, "poster.jpg")
-}
-
-func (s *ScraperService) downloadMovieBackdrop(ctx context.Context, relativePath string, videoID uuid.UUID) (string, error) {
-	return s.downloadTMDBImageFile(ctx, relativePath, videoID, "backdrop.jpg")
-}
-
 func (s *ScraperService) downloadTMDBImageFile(ctx context.Context, relativePath string, videoID uuid.UUID, filename string) (string, error) {
 	relativePath = strings.TrimSpace(relativePath)
 	if relativePath == "" {
@@ -1721,13 +1405,12 @@ func (s *ScraperService) downloadTMDBImageFile(ctx context.Context, relativePath
 		return "", fmt.Errorf("create poster dir: %w", err)
 	}
 	outputPath := filepath.Join(outputDir, filename)
-	f, err := os.Create(outputPath)
+	_, data, err := readAVImage(resp.Body)
 	if err != nil {
-		return "", fmt.Errorf("create poster file: %w", err)
+		return "", err
 	}
-	defer f.Close()
-	if _, err := io.Copy(f, resp.Body); err != nil {
-		return "", fmt.Errorf("write poster file: %w", err)
+	if err = os.WriteFile(outputPath, data, 0644); err != nil {
+		return "", err
 	}
 	return outputPath, nil
 }

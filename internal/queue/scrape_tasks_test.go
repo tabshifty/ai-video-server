@@ -363,3 +363,7 @@ func TestAutoScrapeAVUsesTitleToSelectSite(t *testing.T) {
 		t.Fatalf("expected theporndb scrape source, got=%v", repo.lastMetadata["scrape_source"])
 	}
 }
+
+func (r *queueRetagAVTestRepo) SaveMovie(context.Context, models.MovieUpdate) error {
+	return errors.New("意外写入电影")
+}

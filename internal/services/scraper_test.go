@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"image"
+	"image/jpeg"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -56,6 +58,7 @@ type fakeActorProfileUpsert struct {
 }
 
 type fakeScraperRepo struct {
+	movieUpdate         models.MovieUpdate
 	lastUpdate          fakeScrapeUpdate
 	resolveActorNames   []string
 	resolveActorSource  string
@@ -447,7 +450,9 @@ func TestConfirmMovieDownloadsLocalBackdrop(t *testing.T) {
 		case "/images/movie-poster.jpg", "/images/movie-backdrop.jpg":
 			requestedImages[r.URL.Path] = true
 			w.Header().Set("Content-Type", "image/jpeg")
-			_, _ = w.Write([]byte("fake-image"))
+			if err := jpeg.Encode(w, image.NewRGBA(image.Rect(0, 0, 32, 18)), nil); err != nil {
+				t.Error(err)
+			}
 		default:
 			http.NotFound(w, r)
 		}
@@ -467,22 +472,15 @@ func TestConfirmMovieDownloadsLocalBackdrop(t *testing.T) {
 		t.Fatalf("ConfirmMovie returned error: %v", err)
 	}
 
-	if !requestedImages["/images/movie-poster.jpg"] {
-		t.Fatalf("expected poster image to be downloaded, got requests=%v", requestedImages)
+	if len(requestedImages) != 0 {
+		t.Fatal("确认时不应同步下载")
 	}
-	if !requestedImages["/images/movie-backdrop.jpg"] {
-		t.Fatalf("expected backdrop image to be downloaded, got requests=%v", requestedImages)
-	}
-	wantBackdrop := filepath.Join(storageRoot, "videos", videoID.String(), "backdrop.jpg")
-	if repo.lastUpdate.metadata["backdrop_path"] != wantBackdrop {
-		t.Fatalf("expected local backdrop path %s, got=%v", wantBackdrop, repo.lastUpdate.metadata["backdrop_path"])
-	}
-	tmdbRaw, ok := repo.lastUpdate.metadata["tmdb"].(map[string]any)
-	if !ok {
-		t.Fatalf("expected metadata.tmdb object, got=%T", repo.lastUpdate.metadata["tmdb"])
-	}
-	if tmdbRaw["backdrop_path"] != wantBackdrop {
-		t.Fatalf("expected tmdb.backdrop_path rewritten to local path, got=%v", tmdbRaw["backdrop_path"])
+	for kind, path := range map[string]string{"poster": repo.movieUpdate.Poster, "backdrop": repo.movieUpdate.Backdrop} {
+		j := models.MovieJob{ID: uuid.New(), VideoID: videoID, Kind: kind, Input: path}
+		local, err := svc.movieArtwork(context.Background(), j)
+		if err != nil || !requestedImages["/images/movie-"+kind+".jpg"] || local != filepath.Join(storageRoot, "videos", videoID.String(), kind+"-"+j.ID.String()+".jpg") {
+			t.Fatal(local, err)
+		}
 	}
 }
 
@@ -1591,7 +1589,9 @@ func TestSyncMovieActorsUpsertsFullTMDBProfilesAndLocalAvatarsWithoutLimit(t *te
 	svc := NewScraperService(repo, "demo-key", server.URL, storageRoot, "", 2*time.Second)
 	redirectTMDBImagesToTestServer(t, svc, server.URL)
 
-	svc.syncMovieActors(context.Background(), videoID, 88)
+	if err := svc.processMovieJob(context.Background(), repo, models.MovieJob{VideoID: videoID, TMDBID: 88, Kind: "actors"}); err != nil {
+		t.Fatal(err)
+	}
 
 	seenActorProfiles := map[uuid.UUID]struct{}{}
 	for _, upsert := range repo.actorProfileUpserts {
@@ -1672,7 +1672,9 @@ func TestSyncMovieActorsDoesNotOverrideExistingAvatarOrNotes(t *testing.T) {
 
 	svc := NewScraperService(repo, "demo-key", server.URL, t.TempDir(), "", 2*time.Second)
 
-	svc.syncMovieActors(context.Background(), videoID, 99)
+	if err := svc.processMovieJob(context.Background(), repo, models.MovieJob{VideoID: videoID, TMDBID: 99, Kind: "actors"}); err != nil {
+		t.Fatal(err)
+	}
 
 	if personCalls != 0 {
 		t.Fatalf("expected existing complete tmdb actor to skip person detail request, got=%d", personCalls)
@@ -2741,4 +2743,13 @@ func TestPreviewAVFallsBackToGetchuWhenConfigured(t *testing.T) {
 	if first["detail_url"] != server.URL+"/soft.phtml?id=1180483&gc=gc" {
 		t.Fatalf("expected getchu detail url, got=%v", first["detail_url"])
 	}
+}
+
+func (f *fakeScraperRepo) SaveMovie(ctx context.Context, u models.MovieUpdate) error {
+	f.movieUpdate = u
+	return f.UpdateVideoScrapeResult(ctx, u.VideoID, &u.TMDBID, u.Title, u.Description, "", u.Metadata, "uploaded")
+}
+
+func (f *fakeScraperRepo) FinishMovieJob(ctx context.Context, j models.MovieJob, path string, ids []uuid.UUID) error {
+	return f.AddVideoActors(ctx, j.VideoID, ids, "scrape_tmdb")
 }

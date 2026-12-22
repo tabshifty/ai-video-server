@@ -55,3 +55,11 @@ describe('scrapePreview helpers', () => {
     })
   })
 })
+
+it('仅把实际编辑过的电影字段作为人工覆盖值', () => {
+  const selected = { tmdb_id: 1, title: 'Hero', overview: 'A story', poster_path: '/poster.jpg' }
+  const edit = { ...selected, title: '英雄', poster_url: '/poster.jpg' }
+  expect(buildScrapeConfirmPayload({ type: 'movie' }, edit, selected)).toMatchObject({
+    title: '英雄', overview: '', poster_url: ''
+  })
+})

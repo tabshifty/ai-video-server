@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"video-server/internal/utils"
 )
 
 const (
@@ -119,11 +121,12 @@ func (s *ScraperService) previewActorsTMDB(ctx context.Context, keyword string, 
 		}
 		notes := strings.TrimSpace(asString(detail["biography"]))
 
+		actorName, aliases := utils.MovieActorName(actorName, extractStringSlice(detail["also_known_as"]))
 		out = append(out, ActorScrapeCandidate{
 			Source:     "tmdb",
 			ExternalID: strconv.Itoa(personID),
 			Name:       actorName,
-			Aliases:    extractStringSlice(detail["also_known_as"]),
+			Aliases:    aliases,
 			Gender:     tmdbGenderText(asInt(detail["gender"])),
 			Country:    normalizeTMDBPlace(asString(detail["place_of_birth"])),
 			BirthDate:  strings.TrimSpace(asString(detail["birthday"])),

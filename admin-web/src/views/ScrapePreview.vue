@@ -1,9 +1,11 @@
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import { useRoute } from 'vue-router'
+import MovieScrapeTools from '../components/MovieScrapeTools.vue'
+import request from '../api/request'
 import Layout from '../components/Layout.vue'
 import EmptyState from '../components/base/EmptyState.vue'
 import SectionCard from '../components/base/SectionCard.vue'
@@ -159,15 +161,35 @@ function candidateIDValue(item) {
   return toText(item?.tmdb_id)
 }
 
-function resolvePoster(urlOrPath) {
-  const value = toText(urlOrPath, '')
-  if (value === '') {
-    return ''
+const tools = ref(null)
+const poster = ref('')
+watch(selectedCandidate, async (item, _, onCleanup) => {
+  poster.value = ''
+  const path = item?.poster_path || item?.poster_url
+  if (!path) return
+  const controller = new AbortController()
+  let url
+  onCleanup(() => {
+    controller.abort()
+    if (url) URL.revokeObjectURL(url)
+  })
+  try {
+    const data = await request.get('/admin/movie-scrape/poster', { params: { path }, responseType: 'blob', signal: controller.signal })
+    if (!controller.signal.aborted) {
+      url = URL.createObjectURL(data)
+      poster.value = url
+    }
+  } catch {
+    if (!controller.signal.aborted) ElMessage.warning('预览海报加载失败，仍可确认电影')
   }
-  if (value.startsWith('http://') || value.startsWith('https://')) {
-    return value
-  }
-  return 'https://image.tmdb.org/t/p/w500' + value
+})
+
+function reviewMovie(row) {
+  if (previewLoading.value || saveLoading.value) return
+  Object.assign(form, { video_id: row.video_id, title: row.title, year: null, type: 'movie' })
+  candidates.value = []
+  selectedIndex.value = -1
+  doPreview()
 }
 
 function syncEditFromCandidate(item) {
@@ -188,6 +210,9 @@ function syncEditFromCandidate(item) {
 }
 
 async function doPreview() {
+  if (saveLoading.value || previewLoading.value) return
+  Object.assign(edit, { video_id: form.video_id, tmdb_id: 0, title: '', overview: '', poster_url: '', backdrop_url: '', release_date: '', metadata: {} })
+  selectedIndex.value = -1
   previewLoading.value = true
   try {
     const data = await scrapePreview(buildScrapePreviewPayload(form))
@@ -215,6 +240,7 @@ function choose(item, index) {
 }
 
 async function doSave() {
+  if (previewLoading.value || saveLoading.value) return
   if (!edit.video_id) {
     ElMessage.warning('请先填写视频ID')
     return
@@ -234,8 +260,13 @@ async function doSave() {
   }
   saveLoading.value = true
   try {
-    await scrapeConfirm(buildScrapeConfirmPayload(form, edit))
-    ElMessage.success('刮削信息已保存')
+    if (form.video_id !== edit.video_id) {
+      ElMessage.warning('视频已切换，请重新查询候选')
+      return
+    }
+    await scrapeConfirm(buildScrapeConfirmPayload(form, edit, selectedCandidate.value))
+    tools.value?.refresh()
+    ElMessage.success('电影资料已保存，图片和演员将在后台补全')
   } catch (error) {
     ElMessage.error(extractErrorMessage(error, '保存刮削信息失败'))
   } finally {
@@ -251,6 +282,7 @@ async function doSave() {
     </template>
 
     <div class="page-shell scrape-preview-page" data-density="form">
+      <MovieScrapeTools ref="tools" @review="reviewMovie" />
       <Toolbar class="scrape-filter-toolbar">
         <template #filters>
           <el-form label-position="top" class="scrape-filter-form">
@@ -278,7 +310,7 @@ async function doSave() {
 
       <SectionCard>
         <template #title>候选列表</template>
-        <template #description>输入视频信息后检索候选，支持电影与 AV 两种类型。</template>
+        <template #description>可输入电影名、资源文件名、tmdb-编号或 IMDb 编号。匹配分用于判断是否为同一部电影。</template>
         <div v-loading="previewLoading" class="candidate-list-shell">
           <EmptyState
             v-if="!candidates.length"
@@ -302,7 +334,8 @@ async function doSave() {
               <div class="candidate-subtitle">{{ toText(item.original_title) }}</div>
               <div class="candidate-meta">
                 <span>类型：{{ mediaTypeLabel(candidateMediaType(item)) }}</span>
-                <span>评分：{{ toText(item.vote_average) }}</span>
+                <span>匹配 {{ item.match_score ?? '-' }} 分</span>
+                <span>TMDB 评分 {{ toText(item.vote_average) }}</span>
               </div>
               <div class="candidate-meta">日期：{{ toText(item.release_date) }}</div>
               <div class="candidate-overview">{{ toText(item.overview) }}</div>
@@ -322,8 +355,8 @@ async function doSave() {
         <div v-else class="detail-wrap">
           <div class="detail-head">
             <img
-              v-if="resolvePoster(selectedCandidate.poster_url || selectedCandidate.poster_path)"
-              :src="resolvePoster(selectedCandidate.poster_url || selectedCandidate.poster_path)"
+              v-if="poster"
+              :src="poster"
               :alt="'海报：' + toText(selectedCandidate.title, '未命名')"
               class="poster"
             />
@@ -345,6 +378,8 @@ async function doSave() {
               {{ toText(selectedCandidate.av_code) }}
             </el-descriptions-item>
             <el-descriptions-item label="上映/首播日期">{{ toText(selectedCandidate.release_date || selectedMetadata.first_air_date) }}</el-descriptions-item>
+            <el-descriptions-item label="大陆上映">{{ toText(selectedMetadata.cn_release_date) }}</el-descriptions-item>
+            <el-descriptions-item label="别名">{{ joinArray(selectedMetadata.aliases) }}</el-descriptions-item>
             <el-descriptions-item label="题材">{{ displayGenres(selectedCandidate) }}</el-descriptions-item>
             <el-descriptions-item v-if="candidateMediaType(selectedCandidate) === 'av'" label="演员">
               {{ joinArray(selectedCandidate.actors || selectedMetadata.actors) }}
@@ -367,7 +402,7 @@ async function doSave() {
 
       <SectionCard>
         <template #title>编辑并确认</template>
-        <template #description>把确认后的 metadata 写入当前视频。</template>
+        <template #description>保存后在后台补全海报、横版背景和演员。保留现有播放源。</template>
         <el-form label-width="90px">
           <el-form-item v-if="form.type !== 'av'" label="TMDB ID">
             <el-input-number

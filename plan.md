@@ -1,5 +1,24 @@
 # plan.md
 
+## 2026-12-22 23:40 +0800 完成 115 电影中文刮削与网络策略验证
+- 提交电影服务、115 关联、任务队列、网络与管理接口、通用刮削页面、迁移 0067、依赖、测试及 CONTEXT.md、plan.md。未纳入无关 docs/examples/，未修改安卓工程，未部署或批量处理线上电影。
+- 临时 PostgreSQL 16 执行仓库迁移、播放与重试回归后已关闭。go test ./... -count=1、go vet ./...、电影与关联模块定向竞态、管理端 npm test（1046 项）、npm run build、格式、差异与乱码检查通过。构建有大分块提示，本机未安装 golangci-lint。代理与 TMDB 采用本地模拟，未联调生产网络。
+
+## 2026-12-22 23:38 +0800 完成中文优选、管理端待处理与代理接入
+- admin-web 的通用刮削页增加网络设置、检测、待确认和失败重试、115 存量补刮；筛选海报通过鉴权接口读取。internal/handlers、repository、services、utils 与队列统一匹配及中文演员展示。确认只提交实际覆盖值，海报使用任务版本号刷新缓存。
+- 首轮 Go 全量、vet、定向竞态、管理端 1046 项及构建通过。新增过期租约恢复、三次失败重试、代理切换、重刮防旧数据回写和地区时长测试已通过，待最后复验。
+
+## 2026-12-22 23:31 +0800 接入电影识别与独立资料任务
+- internal/services/movie*、scraper.go、av_network.go、internal/repository/movie_jobs*、cloud_video.go、admin_settings_repository.go、internal/models/movie.go、0067 迁移、main.go、queue 与 handlers 接入独立认领、确认、回写和 TMDB 网络策略。新增 115 播放源才排队，按任务编号拒绝过期回写。
+- 已跑通 Go 电影定向测试和隔离 PostgreSQL 的 TestMovieJobsCloudPlayback，验证重复绑定、人工确认、旧任务、演员和播放状态。待管理界面及网络回归验证。
+
+## 2026-12-22 23:25 +0800 建立电影刮削回归用例
+- internal/services/movie_test.go 覆盖繁体、双语、片源标签、同名歧义及选图，go test ./internal/services -run TestMovie 因缺少解析与本地化方法如预期失败。go.mod、go.sum 引入内嵌词典的 gocc，待实现。
+
+## 2026-12-22 23:23 +0800 规划 115 电影中文识别、资料补全与 TMDB 代理
+- 影响 internal/services、repository、queue、handlers、models、main.go、migrations、admin-web 及文档。115 绑定播放源后独立排队，保留 ready 和手工关联，禁止电影重刮触发转码。按文件名、ID、年份及候选差距识别，歧义交管理端，分字段优选中文、图片、演员。TMDB 独立设置兼容继承 AV 代理，覆盖预览图片。
+- 待验证解析、匹配、翻译、代理、重刮保护和任务恢复，执行 Go 及管理端测试与构建。
+
 ## 2026-12-22 19:41 +0800 完成转码解码错误提示与原件保护验证
 - 仅纳入 pkg/ffmpeg/check.go、internal/services/compression.go 及两者测试、CONTEXT.md 和 plan.md，排除原有 docs/examples/。
 - go test ./... -count=1、go vet ./...、转码相关定向竞态测试、格式及差异检查通过。未安装 golangci-lint。部署机仅做只读核查，未部署、未重试或改动任务和源文件。未发现同名就绪副本或关联的云端来源，恢复全片需要完整片源。

@@ -25,7 +25,7 @@ export function buildScrapePreviewPayload(form) {
   return payload
 }
 
-export function buildScrapeConfirmPayload(form, edit) {
+export function buildScrapeConfirmPayload(form, edit, selected) {
   const payload = {
     video_id: normalizeText(edit?.video_id),
     tmdb_id: toPositiveInt(edit?.tmdb_id),
@@ -38,6 +38,20 @@ export function buildScrapeConfirmPayload(form, edit) {
     metadata: edit?.metadata && typeof edit.metadata === 'object' ? edit.metadata : {}
   }
 
+  // 未改动的预览值交给服务端重新优选，避免把英文缺省值当作人工译名。
+  if (form?.type === 'movie' && selected) {
+    const originals = {
+      title: selected.title,
+      overview: selected.overview,
+      release_date: selected.release_date,
+      poster_url: selected.poster_url || selected.poster_path,
+      backdrop_url: selected.backdrop_url || selected.backdrop_path
+    }
+    for (const [key, value] of Object.entries(originals)) {
+      if (payload[key] === normalizeText(value)) payload[key] = ''
+    }
+    if (payload.tmdb_id !== selected.tmdb_id) payload.metadata = {}
+  }
   return payload
 }
 

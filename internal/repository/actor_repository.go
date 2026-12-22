@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"video-server/internal/models"
+	"video-server/internal/utils"
 )
 
 func normalizeActorName(raw string) string {
@@ -276,6 +277,9 @@ func (r *VideoRepository) GetAppActorDetail(ctx context.Context, actorID uuid.UU
 	actor, err := r.GetActorByID(ctx, actorID)
 	if err != nil {
 		return models.ActorDetail{}, err
+	}
+	if actor.Source == "scrape_tmdb" {
+		actor.Name, actor.Aliases = utils.MovieActorName(actor.Name, actor.Aliases)
 	}
 	return models.ActorDetail{
 		ID:        actor.ID,

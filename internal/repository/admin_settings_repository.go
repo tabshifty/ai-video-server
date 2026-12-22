@@ -66,3 +66,20 @@ func (r *VideoRepository) SetAVSession(ctx context.Context, site, sealed string)
  ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value,updated_at=NOW()`, key, sealed)
 	return err
 }
+
+// TMDBPolicy 单独存储，避免与 AV 站点配置整表更新相互覆盖。
+func (r *VideoRepository) TMDBPolicy(ctx context.Context) (models.AVSitePolicy, error) {
+	var p models.AVSitePolicy
+	err := r.pool.QueryRow(ctx, `SELECT value FROM admin_settings WHERE key='tmdb_network'`).Scan(&p)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return models.AVSitePolicy{Mode: "inherit"}, nil
+	}
+	return p, err
+}
+
+// SetTMDBPolicy 保存 API 与图片共用的网络策略。
+func (r *VideoRepository) SetTMDBPolicy(ctx context.Context, p models.AVSitePolicy) error {
+	_, err := r.pool.Exec(ctx, `INSERT INTO admin_settings(key,value,updated_at) VALUES('tmdb_network',$1,now())
+ ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=now()`, p)
+	return err
+}

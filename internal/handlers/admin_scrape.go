@@ -427,6 +427,9 @@ func (a *API) AdminScrapeConfirm(c *gin.Context) {
 }
 
 func shouldEnqueueAdminScrapeConfirmTranscode(video models.Video) bool {
+	if video.Type == "movie" {
+		return false
+	}
 	if video.Type == "av" {
 		return video.Status == "av_scrape_pending" && strings.TrimSpace(video.OriginalPath) != ""
 	}

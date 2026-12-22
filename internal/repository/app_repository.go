@@ -65,6 +65,9 @@ WHERE id=$1 AND status='ready'
 	}
 	detail.Actors = make([]models.VideoActor, 0, len(videoActors))
 	for _, actor := range videoActors {
+		if actor.BindSource == "scrape_tmdb" {
+			actor.Name, _ = utils.MovieActorName(actor.Name, actor.Aliases)
+		}
 		detail.Actors = append(detail.Actors, models.VideoActor{
 			ID:        actor.ID,
 			Name:      actor.Name,

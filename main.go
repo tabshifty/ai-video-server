@@ -432,6 +432,9 @@ func runWorker(cfg config.Config, repo *repository.VideoRepository, transSvc *se
 	defer workspaceCancel()
 	go archiveImportSvc.RunWorkspaceReconciler(workspaceCtx)
 	go scrapeSvc.RunAVJobs(workspaceCtx, repo, logger)
+	for _, kind := range []string{"match", "poster", "backdrop", "actors"} {
+		go scrapeSvc.RunMovieJobs(workspaceCtx, repo, logger, kind)
+	}
 	go processor.RunRotationReconciler(workspaceCtx)
 	go processor.RunRotationBatchPreviews(workspaceCtx)
 	go processor.RunRotationBatches(workspaceCtx)
