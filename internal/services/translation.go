@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 )
 
 type TranslationConfig struct {
@@ -100,27 +101,83 @@ func (t *OpenAITextTranslator) TranslateScrapeContent(ctx context.Context, title
 	if err != nil {
 		return TranslationResult{}, fmt.Errorf("marshal translation payload: %w", err)
 	}
-	body, err := json.Marshal(openAIChatCompletionRequest{
-		Model: t.model,
-		Messages: []openAIChatMessage{
-			{
-				Role:    "system",
-				Content: "你是中文翻译引擎。将输入中的非中文内容翻译成简体中文；演员名、编号、代码、网址、文件名保持原样。只输出 JSON 对象，字段固定为 title_zh 和 description_zh，不要输出其它文字。",
-			},
-			{
-				Role:    "user",
-				Content: string(payload),
-			},
-		},
-		Temperature: 0,
-	})
+	ctx, cancel := context.WithTimeout(ctx, t.client.Timeout)
+	defer cancel()
+	hy := strings.HasPrefix(strings.ToLower(t.model), "hy-mt")
+	messages := []openAIChatMessage{
+		{Role: "system", Content: "你是中文翻译引擎。将输入中的非中文内容翻译成简体中文；演员名、编号、代码、网址、文件名保持原样。只输出 JSON 对象，字段固定为 title_zh 和 description_zh，不要输出其它文字。"},
+		{Role: "user", Content: string(payload)},
+	}
+	if hy {
+		messages = []openAIChatMessage{{Role: "user", Content: "将以下影视标题和简介翻译为简体中文。忠实保留原意、人物关系和否定语气，不补充情节。演员姓名、编号、文件名和网址保持原样。只输出翻译后的 JSON，保留原键名和空字符串。\n\n" + string(payload)}}
+	}
+	content, err := t.complete(ctx, messages)
 	if err != nil {
-		return TranslationResult{}, fmt.Errorf("marshal translation request: %w", err)
+		return TranslationResult{}, err
+	}
+	var translated scrapeTranslationResponse
+	if err := json.Unmarshal([]byte(extractJSONObject(content)), &translated); err != nil {
+		if !hy {
+			return TranslationResult{}, fmt.Errorf("decode translation content: %w", err)
+		}
+		// HY 可能混用中文引号，丢弃不完整的结构，按字段重试。
+		translated = scrapeTranslationResponse{}
+	}
+	if strings.TrimSpace(translated.TitleZH) == "" {
+		translated.TitleZH = strings.TrimSpace(translated.Title)
+	}
+	if strings.TrimSpace(translated.DescriptionZH) == "" {
+		translated.DescriptionZH = strings.TrimSpace(translated.Description)
+	}
+	result := TranslationResult{
+		Title:       t.resolveField(ctx, hy, title, translated.TitleZH),
+		Description: t.resolveField(ctx, hy, description, translated.DescriptionZH),
+	}
+	if result.Title == "" && result.Description == "" {
+		if err := ctx.Err(); err != nil {
+			return TranslationResult{}, err
+		}
+		return TranslationResult{}, fmt.Errorf("translation returned no usable fields")
+	}
+	return result, nil
+}
+
+func hasKana(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool { return unicode.In(r, unicode.Hiragana, unicode.Katakana) })
+}
+
+func (t *OpenAITextTranslator) resolveField(ctx context.Context, hy bool, source, value string) string {
+	if source == "" {
+		return ""
+	}
+	value = strings.TrimSpace(value)
+	// 只对空译或残留假名重试，避免把未改动的编号和人名当作漏译。
+	if value != "" && !(hy && hasKana(source) && hasKana(value)) {
+		return value
+	}
+	if !hy {
+		return source
+	}
+	if ctx.Err() != nil {
+		return ""
+	}
+	retry, err := t.complete(ctx, []openAIChatMessage{{Role: "user", Content: "将以下文本翻译为简体中文，保留人名、编号、文件名和网址，只输出译文，不要解释或输出 JSON。\n\n" + source}})
+	if err != nil || strings.HasPrefix(retry, "{") || strings.HasPrefix(retry, "```") || (hasKana(source) && hasKana(retry)) {
+		return ""
+	}
+	return retry
+}
+
+func (t *OpenAITextTranslator) complete(ctx context.Context, messages []openAIChatMessage) (string, error) {
+	request := openAIChatCompletionRequest{Model: t.model, Messages: messages, Temperature: 0}
+	body, err := json.Marshal(request)
+	if err != nil {
+		return "", fmt.Errorf("marshal translation request: %w", err)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.chatURL, bytes.NewReader(body))
 	if err != nil {
-		return TranslationResult{}, fmt.Errorf("create translation request: %w", err)
+		return "", fmt.Errorf("create translation request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if t.apiKey != "" {
@@ -129,46 +186,27 @@ func (t *OpenAITextTranslator) TranslateScrapeContent(ctx context.Context, title
 
 	resp, err := t.client.Do(req)
 	if err != nil {
-		return TranslationResult{}, fmt.Errorf("translation request failed: %w", err)
+		return "", fmt.Errorf("translation request failed: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		return TranslationResult{}, fmt.Errorf("translation status=%d body=%s", resp.StatusCode, string(raw))
+		return "", fmt.Errorf("translation status=%d body=%s", resp.StatusCode, string(raw))
 	}
 
 	var out openAIChatCompletionResponse
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return TranslationResult{}, fmt.Errorf("decode translation response: %w", err)
+		return "", fmt.Errorf("decode translation response: %w", err)
 	}
 	if len(out.Choices) == 0 {
-		return TranslationResult{}, fmt.Errorf("translation response has no choices")
+		return "", fmt.Errorf("translation response has no choices")
 	}
 	content := strings.TrimSpace(out.Choices[0].Message.Content)
 	if content == "" {
-		return TranslationResult{}, fmt.Errorf("translation response content is empty")
+		return "", fmt.Errorf("translation response content is empty")
 	}
 
-	var translated scrapeTranslationResponse
-	if err := json.Unmarshal([]byte(extractJSONObject(content)), &translated); err != nil {
-		return TranslationResult{}, fmt.Errorf("decode translation content: %w", err)
-	}
-	if strings.TrimSpace(translated.TitleZH) == "" {
-		translated.TitleZH = strings.TrimSpace(translated.Title)
-	}
-	if strings.TrimSpace(translated.DescriptionZH) == "" {
-		translated.DescriptionZH = strings.TrimSpace(translated.Description)
-	}
-	if strings.TrimSpace(translated.TitleZH) == "" {
-		translated.TitleZH = title
-	}
-	if strings.TrimSpace(translated.DescriptionZH) == "" {
-		translated.DescriptionZH = description
-	}
-	return TranslationResult{
-		Title:       strings.TrimSpace(translated.TitleZH),
-		Description: strings.TrimSpace(translated.DescriptionZH),
-	}, nil
+	return content, nil
 }
 
 func normalizeOpenAIChatURL(raw string) string {
