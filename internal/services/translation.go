@@ -10,13 +10,15 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 type TranslationConfig struct {
-	APIURL  string
-	APIKey  string
-	Model   string
-	Timeout time.Duration
+	APIURL      string
+	APIKey      string
+	Model       string
+	Timeout     time.Duration
+	LongTimeout time.Duration
 }
 
 type TranslationResult struct {
@@ -25,14 +27,16 @@ type TranslationResult struct {
 }
 
 type contentTranslator interface {
-	TranslateScrapeContent(ctx context.Context, title, description string) (TranslationResult, error)
+	TranslateScrapeContent(ctx context.Context, title, description string, actors ...string) (TranslationResult, error)
 }
 
 type OpenAITextTranslator struct {
-	chatURL string
-	apiKey  string
-	model   string
-	client  *http.Client
+	chatURL     string
+	apiKey      string
+	model       string
+	client      *http.Client
+	timeout     time.Duration
+	longTimeout time.Duration
 }
 
 type openAIChatMessage struct {
@@ -77,14 +81,24 @@ func NewOpenAITextTranslator(cfg TranslationConfig) *OpenAITextTranslator {
 		model = "HY-MT1.5-1.8B"
 	}
 	return &OpenAITextTranslator{
-		chatURL: normalizeOpenAIChatURL(cfg.APIURL),
-		apiKey:  strings.TrimSpace(cfg.APIKey),
-		model:   model,
-		client:  &http.Client{Timeout: timeout},
+		chatURL:     normalizeOpenAIChatURL(cfg.APIURL),
+		apiKey:      strings.TrimSpace(cfg.APIKey),
+		model:       model,
+		client:      &http.Client{},
+		timeout:     timeout,
+		longTimeout: cfg.LongTimeout,
 	}
 }
 
-func (t *OpenAITextTranslator) TranslateScrapeContent(ctx context.Context, title, description string) (TranslationResult, error) {
+func (t *OpenAITextTranslator) translationTimeout(hy bool, title, description string) time.Duration {
+	if hy && utf8.RuneCountInString(title)+utf8.RuneCountInString(description) >= 150 {
+		return max(t.timeout, t.longTimeout)
+	}
+	return t.timeout
+}
+
+// TranslateScrapeContent 翻译展示文本，不改动原始演员资料。
+func (t *OpenAITextTranslator) TranslateScrapeContent(ctx context.Context, title, description string, actors ...string) (TranslationResult, error) {
 	title = strings.TrimSpace(title)
 	description = strings.TrimSpace(description)
 	if title == "" && description == "" {
@@ -94,6 +108,14 @@ func (t *OpenAITextTranslator) TranslateScrapeContent(ctx context.Context, title
 		return TranslationResult{}, fmt.Errorf("translation api url is empty")
 	}
 
+	hy := strings.HasPrefix(strings.ToLower(t.model), "hy-mt")
+	var tokens []actorToken
+	timeout := t.translationTimeout(hy, title, description)
+	if hy {
+		title, description, tokens = maskActors(title, description, actors)
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	payload, err := json.Marshal(scrapeTranslationPayload{
 		Title:       title,
 		Description: description,
@@ -101,15 +123,13 @@ func (t *OpenAITextTranslator) TranslateScrapeContent(ctx context.Context, title
 	if err != nil {
 		return TranslationResult{}, fmt.Errorf("marshal translation payload: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, t.client.Timeout)
-	defer cancel()
-	hy := strings.HasPrefix(strings.ToLower(t.model), "hy-mt")
+
 	messages := []openAIChatMessage{
 		{Role: "system", Content: "你是中文翻译引擎。将输入中的非中文内容翻译成简体中文；演员名、编号、代码、网址、文件名保持原样。只输出 JSON 对象，字段固定为 title_zh 和 description_zh，不要输出其它文字。"},
 		{Role: "user", Content: string(payload)},
 	}
 	if hy {
-		messages = []openAIChatMessage{{Role: "user", Content: "将以下影视标题和简介翻译为简体中文。忠实保留原意、人物关系和否定语气，不补充情节。演员姓名、编号、文件名和网址保持原样。只输出翻译后的 JSON，保留原键名和空字符串。\n\n" + string(payload)}}
+		messages = []openAIChatMessage{{Role: "user", Content: "将以下影视标题和简介翻译为简体中文。忠实保留原意、人物关系和否定语气，不补充情节。人名可译为中文，演员甲等代称、编号、文件名和网址保持原样。只输出翻译后的 JSON，保留原键名和空字符串。\n\n" + string(payload)}}
 	}
 	content, err := t.complete(ctx, messages)
 	if err != nil {
@@ -130,14 +150,22 @@ func (t *OpenAITextTranslator) TranslateScrapeContent(ctx context.Context, title
 		translated.DescriptionZH = strings.TrimSpace(translated.Description)
 	}
 	result := TranslationResult{
-		Title:       t.resolveField(ctx, hy, title, translated.TitleZH),
-		Description: t.resolveField(ctx, hy, description, translated.DescriptionZH),
+		Title:       t.resolveField(ctx, hy, title, translated.TitleZH, tokens),
+		Description: t.resolveField(ctx, hy, description, translated.DescriptionZH, tokens),
 	}
 	if result.Title == "" && result.Description == "" {
 		if err := ctx.Err(); err != nil {
 			return TranslationResult{}, err
 		}
 		return TranslationResult{}, fmt.Errorf("translation returned no usable fields")
+	}
+	for _, a := range tokens {
+		if !strings.Contains(result.Title, a.token) && !strings.Contains(result.Description, a.token) {
+			continue
+		}
+		name := t.actorName(ctx, a.name)
+		result.Title = strings.ReplaceAll(result.Title, a.token, name)
+		result.Description = strings.ReplaceAll(result.Description, a.token, name)
 	}
 	return result, nil
 }
@@ -146,26 +174,28 @@ func hasKana(s string) bool {
 	return strings.ContainsFunc(s, func(r rune) bool { return unicode.In(r, unicode.Hiragana, unicode.Katakana) })
 }
 
-func (t *OpenAITextTranslator) resolveField(ctx context.Context, hy bool, source, value string) string {
+func (t *OpenAITextTranslator) resolveField(ctx context.Context, hy bool, source, value string, tokens []actorToken) string {
 	if source == "" {
 		return ""
 	}
 	value = strings.TrimSpace(value)
-	// 只对空译或残留假名重试，避免把未改动的编号和人名当作漏译。
-	if value != "" && !(hy && hasKana(source) && hasKana(value)) {
+	if !hy {
+		if value == "" {
+			return source
+		}
 		return value
 	}
-	if !hy {
-		return source
+	if checked := checkedTranslation(source, value, tokens); checked != "" {
+		return checked
 	}
 	if ctx.Err() != nil {
 		return ""
 	}
-	retry, err := t.complete(ctx, []openAIChatMessage{{Role: "user", Content: "将以下文本翻译为简体中文，保留人名、编号、文件名和网址，只输出译文，不要解释或输出 JSON。\n\n" + source}})
-	if err != nil || strings.HasPrefix(retry, "{") || strings.HasPrefix(retry, "```") || (hasKana(source) && hasKana(retry)) {
+	retry, err := t.complete(ctx, []openAIChatMessage{{Role: "user", Content: "将以下文本翻译为简体中文，人名可翻译，保留演员甲等代称、编号、文件名和网址，只输出译文，不要解释或输出 JSON。\n\n" + source}})
+	if err != nil || strings.HasPrefix(retry, "{") || strings.HasPrefix(retry, "```") {
 		return ""
 	}
-	return retry
+	return checkedTranslation(source, retry, tokens)
 }
 
 func (t *OpenAITextTranslator) complete(ctx context.Context, messages []openAIChatMessage) (string, error) {

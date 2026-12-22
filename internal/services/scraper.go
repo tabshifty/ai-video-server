@@ -167,7 +167,7 @@ type localizedScrapeFields struct {
 	descriptionZH       string
 }
 
-func (s *ScraperService) localizeScrapeFields(ctx context.Context, title, description string) localizedScrapeFields {
+func (s *ScraperService) localizeScrapeFields(ctx context.Context, title, description string, actors ...string) localizedScrapeFields {
 	fields := localizedScrapeFields{
 		titleOriginal:       strings.TrimSpace(title),
 		descriptionOriginal: strings.TrimSpace(description),
@@ -177,7 +177,7 @@ func (s *ScraperService) localizeScrapeFields(ctx context.Context, title, descri
 	if s.textTranslator == nil || (fields.titleOriginal == "" && fields.descriptionOriginal == "") {
 		return fields
 	}
-	translated, err := s.textTranslator.TranslateScrapeContent(ctx, fields.titleOriginal, fields.descriptionOriginal)
+	translated, err := s.textTranslator.TranslateScrapeContent(ctx, fields.titleOriginal, fields.descriptionOriginal, actors...)
 	if err != nil {
 		return fields
 	}
@@ -653,7 +653,7 @@ func (s *ScraperService) ConfirmAV(ctx context.Context, in ConfirmScrapeInput) e
 	if sources, ok := candidate.Raw["merged_sources"]; ok {
 		meta["scrape_sources"] = sources
 	}
-	localized := s.localizeScrapeFields(ctx, title, overview)
+	localized := s.localizeScrapeFields(ctx, title, overview, candidate.Actors...)
 	meta = withLocalizedScrapeMetadata(meta, localized)
 	targetStatus := strings.TrimSpace(in.Status)
 	if targetStatus == "" {
@@ -968,7 +968,7 @@ func (s *ScraperService) ScrapeAVUpload(ctx context.Context, videoID uuid.UUID, 
 		ThumbnailPath: thumbPath,
 		Metadata:      meta,
 	}
-	localized := s.localizeScrapeFields(ctx, scrape.Title, scrape.Description)
+	localized := s.localizeScrapeFields(ctx, scrape.Title, scrape.Description, candidate.Actors...)
 	scrape.Title = localized.titleZH
 	scrape.Description = localized.descriptionZH
 	scrape.Metadata = withLocalizedScrapeMetadata(scrape.Metadata, localized)

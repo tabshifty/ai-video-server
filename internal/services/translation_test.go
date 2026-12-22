@@ -167,3 +167,75 @@ func TestHYTranslationMalformedJSON(t *testing.T) {
 		})
 	}
 }
+
+func TestHYActorAndCode(t *testing.T) {
+	for _, tc := range []struct{ name, actor, want string }{
+		{"译名", "小林明", "小林明"},
+		{"保留假名原名", "这是小林的译文。", "小林あき"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req openAIChatCompletionRequest
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Error(err)
+					return
+				}
+				text := req.Messages[0].Content
+				calls.Add(1)
+				out := tc.actor
+				switch {
+				case strings.Contains(text, `"title"`):
+					if strings.Contains(text, "小林あき") {
+						t.Error("未隔离人名")
+					}
+					out = `{"title":"演员甲的旅行 ABC-999","description":"演员甲回来了"}`
+				case strings.Contains(text, "abc-123"):
+					out = "演员甲的旅行 ABC-123"
+				}
+				if err := json.NewEncoder(w).Encode(openAIChatCompletionResponse{Choices: []openAIChatCompletionChoice{{Message: openAIChatMessage{Content: out}}}}); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer server.Close()
+			c := NewOpenAITextTranslator(TranslationConfig{APIURL: server.URL})
+			got, err := c.TranslateScrapeContent(context.Background(), "小林あきの旅 abc-123", "小林あきが戻る", "小林", "小林あき")
+			if err != nil || got.Title != tc.want+"的旅行 abc-123" || got.Description != tc.want+"回来了" || calls.Load() != 3 {
+				t.Fatalf("%+v %v calls=%d", got, err, calls.Load())
+			}
+		})
+	}
+}
+
+func TestHYTranslationTimeout(t *testing.T) {
+	c := NewOpenAITextTranslator(TranslationConfig{Timeout: 15 * time.Second, LongTimeout: 30 * time.Second})
+	title := strings.Repeat("あ", 149)
+	if c.translationTimeout(true, title, "") != 15*time.Second || c.translationTimeout(true, title, "文") != 30*time.Second || c.translationTimeout(false, title, "文") != 15*time.Second {
+		t.Fatal("长文本超时判断不正确")
+	}
+}
+
+func TestHYCheckedTranslation(t *testing.T) {
+	for _, tc := range []struct{ source, out, want string }{
+		{"FC2-PPV-123456 abc-123", "fc2-ppv-123456 ABC-123", "FC2-PPV-123456 abc-123"},
+		{"ABC-123", "没有编号", ""},
+		{"ABC-123 旅", "旅行", "ABC-123 旅行"},
+		{"ABC-123 旅", "ABC-456 旅行", ""},
+		{"ABC-123", "ABC-123 ABC-123", ""},
+		{"演员甲、演员乙", "演员甲、演员甲", ""},
+		{"演员甲の旅", "演员甲的旅行", "演员甲的旅行"},
+	} {
+		t.Run(tc.source, func(t *testing.T) {
+			if got := checkedTranslation(tc.source, tc.out, []actorToken{{"演员甲", "小林あき"}, {"演员乙", "佐藤れい"}}); got != tc.want {
+				t.Errorf("got %q want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestHYInlineCastCredit(t *testing.T) {
+	_, text, tokens := maskActors("", "林女士（上原カエラ Kaera Uehara 饰）回家了。（冬の旅）", nil)
+	if text != "林女士（演员甲 Kaera Uehara 饰）回家了。（冬の旅）" || len(tokens) != 1 || tokens[0].name != "上原カエラ" {
+		t.Fatalf("%q %+v", text, tokens)
+	}
+}

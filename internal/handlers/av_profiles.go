@@ -233,7 +233,7 @@ func (a *API) AVProfile(c *gin.Context) {
 		}
 		p.Locks = in.Locks
 	case "translate":
-		out, e := a.scrapeSvc.AVTranslate(ctx, a.repo, in.Field, p.Fields[in.Field])
+		out, e := a.scrapeSvc.AVTranslate(ctx, a.repo, in.Field, p.Fields[in.Field], strings.Split(p.Fields["actors"], "、")...)
 		if e != nil {
 			bad(c, e.Error())
 			return

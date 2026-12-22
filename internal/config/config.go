@@ -80,6 +80,7 @@ type Config struct {
 	TranslationAPIKey           string
 	TranslationModel            string
 	TranslationTimeout          time.Duration
+	TranslationLongTimeout      time.Duration
 	ImageGenerationAPIURL       string
 	ImageGenerationAPIKey       string
 	ImageGenerationModel        string
@@ -153,6 +154,7 @@ func Load() (Config, error) {
 		TranslationAPIURL:           strings.TrimSuffix(strings.TrimSpace(os.Getenv("TRANSLATION_API_URL")), "/"),
 		TranslationAPIKey:           os.Getenv("TRANSLATION_API_KEY"),
 		TranslationModel:            getEnv("TRANSLATION_MODEL", "HY-MT1.5-1.8B"),
+		TranslationLongTimeout:      time.Duration(getIntEnv("TRANSLATION_LONG_TIMEOUT_SECONDS", 30)) * time.Second,
 		TranslationTimeout:          time.Duration(getIntEnv("TRANSLATION_TIMEOUT_SECONDS", 15)) * time.Second,
 		ImageGenerationAPIURL:       strings.TrimSuffix(strings.TrimSpace(os.Getenv("IMAGE_GENERATION_API_URL")), "/"),
 		ImageGenerationAPIKey:       os.Getenv("IMAGE_GENERATION_API_KEY"),

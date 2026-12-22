@@ -133,6 +133,7 @@ func TestLoadIncludesTranslationConfig(t *testing.T) {
 	t.Setenv("TRANSLATION_API_KEY", "token-456")
 	t.Setenv("TRANSLATION_MODEL", "HY-MT1.5-1.8B")
 	t.Setenv("TRANSLATION_TIMEOUT_SECONDS", "23")
+	t.Setenv("TRANSLATION_LONG_TIMEOUT_SECONDS", "41")
 
 	cfg, err := Load()
 	if err != nil {
@@ -147,6 +148,9 @@ func TestLoadIncludesTranslationConfig(t *testing.T) {
 	}
 	if cfg.TranslationModel != "HY-MT1.5-1.8B" {
 		t.Fatalf("unexpected TranslationModel: %s", cfg.TranslationModel)
+	}
+	if cfg.TranslationLongTimeout != 41*time.Second {
+		t.Fatalf("unexpected long timeout: %v", cfg.TranslationLongTimeout)
 	}
 	if cfg.TranslationTimeout != 23*time.Second {
 		t.Fatalf("unexpected TranslationTimeout: %s", cfg.TranslationTimeout)

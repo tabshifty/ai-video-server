@@ -19,10 +19,12 @@ type fakeContentTranslator struct {
 	result TranslationResult
 	err    error
 	calls  int
+	actors []string
 }
 
-func (f *fakeContentTranslator) TranslateScrapeContent(_ context.Context, title, description string) (TranslationResult, error) {
+func (f *fakeContentTranslator) TranslateScrapeContent(_ context.Context, title, description string, actors ...string) (TranslationResult, error) {
 	f.calls++
+	f.actors = actors
 	if f.err != nil {
 		return TranslationResult{}, f.err
 	}
@@ -194,6 +196,9 @@ func TestScrapeAVUploadStoresLocalizedFieldsAndKeepsActors(t *testing.T) {
 	}
 	if repo.resolveActorSource != "scrape_av" {
 		t.Fatalf("expected resolve actor source scrape_av, got=%s", repo.resolveActorSource)
+	}
+	if !slices.Equal(svc.textTranslator.(*fakeContentTranslator).actors, repo.resolveActorNames) {
+		t.Fatal("翻译与演员关联使用的名单不一致")
 	}
 	if !reflect.DeepEqual(repo.resolveActorNames, []string{"演员甲", "演员乙"}) {
 		t.Fatalf("unexpected resolved actor names: %v", repo.resolveActorNames)

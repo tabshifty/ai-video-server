@@ -269,7 +269,7 @@ func TestAutoScrapeAVStoresLocalizedFieldsAndMarksReady(t *testing.T) {
 	if atomic.LoadInt32(&translationCalls) == 0 {
 		t.Fatal("expected translation service to be called")
 	}
-	if repo.lastTitle != "中文标题" {
+	if repo.lastTitle != "SSIS-123 中文标题" {
 		t.Fatalf("unexpected translated title: %s", repo.lastTitle)
 	}
 	if repo.lastDescription != "中文简介" {
@@ -281,7 +281,7 @@ func TestAutoScrapeAVStoresLocalizedFieldsAndMarksReady(t *testing.T) {
 	if repo.lastMetadata["description_original"] != "English overview" {
 		t.Fatalf("unexpected description_original: %v", repo.lastMetadata["description_original"])
 	}
-	if repo.lastMetadata["title_zh"] != "中文标题" {
+	if repo.lastMetadata["title_zh"] != "SSIS-123 中文标题" {
 		t.Fatalf("unexpected title_zh: %v", repo.lastMetadata["title_zh"])
 	}
 	if repo.lastMetadata["description_zh"] != "中文简介" {

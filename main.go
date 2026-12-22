@@ -214,10 +214,11 @@ type contentTranslationConfigurer interface {
 
 func buildTranslationConfig(cfg config.Config) services.TranslationConfig {
 	return services.TranslationConfig{
-		APIURL:  cfg.TranslationAPIURL,
-		APIKey:  cfg.TranslationAPIKey,
-		Model:   cfg.TranslationModel,
-		Timeout: cfg.TranslationTimeout,
+		APIURL:      cfg.TranslationAPIURL,
+		APIKey:      cfg.TranslationAPIKey,
+		Model:       cfg.TranslationModel,
+		Timeout:     cfg.TranslationTimeout,
+		LongTimeout: cfg.TranslationLongTimeout,
 	}
 }
 

@@ -415,13 +415,16 @@ func (s *ScraperService) RunAVJobs(ctx context.Context, r *repository.VideoRepos
 	}
 }
 
-func (s *ScraperService) AVTranslate(ctx context.Context, r *repository.VideoRepository, field, value string) (string, error) {
+func (s *ScraperService) AVTranslate(ctx context.Context, r *repository.VideoRepository, field, value string, actors ...string) (string, error) {
 	if s.textTranslator == nil || value == "" || (field != "title" && field != "overview") {
 		return "", errors.New("请配置翻译服务并选择非空标题或简介")
 	}
 	scope := "zh"
 	if client, ok := s.textTranslator.(*OpenAITextTranslator); ok {
 		scope += client.model + "|" + client.chatURL
+		if strings.HasPrefix(strings.ToLower(client.model), "hy-mt") {
+			scope += "|hy2|" + strings.Join(actors, "、")
+		}
 	}
 	key := fmt.Sprintf("%x", sha256.Sum256([]byte(scope+"|"+field+"|"+value)))
 	return r.AVCachedTranslation(ctx, key, func() (string, error) {
@@ -429,7 +432,7 @@ func (s *ScraperService) AVTranslate(ctx context.Context, r *repository.VideoRep
 		if field == "overview" {
 			title, desc = "", value
 		}
-		result, e := s.textTranslator.TranslateScrapeContent(ctx, title, desc)
+		result, e := s.textTranslator.TranslateScrapeContent(ctx, title, desc, actors...)
 		out := result.Title
 		if field == "overview" {
 			out = result.Description
