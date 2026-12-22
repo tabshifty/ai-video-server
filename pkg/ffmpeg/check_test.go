@@ -2,6 +2,7 @@ package ffmpeg
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -80,5 +81,28 @@ func TestVideoFrameCountTransportStream(t *testing.T) {
 	}
 	if n, err := VideoFrameCount(context.Background(), path, VideoProbe{}); err != nil || n != 25 {
 		t.Fatalf("正片帧数 %d, %v", n, err)
+	}
+}
+
+func TestCheckSegmentsDecodeError(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err := os.WriteFile(filepath.Join(root, "ffmpeg"), []byte("#!/bin/sh\necho \"$DIAGNOSTIC\" >&2\nexit 183\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		diagnostic string
+		invalid    bool
+	}{
+		{"[h264] Invalid NAL unit size (-1 > 1234).", true},
+		{"[aac] Decoding error: Invalid data found when processing input", true},
+		{"", false},
+		{"Permission denied", false},
+	} {
+		t.Setenv("DIAGNOSTIC", tc.diagnostic)
+		err := CheckSegments(context.Background(), "test.mp4", VideoProbe{Duration: 9.4})
+		if err == nil || !strings.Contains(err.Error(), "exit status 183") || strings.Contains(err.Error(), "音视频数据无效") != tc.invalid {
+			t.Errorf("诊断 %q 的错误分类不符，%v", tc.diagnostic, err)
+		}
 	}
 }

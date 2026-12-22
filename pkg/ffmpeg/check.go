@@ -3,6 +3,7 @@ package ffmpeg
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os/exec"
@@ -46,10 +47,32 @@ func videoCheckPoints(p VideoProbe) []float64 {
 	return []float64{start, start + duration/2, start + duration - 1}
 }
 
+// ErrInvalidMediaData 表示严格解码时 FFmpeg 明确报告了无效的音视频数据。
+var ErrInvalidMediaData = errors.New("音视频数据无效")
+
+func decodeOutput(ctx context.Context, args ...string) ([]byte, error) {
+	data, err := exec.CommandContext(ctx, "ffmpeg", args...).Output()
+	if err == nil {
+		return data, nil
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	// 退出码会被截断，不能仅凭 183 判定片源损坏，也不把含路径的原始日志写入任务。
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		log := string(exit.Stderr)
+		if strings.Contains(log, "Invalid NAL unit size") || strings.Contains(log, "Invalid data found when processing input") {
+			return nil, fmt.Errorf("%w（%w）", ErrInvalidMediaData, err)
+		}
+	}
+	return nil, err
+}
+
 // CheckFullDecode 对保留了可疑数据包的转封装成片执行整片严格解码。
 func CheckFullDecode(ctx context.Context, path string) error {
-	if err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-xerror", "-i", path,
-		"-map", "0:V:0", "-map", "0:a:0?", "-f", "null", "-").Run(); err != nil {
+	if _, err := decodeOutput(ctx, "-v", "error", "-xerror", "-i", path,
+		"-map", "0:V:0", "-map", "0:a:0?", "-f", "null", "-"); err != nil {
 		return fmt.Errorf("转封装成片完整解码失败，%w", err)
 	}
 	return nil
@@ -63,9 +86,9 @@ func CheckSegments(ctx context.Context, path string, p VideoProbe) error {
 			args = append(args, "-map", "0:a:0")
 		}
 		args = append(args, "-f", "framehash", "-hash", "adler32", "-")
-		data, err := exec.CommandContext(ctx, "ffmpeg", args...).Output()
+		data, err := decodeOutput(ctx, args...)
 		if err != nil {
-			return fmt.Errorf("播放文件 %.2f 秒处解码失败: %w", at, err)
+			return fmt.Errorf("播放文件从 %.2f 秒开始抽查时解码失败，%w", at, err)
 		}
 		frames := string(data)
 		if !strings.Contains(frames, "\n0,") {
@@ -74,9 +97,12 @@ func CheckSegments(ctx context.Context, path string, p VideoProbe) error {
 		if p.AudioTrackCount > 0 && i == 0 && !strings.Contains(frames, "\n1,") {
 			// 有些录制文件在画面出现数秒后才开始录音。按实际音轨起点单独验证。
 			if p.AudioStart > at && p.AudioStart < p.Duration {
-				audio, err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-xerror", "-ss", fmt.Sprintf("%.3f", p.AudioStart),
-					"-i", path, "-t", "0.6", "-map", "0:a:0", "-f", "framehash", "-hash", "adler32", "-").Output()
-				if err == nil && strings.Contains(string(audio), "\n0,") {
+				audio, err := decodeOutput(ctx, "-v", "error", "-xerror", "-ss", fmt.Sprintf("%.3f", p.AudioStart),
+					"-i", path, "-t", "0.6", "-map", "0:a:0", "-f", "framehash", "-hash", "adler32", "-")
+				if err != nil {
+					return fmt.Errorf("播放文件从 %.2f 秒开始抽查时音频解码失败，%w", p.AudioStart, err)
+				}
+				if strings.Contains(string(audio), "\n0,") {
 					continue
 				}
 			}

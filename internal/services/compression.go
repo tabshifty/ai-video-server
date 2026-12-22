@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -398,6 +399,10 @@ func (s *TranscodeService) prepare(ctx context.Context, id uuid.UUID, input, typ
 		}
 		if err == nil {
 			err = ffmpeg.CheckSegments(ctx, dst, out)
+			// 仅直接复用的文件与源文件逐字节一致，不能把重编码或转封装异常归因于源文件。
+			if d.plan.Mode == "reuse" && errors.Is(err, ffmpeg.ErrInvalidMediaData) {
+				err = fmt.Errorf("源文件可能已损坏，请换用完整文件重新上传。%w", err)
+			}
 		}
 		// 只允许画质评分触发兼容回退。编码、格式、音轨、色彩和解码错误始终阻止发布。
 		if err == nil && !d.opts.CopyVideo && d.samples != nil {

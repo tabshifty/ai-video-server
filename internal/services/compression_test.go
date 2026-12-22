@@ -1,6 +1,7 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -504,7 +505,7 @@ case " $* " in
     esac
     echo "VMAF score: $score" ;;
   *" -xerror "*)
-    if [ "$MODE" = broken ]; then exit 1; fi
+    if [ "$MODE" = broken ]; then echo "Invalid data found when processing input" >&2; exit 183; fi
     printf '\n0,video\n1,audio\n' ;;
   *"_videotoolbox "*)
     case "$*" in *"out_transfer=bt709"*) ;; *) exit 2 ;; esac
@@ -525,8 +526,8 @@ esac
 			}
 			files, _ := os.ReadDir(filepath.Join(root, "videos", id.String()))
 			if mode == "broken" {
-				if err == nil || !strings.Contains(err.Error(), "解码失败") || len(files) != 0 {
-					t.Fatal("解码失败不可发布", err, files)
+				if err == nil || !strings.Contains(err.Error(), "解码失败") || strings.Contains(err.Error(), "重新上传") || len(files) != 0 {
+					t.Fatal("成片解码失败不可发布，也不能据此判定原件损坏", err, files)
 				}
 				return
 			}
@@ -720,5 +721,39 @@ func TestRemuxTransportStreamContinuityGaps(t *testing.T) {
 	out, err := ffmpeg.Probe(ctx, result.TranscodedPath)
 	if err != nil || out.VideoFrames != 16 {
 		t.Fatalf("拼接处出现丢帧，输出 %d 帧，%v", out.VideoFrames, err)
+	}
+}
+
+func TestCorruptReusedMP4(t *testing.T) {
+	requireFFmpegTools(t)
+	root := t.TempDir()
+	src := filepath.Join(root, "source.mp4")
+	id := uuid.New()
+	if out, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=30:duration=9.4",
+		"-c:v", "libx264", "-g", "30", "-movflags", "+faststart", src).CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	// 保留完整索引和片头，破坏媒体数据的后三分之二，让中点 4.70 秒的严格解码失败。
+	data, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := bytes.Index(data, []byte("mdat")) + 4
+	if start < 4 {
+		t.Fatal("缺少媒体数据")
+	}
+	clear(data[start+(len(data)-start)/3:])
+	if err := os.WriteFile(src, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = NewTranscodeService(root).Process(context.Background(), id, src, "short", nil)
+	if err == nil || !strings.Contains(err.Error(), "4.70") || !strings.Contains(err.Error(), "源文件") || !strings.Contains(err.Error(), "重新上传") {
+		t.Fatalf("未提示原件解码失败及修复办法，%v", err)
+	}
+	if got, err := os.ReadFile(src); err != nil || !bytes.Equal(got, data) {
+		t.Fatal("原件应保持不变", err)
+	}
+	if files, err := os.ReadDir(filepath.Join(root, "videos", id.String())); err != nil || len(files) != 0 {
+		t.Fatal("不得发布残片", files, err)
 	}
 }
