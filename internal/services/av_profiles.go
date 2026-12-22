@@ -150,6 +150,38 @@ func AggregateAV(p *models.AVProfile) {
 			delete(p.Sources, field)
 		}
 	}
+	finalizeAVFields(p)
+}
+
+const avTitleFallback = "标题兜底"
+
+// 仅在发布前补齐，避免单站标题参与简介评分或阻止后续补抓。
+func finalizeAVFields(p *models.AVProfile) bool {
+	changed := false
+	for _, key := range []string{"overview", "actors"} {
+		if p.Locks[key] || p.Sources[key] == "手动" {
+			continue
+		}
+		old, source := p.Fields[key], p.Sources[key]
+		value := cleanAVField(key, old)
+		if key == "overview" && (value == "" || source == avTitleFallback) {
+			value, source = strings.TrimSpace(p.Fields["title"]), avTitleFallback
+		}
+		if value == "" {
+			source = ""
+		}
+		if old == value && p.Sources[key] == source {
+			continue
+		}
+		if value == "" {
+			delete(p.Fields, key)
+			delete(p.Sources, key)
+		} else {
+			p.Fields[key], p.Sources[key] = value, source
+		}
+		changed = true
+	}
+	return changed
 }
 
 func (s *ScraperService) AVPlan(ctx context.Context, r *repository.VideoRepository, id uuid.UUID, mode, site string) (models.AVProfile, []string, error) {
@@ -347,11 +379,12 @@ func (s *ScraperService) processAV(ctx context.Context, r *repository.VideoRepos
 	if j.Mode == "fc2_missing" && slices.Contains(outcomes, "成功") {
 		// 补抓只填空，不替换已发布的有效内容与来源。
 		for k, val := range current.Fields {
-			if cleanAVField(k, val) != "" {
+			if current.Sources[k] != avTitleFallback && cleanAVField(k, val) != "" {
 				p.Fields[k] = val
 				p.Sources[k] = current.Sources[k]
 			}
 		}
+		finalizeAVFields(&p)
 	}
 	state, gaps := avJobResult(outcomes, p.Fields)
 	if gaps != "" {

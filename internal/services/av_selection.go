@@ -103,6 +103,9 @@ func (s *ScraperService) AdoptAVSelection(ctx context.Context, r *repository.Vid
 		p.Fields[key], p.Sources[key] = value, site
 		changed = true
 	}
+	if in.Key != "" && finalizeAVFields(&p) {
+		changed = true
+	}
 	if !changed && (!unbound || p.ID == uuid.Nil) {
 		if warning != "" {
 			return "", errors.New(warning + "，没有其他可更新的资料")

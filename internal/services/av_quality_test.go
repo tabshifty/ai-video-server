@@ -127,3 +127,50 @@ func TestAVQualityImage(t *testing.T) {
 		t.Error("原海报意外改写")
 	}
 }
+
+func TestAVQualityTitleFallbackAndActorLabels(t *testing.T) {
+	for _, overview := range []string{"", "JavDB 成人影片資料庫", "JavBus - AV磁力連結分享站", "The best JAV database", "立即注册，免费观看高清视频", "No description available"} {
+		c := avScrapeCandidate{Title: "原始片名", Overview: overview, Actors: []string{"有碼", "演员甲", "无码", "【無修正】", "Uncensored", "有碼影片", "有码", "無碼", "中文字幕"}}
+		f := avFields(c)
+		if f["actors"] != "演员甲" || f["overview"] != "" {
+			t.Errorf("站点字段清洗失败 %v", f)
+		}
+		p := models.AVProfile{History: []models.AVSnapshot{{Site: "javdb", Result: "成功", Fields: map[string]string{"title": c.Title, "overview": overview, "actors": avValues(c.Actors), "tags": "无码"}}}}
+		AggregateAV(&p)
+		if p.Fields["overview"] != c.Title || p.Fields["actors"] != "演员甲" || p.Fields["tags"] != "无码" {
+			t.Errorf("聚合失败 %v", p.Fields)
+		}
+		p.Fields["title"], p.Sources["title"] = "修订片名", "手动"
+		AggregateAV(&p)
+		if p.Fields["overview"] != "修订片名" {
+			t.Error("简介未跟随标题")
+		}
+		p.History = append(p.History, models.AVSnapshot{Site: "jav321", Result: "成功", Fields: map[string]string{"overview": "后来补抓到的真实剧情"}})
+		AggregateAV(&p)
+		if p.Fields["overview"] != "后来补抓到的真实剧情" {
+			t.Error("真实简介未覆盖标题")
+		}
+	}
+}
+
+func TestAVQualityFallbackTranslationAndRecovery(t *testing.T) {
+	s := ScraperService{textTranslator: &fakeContentTranslator{result: TranslationResult{Title: "翻译片名"}}}
+	got := s.localizeAVFields(context.Background(), "Original title", "")
+	if got.descriptionZH != "翻译片名" || got.descriptionOriginal != "Original title" {
+		t.Fatalf("未复用片名译文 %+v", got)
+	}
+	p := models.AVProfile{Code: "FC2-PPV-1234567", AVContent: models.AVContent{
+		Fields:  map[string]string{"title": "原始片名", "cover": "封面", "release_date": "2026-01-01", "studio": "制作方", "runtime": "60", "tags": "标签", "actors": "有码、无码"},
+		Sources: map[string]string{},
+	}}
+	finalizeAVFields(&p)
+	if !fc2NeedsSite(p, "fc2") || p.Fields["actors"] != "" {
+		t.Fatalf("兜底后仍应可补抓 %+v", p)
+	}
+	p.Fields["overview"], p.Sources["overview"] = "手填", "手动"
+	p.Fields["actors"], p.Locks = "有碼", map[string]bool{"actors": true}
+	AggregateAV(&p)
+	if fc2NeedsSite(p, "fc2") || p.Fields["overview"] != "手填" || p.Fields["actors"] != "有碼" {
+		t.Fatal("手填或锁定内容未受保护")
+	}
+}

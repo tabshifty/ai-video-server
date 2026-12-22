@@ -140,7 +140,7 @@ func fc2NeedsSite(p models.AVProfile, site string) bool {
 		if k == "poster_url" && p.Fields["cover"] != "" {
 			continue
 		}
-		if cleanAVField(k, p.Fields[k]) == "" || k == "poster_url" && p.Sources[k] == site {
+		if p.Sources[k] == avTitleFallback || cleanAVField(k, p.Fields[k]) == "" || k == "poster_url" && p.Sources[k] == site {
 			return true
 		}
 	}

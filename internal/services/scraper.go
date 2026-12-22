@@ -190,6 +190,17 @@ func (s *ScraperService) localizeScrapeFields(ctx context.Context, title, descri
 	return fields
 }
 
+func (s *ScraperService) localizeAVFields(ctx context.Context, title, overview string, actors ...string) localizedScrapeFields {
+	if overview == title {
+		overview = ""
+	}
+	fields := s.localizeScrapeFields(ctx, title, overview, actors...)
+	if fields.descriptionOriginal == "" {
+		fields.descriptionOriginal, fields.descriptionZH = fields.titleOriginal, fields.titleZH
+	}
+	return fields
+}
+
 func withLocalizedScrapeMetadata(metadata map[string]any, fields localizedScrapeFields) map[string]any {
 	out := make(map[string]any, len(metadata)+4)
 	for k, v := range metadata {
@@ -653,7 +664,7 @@ func (s *ScraperService) ConfirmAV(ctx context.Context, in ConfirmScrapeInput) e
 	if sources, ok := candidate.Raw["merged_sources"]; ok {
 		meta["scrape_sources"] = sources
 	}
-	localized := s.localizeScrapeFields(ctx, title, overview, candidate.Actors...)
+	localized := s.localizeAVFields(ctx, title, overview, candidate.Actors...)
 	meta = withLocalizedScrapeMetadata(meta, localized)
 	targetStatus := strings.TrimSpace(in.Status)
 	if targetStatus == "" {
@@ -968,7 +979,7 @@ func (s *ScraperService) ScrapeAVUpload(ctx context.Context, videoID uuid.UUID, 
 		ThumbnailPath: thumbPath,
 		Metadata:      meta,
 	}
-	localized := s.localizeScrapeFields(ctx, scrape.Title, scrape.Description, candidate.Actors...)
+	localized := s.localizeAVFields(ctx, scrape.Title, scrape.Description, candidate.Actors...)
 	scrape.Title = localized.titleZH
 	scrape.Description = localized.descriptionZH
 	scrape.Metadata = withLocalizedScrapeMetadata(scrape.Metadata, localized)
@@ -1114,7 +1125,7 @@ func (s *ScraperService) syncMovieActors(ctx context.Context, videoID uuid.UUID,
 }
 
 func (s *ScraperService) syncAVActors(ctx context.Context, videoID uuid.UUID, actorNames []string) {
-	names := dedupeAVActorNames(actorNames)
+	names := filterActorNames(actorNames)
 	if len(names) == 0 {
 		return
 	}
@@ -1547,27 +1558,6 @@ func parseJavDBDetailActors(content string) []string {
 			continue
 		}
 		name := stripHTMLText(match[2])
-		if name == "" {
-			continue
-		}
-		key := strings.ToLower(name)
-		if _, exists := seen[key]; exists {
-			continue
-		}
-		seen[key] = struct{}{}
-		out = append(out, name)
-	}
-	return out
-}
-
-func dedupeAVActorNames(names []string) []string {
-	if len(names) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(names))
-	seen := map[string]struct{}{}
-	for _, raw := range names {
-		name := strings.Join(strings.Fields(strings.TrimSpace(raw)), " ")
 		if name == "" {
 			continue
 		}

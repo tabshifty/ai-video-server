@@ -1,5 +1,11 @@
 # plan.md
 
+## 2026-12-22 16:36 +0800 完成 AV 简介兜底与演员分类过滤
+- internal/services 的 av_quality、av_profiles、av_selection、fc2_recovery、scraper 与 scraper_av_framework 统一处理自动发布和补抓，更新 CONTEXT.md。av_quality_test 先复现空简介、站点宣传和分类混入，再验证真实简介优先、译文复用、锁定保护和 FC2 补抓。go test ./...、go vet ./... 和 git diff --check 通过，未批量改库。
+
+## 2026-12-22 16:34 +0800 AV 简介与演员清洗方案
+- 在 internal/services 的候选、资料聚合和发布入口识别推广文案与分类标签，保留真实简介优先级和手填锁定值，仅在发布时以标题补缺。待 Go 回归验证。
+
 ## 2026-12-22 15:54 +0800 切换家用部署机至 HY-MT1.5-7B
 - 部署机独立启动 7B，已验证健康、模型别名及日译中。更新 CONTEXT.md 和 docs/家用部署机.md 中的端口、启动项与隧道约定。待部署后验证服务端及任务进程，再卸载旧启动项并保留回滚文件。
 

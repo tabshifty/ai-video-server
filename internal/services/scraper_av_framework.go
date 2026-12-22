@@ -616,6 +616,7 @@ func (s *ScraperService) fetchAVCandidateBySourceAndDetailURLWithTrace(ctx conte
 	if candidate.Source == "" {
 		candidate.Source = crawler.Name()
 	}
+	sanitizeAVCandidate(&candidate)
 	run.setSource(candidate.Source)
 	run.setMatch("detail_url", candidate.Code)
 	trace := run.toMap()
@@ -1987,7 +1988,7 @@ func isLikelyActorName(name string) bool {
 	if name == "" {
 		return false
 	}
-	if len([]rune(name)) > 48 {
+	if len([]rune(name)) > 48 || avActorCategory.MatchString(strings.Trim(name, "【】[]()（） #")) {
 		return false
 	}
 	low := strings.ToLower(name)
@@ -2177,7 +2178,7 @@ func isLikelyGenericOverview(raw string) bool {
 	if text == "" {
 		return false
 	}
-	if len([]rune(text)) < 4 || avPromotion.MatchString(text) {
+	if len([]rune(text)) < 4 || avPromotion.MatchString(text) || avSiteSlogan.MatchString(text) {
 		return true
 	}
 	genericTokens := []string{"javdb", "javbus", "javlibrary", "adult.contents.fc2", "在线看", "在线观看", "線上看", "番号", "magnet", "torrent", "下载", "下載"}
@@ -2358,6 +2359,7 @@ func mergeAVCandidatesByField(candidates []avScrapeCandidate, targetCode, keywor
 
 	primary := pickPrimaryAVCandidate(selected, targetCode, keyword)
 	merged := primary
+	merged.Overview, merged.Actors = "", nil
 	fieldSources := map[string]string{}
 
 	title, titleSource := selectBestTitle(selected, targetCode, keyword)
