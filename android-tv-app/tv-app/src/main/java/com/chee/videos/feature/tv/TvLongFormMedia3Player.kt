@@ -34,6 +34,7 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.chee.videos.core.player.cloudPlaybackFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
@@ -336,7 +337,7 @@ internal fun TvLongFormMedia3Player(
                         .build(),
                 )
                 .build()
-            val mediaSource = DefaultMediaSourceFactory(dataSourceFactory).createMediaSource(mediaItem)
+            val mediaSource = DefaultMediaSourceFactory(cloudPlaybackFactory(dataSourceFactory, sourceUrl)).createMediaSource(mediaItem)
             if (switchingQuality) {
                 val position = player.currentPosition.coerceAtLeast(0L)
                 player.setMediaSource(mediaSource, position)

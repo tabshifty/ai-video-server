@@ -77,6 +77,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.chee.videos.core.player.cloudPlaybackFactory
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.chee.videos.core.model.VideoDetailDto
@@ -276,7 +277,7 @@ fun DetailScreen(
                             baseUrl = uiState.baseUrl,
                             selectedSubtitleTrack = resolveSelectedSubtitleTrack(detail.subtitleTracks, selectedSubtitleTrackId),
                         )
-                        val mediaSource = DefaultMediaSourceFactory(dataSourceFactory).createMediaSource(mediaItem)
+                        val mediaSource = DefaultMediaSourceFactory(cloudPlaybackFactory(dataSourceFactory, playUrl)).createMediaSource(mediaItem)
                         exoPlayer.setMediaSource(mediaSource, true)
                         exoPlayer.prepare()
                         if (restorePositionMs > 0L) {

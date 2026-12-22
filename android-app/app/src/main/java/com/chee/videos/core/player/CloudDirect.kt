@@ -1,0 +1,159 @@
+@file:androidx.annotation.OptIn(markerClass = [androidx.media3.common.util.UnstableApi::class])
+
+package com.chee.videos.core.player
+
+import android.net.Uri
+import androidx.media3.datasource.ByteArrayDataSource
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSourceInputStream
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
+import com.google.gson.Gson
+import com.google.gson.annotations.SerializedName
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.util.concurrent.TimeUnit
+
+private val cdnHost = Regex("cpats[0-9]+\\.115\\.com")
+private val qualityId = Regex("[0-9a-f]{16}")
+private val partName = Regex("([0-9]+)\\.ts")
+
+internal data class DirectManifest(
+    val playlist: String,
+    val parts: List<String>,
+    @SerializedName("user_agent") val agent: String,
+    val quality: String,
+) {
+    fun valid(requested: String): Boolean {
+        if (requested.isNotEmpty() && requested != quality) return false
+        if (quality.isNotEmpty() && !qualityId.matches(quality)) return false
+        if (agent.isBlank() || agent.any { it.code !in 32..126 } || parts.isEmpty()) return false
+        val suffix = if (quality.isEmpty()) "" else "?quality=$quality"
+        val lines = playlist.lineSequence().filter { it.isNotBlank() && !it.startsWith('#') }
+        if (!playlist.startsWith("#EXTM3U") || !playlist.contains("#EXT-X-ENDLIST") ||
+            playlist.contains("URI=", ignoreCase = true) ||
+            lines.toList() != parts.indices.map { "$it.ts$suffix" }
+        ) return false
+        return parts.all {
+            val url = it.toHttpUrlOrNull() ?: return@all false
+            url.isHttps && cdnHost.matches(url.host) && url.port == 443 &&
+                url.username.isEmpty() && url.password.isEmpty()
+        }
+    }
+}
+
+// 生命周期与本次 MediaSource 一致。地址仅驻留内存，播放器始终使用项目内的分片路径。
+internal class DirectSession(private val load: (String) -> DirectManifest?) {
+    private var manifest: DirectManifest? = null
+
+    private fun checkCancellation() {
+        if (Thread.currentThread().isInterrupted) throw InterruptedIOException()
+    }
+
+    private fun checked(quality: String): DirectManifest? {
+        val result = try {
+            load(quality)?.takeIf { it.valid(quality) }
+        } catch (_: IOException) {
+            null
+        } catch (_: RuntimeException) {
+            // 旧服务端、非 JSON 响应或不完整的清单都走原有代理。
+            null
+        }
+        checkCancellation()
+        return result
+    }
+
+    @Synchronized
+    fun start(quality: String): String? {
+        manifest = checked(quality)
+        return manifest?.playlist
+    }
+
+    @Synchronized
+    fun part(index: Int, fetch: (String, String) -> ByteArray?): ByteArray? {
+        val first = manifest ?: return null
+        val url = first.parts.getOrNull(index) ?: return null
+        fetch(url, first.agent)?.let { return it }
+        // Media3 拖动时会中断旧的加载线程，取消不代表地址过期。
+        checkCancellation()
+        val fresh = checked(first.quality)?.takeIf { it.playlist == first.playlist }
+        val data = fresh?.let { fetch(it.parts[index], it.agent) }
+        checkCancellation()
+        manifest = if (data == null) null else fresh
+        return data
+    }
+}
+
+// 独立客户端不继承项目鉴权、Cookie、日志拦截器及重定向。
+private val cdn = OkHttpClient.Builder()
+    .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+    .connectTimeout(4, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS)
+    .callTimeout(15, TimeUnit.SECONDS).build()
+
+private fun fetchPart(url: String, agent: String): ByteArray? {
+    val request = Request.Builder().url(url).header("User-Agent", agent).header("Accept-Encoding", "identity").build()
+    return try {
+        cdn.newCall(request).execute().use { response ->
+            if (response.code != 200) return null
+            val body = response.body ?: return null
+            val size = body.contentLength()
+            if (size !in 188L..(16L shl 20) || size % 188 != 0L) return null
+            val bytes = body.bytes()
+            bytes.takeIf { it[0] == 0x47.toByte() }
+        }
+    } catch (_: IOException) {
+        null
+    }
+}
+
+internal fun cloudPlaybackFactory(
+    proxy: DataSource.Factory,
+    sourceUrl: String,
+): DataSource.Factory {
+    val index = sourceUrl.toHttpUrlOrNull() ?: return proxy
+    if (!index.encodedPath.endsWith("/cloud/index.m3u8")) return proxy
+    val directory = sourceUrl.substringBeforeLast('/') + "/"
+    val session = DirectSession { quality ->
+        val endpoint = directory + "direct.json" + if (quality.isEmpty()) "" else "?quality=$quality"
+        val spec = DataSpec.Builder().setUri(endpoint).build()
+        DataSourceInputStream(proxy.createDataSource(), spec).bufferedReader().use {
+            Gson().fromJson(it, DirectEnvelope::class.java)?.data
+        }
+    }
+    return DataSource.Factory {
+        object : DataSource {
+            private var active: DataSource? = null
+            private val listeners = mutableListOf<TransferListener>()
+            override fun addTransferListener(listener: TransferListener) { listeners += listener }
+            override fun getUri(): Uri? = active?.uri
+            override fun getResponseHeaders(): Map<String, List<String>> = active?.responseHeaders.orEmpty()
+            override fun read(buffer: ByteArray, offset: Int, length: Int) =
+                checkNotNull(active).read(buffer, offset, length)
+            override fun close() {
+                active?.close()
+                active = null
+            }
+            override fun open(dataSpec: DataSpec): Long {
+                val uri = dataSpec.uri.toString()
+                val bytes = when {
+                    uri == sourceUrl -> session.start(index.queryParameter("quality").orEmpty())?.toByteArray()
+                    uri.startsWith(directory) -> {
+                        val name = uri.removePrefix(directory).substringBefore('?')
+                        val number = partName.matchEntire(name)?.groupValues?.get(1)?.toIntOrNull()
+                        number?.let { session.part(it, ::fetchPart) }
+                    }
+                    else -> null
+                }
+                val source = if (bytes == null) proxy.createDataSource() else ByteArrayDataSource(bytes)
+                active = source
+                listeners.forEach(source::addTransferListener)
+                return source.open(dataSpec)
+            }
+        }
+    }
+}
+
+private class DirectEnvelope(val data: DirectManifest?)

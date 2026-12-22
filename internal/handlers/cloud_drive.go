@@ -84,6 +84,13 @@ func (a *API) cloudVideoPart(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "private, no-store")
 	switch c.Param("part") {
+	case "direct.json":
+		playlist, err := a.drive.Direct(c.Request.Context(), file, c.Query("quality"))
+		if err != nil {
+			c.Status(http.StatusBadGateway)
+			return
+		}
+		ok(c, playlist)
 	case "qualities.json":
 		a.cloudQualities(c, file)
 	case "original":
