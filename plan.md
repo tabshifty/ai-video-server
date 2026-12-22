@@ -1,5 +1,17 @@
 # plan.md
 
+## 2026-12-22 19:25 +0800 TV 合集播放
+- 完成 TV 播放页、合集页、导航、详情模型、TvCollectionPlayback 及单测、版本与 CONTEXT.md 更新。:tv-app:testDebugUnitTest 560 项全通过，:tv-app:assembleDebug 与差异检查通过。无已连接设备，未做遥控器实测。排除原有 docs/examples/。
+
+## 2026-12-22 19:24 +0800 TV 合集播放
+- 已接入 AV 合集侧栏、播放模式、分页续播与 TV 0.1.159。首次全测 560 项中焦点审计 1 项失败，改用 LaunchedTvInitialFocus 并复验。
+
+## 2026-12-22 19:23 +0800 TV 合集播放
+- TvCollectionPlaybackTest 红灯通过，定向单测因 nextCollectionIndex 尚未实现而编译失败。
+
+## 2026-12-22 19:22 +0800 TV 合集播放
+- 计划在 TvShellApp 复用合集页分页状态，长视频播放页用上键打开半透明侧栏，在 DetailViewModel 内换片。待验证顺序末尾、随机排除当前项、跨页与 TV 构建。
+
 ## 2026-12-22 17:26 +0800 批量云端目录验证
 - 提交范围为 admin-web 目录选择、批量入库与列表，internal 云盘、接口、任务持久化与测试，0066 正反迁移、CONTEXT.md 和 plan.md。go test ./... -count=1、go vet ./...、管理端 1045 项测试与构建、差异检查通过。未连接真实 115 或隔离 PostgreSQL，未部署。排除原有 docs/examples/。
 

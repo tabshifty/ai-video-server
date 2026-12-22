@@ -219,6 +219,7 @@ private fun AvLibrary(
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             val hint = when {
                 directory -> "方向键选择合集     确认查看影片"
+                member -> "确认播放     长按确认收藏     播放时按 ↑ 查看合集"
                 state.legacy -> "确认播放     更新服务端后可使用完整片库功能"
                 else -> "确认播放     长按确认收藏"
             }

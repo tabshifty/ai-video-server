@@ -15,6 +15,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -39,11 +40,27 @@ import com.chee.videos.feature.detail.LongFormPlaybackSession
 import kotlinx.coroutines.delay
 
 @Composable
-fun TvLongFormPlayerScreen(
+internal fun TvLongFormPlayerScreen(
+    collection: TvAvCatalogViewModel? = null,
     onBack: () -> Unit,
     viewModel: DetailViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    var shuffle by rememberSaveable { mutableStateOf(false) }
+    androidx.compose.runtime.key(uiState.detail?.id) {
+        LongFormContent(onBack, viewModel, uiState, collection, shuffle) { shuffle = it }
+    }
+}
+
+@Composable
+private fun LongFormContent(
+    onBack: () -> Unit,
+    viewModel: DetailViewModel,
+    uiState: com.chee.videos.feature.detail.DetailUiState,
+    collection: TvAvCatalogViewModel?,
+    shuffle: Boolean,
+    onShuffle: (Boolean) -> Unit,
+) {
     TvScreensaverPlaybackEffect(busy = uiState.loading)
     val context = LocalContext.current
     val activity = context as? Activity
@@ -137,6 +154,7 @@ fun TvLongFormPlayerScreen(
     var completedAutomaticRetries by remember(detail.id) { mutableStateOf(0) }
     var scheduledRetry by remember(detail.id) { mutableStateOf<TvLongFormErrorAction.ScheduleRetry?>(null) }
     var completionVisible by rememberSaveable(detail.id) { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<Int?>(null) }
     var screenPositionMs by remember(detail.id) { mutableStateOf(0L) }
     var screenDurationMs by remember(detail.id) { mutableStateOf(0L) }
     val playbackDiagnosticMessage = remember(playbackRoute, displayCapability, playUrl, playerErrorMessage) {
@@ -289,7 +307,7 @@ fun TvLongFormPlayerScreen(
 
     DisposableEffect(isMedia3Route, latestDetailId) {
         onDispose {
-            if (isMedia3Route) {
+            if (isMedia3Route && !completionVisible && pending == null) {
                 reportTvLongFormMedia3History(viewModel, latestDetailId, latestMedia3Snapshot)
             }
         }
@@ -303,11 +321,44 @@ fun TvLongFormPlayerScreen(
     KeepScreenOnEffect(enabled = shouldKeepTvLongFormScreenOn(playIntent, screenOnPlaybackStatus))
     TvScreensaverPlaybackEffect(busy = shouldKeepTvLongFormScreenOn(playIntent, screenOnPlaybackStatus))
     BackHandler(enabled = completionVisible, onBack = onBack)
+    val members = collection?.state?.collectAsStateWithLifecycle()?.value
+    val current = remember(members?.items, detail.id) {
+        members?.items?.indexOfFirst { it.id == detail.id } ?: -1
+    }
+    var drawer by remember { mutableStateOf(false) }
+
+    fun selectMember(index: Int, id: String) {
+        drawer = false
+        collection?.focus(index)
+        if (id != detail.id) viewModel.playCollectionVideo(id)
+    }
+
+    BackHandler(enabled = pending != null, onBack = onBack)
+    LaunchedEffect(pending) {
+        val index = pending ?: return@LaunchedEffect
+        val card = collection?.awaitMember(index)
+        if (card != null && card.id != detail.id) {
+            selectMember(index, card.id)
+        } else {
+            pending = null
+            completionVisible = true
+            android.widget.Toast.makeText(context, "下一部加载失败", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(Color.Black)
+            .onPreviewKeyEvent { event ->
+                if (current >= 0 && !drawer && pending == null && !completionVisible &&
+                    interactionMode == TvLongFormInteractionMode.Hidden &&
+                    event.key == Key.DirectionUp && event.type == KeyEventType.KeyDown
+                ) {
+                    drawer = true
+                    true
+                } else false
+            },
     ) {
         if (isMedia3Route && playableUrl != null) {
             TvLongFormMedia3Player(
@@ -393,7 +444,9 @@ fun TvLongFormPlayerScreen(
                             completedOverride = true,
                         )
                         updatePlaybackSession(playbackSession.copy(hasStartedPlayback = false))
-                        completionVisible = true
+                        drawer = false
+                        pending = nextCollectionIndex(current, members?.total ?: 0, shuffle)
+                        completionVisible = pending == null
                     }
                 },
                 onSnapshotChanged = { snapshot ->
@@ -438,7 +491,7 @@ fun TvLongFormPlayerScreen(
                     }
                 },
                 title = detail.title,
-                secondaryTitle = null,
+                secondaryTitle = if (current >= 0) "↑ 合集列表 · ${if (shuffle) "随机播放" else "顺序播放"}" else null,
                 isPlaying = playbackSession.hasStartedPlayback && !playbackSession.isPausedByUser && isPlayerActuallyPlaying,
                 positionMs = screenPositionMs,
                 durationMs = screenDurationMs,
@@ -487,7 +540,7 @@ fun TvLongFormPlayerScreen(
                 } else {
                     loadingFeedback
                 },
-                blockingUiVisible = showDolbyVisionDiagnostics || !playerErrorMessage.isNullOrBlank() || completionVisible,
+                blockingUiVisible = drawer || pending != null || showDolbyVisionDiagnostics || !playerErrorMessage.isNullOrBlank() || completionVisible,
                 onInteractionModeChanged = { mode -> interactionMode = mode },
                 modifier = Modifier.fillMaxSize(),
             )
@@ -575,6 +628,16 @@ fun TvLongFormPlayerScreen(
                     },
                 )
             }
+        }
+        if (pending != null) TvLongFormStartupLoadingCanvas()
+        if (drawer && collection != null && members != null && current >= 0) {
+            TvCollectionDrawer(
+                catalog = collection, state = members, current = current, shuffle = shuffle,
+                onShuffle = onShuffle,
+                onSelect = { index -> selectMember(index, members.items[index].id) },
+                onClose = { drawer = false },
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
         }
     }
 }

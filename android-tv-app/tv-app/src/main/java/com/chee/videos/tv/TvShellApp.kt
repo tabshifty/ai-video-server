@@ -349,7 +349,14 @@ private fun TvAuthenticatedNav(
                         popEnterTransition = { EnterTransition.None },
                         popExitTransition = { ExitTransition.None },
                     ) {
+                        val origin = remember(it) {
+                            navController.previousBackStackEntry?.takeIf { entry ->
+                                entry.destination.route == TvCatalogWallRoutePattern &&
+                                    entry.arguments?.getString(TvCatalogWallKindArg)?.startsWith(AvMemberPrefix) == true
+                            }
+                        }
                         TvLongFormPlayerScreen(
+                            collection = origin?.let { entry -> hiltViewModel<com.chee.videos.feature.tv.TvAvCatalogViewModel>(entry) },
                             onBack = { navController.popBackStack() },
                         )
                     }

@@ -33,12 +33,12 @@ data class DetailUiState(
 
 @HiltViewModel
 class DetailViewModel @Inject constructor(
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
     private val videoRepository: VideoRepository,
     private val authRepository: AuthRepository,
 ) : ViewModel() {
 
-    private val videoId: String = decodeTvRouteArg(savedStateHandle["videoId"])
+    private val videoId: String get() = savedStateHandle.get<String>("collectionVideoId") ?: decodeTvRouteArg(savedStateHandle["videoId"])
     private val videoType: String = savedStateHandle.get<String>("videoType").orEmpty()
     private val startFromBeginning: Boolean = savedStateHandle.get<Boolean>("startFromBeginning") ?: false
     private var requestVersion = 0
@@ -50,7 +50,14 @@ class DetailViewModel @Inject constructor(
         load()
     }
 
+    fun playCollectionVideo(id: String) {
+        savedStateHandle["collectionVideoId"] = id
+        _uiState.value = DetailUiState()
+        load()
+    }
+
     fun load() {
+        val videoId = this.videoId
         val versionAtRequest = nextRequestVersion()
         viewModelScope.launch {
             val baseUrl = videoRepository.readActiveBaseUrl().orEmpty()
