@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { ArrowLeft, ArrowRight, Camera, Close, Delete, EditPen, FullScreen, InfoFilled, Refresh, VideoPlay } from '@element-plus/icons-vue'
 import { captureAdminVideoThumbnail, getAdminVideoDetail, getAdminVideoPlayURL, getAdminVideos } from '../api/admin'
 import { formatFileSize, formatVideoDuration, getVideoThumbnailURL, shouldShowVideoThumbnail, typeLabel } from '../views/videoList.helpers'
+import { captureCloudFrame } from './cloudFrame'
 import { attachCloudPlayer } from './cloudPlayback'
 import { findPreview, isPlayable, previewPreferences, previewSeek, reusableLink } from '../views/videoPreview'
 import VideoRotationPanel from './VideoRotationPanel.vue'
@@ -209,12 +210,14 @@ function updateCover(target: Row, thumbnail: string) {
 
 async function capture() {
   const media = player.value
-  if (row.value.cloud_only || busy.value || row.value.status !== 'ready' || !media || media.readyState < 2) return
+  if (busy.value || loading.value || error.value || row.value.status !== 'ready' || !media || media.readyState < 2) return
   const target = row.value
   const seconds = media.currentTime
   action.value = 'capture'
   try {
-    const result = await captureAdminVideoThumbnail(target.id, { time_seconds: seconds })
+    const result = target.cloud_only
+      ? await captureCloudFrame(target.id, media)
+      : await captureAdminVideoThumbnail(target.id, { time_seconds: seconds })
     updateCover(target, result.thumbnail_path)
     ElMessage.success('已将当前画面设为封面')
   } catch (e: any) {
@@ -341,7 +344,7 @@ onBeforeUnmount(stop)
         <button :aria-pressed="auto" @click="auto = !auto; savePrefs()"><i class="auto-dot" />自动连播</button>
         <button title="全屏 (F)" aria-label="全屏" @click="fullscreen"><el-icon><FullScreen /></el-icon></button>
         <span class="spacer" />
-        <button :disabled="row.cloud_only || busy || loading || !!error || row.status !== 'ready'" title="截帧设为封面 (C)" @click="capture">
+        <button :disabled="busy || loading || !!error || row.status !== 'ready'" :title="row.cloud_only ? '无封面时使用当前画面，刮削海报优先 (C)' : '截帧设为封面 (C)'" @click="capture">
           <el-icon><Camera /></el-icon>{{ action === 'capture' ? '截帧中…' : '设为封面' }}
         </button>
         <button :disabled="busy" title="编辑视频 (E)" @click="edit"><el-icon><EditPen /></el-icon>编辑</button>

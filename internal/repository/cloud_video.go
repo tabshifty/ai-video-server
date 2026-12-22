@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 
 	"github.com/google/uuid"
@@ -333,6 +334,34 @@ func (r *VideoRepository) SetCloudCover(ctx context.Context, id uuid.UUID, path 
 	tag, err := r.pool.Exec(ctx, `UPDATE videos SET thumbnail_path=$2,updated_at=now() WHERE id=$1 AND EXISTS(SELECT 1 FROM video_cloud_sources WHERE video_id=$1 AND NOT localized)`, id, path)
 	if err != nil || tag.RowsAffected() != 1 {
 		return errors.New("云端视频不存在")
+	}
+	return nil
+}
+
+var ErrCloudFrameBlocked = errors.New("已有封面或云端状态已变化，未替换封面")
+
+func isCloudFrame(path string) bool {
+	return strings.HasPrefix(filepath.Base(path), "cloud-frame-")
+}
+
+// SetCloudFrame 只允许补空或重新选帧。海报可能在预览期间由资料任务或其他管理员补齐。
+func (r *VideoRepository) SetCloudFrame(ctx context.Context, id uuid.UUID, path string) error {
+	tag, err := r.pool.Exec(ctx, `UPDATE videos v SET thumbnail_path=$2,updated_at=now()
+ WHERE v.id=$1 AND v.status='ready'
+ AND EXISTS(SELECT FROM video_cloud_sources s WHERE s.video_id=v.id AND NOT s.localized)
+ AND (coalesce(trim(v.thumbnail_path),'')='' OR starts_with(v.thumbnail_path,$3))
+ AND (v.type<>'av' OR (
+   coalesce(v.metadata->>'poster_original_file_path','')=''
+   AND coalesce(v.metadata->>'poster_thumb_file_path','')=''
+   AND coalesce(v.metadata->>'poster_cropped_file_path','')=''
+   AND NOT EXISTS(SELECT FROM av_bindings b JOIN av_profiles p ON p.id=b.profile_id
+     WHERE b.video_id=v.id AND coalesce(p.content#>>'{fields,cover}','')<>'')
+ ))`, id, path, filepath.Join(filepath.Dir(path), "cloud-frame-"))
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrCloudFrameBlocked
 	}
 	return nil
 }

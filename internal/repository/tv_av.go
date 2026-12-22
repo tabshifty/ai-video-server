@@ -97,11 +97,14 @@ func (r *VideoRepository) TVAVCards(ctx context.Context, user uuid.UUID, f model
 }
 
 func avPosterURL(id uuid.UUID, thumb, cover string) string {
-	if thumb != "" {
+	if thumb != "" && !isCloudFrame(thumb) {
 		return utils.VideoThumbnailURLForPath(id, thumb)
 	}
 	if art, err := uuid.Parse(cover); err == nil && art != uuid.Nil {
 		return "/api/v1/videos/" + id.String() + "/av-images/" + art.String()
+	}
+	if thumb != "" {
+		return utils.VideoThumbnailURLForPath(id, thumb)
 	}
 	return ""
 }

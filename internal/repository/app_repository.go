@@ -125,10 +125,10 @@ WHERE user_id=$1 AND video_id=$2 AND action_type IN ('like','favorite','dislike'
 	if len(detail.Metadata) == 0 {
 		detail.Metadata = []byte(`{}`)
 	}
+	r.applyAVDetail(ctx, &detail)
 	if strings.TrimSpace(detail.ThumbnailPath) != "" {
 		detail.ThumbnailPath = utils.VideoThumbnailURLForPath(detail.ID, detail.ThumbnailPath)
 	}
-	r.applyAVDetail(ctx, &detail)
 	return detail, nil
 }
 

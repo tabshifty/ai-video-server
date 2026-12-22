@@ -124,7 +124,31 @@ func TestCloudVideoLifecycle(t *testing.T) {
 	}
 	exec("ALTER TABLE av_jobs DROP CONSTRAINT fail_queue")
 	exec("DELETE FROM videos WHERE id=$1", queuedID)
+	frame := "/videos/" + id.String() + "/cloud-frame-" + uuid.NewString() + ".jpg"
+	check(r.SetCloudFrame(ctx, id, frame))
+	check(r.SetCloudFrame(ctx, id, frame))
+	art := uuid.New()
+	_, err = r.LinkAV(ctx, id, "ABC-123", release, false)
+	check(err)
+	profile, err = r.AVProfile(ctx, id)
+	check(err)
+	profile.Fields["cover"] = art.String()
+	profile.Artwork = []models.AVArtwork{{ID: art, Kind: "poster"}}
+	check(r.SaveAV(ctx, profile))
+	if err := r.SetCloudFrame(ctx, id, frame); !errors.Is(err, ErrCloudFrameBlocked) {
+		t.Fatal("不能覆盖独立资料海报", err)
+	}
+	detail, err = r.GetVideoDetail(ctx, id, uuid.New())
+	check(err)
+	want := "/api/v1/videos/" + id.String() + "/av-images/" + art.String()
+	if detail.AV["cover"] != want || avPosterURL(id, frame, art.String()) != want {
+		t.Fatal("后刮削的海报应优先于截图")
+	}
+	exec("DELETE FROM av_bindings WHERE video_id=$1", id)
 	check(r.SetCloudCover(ctx, id, "cover.jpg"))
+	if err := r.SetCloudFrame(ctx, id, frame); !errors.Is(err, ErrCloudFrameBlocked) {
+		t.Fatal("不能覆盖已上传或刮削的封面", err)
+	}
 	admin, err := r.AdminVideoDetail(ctx, id)
 	check(err)
 	if !admin.CloudOnly || admin.ThumbnailPath != "cover.jpg" || len(admin.Collections) != 1 {

@@ -177,10 +177,23 @@ function selectGridRow(row) {
   onRowSelectionSelect(selection, row)
 }
 
-const cloudPreview = ref('')
+const cloudPreview = ref(null)
+function syncCloudCover(row) {
+  syncPreviewCover(row)
+  if (detail.value?.id !== row.id) return
+  const baseline = JSON.parse(detailSnapshot.value || '{}')
+  if (baseline.id !== row.id) return
+  if ((detail.value.thumbnail_path || '') === (baseline.thumbnail_path || '')) {
+    detail.value.thumbnail_path = row.thumbnail_path
+  }
+  detail.value.coverRevision = row.coverRevision
+  baseline.thumbnail_path = row.thumbnail_path
+  detailSnapshot.value = JSON.stringify(baseline)
+}
+
 function openPreview(row) {
   if (row.cloud_only && detailVisible.value) {
-    cloudPreview.value = '/videos/' + row.id + '/cloud/index.m3u8'
+    cloudPreview.value = { id: row.id, path: '/videos/' + row.id + '/cloud/index.m3u8' }
     return
   }
   if (listLoading.value || !canPreviewVideoStatus(row.status)) return
@@ -1917,7 +1930,7 @@ onBeforeUnmount(() => {
       </template>
     </div>
 
-    <CloudPlayer v-if="cloudPreview" :path="cloudPreview" @close="cloudPreview = ''" />
+    <CloudPlayer v-if="cloudPreview" :path="cloudPreview.path" :video-id="cloudPreview.id" @cover="syncCloudCover" @close="cloudPreview = null" />
     <VideoQuickPreview v-if="preview" :start="preview.start" :filters="preview.filters"
       :remove="doDelete" @cover="syncPreviewCover" @close="closePreview" />
 

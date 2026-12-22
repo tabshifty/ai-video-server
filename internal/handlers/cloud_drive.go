@@ -244,11 +244,23 @@ func (a *API) cloudCover(c *gin.Context) {
 		bad(c, "无法创建目录")
 		return
 	}
-	path := filepath.Join(dir, "cover-"+uuid.NewString()+"."+ext)
-	if os.WriteFile(path, data, 0644) != nil || a.repo.SetCloudCover(c.Request.Context(), id, path) != nil {
+	prefix, save := "cover-", a.repo.SetCloudCover
+	if c.Query("source") == "frame" {
+		prefix, save = "cloud-frame-", a.repo.SetCloudFrame
+	}
+	path := filepath.Join(dir, prefix+uuid.NewString()+"."+ext)
+	err = os.WriteFile(path, data, 0644)
+	if err == nil {
+		err = save(c.Request.Context(), id, path)
+	}
+	if err != nil {
 		os.Remove(path)
+		if errors.Is(err, repository.ErrCloudFrameBlocked) {
+			bad(c, err.Error())
+			return
+		}
 		bad(c, "封面保存失败")
 		return
 	}
-	ok(c, gin.H{"saved": true})
+	ok(c, gin.H{"saved": true, "thumbnail_path": path})
 }

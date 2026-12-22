@@ -283,7 +283,7 @@ func (r *VideoRepository) applyAVDetail(ctx context.Context, d *models.VideoDeta
 		} else if a.Kind == "still" {
 			d.AVImages = append(d.AVImages, url)
 		} else if a.ID.String() == content.Fields["cover"] {
-			if d.ThumbnailPath == "" {
+			if d.ThumbnailPath == "" || isCloudFrame(d.ThumbnailPath) {
 				d.AV["cover"] = url
 			} else {
 				d.AVImages = append(d.AVImages, url)
