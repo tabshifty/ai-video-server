@@ -268,6 +268,14 @@ func (s *ScraperService) CheckAVSite(ctx context.Context, site string) (out AVCh
 	if effectivePolicy(cfg.Network, site).Proxy != "" {
 		out.Mode = "代理"
 	}
+	if site == "javstash" {
+		_, err := (&javStashCrawler{s}).SearchCandidates(ctx, nil, "ABP-001", 1)
+		out.Message = "可访问"
+		if err != nil {
+			out.Message = avSiteFailure(err)
+		}
+		return
+	}
 	req, err := http.NewRequestWithContext(avSiteContext(ctx, site), "GET", s.avSiteBaseURL(site, base), nil)
 	if err != nil {
 		out.Message = "站点地址无效"
@@ -286,6 +294,7 @@ var avCheckBases = map[string]string{
 	"7mmtv":      "https://www.7mmtv.sx",
 	"airav":      "https://www.airav.wiki",
 	"airav_cc":   "https://www.airav.wiki",
+	"javstash":   javStashBase,
 	"r18dev":     "https://r18.dev",
 	"avsex":      "https://gg5.co",
 	"avsox":      "https://avsox.host",

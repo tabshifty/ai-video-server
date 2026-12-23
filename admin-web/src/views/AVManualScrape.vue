@@ -546,10 +546,10 @@ async function confirmProfile() {
               <el-input v-model="configForm.western_order" placeholder="theporndb, javdb" />
             </el-form-item>
             <el-form-item label="日系默认顺序">
-              <el-input v-model="configForm.japanese_order" placeholder="javdb, jav321, r18dev" />
+              <el-input v-model="configForm.japanese_order" placeholder="javstash, javdb, jav321, r18dev" />
               <small>启用并加入日系顺序</small>
-              <el-button v-for="item in ['r18dev', 'avwiki', 'xcity']" :key="item" link type="primary"
-                @click="enableJapaneseSource(configForm, item)">{{ item === 'r18dev' ? 'R18.dev' : item }}</el-button>
+              <el-button v-for="item in ['javstash', 'r18dev', 'avwiki', 'xcity']" :key="item" link type="primary"
+                @click="enableJapaneseSource(configForm, item)">{{ item === 'javstash' ? 'JAVStash' : item === 'r18dev' ? 'R18.dev' : item }}</el-button>
             </el-form-item>
             <el-form-item label="海报裁剪">
               <el-switch v-model="configForm.poster_crop_enabled" active-text="启用裁剪" inactive-text="仅保留原图" />

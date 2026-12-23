@@ -70,7 +70,7 @@ const (
 var errAVScraperConfigNotFound = errors.New("av scraper config not found")
 
 func defaultAVScraperSiteConfig() AVScraperSiteConfig {
-	return AVScraperSiteConfig{
+	cfg := AVScraperSiteConfig{
 		EnabledSites: defaultAVEnabledSites(),
 		CategorySiteOrder: map[string][]string{
 			avSiteCategoryFC2:      {"fc2cmadb", "fc2", "javdb", "fc2ppvdb", "fc2hub"},
@@ -80,6 +80,11 @@ func defaultAVScraperSiteConfig() AVScraperSiteConfig {
 		PosterCropEnabled: true,
 		PosterCropMode:    avPosterCropModeCenter,
 	}
+	if javStashKey() != "" {
+		cfg.EnabledSites = append([]string{"javstash"}, cfg.EnabledSites...)
+		cfg.CategorySiteOrder[avSiteCategoryJapanese] = append([]string{"javstash"}, cfg.CategorySiteOrder[avSiteCategoryJapanese]...)
+	}
+	return cfg
 }
 
 func defaultAVEnabledSites() []string {

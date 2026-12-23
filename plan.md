@@ -1,5 +1,14 @@
 # plan.md
 
+## 2026-12-23 14:43 +0800 JAVStash 接入与部署
+- 完成 internal/services 站点、认证和聚合、admin-web 选站及样本检测，更新 .env.example、CONTEXT.md。Go 全量测试、vet、管理端 1048 项测试和构建通过，构建保留大分块提示。本地与部署机只读探针均命中 5/5，部署机环境已配置。提交仅含上述文件和 plan.md，排除 docs/examples/，待推送与上线复测。
+
+## 2026-12-23 14:41 +0800 JAVStash 接入与部署
+- internal/services/av_javstash_test.go 定向测试已复现站点未启用，待实现固定终点认证、精确过滤、详情复核与多源字段优选。
+
+## 2026-12-23 14:40 +0800 JAVStash 接入与部署
+- 计划在 internal/services 接入固定地址 GraphQL，优先有效简介与演员，admin-web 支持选择和样本检测。定向与全量验证后提交，通过部署机私有环境配置密钥，保留原顺序并启用 JAVStash、R18.dev，检查迁移、健康与只读样本。
+
 ## 2026-12-23 11:37 +0800 完成 AV 多站刮削修复与样本验证
 - internal/services 新增 AVWiki、片商译名兼容、JavBus 会话反馈及回归，internal/handlers 和 admin-web 补充默认配置及一键选站，更新 CONTEXT.md。部署机只读复测 R18.dev 4/5、AVWiki 2/5、XCity 1/5。JavBus、AIRAV、MGStage 访问受限，三站聚合复测在第二条遇 JavDB 登录停止，别名和日期冲突用本地回归覆盖。AVSox 连接失败，JavStash 未授权，未启用。go test ./...、go vet ./...、定向竞态、管理端 1047 项测试、构建及差异检查通过，构建有大分块提示。未部署或改写生产数据。
 

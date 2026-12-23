@@ -185,7 +185,7 @@ func AVSearchQueriesForSite(site, keyword, code string) []string {
 		out[0], out[1] = out[1], out[0]
 	}
 	switch site {
-	case "jav321", "r18dev", "airav_cc", "mgstage", "xcity", "avwiki":
+	case "javstash", "jav321", "r18dev", "airav_cc", "mgstage", "xcity", "avwiki":
 		return out
 	}
 	if avCatalogNumber.MatchString(number) {

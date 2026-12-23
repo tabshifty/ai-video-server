@@ -8,7 +8,7 @@ const site = ref('')
 const checks = reactive({})
 const samples = reactive({})
 const testing = ref('')
-const sampleSites = ['r18dev', 'javdb', 'jav321', 'javbus', 'javlibrary', 'mgstage', 'airav_cc', 'avsex', 'getchu', 'avwiki', 'xcity', 'theporndb']
+const sampleSites = ['javstash', 'r18dev', 'javdb', 'jav321', 'javbus', 'javlibrary', 'mgstage', 'airav_cc', 'avsex', 'getchu', 'avwiki', 'xcity', 'theporndb']
 async function testSamples(name) {
   testing.value = name
   delete samples[name]

@@ -23,7 +23,7 @@ func (s *ScraperService) CheckAVSamples(ctx context.Context, site string) ([]AVS
 		return nil, errors.New("请先启用该站点并保存配置")
 	}
 	switch site {
-	case "avwiki", "r18dev", "javdb", "jav321", "javbus", "javlibrary", "mgstage", "airav_cc", "avsex", "getchu", "xcity", "theporndb":
+	case "javstash", "avwiki", "r18dev", "javdb", "jav321", "javbus", "javlibrary", "mgstage", "airav_cc", "avsex", "getchu", "xcity", "theporndb":
 	default:
 		return nil, errors.New("该站点不支持日系样本检测")
 	}

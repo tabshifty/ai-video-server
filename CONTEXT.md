@@ -2092,3 +2092,7 @@
 - AVWiki（`avwiki`）与 XCity（`xcity`）按需启用。AVWiki 仅采信演员栏链接，配信日写入上架日期。XCity 只取搜索结果区前三个不同详情并校验番号。MGStage 与 AVWiki 优先补回已知系列数字前缀。AIRAV 新条目使用 `barcode:` 标识，保留旧详情链接回读。ThePornDB 查询分页固定为 20，传 100 会收到 422。
 - 片商译名仅用于比对，已核对的 S1 NO.1 STYLE、IDEA POCKET、MOODYZ 日文别名不触发发行冲突。不同发行日期仍要求人工确认，站点原文保持不变。
 - 管理端 `POST /admin/av-scrape/samples/:site` 只检测已启用的支持站点，使用已保存的网络设置，逐条返回番号、结果、耗时及独立简介和演员是否存在。遇到访问验证停止，不发布快照。MGStage、AVWiki 使用素人系列样本，XCity 包含 ADZ-335。统计分母为实际检测条数，各组覆盖不同，不能直接比较站点总体命中率。
+
+## JAVStash 日系元数据
+- 服务端从环境变量 `JAVSTASH_API_KEY` 读取个人密钥，仅向固定的 https://javstash.org/graphql 发送 ApiKey 头，禁止跟随重定向。管理端只保存站点标识 `javstash` 与顺序，不传递密钥。
+- searchScene 仅采纳精确番号，确认阶段从自建场景链接提取 UUID 再用 findScene 复核。时长从秒换算为分钟。默认聚合优先有效简介和清洗后的演员，其他站点补充，保留人工锁定、字段顺序和发行冲突检查。有密钥时新配置默认优先启用，已保存的列表在管理端单独调整。

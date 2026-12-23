@@ -19,7 +19,7 @@ describe('avManualScrape helpers', () => {
       'theporndb',
       'javdb',
       'jav321',
-      'r18dev',
+      'javstash', 'r18dev',
       'avwiki',
       'xcity',
       'mgstage',
@@ -194,4 +194,12 @@ it('添加 R18.dev 时保留现有站点与顺序，重复操作不追加', () =
   form.japanese_order = ''
   enableJapaneseSource(form, 'r18dev')
   expect(form.japanese_order).toBe('')
+})
+
+it('启用 JAVStash 时优先查询且保留原有站点顺序', () => {
+  const form = { enabled_sites: ['javdb'], japanese_order: 'javdb, jav321' }
+  enableJapaneseSource(form, 'javstash')
+  enableJapaneseSource(form, 'javstash')
+  expect(form.enabled_sites).toEqual(['javstash', 'javdb'])
+  expect(form.japanese_order).toBe('javstash, javdb, jav321')
 })

@@ -56,6 +56,7 @@ func newAVCrawlerProvider(svc *ScraperService) avCrawlerProvider {
 	return &staticAVCrawlerProvider{
 		crawlers: []avCrawler{
 			newJavDBAVCrawler(svc),
+			&javStashCrawler{svc},
 			&r18Crawler{svc},
 			&avWikiCrawler{svc},
 			newAirAVCCAVCrawler(svc),
@@ -695,6 +696,8 @@ func (s *ScraperService) buildAVDetailURLBySource(source, externalID string) str
 			return ""
 		}
 		return s.avSiteBaseURL(source, avCheckBases[source]) + "/" + externalID + "/"
+	case "javstash":
+		return javStashURL(externalID)
 	case "r18dev":
 		if !r18ID.MatchString(externalID) {
 			return ""
@@ -811,6 +814,8 @@ func matchAVCrawlerDetailURL(name, host, path string, query url.Values) bool {
 	switch normalizeAVSourceName(name) {
 	case "avwiki":
 		return host == "av-wiki.net"
+	case "javstash":
+		return host == "javstash.org" && strings.HasPrefix(path, "/scenes/")
 	case "r18dev":
 		return strings.HasPrefix(path, r18Path+"combined=")
 	case "airav_cc":
@@ -2693,6 +2698,9 @@ func selectBestOverview(candidates []avScrapeCandidate) (string, string) {
 		if overview == "" || isLikelyGenericOverview(overview) {
 			continue
 		}
+		if candidate.Source == "javstash" {
+			return overview, candidate.Source
+		}
 		score := minInt(len([]rune(overview)), 220)
 		if rawOverviewSource, ok := candidate.Raw["overview_source"].(string); ok {
 			rawOverviewSource = strings.ToLower(strings.TrimSpace(rawOverviewSource))
@@ -2738,6 +2746,10 @@ func mergeBestActors(candidates []avScrapeCandidate) ([]string, string) {
 	baseScore := -1
 	for _, candidate := range candidates {
 		filtered := filterActorNames(candidate.Actors)
+		if candidate.Source == "javstash" && len(filtered) > 0 {
+			base, baseSource = filtered, candidate.Source
+			break
+		}
 		score := len(filtered)
 		if score > baseScore {
 			baseScore = score

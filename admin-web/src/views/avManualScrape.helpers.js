@@ -2,7 +2,7 @@ export const AV_SITE_OPTIONS = [
   'theporndb',
   'javdb',
   'jav321',
-  'r18dev',
+  'javstash', 'r18dev',
   'avwiki',
   'xcity',
   'mgstage',
@@ -143,6 +143,11 @@ export function buildAVSelectionPayload(data, choice, candidate, edit) {
 export function enableJapaneseSource(form, site) {
   const sites = new Set(form.enabled_sites)
   const order = parseSiteOrderInput(form.japanese_order)
+  if (site === 'javstash') {
+    form.enabled_sites = [site, ...[...sites].filter(name => name !== site)]
+    if (order.length) form.japanese_order = [site, ...order.filter(name => name !== site)].join(', ')
+    return
+  }
   sites.add(site)
   form.enabled_sites = [...sites]
   // 空顺序沿用后端的全部已启用站点，不能变成仅查询一个站点。
