@@ -282,6 +282,8 @@ func (s *ScraperService) VerifyAVSession(ctx context.Context, site, code string)
 	switch {
 	case probe.hasCookie && (x.Result == "需要登录" || x.Result == "需要年龄验证"):
 		out.Session = "已配置的会话未通过验证，可能已失效"
+	case site == "javbus" && probe.hasCookie && x.Result == "成功":
+		out.Session = "已携带 JavBus 会话读取详情"
 	case site == "javdb" && probe.loggedIn && x.Result == "成功":
 		out.Session = "检测到已登录"
 	case site == "javdb" && x.Result == "成功":

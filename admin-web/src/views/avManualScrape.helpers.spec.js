@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   AV_POSTER_CROP_MODE_OPTIONS,
   AV_SITE_OPTIONS,
+  enableJapaneseSource,
   usesAVProfile,
   buildAVSelectionPayload,
   applyAVScrapeConfig,
@@ -18,6 +19,9 @@ describe('avManualScrape helpers', () => {
       'theporndb',
       'javdb',
       'jav321',
+      'r18dev',
+      'avwiki',
+      'xcity',
       'mgstage',
       'fc2cmadb',
       'fc2ppvdb',
@@ -179,4 +183,15 @@ describe('手动保存 AV 资料', () => {
     })
     expect(buildAVSelectionPayload(data, 'new', null, edit).separate).toBe(true)
   })
+})
+
+it('添加 R18.dev 时保留现有站点与顺序，重复操作不追加', () => {
+  const form = { enabled_sites: ['javdb'], japanese_order: 'javdb, jav321' }
+  enableJapaneseSource(form, 'r18dev')
+  enableJapaneseSource(form, 'r18dev')
+  expect(form.enabled_sites).toEqual(['javdb', 'r18dev'])
+  expect(form.japanese_order).toBe('javdb, jav321, r18dev')
+  form.japanese_order = ''
+  enableJapaneseSource(form, 'r18dev')
+  expect(form.japanese_order).toBe('')
 })

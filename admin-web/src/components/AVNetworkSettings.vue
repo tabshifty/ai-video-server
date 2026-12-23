@@ -6,6 +6,29 @@ import FC2SiteCheck from './FC2SiteCheck.vue'
 const props = defineProps({ network: Object, sites: Array })
 const site = ref('')
 const checks = reactive({})
+const samples = reactive({})
+const testing = ref('')
+const sampleSites = ['r18dev', 'javdb', 'jav321', 'javbus', 'javlibrary', 'mgstage', 'airav_cc', 'avsex', 'getchu', 'avwiki', 'xcity', 'theporndb']
+async function testSamples(name) {
+  testing.value = name
+  delete samples[name]
+  try {
+    const rows = await request.post('/admin/av-scrape/samples/' + name, {}, { timeout: 115000 })
+    if (!rows.length) throw new Error('未完成检测')
+    const count = (key) => rows.filter((row) => row[key]).length
+    samples[name] = {
+      rows,
+      hits: rows.filter((row) => row.status === '成功').length,
+      overview: count('overview'),
+      actors: count('actors'),
+      average: Math.round(rows.reduce((sum, row) => sum + row.millis, 0) / rows.length),
+    }
+  } catch (error) {
+    samples[name] = { error: error.message || '检测失败' }
+  } finally {
+    testing.value = ''
+  }
+}
 const sessionSites = ['javdb', 'javbus']
 const choices = computed(() => [...new Set([...sessionSites, ...props.sites])])
 const policy = computed(() => props.network.sites[site.value])
@@ -69,6 +92,24 @@ const limits = [
       </el-form-item>
     </div>
   </template>
+  <el-form-item v-if="sampleSites.includes(site) && sites.includes(site)" label="日系番号实测">
+    <el-button :loading="testing === site" :disabled="!!testing" @click="testSamples(site)">检测所选站点的 5 个样本</el-button>
+    <small>使用已保存的配置。遇到验证或访问限制时停止，仅统计已测样本，不写入影片资料。</small>
+  </el-form-item>
+  <div v-for="(result, name) in samples" :key="name" class="sample-results">
+    <strong>{{ name }}</strong>
+    <span v-if="result.error">{{ result.error }}</span>
+    <template v-else>
+      <p>命中 {{ result.hits }}/{{ result.rows.length }} · 简介 {{ result.overview }}/{{ result.rows.length }} · 演员 {{ result.actors }}/{{ result.rows.length }} · 平均 {{ result.average }} 毫秒</p>
+      <details>
+        <summary>逐条结果</summary>
+        <div v-for="row in result.rows" :key="row.code">
+          {{ row.code }} · {{ row.status }} · {{ row.millis }} 毫秒
+          <small v-if="row.status === '成功'">{{ row.overview ? '有简介' : '缺简介' }} · {{ row.actors ? '有演员' : '缺演员' }}</small>
+        </div>
+      </details>
+    </template>
+  </div>
   <FC2SiteCheck />
   <el-form-item label="首页连通性">
     <el-button :disabled="!sites.includes(site) || checks[site]?.pending" @click="check(site)">检测所选站点</el-button>
@@ -83,6 +124,14 @@ const limits = [
 </template>
 
 <style scoped>
+.sample-results {
+  margin-bottom: 16px;
+  font-size: 14px;
+  line-height: 1.7;
+}
+.sample-results p { margin: 0; }
+.sample-results summary { cursor: pointer; }
+
 .site-limits {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));

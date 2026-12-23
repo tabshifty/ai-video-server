@@ -56,6 +56,8 @@ func newAVCrawlerProvider(svc *ScraperService) avCrawlerProvider {
 	return &staticAVCrawlerProvider{
 		crawlers: []avCrawler{
 			newJavDBAVCrawler(svc),
+			&r18Crawler{svc},
+			&avWikiCrawler{svc},
 			newAirAVCCAVCrawler(svc),
 			newAVSexAVCrawler(svc),
 			newCableAVAVCrawler(svc),
@@ -688,7 +690,20 @@ func (s *ScraperService) buildAVDetailURLBySource(source, externalID string) str
 		return ""
 	}
 	switch source {
+	case "avwiki":
+		if !avCatalogNumber.MatchString(externalID) {
+			return ""
+		}
+		return s.avSiteBaseURL(source, avCheckBases[source]) + "/" + externalID + "/"
+	case "r18dev":
+		if !r18ID.MatchString(externalID) {
+			return ""
+		}
+		return s.avSiteBaseURL(source, avCheckBases[source]) + r18Path + "combined=" + externalID + "/json"
 	case "airav_cc":
+		if code, ok := strings.CutPrefix(externalID, "barcode:"); ok && avCatalogNumber.MatchString(code) {
+			return s.avSiteBaseURL(source, avCheckBases[source]) + airPath + code + "?lng=zh-TW"
+		}
 		return toAbsoluteURL(s.avSiteBaseURL("airav_cc", "https://airav.io"), "/jp/playon.aspx?hid="+url.QueryEscape(externalID))
 	case "avsex":
 		return toAbsoluteURL(s.avSiteBaseURL("avsex", "https://gg5.co"), "/cn/video/detail/"+url.PathEscape(externalID))
@@ -794,8 +809,12 @@ func matchAVCrawlerDetailURL(name, host, path string, query url.Values) bool {
 	host = strings.ToLower(strings.TrimSpace(host))
 	path = strings.ToLower(strings.TrimSpace(path))
 	switch normalizeAVSourceName(name) {
+	case "avwiki":
+		return host == "av-wiki.net"
+	case "r18dev":
+		return strings.HasPrefix(path, r18Path+"combined=")
 	case "airav_cc":
-		return strings.Contains(path, "playon.aspx") || query.Get("hid") != ""
+		return strings.HasPrefix(path, airPath) || strings.Contains(path, "playon.aspx") || query.Get("hid") != ""
 	case "avsex":
 		if strings.Contains(host, "gg5.") || strings.Contains(host, "9sex.") || strings.Contains(host, "paycalling") || strings.Contains(host, "avsex.") {
 			return true

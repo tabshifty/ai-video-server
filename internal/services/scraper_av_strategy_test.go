@@ -48,7 +48,7 @@ func TestDefaultAVScraperSiteConfigIncludesMDCxMigratedSites(t *testing.T) {
 		}
 	}
 
-	wantJapanesePrefix := []string{"javdb", "jav321", "mgstage", "javbus"}
+	wantJapanesePrefix := []string{"javdb", "jav321", "r18dev", "mgstage", "javbus"}
 	if got := cfg.CategorySiteOrder[avSiteCategoryJapanese]; len(got) < len(wantJapanesePrefix) {
 		t.Fatalf("expected japanese order to include MDCx prefix %v, got=%v", wantJapanesePrefix, got)
 	} else {

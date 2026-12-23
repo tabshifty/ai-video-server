@@ -81,6 +81,11 @@ func (c *aggregateSupplementAVCrawler) Name() string {
 }
 
 func (c *aggregateSupplementAVCrawler) FetchByDetailURL(ctx context.Context, run *avScrapeRunContext, detailURL string) (avScrapeCandidate, error) {
+	if c.site == "airav_cc" {
+		if u, e := url.Parse(detailURL); e == nil && strings.HasPrefix(u.Path, airPath) {
+			return c.airDetail(ctx, run, strings.TrimPrefix(u.Path, airPath))
+		}
+	}
 	if run != nil {
 		run.addDetailURL(detailURL)
 	}
@@ -121,6 +126,16 @@ func (c *aggregateSupplementAVCrawler) FetchByDetailURL(ctx context.Context, run
 }
 
 func (c *aggregateSupplementAVCrawler) SearchCandidates(ctx context.Context, run *avScrapeRunContext, query string, limit int) ([]avScrapeCandidate, error) {
+	if c.site == "airav_cc" {
+		if !avCatalogNumber.MatchString(query) {
+			return nil, nil
+		}
+		hit, err := c.airDetail(ctx, run, query)
+		if err != nil {
+			return nil, err
+		}
+		return []avScrapeCandidate{hit}, nil
+	}
 	if c.site != "avsex" {
 		return nil, nil
 	}

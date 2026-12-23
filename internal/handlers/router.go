@@ -436,6 +436,14 @@ func (a *API) Register(r *gin.Engine) {
 			admin.DELETE("/av-scrape/session/:site", a.AdminAVSession)
 			admin.POST("/av-scrape/session/:site/check", a.AdminAVSession)
 			admin.POST("/av-scrape/fc2/check", a.AdminCheckFC2Sources)
+			admin.POST("/av-scrape/samples/:site", func(c *gin.Context) {
+				results, err := a.scrapeSvc.CheckAVSamples(c.Request.Context(), c.Param("site"))
+				if err != nil {
+					bad(c, err.Error())
+					return
+				}
+				ok(c, results)
+			})
 			admin.GET("/av-scrape/check", func(c *gin.Context) { ok(c, a.scrapeSvc.CheckAVSite(c.Request.Context(), c.Query("site"))) })
 			admin.POST("/av-scrape/recognize", func(c *gin.Context) {
 				var req struct{ Filename string }

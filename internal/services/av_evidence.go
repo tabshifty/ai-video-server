@@ -21,13 +21,26 @@ func AVLookupCode(p models.AVProfile, input string) string {
 	return p.Code
 }
 
-func avReleaseConflict(a, b map[string]string) bool {
-	for _, k := range []string{"studio", "release_date"} {
-		if a[k] != "" && b[k] != "" && !strings.EqualFold(strings.TrimSpace(a[k]), strings.TrimSpace(b[k])) {
-			return true
-		}
+// 仅在冲突校验中合并已核对的片商译名，保留各站原文及独立的发行日期校验。
+func avStudioKey(value string) string {
+	switch name := strings.ToUpper(normalizeWhitespace(value)); name {
+	case "エスワン ナンバーワンスタイル":
+		return "S1 NO.1 STYLE"
+	case "アイデアポケット":
+		return "IDEA POCKET"
+	case "ムーディーズ":
+		return "MOODYZ"
+	default:
+		return name
 	}
-	return false
+}
+
+func avReleaseConflict(a, b map[string]string) bool {
+	if a["studio"] != "" && b["studio"] != "" && avStudioKey(a["studio"]) != avStudioKey(b["studio"]) {
+		return true
+	}
+	left, right := strings.TrimSpace(a["release_date"]), strings.TrimSpace(b["release_date"])
+	return left != "" && right != "" && left != right
 }
 
 // 保留歧义候选供管理员逐条核对，禁止参与自动合并。

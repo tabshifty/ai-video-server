@@ -282,9 +282,11 @@ func (s *ScraperService) CheckAVSite(ctx context.Context, site string) (out AVCh
 }
 
 var avCheckBases = map[string]string{
+	"avwiki":     "https://av-wiki.net",
 	"7mmtv":      "https://www.7mmtv.sx",
 	"airav":      "https://www.airav.wiki",
-	"airav_cc":   "https://airav.io",
+	"airav_cc":   "https://www.airav.wiki",
+	"r18dev":     "https://r18.dev",
 	"avsex":      "https://gg5.co",
 	"avsox":      "https://avsox.host",
 	"cableav":    "https://cableav.tv",

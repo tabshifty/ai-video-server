@@ -173,6 +173,9 @@ func TestAVSessionChecksAndRefresh(t *testing.T) {
 	check := func(site, want string) {
 		t.Helper()
 		result, err := s.VerifyAVSession(ctx, site, "ABC-001")
+		if site == "javbus" && want == "详情可读取" && result.Session != "已携带 JavBus 会话读取详情" {
+			t.Fatal("未显示会话检测结果")
+		}
 		if site == "javdb" && want == "详情可读取" && result.Session != "检测到已登录" {
 			t.Fatal("未识别官方退出操作")
 		}

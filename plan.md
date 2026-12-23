@@ -1,5 +1,14 @@
 # plan.md
 
+## 2026-12-23 11:37 +0800 完成 AV 多站刮削修复与样本验证
+- internal/services 新增 AVWiki、片商译名兼容、JavBus 会话反馈及回归，internal/handlers 和 admin-web 补充默认配置及一键选站，更新 CONTEXT.md。部署机只读复测 R18.dev 4/5、AVWiki 2/5、XCity 1/5。JavBus、AIRAV、MGStage 访问受限，三站聚合复测在第二条遇 JavDB 登录停止，别名和日期冲突用本地回归覆盖。AVSox 连接失败，JavStash 未授权，未启用。go test ./...、go vet ./...、定向竞态、管理端 1047 项测试、构建及差异检查通过，构建有大分块提示。未部署或改写生产数据。
+
+## 2026-12-23 11:32 +0800 接入新来源与管理端样本检测
+- internal/services、internal/handlers、admin-web 已接入 R18.dev、AIRAV、MGStage、XCity、分页修复与只读样本统计。部署机独立程序中 R18.dev 命中 4/5，ThePornDB 三条返回无匹配，受限站停止。多源复验发现三个片商译名引发误冲突，待补精确别名与回归。管理端测试和构建通过。
+
+## 2026-12-23 11:27 +0800 AV 来源接入和可用性修复
+- internal/services 增加 R18.dev 双重编号校验、修复 ThePornDB 分页、AIRAV 搜索、MGStage 变体和受限状态；admin-web 接入选站。按样本复测并排查 JavBus 和候补来源；保留自定义站点顺序，不写生产数据。
+
 ## 2026-12-22 23:40 +0800 完成 115 电影中文刮削与网络策略验证
 - 提交电影服务、115 关联、任务队列、网络与管理接口、通用刮削页面、迁移 0067、依赖、测试及 CONTEXT.md、plan.md。未纳入无关 docs/examples/，未修改安卓工程，未部署或批量处理线上电影。
 - 临时 PostgreSQL 16 执行仓库迁移、播放与重试回归后已关闭。go test ./... -count=1、go vet ./...、电影与关联模块定向竞态、管理端 npm test（1046 项）、npm run build、格式、差异与乱码检查通过。构建有大分块提示，本机未安装 golangci-lint。代理与 TMDB 采用本地模拟，未联调生产网络。

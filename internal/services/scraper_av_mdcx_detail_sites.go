@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -70,10 +71,59 @@ func (c *mgstageAVCrawler) SearchCandidates(ctx context.Context, run *avScrapeRu
 		run.addSearchURL(detailURL)
 	}
 	candidate, err := c.FetchByDetailURL(ctx, run, detailURL)
+	if err == nil && avNumberMatch(candidate.Code, query) == avMatchExact {
+		return []avScrapeCandidate{candidate}, nil
+	}
+	if err != nil && !errors.Is(err, errAVNotFound) && !errors.Is(err, errAVParse) {
+		return nil, err
+	}
+	if !avCatalogNumber.MatchString(query) {
+		return nil, nil
+	}
+	search := base + "/search/cSearch.php?search_word=" + url.QueryEscape(query) + "&type=top&page=1"
+	if run != nil {
+		run.addSearchURL(search)
+	}
+	root, _, err := c.svc.fetchAVHTMLDocument(ctx, search, nil)
 	if err != nil {
 		return nil, err
 	}
-	return []avScrapeCandidate{candidate}, nil
+	var matches []string
+	for _, a := range findAll(root, func(n *html.Node) bool { return n.Data == "a" }) {
+		u, e := url.Parse(attrValue(a, "href"))
+		if e != nil {
+			continue
+		}
+		code := strings.ToUpper(strings.TrimSuffix(strings.TrimPrefix(u.Path, "/product/product_detail/"), "/"))
+		if !strings.HasPrefix(u.Path, "/product/product_detail/") || !avCatalogNumber.MatchString(code) || code == query {
+			continue
+		}
+		match := avNumberMatch(code, query)
+		if match == avMatchExact {
+			matches = []string{code}
+			break
+		}
+		if match == avMatchLoose {
+			matches = appendUniqueString(matches, code)
+		}
+	}
+	var hits []avScrapeCandidate
+	for _, code := range matches[:min(len(matches), 3)] {
+		hit, e := c.FetchByDetailURL(ctx, run, base+"/product/product_detail/"+code+"/")
+		if errors.Is(e, errAVNotFound) {
+			continue
+		}
+		if e != nil {
+			return nil, e
+		}
+		if avNumberMatch(hit.Code, code) == avMatchExact {
+			if len(matches) > 1 {
+				hit.Raw["match_reason"] = "待人工确认"
+			}
+			hits = append(hits, hit)
+		}
+	}
+	return hits, nil
 }
 
 func (c *mgstageAVCrawler) sessionCookies(ctx context.Context, detailURL string) ([]string, error) {
@@ -90,7 +140,7 @@ func (c *mgstageAVCrawler) sessionCookies(ctx context.Context, detailURL string)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("fetch %s: status %d", detailURL, resp.StatusCode)
+		return nil, avHTTPStatusError(resp.StatusCode)
 	}
 	cookies := make([]string, 0, len(resp.Cookies()))
 	for _, cookie := range resp.Cookies() {
@@ -105,7 +155,50 @@ func (c *prestigeAVCrawler) SearchCandidates(context.Context, *avScrapeRunContex
 	return nil, nil
 }
 
-func (c *xcityAVCrawler) SearchCandidates(context.Context, *avScrapeRunContext, string, int) ([]avScrapeCandidate, error) {
+func (c *xcityAVCrawler) SearchCandidates(ctx context.Context, run *avScrapeRunContext, query string, limit int) ([]avScrapeCandidate, error) {
+	if !avCatalogNumber.MatchString(query) {
+		return nil, nil
+	}
+	base := c.svc.avSiteBaseURL(c.Name(), avCheckBases[c.Name()])
+	endpoint := base + "/result_published/?genre=%2Fresult_published%2F&q=" + strings.ReplaceAll(query, "-", "") + "&sg=main&num=30"
+	if run != nil {
+		run.addSearchURL(endpoint)
+	}
+	root, _, err := c.svc.fetchAVHTMLDocument(ctx, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	results := findFirst(root, func(n *html.Node) bool { return attrValue(n, "id") == "searchResult" })
+	if results == nil {
+		return nil, nil
+	}
+	var ids []string
+	for _, a := range findAll(results, func(n *html.Node) bool { return n.Data == "a" }) {
+		u, e := url.Parse(attrValue(a, "href"))
+		if e != nil || u.Path != "/avod/detail/" {
+			continue
+		}
+		id := u.Query().Get("id")
+		if id == "" || strings.Trim(id, "0123456789") != "" {
+			continue
+		}
+		ids = appendUniqueString(ids, id)
+		if len(ids) >= 3 {
+			break
+		}
+	}
+	for _, id := range ids {
+		hit, e := c.FetchByDetailURL(ctx, run, base+"/avod/detail/?id="+id)
+		if errors.Is(e, errAVNotFound) {
+			continue
+		}
+		if e != nil {
+			return nil, e
+		}
+		if avNumberMatch(hit.Code, query) == avMatchExact {
+			return []avScrapeCandidate{hit}, nil
+		}
+	}
 	return nil, nil
 }
 
@@ -180,7 +273,7 @@ func (c *mgstageAVCrawler) FetchByDetailURL(ctx context.Context, run *avScrapeRu
 	}
 	code := strings.TrimSpace(avTableValueAny(root, "Number", "品番"))
 	if strings.TrimSpace(title) == "" {
-		return avScrapeCandidate{}, fmt.Errorf("empty scrape result for url %q", detailURL)
+		return avScrapeCandidate{}, errAVParse
 	}
 	poster := strings.TrimSpace(findAttrByID(root, "a", "EnlargeImage", "href"))
 	poster = toAbsoluteURL(detailURL, poster)
@@ -1143,7 +1236,7 @@ func thePornDBSearchURL(baseURL, category, keyword string) string {
 	} else {
 		values.Set("parse", keyword)
 	}
-	values.Set("per_page", "100")
+	values.Set("per_page", "20")
 	return strings.TrimRight(baseURL, "/") + "/" + category + "?" + values.Encode()
 }
 

@@ -142,6 +142,7 @@ func (a *API) AdminAVScrapeConfig(c *gin.Context) {
 			return
 		}
 		services.FilterAVSites(&cfg)
+		services.ApplyAVSiteDefaults(&cfg)
 		ok(c, cfg)
 	case http.MethodPut:
 		var req models.AVScraperSiteConfig

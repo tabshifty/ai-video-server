@@ -21,6 +21,7 @@ import {
   applyAVManualScrapeRouteQuery,
   applyAVScrapeConfig,
   AV_SITE_OPTIONS,
+  enableJapaneseSource,
   buildAVManualScrapeConfirmPayload,
   buildAVManualScrapePreviewPayload,
   buildAVScrapeConfigPayload,
@@ -537,7 +538,7 @@ async function confirmProfile() {
                 <el-option v-for="site in AV_SITE_OPTIONS" :key="site" :label="site" :value="site" />
               </el-select>
             </el-form-item>
-            <p class="hint">按优先顺序填写站点，用英文逗号分隔。</p>
+            <p class="hint">分类顺序仅查询列出的已启用站点，用英文逗号分隔。</p>
             <el-form-item label="FC2 默认顺序">
               <el-input v-model="configForm.fc2_order" placeholder="fc2cmadb, fc2, javdb" />
             </el-form-item>
@@ -545,7 +546,10 @@ async function confirmProfile() {
               <el-input v-model="configForm.western_order" placeholder="theporndb, javdb" />
             </el-form-item>
             <el-form-item label="日系默认顺序">
-              <el-input v-model="configForm.japanese_order" placeholder="javdb, javbus, javlibrary" />
+              <el-input v-model="configForm.japanese_order" placeholder="javdb, jav321, r18dev" />
+              <small>启用并加入日系顺序</small>
+              <el-button v-for="item in ['r18dev', 'avwiki', 'xcity']" :key="item" link type="primary"
+                @click="enableJapaneseSource(configForm, item)">{{ item === 'r18dev' ? 'R18.dev' : item }}</el-button>
             </el-form-item>
             <el-form-item label="海报裁剪">
               <el-switch v-model="configForm.poster_crop_enabled" active-text="启用裁剪" inactive-text="仅保留原图" />

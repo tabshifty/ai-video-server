@@ -75,7 +75,7 @@ func TestThePornDBSearchURLUsesEndpointSpecificQueryParameter(t *testing.T) {
 	if got := moviesValues.Get("parse"); got != "" {
 		t.Fatalf("movies parse = %q, want empty", got)
 	}
-	if scenesValues.Get("per_page") != "100" || moviesValues.Get("per_page") != "100" {
+	if scenesValues.Get("per_page") != "20" || moviesValues.Get("per_page") != "20" {
 		t.Fatalf("per_page not preserved: scenes=%q movies=%q", scenesValues.Get("per_page"), moviesValues.Get("per_page"))
 	}
 }

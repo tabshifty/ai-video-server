@@ -75,7 +75,7 @@ func defaultAVScraperSiteConfig() AVScraperSiteConfig {
 		CategorySiteOrder: map[string][]string{
 			avSiteCategoryFC2:      {"fc2cmadb", "fc2", "javdb", "fc2ppvdb", "fc2hub"},
 			avSiteCategoryWestern:  {"theporndb", "javdb", "mywife"},
-			avSiteCategoryJapanese: {"javdb", "jav321", "mgstage", "javbus", "javlibrary", "airav_cc", "avsex", "getchu", "theporndb"},
+			avSiteCategoryJapanese: {"javdb", "jav321", "r18dev", "mgstage", "javbus", "javlibrary", "airav_cc", "avsex", "getchu", "theporndb"},
 		},
 		PosterCropEnabled: true,
 		PosterCropMode:    avPosterCropModeCenter,
@@ -87,6 +87,7 @@ func defaultAVEnabledSites() []string {
 		"theporndb",
 		"javdb",
 		"jav321",
+		"r18dev",
 		"mgstage",
 		"javbus",
 		"javlibrary",
@@ -257,6 +258,17 @@ func upgradeDefaultFC2Sites(cfg *AVScraperSiteConfig) {
 	}
 	cfg.CategorySiteOrder = maps.Clone(cfg.CategorySiteOrder)
 	cfg.CategorySiteOrder[avSiteCategoryFC2] = defaults.CategorySiteOrder[avSiteCategoryFC2]
+}
+
+// 管理端初次配置需展示运行中的默认站点，避免添加单站后丢失默认列表。
+func ApplyAVSiteDefaults(cfg *AVScraperSiteConfig) {
+	defaults := defaultAVScraperSiteConfig()
+	if len(cfg.EnabledSites) == 0 {
+		cfg.EnabledSites = defaults.EnabledSites
+	}
+	if len(cfg.CategorySiteOrder) == 0 {
+		cfg.CategorySiteOrder = defaults.CategorySiteOrder
+	}
 }
 
 func FilterAVSites(cfg *AVScraperSiteConfig) {
