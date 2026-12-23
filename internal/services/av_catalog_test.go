@@ -120,11 +120,11 @@ func TestAVCatalogRestrictionStopsSamples(t *testing.T) {
 func TestAVStudioTranslationConflict(t *testing.T) {
 	for ja, en := range map[string]string{"エスワン ナンバーワンスタイル": "S1 NO.1 STYLE", "ムーディーズ": "MOODYZ", "アイデアポケット": "IDEA POCKET"} {
 		a, b := map[string]string{"studio": ja, "release_date": "2021-01-01"}, map[string]string{"studio": en, "release_date": "2021-01-01"}
-		if avReleaseConflict(a, b) {
+		if avReleaseDifference(a, b) != "" {
 			t.Error("片商别名误判冲突", ja)
 		}
 		b["release_date"] = "2022-01-01"
-		if !avReleaseConflict(a, b) {
+		if avReleaseDifference(a, b) == "" {
 			t.Error("不应忽略发行日差异")
 		}
 	}

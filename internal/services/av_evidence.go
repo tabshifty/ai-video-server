@@ -35,12 +35,26 @@ func avStudioKey(value string) string {
 	}
 }
 
-func avReleaseConflict(a, b map[string]string) bool {
-	if a["studio"] != "" && b["studio"] != "" && avStudioKey(a["studio"]) != avStudioKey(b["studio"]) {
-		return true
-	}
+func avConflictText(field, left, right string) string {
+	return field + "不一致（" + normalizeWhitespace(left) + " / " + normalizeWhitespace(right) + "）"
+}
+
+// 片商可能记录为发行商、制作公司或品牌。仅在日系精确同号、同名且日期不矛盾时采信这种差异。
+func avReleaseDifference(a, b map[string]string) string {
 	left, right := strings.TrimSpace(a["release_date"]), strings.TrimSpace(b["release_date"])
-	return left != "" && right != "" && left != right
+	if left != "" && right != "" && left != right {
+		return avConflictText("发行日期", left, right)
+	}
+	if a["studio"] == "" || b["studio"] == "" || avStudioKey(a["studio"]) == avStudioKey(b["studio"]) {
+		return ""
+	}
+	code := strings.ToUpper(strings.TrimSpace(a["code"]))
+	title := normalizeWhitespace(a["title"])
+	if avCatalogNumber.MatchString(code) && avNumberMatch(b["code"], code) == avMatchExact &&
+		title != "" && strings.EqualFold(title, normalizeWhitespace(b["title"])) && avNumberMatch(title, code) == avMatchNone {
+		return ""
+	}
+	return avConflictText("片商", a["studio"], b["studio"])
 }
 
 // 保留歧义候选供管理员逐条核对，禁止参与自动合并。
@@ -83,31 +97,28 @@ func avEvidence(hits []avScrapeCandidate, target string) []avScrapeCandidate {
 }
 
 func avReviewReason(hits []avScrapeCandidate) string {
-	prior := map[string]string{}
-	var numbers []string
+	reason, _ := avReviewDecision(hits)
+	return reason
+}
+
+func avReviewDecision(hits []avScrapeCandidate) (string, string) {
+	var prior []map[string]string
 	for _, hit := range hits {
 		if hit.Raw["match_reason"] == "待人工确认" {
-			return "待人工确认"
-		}
-		if hit.Code != "" {
-			for _, other := range numbers {
-				if avNumberMatch(other, hit.Code) == avMatchNone {
-					return "发行信息冲突"
-				}
-			}
-			numbers = append(numbers, hit.Code)
+			return "待人工确认", ""
 		}
 		fields := avFields(hit)
-		if avReleaseConflict(prior, fields) {
-			return "发行信息冲突"
-		}
-		for _, k := range []string{"studio", "release_date"} {
-			if fields[k] != "" {
-				prior[k] = fields[k]
+		for _, other := range prior {
+			if other["code"] != "" && hit.Code != "" && avNumberMatch(other["code"], hit.Code) == avMatchNone {
+				return "发行信息冲突", avConflictText("番号", other["code"], hit.Code)
+			}
+			if detail := avReleaseDifference(other, fields); detail != "" {
+				return "发行信息冲突", detail
 			}
 		}
+		prior = append(prior, fields)
 	}
-	return ""
+	return "", ""
 }
 
 func avSiteFailure(e error) string {

@@ -32,7 +32,7 @@ const labels = {
   poster_url: '海报来源',
 }
 const sourceLabels = {
-  ...labels, queries: '检索词', match_reason: '匹配依据', category: '类别', selection_reason: '选择理由',
+  ...labels, conflict: '冲突详情', queries: '检索词', match_reason: '匹配依据', category: '类别', selection_reason: '选择理由',
   external_id: '站点标识', content_id: '内容标识', code: '番号', thumb_url: '封面来源', extrafanart: '剧照', trailer_url: '预告片',
 }
 const sections = { actors: '演员关联', fields: '字段与来源', images: '封面与剧照', trailers: '预告片', history: '来源历史' }

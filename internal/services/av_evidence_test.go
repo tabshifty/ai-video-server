@@ -104,3 +104,42 @@ func TestAVPreviewRedactsCredentials(t *testing.T) {
 		t.Fatal("预览泄露签名或修改原始数据")
 	}
 }
+
+func TestAVStudioReleaseEvidence(t *testing.T) {
+	const title = "同一部影片的完整标题"
+	const code = "RLMP-035"
+	p := models.AVProfile{Code: "RLMP-35", AVContent: models.AVContent{OriginalCode: code, Fields: map[string]string{"title": title, "studio": "ケイ・エム・プロデュース", "release_date": "2026-12-08"}}}
+	old := avScrapeCandidate{Source: "javdb", Code: code, Title: title, ReleaseDate: "2026-12-08", Raw: map[string]any{"studio": p.Fields["studio"]}}
+	for _, tt := range []struct{ studio, date, name, want string }{
+		{"REAL", "2026-12-08", title, ""},
+		{"レアルワークス", "", title, ""},
+		{"REAL", "2026-12-09", title, "发行日期"},
+		{"REAL", "2026-12-08", "另一部影片", "片商"},
+		{"REAL", "", "", "片商"},
+	} {
+		hit := avScrapeCandidate{Source: "javstash", Code: code, Title: tt.name, ReleaseDate: tt.date, Raw: map[string]any{"studio": tt.studio}}
+		x := (avSiteScan{snapshot: models.AVSnapshot{Site: hit.Source, Fields: map[string]string{}}, hits: []avScrapeCandidate{hit}}).match(p, code)
+		reason := avReviewReason([]avScrapeCandidate{old, hit})
+		if tt.want == "" {
+			if x.Result != "成功" || reason != "" || x.Fields["studio"] != tt.studio {
+				t.Errorf("同号误判 %+v %s", x, reason)
+			}
+		} else if x.Result != "发行信息冲突" || reason != x.Result || !strings.Contains(x.Fields["conflict"], tt.want) || x.Fields["choices"] == "" {
+			t.Errorf("冲突明细异常 %+v", x)
+		}
+	}
+}
+
+func TestAVStudioWeakEvidence(t *testing.T) {
+	for _, tc := range []struct{ a, b, title string }{
+		{"ABC-001", "123ABC-001", "相同标题"},
+		{"ABC-001", "ABC-001", "ABC-001"},
+		{"FC2-123456", "FC2-123456", "相同标题"},
+	} {
+		a := map[string]string{"code": tc.a, "title": tc.title, "studio": "甲"}
+		b := map[string]string{"code": tc.b, "title": tc.title, "studio": "乙"}
+		if detail := avReleaseDifference(a, b); !strings.Contains(detail, "甲 / 乙") {
+			t.Errorf("证据不足却合并 %+v", tc)
+		}
+	}
+}

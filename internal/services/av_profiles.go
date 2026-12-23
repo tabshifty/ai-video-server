@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -267,7 +268,12 @@ func (scan avSiteScan) match(p models.AVProfile, query string) models.AVSnapshot
 	if len(hits) == 0 {
 		return x
 	}
-	reason := avReviewReason(hits)
+	reason, detail := avReviewDecision(hits)
+	current := maps.Clone(p.Fields)
+	if current != nil {
+		current["code"] = query
+	}
+	latest := latestAV(p, true)
 	var choices []map[string]string
 	for _, hit := range hits {
 		if avNumberMatch(hit.Code, query) == avMatchNone {
@@ -276,14 +282,14 @@ func (scan avSiteScan) match(p models.AVProfile, query string) models.AVSnapshot
 		fields := avFields(hit)
 		fields["match_reason"] = avValues(hit.Raw["match_reason"])
 		fields["queries"] = x.Fields["queries"]
-		for _, previous := range latestAV(p, true) {
+		for _, previous := range latest {
 			other := previous.Fields["code"]
 			if previous.Site != site && avNumberMatch(other, query) != avMatchNone && avNumberMatch(other, hit.Code) == avMatchNone {
-				reason = "发行信息冲突"
+				reason, detail = "发行信息冲突", avConflictText("番号", other, hit.Code)
 			}
 		}
-		if avReleaseConflict(p.Fields, fields) {
-			reason = "发行信息冲突"
+		if diff := avReleaseDifference(current, fields); diff != "" && detail == "" {
+			reason, detail = "发行信息冲突", diff
 		}
 		choices = append(choices, fields)
 	}
@@ -302,6 +308,9 @@ func (scan avSiteScan) match(p models.AVProfile, query string) models.AVSnapshot
 		}
 		data, _ := json.Marshal(choices)
 		x.Result = reason
+		if detail != "" {
+			x.Fields["conflict"] = detail
+		}
 		x.Fields["choices"] = string(data)
 		return x
 	}
@@ -359,6 +368,9 @@ func (s *ScraperService) processAV(ctx context.Context, r *repository.VideoRepos
 			return "失败", "写入来源失败"
 		}
 		summary := site + " " + x.Result
+		if detail := x.Fields["conflict"]; detail != "" {
+			summary += " · " + detail
+		}
 		if x.Result == "成功" {
 			if missing := avMissingFields(x.Fields); len(missing) > 0 {
 				summary += "（缺" + strings.Join(missing, "、") + "）"
