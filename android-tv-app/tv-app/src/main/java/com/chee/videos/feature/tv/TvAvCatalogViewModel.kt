@@ -23,6 +23,7 @@ internal data class TvAvCard(
     val actors: String,
     val summary: String,
     val poster: String?,
+    val backdrop: String?,
     val date: String,
     val duration: Int,
     val quality: String,
@@ -31,12 +32,16 @@ internal data class TvAvCard(
     val count: Int,
 )
 
+internal fun TvAvCard.coverFor(compact: Boolean): String? =
+    if (compact) backdrop ?: poster else poster ?: backdrop
+
 internal fun tvAvCard(item: TvCatalogWallItemDto) = TvAvCard(
     id = item.videoId?.trim().orEmpty().ifBlank { item.id },
     code = item.title.trim().ifBlank { "番号未知" },
     actors = item.actors?.trim().orEmpty().ifBlank { "演员未知" },
     summary = item.overview.orEmpty().trim().ifBlank { "暂无简介" },
     poster = item.posterUrl?.trim()?.takeIf { it.isNotEmpty() },
+    backdrop = item.backdropUrl?.trim()?.takeIf { it.isNotEmpty() },
     date = item.releaseDate.orEmpty().replace('-', '.'),
     duration = item.duration,
     quality = item.quality.orEmpty(),

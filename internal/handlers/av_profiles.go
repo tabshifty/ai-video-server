@@ -31,6 +31,14 @@ func (a *API) AVImage(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "private, max-age=86400")
 	c.Header("X-Content-Type-Options", "nosniff")
+	if kind == "cover" && c.Query("variant") == models.AVPortraitVariant {
+		if path, err := a.scrapeSvc.AVPortraitPath(c.Request.Context(), image); err == nil {
+			c.File(path)
+			return
+		}
+		// 缓存盘暂不可写时仍能显示原图，避免长期缓存降级结果。
+		c.Header("Cache-Control", "private, no-store")
+	}
 	if kind == "trailer" {
 		c.Header("Content-Type", "video/mp4")
 	}
@@ -241,7 +249,7 @@ func (a *API) AVProfile(c *gin.Context) {
 		ok(c, gin.H{"text": out})
 		return
 	case "download":
-		art, e := a.scrapeSvc.AVCacheMedia(ctx, p, in.Site, in.Field, in.Index, in.Crop, in.MediaKey)
+		added, e := a.scrapeSvc.AVProfileMedia(ctx, p, in.Site, in.Field, in.Index, in.Crop, in.MediaKey)
 		if e != nil {
 			if in.Field == "trailer_url" {
 				bad(c, "预告片缓存失败，仅支持不超过 64 MiB 的 MP4 直链，请检查来源及代理")
@@ -250,13 +258,15 @@ func (a *API) AVProfile(c *gin.Context) {
 			}
 			return
 		}
-		if slices.Contains(p.Artwork, art) {
+		if len(added) == 0 {
 			ok(c, true)
 			return
 		}
-		p.Artwork = append(p.Artwork, art)
+		p.Artwork = append(p.Artwork, added...)
 		if e = a.repo.SaveAV(ctx, p); e != nil {
-			os.Remove(a.scrapeSvc.AVMediaPath(art.ID, art.Kind))
+			for _, art := range added {
+				os.Remove(a.scrapeSvc.AVMediaPath(art.ID, art.Kind))
+			}
 			bad(c, "保存失败，请刷新")
 			return
 		}

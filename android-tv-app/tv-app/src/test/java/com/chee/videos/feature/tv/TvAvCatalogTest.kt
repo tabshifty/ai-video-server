@@ -26,6 +26,15 @@ class TvAvCatalogTest {
         assertEquals(false, card.saved)
     }
 
+    @Test fun layoutPicksTheMatchingCoverAndFallsBackToTheOnlyImage() {
+        val card = tvAvCard(item.copy(posterUrl = "/portrait", backdropUrl = " /wide "))
+        assertEquals("/portrait", card.coverFor(compact = false))
+        assertEquals("/wide", card.coverFor(compact = true))
+        assertEquals("/portrait", tvAvCard(item.copy(posterUrl = "/portrait")).coverFor(true))
+        assertEquals("/wide", tvAvCard(item.copy(backdropUrl = "/wide")).coverFor(false))
+        assertNull(tvAvCard(item).coverFor(true))
+    }
+
     @Test fun verticalNavigationKeepsColumnAndHandlesLastOddCard() {
         assertEquals(5, tvAvMoveRow(3, 1, 7))
         assertEquals(6, tvAvMoveRow(5, 1, 7))

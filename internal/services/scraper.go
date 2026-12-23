@@ -44,6 +44,7 @@ type ScraperService struct {
 	avUserAgent         string
 	avSiteURLs          map[string]string
 	avSessionCipher     *PasswordVaultCipher
+	avPortraitSlots     chan struct{}
 	avBlocks            sync.Map // 站点名对应 avSessionBlock
 	avJavDBCookie       string
 	avJavBusCookie      string
@@ -82,14 +83,15 @@ func NewScraperService(repo scraperRepo, apiKey, baseURL, storageRoot, posterRoo
 		timeout = 10 * time.Second
 	}
 	svc := &ScraperService{
-		repo:        repo,
-		apiKey:      apiKey,
-		baseURL:     strings.TrimSuffix(baseURL, "/"),
-		avBaseURL:   "https://javdb.com",
-		avUserAgent: "Mozilla/5.0 (compatible; VideoServerBot/1.0; +https://example.invalid/bot)",
-		avSiteURLs:  map[string]string{},
-		storageRoot: storageRoot,
-		posterRoot:  posterRoot,
+		avPortraitSlots: make(chan struct{}, 2),
+		repo:            repo,
+		apiKey:          apiKey,
+		baseURL:         strings.TrimSuffix(baseURL, "/"),
+		avBaseURL:       "https://javdb.com",
+		avUserAgent:     "Mozilla/5.0 (compatible; VideoServerBot/1.0; +https://example.invalid/bot)",
+		avSiteURLs:      map[string]string{},
+		storageRoot:     storageRoot,
+		posterRoot:      posterRoot,
 		httpClient: &http.Client{
 			Timeout: timeout,
 		},

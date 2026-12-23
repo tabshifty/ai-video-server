@@ -30,9 +30,10 @@ func (r *VideoRepository) AVCollections(ctx context.Context, tv bool, q, active 
  c.cover_data IS NOT NULL AS uploaded,members,playable`+scope+`
  ORDER BY c.sort_order DESC,c.updated_at DESC,c.id LIMIT $4 OFFSET $5)
  SELECT s.id,s.title,s.description,s.sort_order,s.active,s.members,s.playable,s.uploaded,
- (extract(epoch from s.updated_at)*1000000)::bigint,art.id,coalesce(art.thumb,''),coalesce(art.cover,'')
+ (extract(epoch from s.updated_at)*1000000)::bigint,art.id,coalesce(art.thumb,''),coalesce(art.cover,''),art.artwork,coalesce(art.has_original,false)
  FROM selected s LEFT JOIN LATERAL (
- SELECT v.id,trim(v.thumbnail_path) thumb,p.content#>>'{fields,cover}' cover
+ SELECT v.id,trim(v.thumbnail_path) thumb,p.content#>>'{fields,cover}' cover,
+ p.content->'artwork' artwork,coalesce(v.metadata->>'poster_original_file_path','')<>'' has_original
  FROM av_collection_videos m JOIN videos v ON m.video_id=v.id
  LEFT JOIN av_bindings b ON b.video_id=v.id LEFT JOIN av_profiles p ON p.id=b.profile_id
  WHERE m.collection_id=s.id AND v.type='av' AND v.status='ready'
@@ -49,13 +50,20 @@ func (r *VideoRepository) AVCollections(ctx context.Context, tv bool, q, active 
 		var revision int64
 		var vid *uuid.UUID
 		var thumb, cover string
-		if err := rows.Scan(&c.ID, &c.Title, &c.Description, &c.SortOrder, &c.Active, &c.MemberCount, &c.VideoCount, &uploaded, &revision, &vid, &thumb, &cover); err != nil {
+		var artwork []models.AVArtwork
+		var hasOriginal bool
+		if err := rows.Scan(&c.ID, &c.Title, &c.Description, &c.SortOrder, &c.Active, &c.MemberCount, &c.VideoCount, &uploaded, &revision, &vid, &thumb, &cover, &artwork, &hasOriginal); err != nil {
 			return out, err
 		}
 		if uploaded {
 			c.PosterURL = fmt.Sprintf("/api/v1/av-collections/%s/cover?v=%d", c.ID, revision)
 		} else if vid != nil {
 			c.PosterURL = avPosterURL(*vid, thumb, cover)
+			if tv {
+				if _, wide := tvAVCovers(*vid, thumb, cover, artwork, hasOriginal); wide != "" {
+					c.PosterURL = wide
+				}
+			}
 		}
 		out.Items = append(out.Items, c)
 	}

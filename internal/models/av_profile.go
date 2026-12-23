@@ -15,13 +15,17 @@ type AVContent struct {
 	Artwork      []AVArtwork         `json:"artwork"`
 }
 
+// AVPortraitVariant 同时标识鉴权图片请求和本地缓存版本。
+const AVPortraitVariant = "portrait-v2"
+
 type AVArtwork struct {
-	Hash   string    `json:"hash"`
-	ID     uuid.UUID `json:"id"`
-	Kind   string    `json:"kind"`
-	Site   string    `json:"site"`
-	Width  int       `json:"width"`
-	Height int       `json:"height"`
+	OriginalID string    `json:"original_id,omitempty"`
+	Hash       string    `json:"hash"`
+	ID         uuid.UUID `json:"id"`
+	Kind       string    `json:"kind"`
+	Site       string    `json:"site"`
+	Width      int       `json:"width"`
+	Height     int       `json:"height"`
 }
 
 type AVProfile struct {

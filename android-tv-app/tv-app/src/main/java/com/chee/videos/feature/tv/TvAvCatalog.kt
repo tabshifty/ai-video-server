@@ -413,10 +413,13 @@ private fun AvTile(
 @Composable
 private fun AvPoster(item: TvAvCard, baseUrl: String, token: String, compact: Boolean = false) {
     val context = LocalContext.current
-    val request = remember(item.poster, item.id, baseUrl, token) {
-        val url = resolveTvResourceUrl(baseUrl, item.poster) ?: return@remember null
+    val preferred = item.coverFor(compact)
+    val alternate = item.coverFor(!compact)?.takeUnless { it == preferred }
+    var retry by remember(preferred, alternate, baseUrl, token) { mutableStateOf(false) }
+    val path = (if (retry) alternate else preferred).orEmpty()
+    val request = remember(path, item.id, item.count, baseUrl, token) {
+        val url = resolveTvResourceUrl(baseUrl, path) ?: return@remember null
         ImageRequest.Builder(context).data(url).apply {
-            val path = item.poster.orEmpty()
             if (path.startsWith("/api/v1/videos/${item.id}/av-images/") ||
                 (item.count > 0 && (path.startsWith("/api/v1/videos/") ||
                     path.startsWith("/api/v1/av-collections/${item.id}/cover")))) {
@@ -427,7 +430,9 @@ private fun AvPoster(item: TvAvCard, baseUrl: String, token: String, compact: Bo
     Box(Modifier.fillMaxHeight().fillMaxWidth(if (compact) 1f else .33f).background(AppChrome.TextSubtle.copy(alpha = .16f))) {
         if (request == null) EmptyPoster()
         else SubcomposeAsyncImage(model = request, contentDescription = null, modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Crop, error = { EmptyPoster() })
+            contentScale = ContentScale.Fit,
+            onError = { if (!retry && alternate != null) retry = true },
+            error = { EmptyPoster() })
         if (item.duration > 0) Text(formatTvLongFormTime(item.duration * 1000L),
             modifier = Modifier.align(Alignment.BottomEnd).padding(9.dp)
                 .background(Color.Black.copy(alpha = .72f), AppChrome.ChipShape).padding(horizontal = 6.dp),

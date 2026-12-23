@@ -151,6 +151,27 @@ func TestTVAVCardsPostgres(t *testing.T) {
 	if err != nil || n != 1 || cards[0].ID != id.String() {
 		t.Fatalf("关联隔离 %+v %v", cards, err)
 	}
+	wide := uuid.New()
+	exec(`UPDATE av_profiles SET content = content || jsonb_build_object('artwork',jsonb_build_array(
+		jsonb_build_object('id',$1::text,'kind','cover','width',800,'height',538),
+		jsonb_build_object('id',$2::text,'kind','poster','width',379,'height',538,'original_id',$1::text)))`, wide.String(), art.String())
+	wantWide := "/api/v1/videos/" + id.String() + "/av-images/" + wide.String()
+	paired := fetch(user, models.TVAVFilter{}, 0)[0]
+	if paired.PosterURL != first.PosterURL || paired.BackdropURL != wantWide {
+		t.Fatalf("竖版主图应带上同源横版 %+v", paired)
+	}
+	list, err = repo.AVCollections(ctx, true, "", "", 1, 20)
+	if err != nil || len(list.Items) != 1 || list.Items[0].PosterURL != wantWide {
+		t.Fatalf("合集横版 %+v %v", list, err)
+	}
+	exec(`UPDATE av_profiles SET content=jsonb_set(content,'{fields,cover}',to_jsonb($1::text))`, wide.String())
+	if card := fetch(user, models.TVAVFilter{}, 0)[0]; card.PosterURL != first.PosterURL || card.BackdropURL != wantWide {
+		t.Fatalf("横版主图应使用配套竖版 %+v", card)
+	}
+	exec(`UPDATE av_profiles SET content=content #- '{artwork,1}'`)
+	if card := fetch(user, models.TVAVFilter{}, 0)[0]; card.PosterURL != wantWide+"?variant=portrait-v2" || card.BackdropURL != wantWide {
+		t.Fatalf("已有横图按需生成竖版 %+v", card)
+	}
 	exec("UPDATE av_collections SET active=false")
 	_, n, err = repo.TVAVCards(ctx, user, models.TVAVFilter{CollectionID: &b}, 20, 0)
 	if err != nil || n != 0 {
@@ -160,5 +181,35 @@ func TestTVAVCardsPostgres(t *testing.T) {
 	list, err = repo.AVCollections(ctx, false, "", "", 1, 20)
 	if err != nil || list.TotalCount != 1 || list.Items[0].MemberCount != 0 {
 		t.Fatalf("删除级联 %+v %v", list, err)
+	}
+}
+
+func TestTVAVLegacyCovers(t *testing.T) {
+	id := uuid.New()
+	main := models.AVArtwork{ID: uuid.New(), Site: "javdb", Kind: "poster", Width: 358, Height: 538}
+	wide := models.AVArtwork{ID: uuid.New(), Site: "javdb", Kind: "cover", Width: 800, Height: 538}
+	other := wide
+	other.ID = uuid.New()
+	cover := main.ID.String()
+	original := avPosterURL(id, "", cover)
+	url := avPosterURL(id, "", wide.ID.String())
+	for _, tc := range []struct {
+		name                string
+		arts                []models.AVArtwork
+		portrait, landscape string
+	}{
+		{"旧右裁", []models.AVArtwork{main, wide}, url + "?variant=portrait-v2", url},
+		{"只有竖图", []models.AVArtwork{main}, original, ""},
+		{"多个同尺寸候选不改竖图", []models.AVArtwork{main, other, wide}, original, url},
+		{"不把剧照当横图", []models.AVArtwork{main, {ID: uuid.New(), Kind: "still"}}, original, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if p, w := tvAVCovers(id, "", cover, tc.arts, false); p != tc.portrait || w != tc.landscape {
+				t.Fatal(p, w)
+			}
+		})
+	}
+	if p, w := tvAVCovers(id, "local.jpg", cover, []models.AVArtwork{wide, main}, true); p != "/api/v1/videos/"+id.String()+"/thumbnail" || w != p+"?variant=original" {
+		t.Fatal("旧刮削缩略图与原图", p, w)
 	}
 }

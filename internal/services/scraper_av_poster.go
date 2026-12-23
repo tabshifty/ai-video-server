@@ -173,6 +173,9 @@ func (s *ScraperService) cropAVPosterImage(originalPath string, videoID uuid.UUI
 		case avPosterCropModeLeft:
 			offsetX = bounds.Min.X
 		case avPosterCropModeRight:
+			if width > height {
+				cropWidth = avPortraitRect(src).Dx()
+			}
 			offsetX = bounds.Max.X - cropWidth
 		default:
 			offsetX = bounds.Min.X + (width-cropWidth)/2

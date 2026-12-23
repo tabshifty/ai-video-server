@@ -22,6 +22,7 @@ WITH cards AS (
    p.content#>>'{fields,tags}' AS tags,
    COALESCE(NULLIF(trim(p.content#>>'{fields,release_date}'),''),trim(v.metadata->>'release_date'),'') AS released,
    COALESCE(trim(v.thumbnail_path),'') AS thumb, COALESCE(p.content#>>'{fields,cover}','') AS cover,
+   p.content->'artwork' AS artwork, COALESCE(v.metadata->>'poster_original_file_path','')<>'' AS has_original,
    COALESCE(v.duration_seconds,0) AS duration,
    CASE WHEN v.height>=2160 THEN '4K' WHEN v.height>=1080 THEN '1080P' WHEN v.height>=720 THEN '720P' ELSE '' END AS quality,
    fav.video_id IS NOT NULL AS saved,
@@ -68,7 +69,7 @@ func (r *VideoRepository) TVAVCards(ctx context.Context, user uuid.UUID, f model
 		// 文本中的未知日期不做强制类型转换，避免一条脏数据导致整页无法加载。
 		order = "CASE WHEN released ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN released END" + direction + " NULLS LAST,created_at DESC"
 	}
-	rows, err := r.pool.Query(ctx, selection+`SELECT id,code,actors,overview,thumb,cover,duration,quality,released,saved,seconds
+	rows, err := r.pool.Query(ctx, selection+`SELECT id,code,actors,overview,thumb,cover,artwork,has_original,duration,quality,released,saved,seconds
  FROM matches ORDER BY `+order+fmt.Sprintf(",id LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2), append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
@@ -79,12 +80,14 @@ func (r *VideoRepository) TVAVCards(ctx context.Context, user uuid.UUID, f model
 		var item models.TvCatalogWallItemDto
 		var id uuid.UUID
 		var thumb, cover string
+		var artwork []models.AVArtwork
+		var hasOriginal bool
 		var seconds int
-		if err := rows.Scan(&id, &item.Title, &item.Actors, &item.Overview, &thumb, &cover, &item.Duration, &item.Quality, &item.ReleaseDate, &item.Favorited, &seconds); err != nil {
+		if err := rows.Scan(&id, &item.Title, &item.Actors, &item.Overview, &thumb, &cover, &artwork, &hasOriginal, &item.Duration, &item.Quality, &item.ReleaseDate, &item.Favorited, &seconds); err != nil {
 			return nil, 0, err
 		}
 		item.ID, item.VideoID, item.Type = id.String(), id.String(), "av"
-		item.PosterURL = avPosterURL(id, thumb, cover)
+		item.PosterURL, item.BackdropURL = tvAVCovers(id, thumb, cover, artwork, hasOriginal)
 		if seconds > 0 {
 			item.ProgressPercent = 1
 			if item.Duration > 0 {
@@ -107,4 +110,61 @@ func avPosterURL(id uuid.UUID, thumb, cover string) string {
 		return utils.VideoThumbnailURLForPath(id, thumb)
 	}
 	return ""
+}
+
+// TV 详细模式使用正面，海报模式使用完整封套。只在当前视频绑定的资料中配对。
+func tvAVCovers(id uuid.UUID, thumb, cover string, artwork []models.AVArtwork, hasOriginal bool) (string, string) {
+	poster := avPosterURL(id, thumb, cover)
+	if thumb != "" && !isCloudFrame(thumb) {
+		if hasOriginal {
+			return poster, utils.VideoThumbnailURLWithVariant(id, "original")
+		}
+		return poster, ""
+	}
+	var main models.AVArtwork
+	for _, a := range artwork {
+		if a.ID.String() == cover && a.ID != uuid.Nil {
+			main = a
+			break
+		}
+	}
+	switch main.Kind {
+	case "cover":
+		for _, a := range artwork {
+			if a.Kind == "poster" && a.OriginalID == cover && a.ID != uuid.Nil {
+				return avPosterURL(id, "", a.ID.String()), poster
+			}
+		}
+		return poster + "?variant=" + models.AVPortraitVariant, poster
+	case "poster":
+		// 旧资料未记录配对。优先同站同高的横版，再选当前发行的其他横版。
+		var wide models.AVArtwork
+		matches := 0
+		for _, a := range artwork {
+			if a.Kind != "cover" || a.ID == uuid.Nil {
+				continue
+			}
+			if main.OriginalID != "" {
+				if main.OriginalID == a.ID.String() {
+					return poster, avPosterURL(id, "", main.OriginalID)
+				}
+				continue
+			}
+			if a.Site == main.Site && a.Height == main.Height {
+				matches++
+				wide = a
+			} else if wide.ID == uuid.Nil || matches == 0 && a.Site == main.Site {
+				wide = a
+			}
+		}
+		if wide.ID != uuid.Nil {
+			url := avPosterURL(id, "", wide.ID.String())
+			// 同源旧 2:3 裁图在 TV 重新取正面，保留资料页的主图选择。
+			if matches == 1 && main.Site != "" && main.Height > 0 && main.Width == main.Height*2/3 {
+				poster = url + "?variant=" + models.AVPortraitVariant
+			}
+			return poster, url
+		}
+	}
+	return poster, ""
 }

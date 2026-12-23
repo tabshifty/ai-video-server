@@ -1,5 +1,17 @@
 # plan.md
 
+## 2026-12-23 16:42 +0800 完成 AV 竖图定位及 TV 双布局封面
+- 仅提交 internal/services、handlers、models、repository 的封面实现与回归、TV 0.1.160 代码与测试、docs/AV合集与电视片库.md、CONTEXT.md、plan.md。排除已有 docs/examples/。Go 全量、vet、定向竞态、隔离 PostgreSQL 与 13 张样本的接口回放通过，检查了全高、原图一致性、跨视频拒绝和缓存不可写回退。TV 561 项单测和双架构 Debug 构建通过。临时库已关闭，临时样本已清理。未连接真机，未部署或改写线上资料，本机无 golangci-lint。
+
+## 2026-12-23 16:38 +0800 完成 AV 双图主链路
+- internal/services、handlers、models 支持一次下载保留横图与竖图及鉴权后按需缓存。internal/repository 和 android-tv-app 0.1.160 按详情与海报模式选图并完整显示。13 张样本算法回放、裁切定向测试、临时 PostgreSQL 的 TestTVAVCardsPostgres 和 TvAvCatalogTest 通过。待补去重、旧图、并发缓存与全量测试。
+
+## 2026-12-23 16:36 +0800 AV 封面边界实测与回归
+- 只读分析 13 张横版，800×538 样本常见书脊右界 x=421，2184×1466 样本 x=1148。旧右裁分别从 442、1207 起。internal/services、internal/repository、TV 的定向用例已分别因缺裁切定位、横版字段为空、缺布局选图方法失败。待本地识别、配对、鉴权派生图与复验。
+
+## 2026-12-23 16:34 +0800 规划 AV 横竖封面与电视布局适配
+- 在 internal/services、handlers、repository 和 android-tv-app 调整竖图裁切、原图保留和布局选图。先只读分析现有横版的分界位置，补充裁切、选图和兼容性回归，再验证 Go、临时数据库及 TV 构建。保留手动主图和现有鉴权，不批改线上资料。
+
 ## 2026-12-23 15:14 +0800 发行信息冲突校验修复
 - 完成 internal/services 发行校验、任务冲突详情、回归与 admin-web 来源历史标签及 CONTEXT.md。部署机 RLMP-035 两条原始候选只读回放均通过。Go 全量、vet、管理端 1048 项测试、构建及差异检查通过，构建有大分块提示。仅提交本次文件，排除 docs/examples/，待上线验收。
 

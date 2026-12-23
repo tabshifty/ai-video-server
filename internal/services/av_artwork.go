@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,7 +33,33 @@ func (s *ScraperService) AVImage(ctx context.Context, p models.AVProfile, site, 
 	return s.AVCacheMedia(ctx, p, site, field, index, crop, "")
 }
 
+// AVCacheMedia 缓存单个资源。资料页生成竖版时使用 AVProfileMedia 同时保留横图。
 func (s *ScraperService) AVCacheMedia(ctx context.Context, p models.AVProfile, site, field string, index int, crop bool, key string) (models.AVArtwork, error) {
+	return s.cacheAVMedia(ctx, p, site, field, index, crop, key, nil)
+}
+
+// AVProfileMedia 返回需要追加到资料中的新资源，保存冲突时调用方只清理这些文件。
+func (s *ScraperService) AVProfileMedia(ctx context.Context, p models.AVProfile, site, field string, index int, crop bool, key string) ([]models.AVArtwork, error) {
+	var original models.AVArtwork
+	art, err := s.cacheAVMedia(ctx, p, site, field, index, crop, key, &original)
+	var added []models.AVArtwork
+	if original.ID != uuid.Nil && !slices.Contains(p.Artwork, original) {
+		if err != nil {
+			os.Remove(s.AVImagePath(original.ID))
+		} else {
+			added = append(added, original)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(p.Artwork, art) {
+		added = append(added, art)
+	}
+	return added, nil
+}
+
+func (s *ScraperService) cacheAVMedia(ctx context.Context, p models.AVProfile, site, field string, index int, crop bool, key string, original *models.AVArtwork) (models.AVArtwork, error) {
 	var art models.AVArtwork
 	if field != "poster_url" && field != "thumb_url" && field != "extrafanart" && field != "trailer_url" {
 		return art, errors.New("无效图片类型")
@@ -51,44 +78,66 @@ func (s *ScraperService) AVCacheMedia(ctx context.Context, p models.AVProfile, s
 	if err != nil {
 		return art, err
 	}
-	cfg := src.Bounds().Size()
-	art = models.AVArtwork{ID: uuid.New(), Kind: "poster", Site: site, Width: cfg.X, Height: cfg.Y}
+	kind, originalID := "poster", ""
+	wide := src.Bounds().Dx() > src.Bounds().Dy()
 	if field == "extrafanart" {
-		art.Kind = "still"
+		kind = "still"
 	} else if crop {
-		sub, ok := src.(interface {
-			SubImage(image.Rectangle) image.Image
-		})
-		if !ok {
-			return art, errors.New("图片不支持裁剪")
+		portrait, err := avPortraitImage(src)
+		if err != nil {
+			return art, err
 		}
-		art.Width = min(cfg.X, cfg.Y*2/3)
-		art.Height = min(cfg.Y, cfg.X*3/2)
-		x, y := cfg.X-art.Width, (cfg.Y-art.Height)/2
-		src = sub.SubImage(image.Rect(x, y, x+art.Width, y+art.Height))
-	} else if cfg.X > cfg.Y {
-		art.Kind = "cover"
+		if original != nil && wide {
+			cover, err := s.storeAVImage(p, site, "cover", "", src)
+			if err != nil {
+				return art, err
+			}
+			*original = cover
+			originalID = cover.ID.String()
+		}
+		src = portrait
+	} else if wide {
+		kind = "cover"
 	}
+	return s.storeAVImage(p, site, kind, originalID, src)
+}
+
+func avPortraitImage(src image.Image) (image.Image, error) {
+	sub, ok := src.(interface {
+		SubImage(image.Rectangle) image.Image
+	})
+	if !ok {
+		return nil, errors.New("图片不支持裁剪")
+	}
+	return sub.SubImage(avPortraitRect(src)), nil
+}
+
+func (s *ScraperService) storeAVImage(p models.AVProfile, site, kind, originalID string, src image.Image) (models.AVArtwork, error) {
+	art := models.AVArtwork{ID: uuid.New(), Kind: kind, OriginalID: originalID, Site: site, Width: src.Bounds().Dx(), Height: src.Bounds().Dy()}
 	if art.Width <= 0 || art.Height <= 0 {
 		return art, errors.New("图片过小")
 	}
 	var encoded bytes.Buffer
-	if err = jpeg.Encode(&encoded, src, &jpeg.Options{Quality: 90}); err != nil {
+	if err := jpeg.Encode(&encoded, src, &jpeg.Options{Quality: 90}); err != nil {
 		return art, err
 	}
 	art.Hash = fmt.Sprintf("%x", sha256.Sum256(encoded.Bytes()))
 	for _, existing := range p.Artwork {
+		// 不同封套可能使用相同正面，复用竖图时不能错绑横版。
+		if originalID != "" && existing.OriginalID != originalID {
+			continue
+		}
 		if existing.Hash == art.Hash && existing.Kind != "trailer" && (existing.Kind == art.Kind || art.Kind == "still") {
-			if _, err = os.Stat(s.AVImagePath(existing.ID)); err == nil {
+			if _, err := os.Stat(s.AVImagePath(existing.ID)); err == nil {
 				return existing, nil
 			}
 		}
 	}
 	file := s.AVImagePath(art.ID)
-	if err = os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
 		return art, err
 	}
-	if err = os.WriteFile(file, encoded.Bytes(), 0644); err != nil {
+	if err := os.WriteFile(file, encoded.Bytes(), 0644); err != nil {
 		os.Remove(file)
 		return art, err
 	}
