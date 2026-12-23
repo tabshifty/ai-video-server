@@ -291,6 +291,113 @@ func TestAVCloudProfileJob(t *testing.T) {
 	if detail.AV["tags"] != "新增标签" || detail.AV["actors"] != "演员乙" {
 		t.Fatal("详情未读到补抓结果", detail.AV)
 	}
+	t.Run("发行日期与图片可分开选择", func(t *testing.T) {
+		ctx := context.Background()
+		poster := testJPEGLandscapeBytes(t)
+		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if req.URL.Path == "/bad" {
+				w.WriteHeader(502)
+				return
+			}
+			w.Write(poster)
+		}))
+		defer proxy.Close()
+		review := NewScraperService(r, "", "", t.TempDir(), "", time.Second)
+		review.avConfigStore = fakeAVConfigStore{config: AVScraperSiteConfig{EnabledSites: []string{"javdb", "jav321"}, Network: models.AVNetwork{Enabled: true, Proxy: proxy.URL}}}
+		const code = "ABC-875"
+		a := &fakeAVCrawlerForExecution{name: "javdb", searchResult: []avScrapeCandidate{{Source: "javdb", Code: code, Title: "原片名", ReleaseDate: "2024-01-01"}}}
+		b := &fakeAVCrawlerForExecution{name: "jav321", searchResult: []avScrapeCandidate{{Source: "jav321", Code: code, Title: "第二站片名", ReleaseDate: "2024-02-02", PosterURL: "http://img.invalid/cover?token=secret", Raw: map[string]any{"extrafanart": "http://img.invalid/still?token=secret", "studio": "新片商"}}}}
+		review.avProvider = &staticAVCrawlerProvider{crawlers: []avCrawler{a, b}}
+		video := uuid.New()
+		exec("INSERT INTO videos(id,title,type,status) VALUES('" + video.String() + "','ABC-875','av','ready')")
+		_, err := r.LinkAV(ctx, video, code, uuid.Nil, false)
+		check(err)
+		run := func(mode, site string) int64 {
+			check(r.EnqueueAV(ctx, video, uuid.New(), mode, site))
+			j, err := r.ClaimAV(ctx)
+			check(err)
+			state, msg := review.processAV(ctx, r, j)
+			check(r.FinishAV(ctx, j, state, msg))
+			jobs, err := r.AVJobs(ctx)
+			check(err)
+			if jobs[0].DateReview != "待选择" || state == "失败" {
+				t.Fatal(state, msg, jobs[0])
+			}
+			return j.ID
+		}
+		job := run("refresh", "")
+		p, err := r.AVProfile(ctx, video)
+		check(err)
+		opts := review.AVDateChoices(p, job)
+		if len(opts) != 2 || p.Fields["release_date"] != "2024-01-01" || p.Fields["cover"] != "" || len(review.AVDateChoices(p, job+1)) != 0 {
+			t.Fatalf("任务候选不符 %+v %+v", opts, p)
+		}
+		var choice AVDateChoice
+		for _, o := range opts {
+			if o.Site == "jav321" {
+				choice = o
+			}
+		}
+		if _, err = review.AVPreviewPoster(ctx, choice.PosterKey); err != nil {
+			t.Fatal(err)
+		}
+		for _, bad := range []struct {
+			date, site string
+			index      int
+		}{{"2000-01-01", "jav321", 0}, {choice.Date, "javbus", 0}, {choice.Date, "jav321", 1}} {
+			if _, err = review.ConfirmAVDate(ctx, r, video, p, job, bad.date, bad.site, bad.index); err == nil {
+				t.Fatal("不应接受越界候选")
+			}
+		}
+		p, err = r.AVProfile(ctx, video)
+		check(err)
+		p.Locks = map[string]bool{"release_date": true}
+		if _, err = review.ConfirmAVDate(ctx, r, video, p, job, choice.Date, "", 0); err == nil {
+			t.Fatal("不应改写锁定日期")
+		}
+		p.Locks = nil
+		stale := p
+		warning, err := review.ConfirmAVDate(ctx, r, video, p, job, "2024-01-01", "jav321", 0)
+		check(err)
+		if warning != "" {
+			t.Fatal(warning)
+		}
+		if _, err = review.ConfirmAVDate(ctx, r, video, stale, job, choice.Date, "", 0); err == nil {
+			t.Fatal("旧修订不应覆盖日期")
+		}
+		p, err = r.AVProfile(ctx, video)
+		check(err)
+		jobs, err := r.AVJobs(ctx)
+		check(err)
+		if jobs[0].State != "部分成功" || jobs[0].DateReview != "2024-01-01" || p.Sources["release_date"] != "手动" || p.Fields["title"] != "原片名" || p.Fields["studio"] != "新片商" || len(p.Artwork) != 1 || p.Fields["cover"] != p.Artwork[0].ID.String() {
+			t.Fatal(p, jobs[0])
+		}
+		key := avMediaKey("http://img.invalid/still?token=secret")
+		if _, err = review.AVChoiceMedia(ctx, p, job+1, "jav321", 0, "extrafanart", 0, false, key); err == nil {
+			t.Fatal("不应跨任务使用图片")
+		}
+		if _, err = review.AVChoiceMedia(ctx, p, job, "jav321", 0, "extrafanart", 0, false, key); err != nil {
+			t.Fatal(err)
+		}
+		b.searchResult[0].PosterURL = "http://img.invalid/bad"
+		next := run("preview", "jav321")
+		before := p.Fields["cover"]
+		p, err = r.AVProfile(ctx, video)
+		check(err)
+		warning, err = review.ConfirmAVDate(ctx, r, video, p, next, choice.Date, "jav321", 0)
+		check(err)
+		p, err = r.AVProfile(ctx, video)
+		check(err)
+		AggregateAV(&p)
+		jobs, err = r.AVJobs(ctx)
+		check(err)
+		if jobs[0].State != "已确认" || jobs[0].DateReview != choice.Date {
+			t.Fatal("已核对的单站任务应结束", jobs[0])
+		}
+		if warning == "" || p.Fields["release_date"] != choice.Date || p.Fields["cover"] != before {
+			t.Fatalf("坏图不得影响日期和原主图 %+v %s", p, warning)
+		}
+	})
 	t.Run("云端手动刮削直接保存到发行", func(t *testing.T) {
 		check := func(err error) {
 			t.Helper()

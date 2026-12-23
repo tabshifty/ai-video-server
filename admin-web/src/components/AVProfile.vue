@@ -3,7 +3,7 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '../api/request'
 import AVActorPanel from './AVActorPanel.vue'
-import { candidateDraft, reviewChoices } from './avScrapeReview'
+import { candidateDraft, candidateImages, reviewChoices } from './avScrapeReview'
 import { avMediaOptions, avSortedImages } from './avProfileMedia'
 import AVJobs from './AVJobs.vue'
 import { AV_SITE_OPTIONS } from '../views/avManualScrape.helpers'
@@ -33,7 +33,7 @@ const labels = {
   poster_url: '海报来源',
 }
 const sourceLabels = {
-  ...labels, conflict: '冲突详情', queries: '检索词', match_reason: '匹配依据', category: '类别', selection_reason: '选择理由',
+  ...labels, confirmed_date: '已确认日期', conflict: '冲突详情', queries: '检索词', match_reason: '匹配依据', category: '类别', selection_reason: '选择理由',
   external_id: '站点标识', content_id: '内容标识', code: '番号', thumb_url: '封面来源', extrafanart: '剧照', trailer_url: '预告片',
 }
 const sections = { actors: '演员关联', fields: '字段与来源', images: '封面与剧照', trailers: '预告片', history: '来源历史' }
@@ -45,7 +45,8 @@ function review(choice) {
 }
 const current = computed(() => data.value.profile || {})
 const bound = computed(() => !!current.value.revision)
-const mediaOptions = computed(() => avMediaOptions(latest.value))
+const jobs = ref(null)
+const mediaOptions = computed(() => avMediaOptions([...latest.value, ...candidateImages(current.value.history)]))
 const cachedImages = computed(() => avSortedImages(current.value.artwork))
 const cachedTrailers = computed(() => (current.value.artwork || []).filter((art) => art.kind === 'trailer'))
 const images = computed(() => cachedImages.value.map((art) => photos.value[art.id]).filter(Boolean))
@@ -76,7 +77,7 @@ async function previewTrailer(id) {
   }
 }
 function cacheMedia(item, crop = false) {
-  return apply('download', { site: item.site, field: item.field, index: item.index, mediaKey: item.key, crop })
+  return apply('download', { job_id: item.job_id, choice: item.choice, site: item.site, field: item.field, index: item.index, mediaKey: item.key, crop })
 }
 let requestNumber = 0
 function setActorUpdating(value) {
@@ -224,7 +225,8 @@ async function translate(field) {
       <div class="actions">
         <el-button link @click="load()">刷新资料</el-button>
         <el-button :disabled="saving || busy || actorUpdating" @click="openManualScrape">手动刮削</el-button>
-        <AVJobs :ids="[id]" :sites="AV_SITE_OPTIONS" />
+        <AVJobs ref="jobs" :ids="[id]" :sites="AV_SITE_OPTIONS" :dirty="fieldsChanged || saving || busy || actorUpdating"
+          @reviewed="load()" />
       </div>
     </div>
     <details class="release" :open="!bound">
@@ -304,6 +306,8 @@ async function translate(field) {
             :key="i"
             :title="h.site + ' · ' + h.result + ' · ' + new Date(h.at).toLocaleString()"
           >
+            <el-button v-if="h.job_id && h.fields?.conflict?.startsWith('发行日期不一致')" type="primary" plain
+              @click="jobs.openReview({ id: h.job_id, video: id })">选择发行日期与图片</el-button>
             <template v-for="(value, k) in h.fields" :key="k">
               <p v-if="k !== 'choices' && value" class="source">{{ sourceLabels[k] || k }}　{{ value }}</p>
             </template>

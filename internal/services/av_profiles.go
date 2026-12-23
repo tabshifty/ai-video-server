@@ -298,7 +298,9 @@ func (scan avSiteScan) match(p models.AVProfile, query string) models.AVSnapshot
 		return x
 	}
 	if reason != "" {
+		media := make([]map[string]string, len(choices))
 		for i, choice := range choices {
+			media[i] = map[string]string{"poster_url": choice["poster_url"], "thumb_url": choice["thumb_url"], "extrafanart": choice["extrafanart"]}
 			text := map[string]string{"code": choice["code"]}
 			for _, k := range AVFields {
 				if k != "poster_url" && choice[k] != "" {
@@ -307,6 +309,9 @@ func (scan avSiteScan) match(p models.AVProfile, query string) models.AVSnapshot
 			}
 			choices[i] = text
 		}
+		// 图片与文字按候选下标对应。私有地址不进入管理端的文字候选。
+		images, _ := json.Marshal(media)
+		x.Fields["choice_media"] = string(images)
 		data, _ := json.Marshal(choices)
 		x.Result = reason
 		if detail != "" {

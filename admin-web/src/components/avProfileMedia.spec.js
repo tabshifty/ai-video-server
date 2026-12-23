@@ -18,3 +18,13 @@ it('按实际像素从高到低排列图片并排除视频，不影响原缓存�
   expect(avSortedImages(list).map((a) => a.kind)).toEqual(['cover', 'still'])
   expect(list[0].kind).toBe('still')
 })
+
+it('候选图片携带任务和候选下标，重复图优先保留成功来源', () => {
+  const { images } = avMediaOptions([
+    { site: '甲', fields: { poster_url: '主图' } },
+    { job_id: 8, site: '乙', choice: 0, fields: { poster_url: '主图', release_date: '2025-01-01', extrafanart: '主图、剧照' } },
+  ])
+  expect(images).toHaveLength(2)
+  expect(images[0].job_id).toBeUndefined()
+  expect(images[1]).toMatchObject({ job_id: 8, choice: 0, index: 1, title: '候选 1 · 2025-01-01 · 剧照 2' })
+})

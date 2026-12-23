@@ -1,15 +1,35 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { ArrowDown, Refresh, Search, InfoFilled } from '@element-plus/icons-vue'
+import AVDateReview from './AVDateReview.vue'
 import AVJobRow from './AVJobRow.vue'
 import { jobCounts, jobHistory, retryMode } from './avScrapeReview'
 import request from '../api/request'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 const props = defineProps({
+  dirty: Boolean,
   ids: { type: Array, default: () => [] },
   sites: { type: Array, default: () => [] },
 })
+const emit = defineEmits(['reviewed'])
+const reviewing = ref(null)
+function openReview(job) {
+  if (props.dirty) {
+    ElMessage.warning('请先保存或取消资料修改，再核对日期')
+    return
+  }
+  reviewing.value = job
+}
+function reviewed() {
+  reviewing.value = null
+  emit('reviewed')
+  if (visible.value) load()
+}
+async function recapture(site) {
+  const job = reviewing.value
+  if (await submit('preview', [job.video], site)) reviewing.value = null
+}
 const modes = {
   missing: { label: '补抓缺失及过期来源', hint: '补抓缺失来源及上次成功抓取已满 30 天的来源。' },
   fc2_missing: { label: '补抓 FC2 缺失字段', hint: '保留已有资料，只补充缺失字段。非 FC2 影片将跳过。' },
@@ -74,13 +94,14 @@ async function submit(mode, ids, source) {
     filter.value = 'all'
     search.value = ''
     await load()
+    return true
   } catch (e) {
     if (e instanceof Error) ElMessage.error(e.message)
   } finally {
     busy.value = false
   }
 }
-defineExpose({ load })
+defineExpose({ load, openReview })
 </script>
 <template>
   <el-button @click="open">AV 刮削任务</el-button>
@@ -146,10 +167,12 @@ defineExpose({ load })
         :job="job"
         :single-mode-label="batch.total === 1 ? modeLabel(job.mode) : ''"
         :busy="busy"
+        @review="openReview(job)"
         @retry="submit(retryMode(job.mode), [job.video], job.site)"
       />
     </component>
   </el-drawer>
+  <AVDateReview v-if="reviewing" :job="reviewing" @close="reviewing = null" @saved="reviewed" @recapture="recapture" />
 </template>
 
 <style scoped>

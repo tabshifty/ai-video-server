@@ -31,7 +31,7 @@ export function retryMode(mode) {
 
 function jobGroup(state) {
   if (['等待', '执行中'].includes(state)) return 'active'
-  if (['成功', '跳过'].includes(state)) return 'done'
+  if (['成功', '跳过', '已确认'].includes(state)) return 'done'
   return 'attention'
 }
 
@@ -54,4 +54,28 @@ export function jobHistory(jobs, filter, search) {
     if (filter === 'all' || group === filter) batch.rows.push(job)
   }
   return { counts, batches: [...batches.values()].filter(batch => batch.rows.length) }
+}
+
+export function dateOptions(review) {
+  const dates = new Map()
+  if (review.date) dates.set(review.date, ['当前日期'])
+  for (const { release_date: date, site } of review.choices) {
+    if (!date) continue
+    if (!dates.has(date)) dates.set(date, [])
+    if (!dates.get(date).includes(site)) dates.get(date).push(site)
+  }
+  return Array.from(dates, ([date, sources]) => ({ date, sources }))
+}
+
+export function candidateImages(history) {
+  const seen = new Set()
+  const result = []
+  for (const { job_id, site, fields } of history || []) {
+    if (!job_id || seen.has(site) || !fields?.choices) continue
+    seen.add(site)
+    reviewChoices(fields).forEach((fields, choice) => {
+      result.push({ job_id, site, choice, fields })
+    })
+  }
+  return result
 }

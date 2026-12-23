@@ -143,3 +143,40 @@ func TestAVStudioWeakEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestAVDateConflictKeepsPrivateMedia(t *testing.T) {
+	const link = "https://img.invalid/poster.jpg?token=private"
+	p := models.AVProfile{Code: "ABC-123", AVContent: models.AVContent{Fields: map[string]string{"release_date": "2025-01-01"}}}
+	x := (avSiteScan{snapshot: models.AVSnapshot{Site: "javdb", Fields: map[string]string{}}, hits: []avScrapeCandidate{
+		{Code: p.Code, Title: "站点标题", ReleaseDate: "2025-02-02", PosterURL: link, ThumbURL: link, Raw: map[string]any{"extrafanart": link}},
+	}}).match(p, p.Code)
+	if x.Result != "发行信息冲突" || x.Fields["poster_url"] != "" || !strings.Contains(x.Fields["choice_media"], "private") {
+		t.Fatalf("待核对图片应留在候选中 %+v", x)
+	}
+	p.History = []models.AVSnapshot{x}
+	if view := fmt.Sprint(AVMediaView(p)); strings.Contains(view, "private") || !strings.Contains(view, "站点标题") {
+		t.Fatal("候选泄露链接或丢失文字", view)
+	}
+}
+
+func TestAVDateChoicesLegacyAndMultiple(t *testing.T) {
+	svc := NewScraperService(nil, "", "", t.TempDir(), "", 0)
+	x := models.AVSnapshot{JobID: 9, Site: "javdb", Result: "发行信息冲突", Fields: map[string]string{
+		"conflict": "发行日期不一致（2024-01-01 / 2024-02-02）",
+		"choices":  `[{"title":"候选甲","release_date":"2024-01-01"},{"title":"候选乙","release_date":"2024-02-02"}]`,
+	}}
+	p := models.AVProfile{History: []models.AVSnapshot{x}}
+	options := svc.AVDateChoices(p, 9)
+	if len(options) != 2 || options[1].Date != "2024-02-02" || options[1].PosterKey != "" {
+		t.Fatal("旧快照仍可选择日期", options)
+	}
+	x.Fields["choice_media"] = `[{},{"thumb_url":"https://img.invalid/b.jpg?token=private"}]`
+	options = svc.AVDateChoices(p, 9)
+	if options[0].PosterKey != "" || options[1].PosterKey == "" || options[1].Index != 1 {
+		t.Fatal("候选图片错位", options)
+	}
+	x.Fields["conflict"] = "片商不一致（甲 / 乙）"
+	if len(svc.AVDateChoices(p, 9)) != 0 {
+		t.Fatal("不可用日期选择绕过其他冲突")
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -326,6 +327,7 @@ func avMediaKey(link string) string {
 func AVMediaView(p models.AVProfile) models.AVProfile {
 	mask := func(fields map[string]string) map[string]string {
 		values := maps.Clone(fields)
+		delete(values, "choice_media")
 		for _, key := range []string{"poster_url", "thumb_url", "extrafanart", "samples", "stills", "screenshots", "sample_images", "fanart", "trailer_url"} {
 			if fields[key] == "" {
 				continue
@@ -348,9 +350,36 @@ func AVMediaView(p models.AVProfile) models.AVProfile {
 	p.Fields = mask(p.Fields)
 	p.History = append([]models.AVSnapshot(nil), p.History...)
 	for i := range p.History {
-		p.History[i].Fields = mask(p.History[i].Fields)
+		x := p.History[i]
+		p.History[i].Fields = mask(x.Fields)
+		if x.Fields["choice_media"] != "" {
+			choices := avSnapshotChoices(x)
+			for j := range choices {
+				choices[j] = mask(choices[j])
+			}
+			if data, err := json.Marshal(choices); err == nil {
+				p.History[i].Fields["choices"] = string(data)
+			}
+		}
 	}
 	return p
+}
+
+// AVChoiceMedia 限定在当前发行和指定候选内，仍由缓存流程校验图片标识与下标。
+func (s *ScraperService) AVChoiceMedia(ctx context.Context, p models.AVProfile, job int64, site string, choice int, field string, index int, crop bool, key string) ([]models.AVArtwork, error) {
+	if key != "" && field != "trailer_url" {
+		for _, x := range p.History {
+			if x.JobID != job || x.Site != site || x.Fields["choice_media"] == "" {
+				continue
+			}
+			choices := avSnapshotChoices(x)
+			if choice >= 0 && choice < len(choices) {
+				p.History = []models.AVSnapshot{{Site: site, Result: "成功", Fields: choices[choice]}}
+				return s.AVProfileMedia(ctx, p, site, field, index, crop, key)
+			}
+		}
+	}
+	return nil, errors.New("候选图片已变化，请刷新")
 }
 
 func AVPosterValue(p models.AVProfile, value string) (string, bool) {

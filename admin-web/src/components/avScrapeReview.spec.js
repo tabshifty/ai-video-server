@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { candidateDraft, reviewChoices, jobCounts, jobHistory, retryMode } from './avScrapeReview'
+import { dateOptions, candidateImages, candidateDraft, reviewChoices, jobCounts, jobHistory, retryMode } from './avScrapeReview'
 
 describe('AV 候选及任务诊断', () => {
   it('管理员只预览可写文本，锁定值和自定义资源不变', () => {
@@ -44,5 +44,30 @@ describe('AV 任务记录筛选', () => {
     expect(result.counts.all).toBe(3)
     expect(result.batches[0].rows).toEqual([jobs[3]])
     expect(jobHistory(jobs, 'active', 'bb').batches).toEqual([])
+  })
+})
+
+describe('发行日期选择', () => {
+  it('已确认的日期任务移入已完成，部分成功仍保留在需关注', () => {
+    const rows = [{ state: '已确认', batch: 'a' }, { state: '部分成功', batch: 'b' }]
+    expect(jobHistory(rows, 'done', '').counts).toEqual({ all: 2, active: 0, attention: 1, done: 1 })
+  })
+  it('保留当前日期，合并相同日期的站点，缺日期的来源仍可补图', () => {
+    expect(dateOptions({ date: '2025-01-02', choices: [
+      { site: '甲', release_date: '2025-01-02' }, { site: '乙', release_date: '2025-01-03' },
+      { site: '乙', release_date: '2025-01-03' }, { site: '丙' },
+    ] })).toEqual([
+      { date: '2025-01-02', sources: ['当前日期', '甲'] },
+      { date: '2025-01-03', sources: ['乙'] },
+    ])
+  })
+  it('同一站点保留最新一次的候选，成功来源仍可使用', () => {
+    const fields = { choices: JSON.stringify([{ release_date: '2025-01-03', poster_url: '图一' }, { thumb_url: '图二' }]) }
+    const list = candidateImages([
+      { job_id: 3, site: '甲', result: '发行信息冲突', fields },
+      { job_id: 2, site: '甲', result: '发行信息冲突', fields },
+      { job_id: 1, site: '乙', result: '成功', fields: { poster_url: '图三' } },
+    ])
+    expect(list.map(x => [x.job_id, x.choice, x.fields.poster_url || x.fields.thumb_url])).toEqual([[3, 0, '图一'], [3, 1, '图二']])
   })
 })

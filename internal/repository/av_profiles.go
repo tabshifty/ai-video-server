@@ -109,6 +109,18 @@ func linkAVTx(ctx context.Context, tx pgx.Tx, video uuid.UUID, code string, id u
 
 // 首次确认候选时，将发行关联与内容更新一起提交，修订冲突不能留下空关联。
 func (r *VideoRepository) SaveAVSelection(ctx context.Context, video uuid.UUID, unbound, separate bool, p models.AVProfile) error {
+	return r.saveAVSelection(ctx, video, unbound, separate, p, 0)
+}
+
+// ConfirmAVDate 将人工核对结果和对应任务的日期选择一并保存。
+func (r *VideoRepository) ConfirmAVDate(ctx context.Context, video uuid.UUID, p models.AVProfile, job int64) error {
+	if job <= 0 {
+		return errors.New("请指定刮削任务")
+	}
+	return r.saveAVSelection(ctx, video, false, false, p, job)
+}
+
+func (r *VideoRepository) saveAVSelection(ctx context.Context, video uuid.UUID, unbound, separate bool, p models.AVProfile, job int64) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -129,6 +141,17 @@ func (r *VideoRepository) SaveAVSelection(ctx context.Context, video uuid.UUID, 
 			return errors.New("视频关联已变化，请重新核对")
 		}
 	}
+	if job > 0 {
+		tag, err := tx.Exec(ctx, `UPDATE av_snapshots s SET fields=s.fields || jsonb_build_object('confirmed_date',$3::text)
+ FROM av_jobs j WHERE s.profile_id=$1 AND s.job_id=$2 AND j.id=s.job_id AND j.profile_id=s.profile_id
+ AND j.state NOT IN ('等待','执行中') AND s.fields->>'conflict' LIKE '发行日期不一致%'`, p.ID, job, p.Fields["release_date"])
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errors.New("任务尚未结束或来源已变化，请刷新")
+		}
+	}
 	if err = saveAVContent(ctx, tx, p); err != nil {
 		return err
 	}
@@ -145,14 +168,14 @@ func (r *VideoRepository) AVProfile(ctx context.Context, video uuid.UUID) (model
 	if err != nil {
 		return p, err
 	}
-	rows, err := r.pool.Query(ctx, `SELECT site,result,captured_at,fields FROM av_snapshots WHERE profile_id=$1 ORDER BY job_id DESC,site`, p.ID)
+	rows, err := r.pool.Query(ctx, `SELECT job_id,site,result,captured_at,fields FROM av_snapshots WHERE profile_id=$1 ORDER BY job_id DESC,site`, p.ID)
 	if err != nil {
 		return p, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var item models.AVSnapshot
-		if err = rows.Scan(&item.Site, &item.Result, &item.At, &item.Fields); err != nil {
+		if err = rows.Scan(&item.JobID, &item.Site, &item.Result, &item.At, &item.Fields); err != nil {
 			return p, err
 		}
 		p.History = append(p.History, item)
@@ -226,7 +249,19 @@ func (r *VideoRepository) AVMediaKind(ctx context.Context, id, image uuid.UUID) 
 }
 
 func (r *VideoRepository) AVJobs(ctx context.Context) ([]models.AVJob, error) {
-	rows, err := r.pool.Query(ctx, `SELECT j.id,j.video_id,j.batch,j.mode,j.site,v.title,j.state,j.message FROM av_jobs j JOIN videos v ON v.id=j.video_id WHERE j.batch IN (SELECT batch FROM av_jobs GROUP BY batch ORDER BY max(id) DESC LIMIT 30) ORDER BY j.id DESC`)
+	// 纯日期冲突确认后不再提示待处理。混有其他问题时保留原任务结果。
+	rows, err := r.pool.Query(ctx, `SELECT j.id,j.video_id,j.batch,j.mode,j.site,v.title,
+ CASE WHEN j.state='待人工确认' AND d.only_dates AND d.confirmed IS NOT NULL THEN '已确认' ELSE j.state END,
+ j.message, CASE WHEN d.has_dates THEN COALESCE(d.confirmed,'待选择') ELSE '' END
+ FROM av_jobs j JOIN videos v ON v.id=j.video_id
+ LEFT JOIN LATERAL (
+ SELECT bool_or(s.fields->>'conflict' LIKE '发行日期不一致%') AS has_dates,
+ bool_and(COALESCE(s.fields->>'conflict','') LIKE '发行日期不一致%') AS only_dates,
+ max(s.fields->>'confirmed_date') AS confirmed
+ FROM av_snapshots s WHERE s.profile_id=j.profile_id AND s.job_id=j.id
+ ) d ON j.state NOT IN ('等待','执行中') AND EXISTS (
+ SELECT FROM av_bindings b WHERE b.video_id=j.video_id AND b.profile_id=j.profile_id)
+ WHERE j.batch IN (SELECT batch FROM av_jobs GROUP BY batch ORDER BY max(id) DESC LIMIT 30) ORDER BY j.id DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -234,7 +269,7 @@ func (r *VideoRepository) AVJobs(ctx context.Context) ([]models.AVJob, error) {
 	var out []models.AVJob
 	for rows.Next() {
 		var j models.AVJob
-		if err = rows.Scan(&j.ID, &j.Video, &j.Batch, &j.Mode, &j.Site, &j.Title, &j.State, &j.Message); err != nil {
+		if err = rows.Scan(&j.ID, &j.Video, &j.Batch, &j.Mode, &j.Site, &j.Title, &j.State, &j.Message, &j.DateReview); err != nil {
 			return nil, err
 		}
 		out = append(out, j)

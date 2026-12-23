@@ -38,6 +38,7 @@ type AVProfile struct {
 }
 
 type AVSnapshot struct {
+	JobID  int64             `json:"job_id,omitempty"`
 	Site   string            `json:"site"`
 	Result string            `json:"result"`
 	At     time.Time         `json:"at"`
@@ -45,14 +46,15 @@ type AVSnapshot struct {
 }
 
 type AVJob struct {
-	Profile *uuid.UUID `json:"-"`
-	ID      int64      `json:"id"`
-	Video   uuid.UUID  `json:"video"`
-	Attempt uuid.UUID  `json:"-"`
-	Batch   uuid.UUID  `json:"batch"`
-	Mode    string     `json:"mode"`
-	Site    string     `json:"site"`
-	Title   string     `json:"title"`
-	State   string     `json:"state"`
-	Message string     `json:"message"`
+	DateReview string     `json:"date_review,omitempty"`
+	Profile    *uuid.UUID `json:"-"`
+	ID         int64      `json:"id"`
+	Video      uuid.UUID  `json:"video"`
+	Attempt    uuid.UUID  `json:"-"`
+	Batch      uuid.UUID  `json:"batch"`
+	Mode       string     `json:"mode"`
+	Site       string     `json:"site"`
+	Title      string     `json:"title"`
+	State      string     `json:"state"`
+	Message    string     `json:"message"`
 }

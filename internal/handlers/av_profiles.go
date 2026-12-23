@@ -3,6 +3,7 @@ package handlers
 import (
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -116,6 +117,24 @@ func (a *API) AVProfile(c *gin.Context) {
 		return
 	}
 	if c.Request.Method == "GET" {
+		if q := c.Query("review_job"); q != "" {
+			job, err := strconv.ParseInt(q, 10, 64)
+			if err != nil || job <= 0 {
+				bad(c, "无效任务")
+				return
+			}
+			options := a.scrapeSvc.AVDateChoices(p, job)
+			if len(options) == 0 {
+				bad(c, "当前发行没有该任务的日期候选，请刷新资料")
+				return
+			}
+			ok(c, gin.H{
+				"profile": p.ID, "revision": p.Revision, "code": services.AVLookupCode(p, name),
+				"date": p.Fields["release_date"], "locked": p.Locks["release_date"],
+				"versions": len(p.Versions), "choices": options,
+			})
+			return
+		}
 		code := p.Code
 		if code == "" {
 			code = services.RecognizeAVCode(name)
@@ -145,6 +164,9 @@ func (a *API) AVProfile(c *gin.Context) {
 	}
 	var in struct {
 		Action, Code, Field, Site, Name, MediaKey string
+		JobID                                     int64 `json:"job_id"`
+		Date                                      string
+		Choice                                    int
 		SelectionKey                              string `json:"selection_key"`
 		TargetRevision                            int64  `json:"target_revision"`
 		Target, From, Profile                     uuid.UUID
@@ -202,6 +224,14 @@ func (a *API) AVProfile(c *gin.Context) {
 		p.Sources = map[string]string{}
 	}
 	switch in.Action {
+	case "confirm_date":
+		warning, err := a.scrapeSvc.ConfirmAVDate(ctx, a.repo, id, p, in.JobID, in.Date, in.Site, in.Index)
+		if err != nil {
+			bad(c, err.Error())
+			return
+		}
+		ok(c, gin.H{"warning": warning})
+		return
 	case "aggregate":
 		p.Orders = in.Orders
 		p.Locks = in.Locks
@@ -249,7 +279,12 @@ func (a *API) AVProfile(c *gin.Context) {
 		ok(c, gin.H{"text": out})
 		return
 	case "download":
-		added, e := a.scrapeSvc.AVProfileMedia(ctx, p, in.Site, in.Field, in.Index, in.Crop, in.MediaKey)
+		var added []models.AVArtwork
+		if in.JobID > 0 {
+			added, e = a.scrapeSvc.AVChoiceMedia(ctx, p, in.JobID, in.Site, in.Choice, in.Field, in.Index, in.Crop, in.MediaKey)
+		} else {
+			added, e = a.scrapeSvc.AVProfileMedia(ctx, p, in.Site, in.Field, in.Index, in.Crop, in.MediaKey)
+		}
 		if e != nil {
 			if in.Field == "trailer_url" {
 				bad(c, "预告片缓存失败，仅支持不超过 64 MiB 的 MP4 直链，请检查来源及代理")
