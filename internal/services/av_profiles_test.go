@@ -3,6 +3,8 @@ package services
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -220,6 +222,35 @@ func TestAVCloudProfileJob(t *testing.T) {
 	if translator.calls != 1 {
 		t.Fatal("未命中译文缓存")
 	}
+	// 同一份简介依次遇到超时、重试失败和校验失败，任何一次失败都不能写入缓存。
+	for _, tc := range []struct{ name, want string }{
+		{"超时", "超时"}, {"重试时服务不可用", "HTTP 503"}, {"译文残留假名", "校验"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				calls++
+				if tc.name == "超时" {
+					time.Sleep(100 * time.Millisecond)
+				} else if calls == 2 && tc.name == "重试时服务不可用" {
+					http.Error(w, "private-content", 503)
+					return
+				}
+				w.Write([]byte(`{"choices":[{"message":{"content":"冬の旅"}}]}`))
+			}))
+			defer server.Close()
+			timeout := 2 * time.Second
+			if tc.name == "超时" {
+				timeout = 30 * time.Millisecond
+			}
+			svc.ConfigureContentTranslation(TranslationConfig{APIURL: server.URL, Timeout: timeout})
+			_, err := svc.AVTranslate(ctx, r, "overview", "冬の旅")
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "private-content") || strings.Contains(err.Error(), server.URL) {
+				t.Fatalf("未正确说明翻译错误 %v", err)
+			}
+		})
+	}
+	svc.textTranslator = translator
 	// 旧影片地区即便默认为日本，显式补抓也只处理明确的 FC2，不改变原分类。
 	f.ID = "56789"
 	f.Name = "FC2-PPV-1234567.mp4"

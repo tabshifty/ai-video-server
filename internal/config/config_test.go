@@ -127,6 +127,16 @@ func TestLoadFallsBackToBaseURLForJavDBSiteURL(t *testing.T) {
 	}
 }
 
+func TestTranslationDefaultTimeouts(t *testing.T) {
+	setRequiredEnv(t)
+	t.Setenv("TRANSLATION_TIMEOUT_SECONDS", "")
+	t.Setenv("TRANSLATION_LONG_TIMEOUT_SECONDS", "")
+	cfg, err := Load()
+	if err != nil || cfg.TranslationTimeout != 15*time.Second || cfg.TranslationLongTimeout != 120*time.Second {
+		t.Fatalf("翻译超时配置不正确，常规 %v，长文本 %v，错误 %v", cfg.TranslationTimeout, cfg.TranslationLongTimeout, err)
+	}
+}
+
 func TestLoadIncludesTranslationConfig(t *testing.T) {
 	setRequiredEnv(t)
 	t.Setenv("TRANSLATION_API_URL", "http://127.0.0.1:9000/v1")

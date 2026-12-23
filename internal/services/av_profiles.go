@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -477,13 +478,16 @@ func (s *ScraperService) AVTranslate(ctx context.Context, r *repository.VideoRep
 		if field == "overview" {
 			title, desc = "", value
 		}
+		start := time.Now()
 		result, e := s.textTranslator.TranslateScrapeContent(ctx, title, desc, actors...)
 		out := result.Title
 		if field == "overview" {
 			out = result.Description
 		}
 		if e != nil || strings.TrimSpace(out) == "" {
-			return "", errors.New("翻译失败，保留已有内容")
+			reason := translationFailureMessage(e)
+			slog.WarnContext(ctx, "AV 资料翻译失败", "field", field, "chars", utf8.RuneCountInString(value), "elapsed_ms", time.Since(start).Milliseconds(), "reason", reason)
+			return "", errors.New(reason + "。已保留原文。")
 		}
 		return out, nil
 	})

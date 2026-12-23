@@ -1,5 +1,17 @@
 # plan.md
 
+## 2026-12-23 20:21 +0800 完成 AV 长简介翻译修复与验证
+- 提交 internal/config、internal/services 翻译实现与测试、管理端 AVProfile.vue、.env.example、deploy/docker-compose.telegram.yml、CONTEXT.md 和 plan.md，排除原有 docs/examples/。Go 全量、vet、隔离 PostgreSQL 定向竞态、管理端 1048 项测试、构建和差异检查通过。构建仍有大分块提示，临时数据库已关闭。部署时同步更新家用机显式长文本时限。
+
+## 2026-12-23 20:20 +0800 补充翻译失败原因并延长等待
+- internal/services 保留重试错误，向管理员显示超时、取消、服务状态、解析和校验等原因，失败日志仅记录字段、字数、耗时和分类说明。internal/config、.env.example、deploy/docker-compose.telegram.yml 的长文本默认值改为 120 秒。admin-web/src/components/AVProfile.vue 翻译等待 150 秒并防重复和迟到覆盖。隔离数据库、配置与翻译定向用例通过，待全量验证。
+
+## 2026-12-23 20:19 +0800 复现长简介翻译超时与错误信息丢失
+- 在部署机用当前已保存的 557 字简介只读复测，120 秒预算下 45.1 秒通过，不写回资料。临时数据库与 internal/config、internal/services 测试确认默认 30 秒，超时、重试 HTTP 503、校验失败都会被统一为笼统错误。待修改配置、翻译异常和管理端等待逻辑。
+
+## 2026-12-23 20:17 +0800 规划长简介翻译超时修复
+- 部署机 20:11:34 资料请求耗时 30.008 秒，翻译模型日志有取消记录。计划在 internal/config、internal/services、admin-web 资料页和配置示例延长长文本预算并区分错误，验证真实 557 字简介、Go 回归与管理端构建，更新部署机长文本配置。
+
 ## 2026-12-23 16:42 +0800 完成 AV 竖图定位及 TV 双布局封面
 - 仅提交 internal/services、handlers、models、repository 的封面实现与回归、TV 0.1.160 代码与测试、docs/AV合集与电视片库.md、CONTEXT.md、plan.md。排除已有 docs/examples/。Go 全量、vet、定向竞态、隔离 PostgreSQL 与 13 张样本的接口回放通过，检查了全高、原图一致性、跨视频拒绝和缓存不可写回退。TV 561 项单测和双架构 Debug 构建通过。临时库已关闭，临时样本已清理。未连接真机，未部署或改写线上资料，本机无 golangci-lint。
 

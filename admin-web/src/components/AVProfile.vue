@@ -10,6 +10,7 @@ import { AV_SITE_OPTIONS } from '../views/avManualScrape.helpers'
 const props = defineProps({ id: String, saving: Boolean, basicDirty: Boolean })
 const emit = defineEmits(['actors-updated', 'actor-updating', 'manual-scrape'])
 const actorUpdating = ref(false)
+const translating = ref('')
 const endpoint = '/admin/av-scrape/profiles/' + props.id
 const data = ref({}),
   draft = ref({}),
@@ -136,7 +137,7 @@ function send(action, args = {}) {
   return request.post(
     endpoint,
     { action, profile: current.value.id, revision: current.value.revision, ...args },
-    { timeout: 90000 },
+    { timeout: action === 'translate' ? 150000 : 90000 },
   )
 }
 const fieldsChanged = computed(() => Object.keys(labels).some(key =>
@@ -189,12 +190,29 @@ async function aggregate() {
   }
 }
 async function translate(field) {
+  if (translating.value) return
+  const seq = requestNumber
+  const source = current.value.fields[field]
+  const draftText = draft.value.fields[field]
+  translating.value = field
   try {
     const { text } = await send('translate', { field })
-    await ElMessageBox.confirm('原文　' + current.value.fields[field] + '\n译文　' + text, '采用中文译文？')
-    take(field, text, '手动')
+    if (seq !== requestNumber) return
+    if (draft.value.locks[field] || draft.value.fields[field] !== draftText) {
+      ElMessage.warning('翻译期间字段已修改或锁定，已保留当前内容')
+      return
+    }
+    await ElMessageBox.confirm('原文　' + source + '\n译文　' + text, '采用中文译文？')
+    if (seq === requestNumber) take(field, text, '手动')
   } catch (e) {
-    if (e instanceof Error) ElMessage.error(e.message)
+    if (seq !== requestNumber || !(e instanceof Error)) return
+    if (e.code === 'ECONNABORTED' || e.code === 'ETIMEDOUT') {
+      ElMessage.error('等待翻译结果超时，请稍后重试。已保留原文。')
+    } else {
+      ElMessage.error(e.message)
+    }
+  } finally {
+    translating.value = ''
   }
 }
 </script>
@@ -262,7 +280,8 @@ async function translate(field) {
             <div class="actions">
               <el-button link @click="delete draft.orders[key]">恢复默认</el-button>
               <el-button v-if="['title', 'overview'].includes(key)" link type="primary"
-                :disabled="draft.locks[key] || !current.fields?.[key]" @click="translate(key)">翻译已保存原文</el-button>
+                :loading="translating === key" :disabled="!!translating || draft.locks[key] || !current.fields?.[key]"
+                @click="translate(key)">{{ translating === key ? '正在翻译…' : '翻译已保存原文' }}</el-button>
             </div>
             <div v-for="h in latest" :key="h.site" class="source">
               <el-button link type="primary" :disabled="draft.locks[key] || !h.fields?.[key]"
