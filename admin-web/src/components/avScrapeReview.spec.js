@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { candidateDraft, reviewChoices, jobCounts, retryMode } from './avScrapeReview'
+import { candidateDraft, reviewChoices, jobCounts, jobHistory, retryMode } from './avScrapeReview'
 
 describe('AV 候选及任务诊断', () => {
   it('管理员只预览可写文本，锁定值和自定义资源不变', () => {
@@ -18,5 +18,31 @@ describe('AV 候选及任务诊断', () => {
     expect(retryMode('preview_retry')).toBe('preview_retry')
     expect(retryMode('refresh')).toBe('retry')
     expect(retryMode('fc2_missing')).toBe('fc2_missing')
+  })
+})
+
+describe('AV 任务记录筛选', () => {
+  const jobs = [
+    { batch: 'aa12', state: '等待', title: '影片 A' },
+    { batch: 'bb34', state: '跳过', title: '影片 B' },
+    { batch: 'aa12', state: '部分成功', title: '影片 C' },
+    { batch: 'aa12', state: '成功', title: '影片 D' },
+    { batch: 'cc56', state: '待人工确认', title: '影片 E' },
+    { batch: 'dd78', state: '执行中', title: '影片 F' },
+  ]
+  it('按接口顺序合并批次，统计每个状态组并隐藏没有匹配的批次', () => {
+    const { counts, batches } = jobHistory(jobs, 'attention', '')
+    expect(counts).toEqual({ all: 6, active: 2, attention: 2, done: 2 })
+    expect(batches.map(batch => batch.id)).toEqual(['aa12', 'cc56'])
+    expect(batches[0]).toEqual({ id: 'aa12', total: 3, ended: 2, rows: [jobs[2]] })
+  })
+  it('片名和批次搜索不区分大小写，进度始终属于整批', () => {
+    expect(jobHistory(jobs, 'all', ' 影片 a ').batches[0]).toEqual({
+      id: 'aa12', total: 3, ended: 2, rows: [jobs[0]],
+    })
+    const result = jobHistory(jobs, 'done', 'AA12')
+    expect(result.counts.all).toBe(3)
+    expect(result.batches[0].rows).toEqual([jobs[3]])
+    expect(jobHistory(jobs, 'active', 'bb').batches).toEqual([])
   })
 })

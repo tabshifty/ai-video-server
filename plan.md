@@ -1,5 +1,14 @@
 # plan.md
 
+## 2026-12-24 00:44 +0800 完成 AV 刮削任务抽屉排版与交互验证
+- 调整 admin-web/src/components/AVJobs.vue、AVJobRow.vue 的批次标题、窄屏间距、等待状态和计划滚动区，更新 CONTEXT.md。管理端 1050 项测试和生产构建通过，仍有既有大分块提示。Chrome 模拟接口验证 320、375、768、1440 像素视口及深浅主题、批次折叠、筛选、详情、单片站点选择、预览重试与批量取消，未提交真实任务。
+
+## 2026-12-24 00:40 +0800 拆分 AV 任务提交区和记录列表
+- 更新 admin-web/src/components/AVJobs.vue、AVJobRow.vue、avScrapeReview.js 及其测试，按模式显示站点和说明，按批次汇总进度，增加状态筛选、搜索和可展开的来源结果。已启动本地开发服务，待用模拟任务检查交互和布局。
+
+## 2026-12-24 00:37 +0800 整理视频管理的 AV 刮削任务抽屉
+- 计划调整 admin-web/src/components/AVJobs.vue 及相关展示逻辑与测试，分离任务提交、记录筛选和来源详情。保留批量与单片入口、提交确认和重试范围。已检查现有接口与状态，待执行管理端测试、构建和宽窄屏交互验证。
+
 ## 2026-12-23 20:21 +0800 完成 AV 长简介翻译修复与验证
 - 提交 internal/config、internal/services 翻译实现与测试、管理端 AVProfile.vue、.env.example、deploy/docker-compose.telegram.yml、CONTEXT.md 和 plan.md，排除原有 docs/examples/。Go 全量、vet、隔离 PostgreSQL 定向竞态、管理端 1048 项测试、构建和差异检查通过。构建仍有大分块提示，临时数据库已关闭。部署时同步更新家用机显式长文本时限。
 
