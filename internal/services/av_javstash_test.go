@@ -68,3 +68,32 @@ func TestJavStashFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestJavStashFC2(t *testing.T) {
+	t.Setenv("JAVSTASH_API_KEY", "test-only")
+	s := NewScraperService(nil, "", "", "", "", 0)
+	ctx := context.Background()
+	plan, err := s.resolveAVSearchPlan(ctx, "FC2-402422", AVPreviewOptions{})
+	if err != nil || len(plan.Sources) == 0 || plan.Sources[len(plan.Sources)-1] != "javstash" {
+		t.Errorf("默认顺序 %v %v", plan.Sources, err)
+	}
+	calls := 0
+	s.avHTTPClient.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		b, _ := io.ReadAll(r.Body)
+		if !strings.Contains(string(b), `"term":"FC2-PPV-402422"`) {
+			t.Fatal("请求未使用完整商品号")
+		}
+		body := `{"data":{"searchScene":[{"code":"FC2-PPV-0402422"},{"code":"FC2-PPV-402423"},{"id":"0a1cd032-1760-4131-a8f3-d9bf9f6befc3","code":"FC2-PPV-402422","title":"测试片名"}]}}`
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	for _, code := range []string{"FC2-402422", "FC2-PPV-402422"} {
+		scan := s.readAVSite(ctx, code, "javstash")
+		if len(scan.hits) != 1 || scan.hits[0].Code != "FC2-PPV-402422" {
+			t.Errorf("未精确匹配 %s %v", code, scan.snapshot.Result)
+		}
+	}
+	if calls != 2 {
+		t.Errorf("请求数 %d", calls)
+	}
+}

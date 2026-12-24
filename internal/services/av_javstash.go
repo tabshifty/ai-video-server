@@ -136,7 +136,12 @@ func (d javStashScene) stashCandidate(site, base string) (avScrapeCandidate, err
 }
 
 func (c *javStashCrawler) SearchCandidates(ctx context.Context, run *avScrapeRunContext, query string, limit int) ([]avScrapeCandidate, error) {
-	if !avCatalogNumber.MatchString(query) {
+	if m := avFC2Number.FindStringSubmatch(query); m != nil {
+		if strings.Trim(m[2], "0") == "" {
+			return nil, nil
+		}
+		query = "FC2-PPV-" + m[2]
+	} else if !avCatalogNumber.MatchString(query) {
 		return nil, nil
 	}
 	if run != nil {

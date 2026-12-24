@@ -2699,7 +2699,7 @@ func selectBestOverview(candidates []avScrapeCandidate) (string, string) {
 		if overview == "" || isLikelyGenericOverview(overview) {
 			continue
 		}
-		if candidate.Source == "javstash" {
+		if candidate.Source == "javstash" && fc2GroupKey(candidate.Code) == "" {
 			return overview, candidate.Source
 		}
 		score := minInt(len([]rune(overview)), 220)
@@ -2747,7 +2747,7 @@ func mergeBestActors(candidates []avScrapeCandidate) ([]string, string) {
 	baseScore := -1
 	for _, candidate := range candidates {
 		filtered := filterActorNames(candidate.Actors)
-		if candidate.Source == "javstash" && len(filtered) > 0 {
+		if candidate.Source == "javstash" && fc2GroupKey(candidate.Code) == "" && len(filtered) > 0 {
 			base, baseSource = filtered, candidate.Source
 			break
 		}

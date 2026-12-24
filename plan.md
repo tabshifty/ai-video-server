@@ -1,5 +1,14 @@
 # plan.md
 
+## 2026-12-24 23:33 +0800 FC2 补充 JAVStash
+- 完成 internal/services 的 FC2 查询归一、同号过滤回归、补抓及默认策略，更新 CONTEXT.md。定向测试、全量 Go 测试、vet 和差异检查通过。仅部署以上变更与 plan.md，不含 115 批量下载和 docs/examples/，待线上只读复测。
+
+## 2026-12-24 23:32 +0800 FC2 补充 JAVStash
+- internal/services/av_javstash_test.go 复现两种 FC2 格式均未发起请求且默认列表缺失，待校验前导零、错号与缺项补抓。
+
+## 2026-12-24 23:30 +0800 FC2 补充 JAVStash
+- 部署机 32 个库内编号全称与纯数字均无匹配，JAVStash 站内 8 个对照均命中。计划在 internal/services 接入完整前缀、严格同号、默认末位与缺项补抓，回归后隔离部署，不带入未发布的 115 改动。
+
 ## 2026-12-24 22:34 +0800 完成 MP4 剪辑帧数校验修复
 - 仅提交 internal/services/compression.go、internal/services/compression_test.go、pkg/ffmpeg/check.go、CONTEXT.md 和 plan.md。保留未跟踪的 docs/examples/。
 - go test ./... -count=1、go vet ./...、相关包定向竞态测试、格式及差异检查通过，未安装 golangci-lint。真实片源复核通过，部署机临时测试文件已清理。
