@@ -172,6 +172,21 @@ func TestTVAVCardsPostgres(t *testing.T) {
 	if card := fetch(user, models.TVAVFilter{}, 0)[0]; card.PosterURL != wantWide+"?variant=portrait-v2" || card.BackdropURL != wantWide {
 		t.Fatalf("已有横图按需生成竖版 %+v", card)
 	}
+	exec(`UPDATE videos SET metadata='{"site_category":"western"}' WHERE id=$1`, id)
+	if card := fetch(user, models.TVAVFilter{}, 0)[0]; card.PosterURL != wantWide || card.BackdropURL != wantWide {
+		t.Fatalf("欧美单张横图应完整显示 %+v", card)
+	}
+	exec(`UPDATE videos SET metadata=NULL WHERE id=$1`, id)
+	exec(`UPDATE av_profiles SET code='TPDB:example'`)
+	cards, n, err = repo.TVAVCards(ctx, user, models.TVAVFilter{CollectionID: &b}, 20, 0)
+	if err != nil || n != 1 || cards[0].PosterURL != wantWide || cards[0].BackdropURL != wantWide {
+		t.Fatalf("合集成员应按绑定的欧美资料保留横图 %+v %v", cards, err)
+	}
+	exec(`UPDATE videos SET thumbnail_path='local.jpg',metadata='{"poster_original_file_path":"original.jpg","poster_variant":"cropped"}' WHERE id=$1`, id)
+	wantLocal := "/api/v1/videos/" + id.String() + "/thumbnail?variant=original"
+	if card := fetch(user, models.TVAVFilter{}, 0)[0]; card.PosterURL != wantLocal || card.BackdropURL != wantLocal {
+		t.Fatalf("欧美旧自动裁图应改用完整原图 %+v", card)
+	}
 	exec("UPDATE av_collections SET active=false")
 	_, n, err = repo.TVAVCards(ctx, user, models.TVAVFilter{CollectionID: &b}, 20, 0)
 	if err != nil || n != 0 {
@@ -204,12 +219,34 @@ func TestTVAVLegacyCovers(t *testing.T) {
 		{"不把剧照当横图", []models.AVArtwork{main, {ID: uuid.New(), Kind: "still"}}, original, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if p, w := tvAVCovers(id, "", cover, tc.arts, false); p != tc.portrait || w != tc.landscape {
+			if p, w := tvAVCovers(id, "", cover, tc.arts, tvAVCoverOptions{}); p != tc.portrait || w != tc.landscape {
 				t.Fatal(p, w)
 			}
 		})
 	}
-	if p, w := tvAVCovers(id, "local.jpg", cover, []models.AVArtwork{wide, main}, true); p != "/api/v1/videos/"+id.String()+"/thumbnail" || w != p+"?variant=original" {
+	if p, w := tvAVCovers(id, "local.jpg", cover, []models.AVArtwork{wide, main}, tvAVCoverOptions{hasOriginal: true}); p != "/api/v1/videos/"+id.String()+"/thumbnail" || w != p+"?variant=original" {
 		t.Fatal("旧刮削缩略图与原图", p, w)
+	}
+}
+
+func TestTVAVWesternCovers(t *testing.T) {
+	id := uuid.New()
+	for _, site := range []string{"stashdb", "theporndb"} {
+		t.Run(site, func(t *testing.T) {
+			wide := models.AVArtwork{ID: uuid.New(), Kind: "cover", Site: site, Width: 1280, Height: 720}
+			portrait := models.AVArtwork{ID: uuid.New(), Kind: "poster", Site: site, Width: 480, Height: 720}
+			wantWide := avPosterURL(id, "", wide.ID.String())
+			wantPortrait := avPosterURL(id, "", portrait.ID.String())
+			if p, w := tvAVCovers(id, "", wide.ID.String(), []models.AVArtwork{wide}, tvAVCoverOptions{}); p != wantWide || w != wantWide {
+				t.Fatalf("不应从单张横图裁出竖图 %s %s", p, w)
+			}
+			if p, w := tvAVCovers(id, "", portrait.ID.String(), []models.AVArtwork{wide, portrait}, tvAVCoverOptions{}); p != wantPortrait || w != wantWide {
+				t.Fatalf("已选竖图不能被同高横图覆盖 %s %s", p, w)
+			}
+			portrait.OriginalID = wide.ID.String()
+			if p, w := tvAVCovers(id, "", wide.ID.String(), []models.AVArtwork{wide, portrait}, tvAVCoverOptions{}); p != wantPortrait || w != wantWide {
+				t.Fatalf("应保留明确配对的竖图 %s %s", p, w)
+			}
+		})
 	}
 }

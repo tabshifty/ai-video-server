@@ -60,7 +60,7 @@ func (r *VideoRepository) AVCollections(ctx context.Context, tv bool, q, active 
 		} else if vid != nil {
 			c.PosterURL = avPosterURL(*vid, thumb, cover)
 			if tv {
-				if _, wide := tvAVCovers(*vid, thumb, cover, artwork, hasOriginal); wide != "" {
+				if _, wide := tvAVCovers(*vid, thumb, cover, artwork, tvAVCoverOptions{hasOriginal: hasOriginal}); wide != "" {
 					c.PosterURL = wide
 				}
 			}

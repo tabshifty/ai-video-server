@@ -317,6 +317,10 @@ internal fun AvTile(
     var focused by remember { mutableStateOf(false) }
     val shape = AppChrome.SurfaceShape
     var showInfo by remember(item.id) { mutableStateOf(false) }
+    // 仅有完整封面时先预留横图空间，再按实际加载的图片（包括备用图）调整。
+    var wide by remember(item.id, item.poster, item.backdrop, baseUrl) {
+        mutableStateOf(item.backdrop != null && item.coverFor(compact = false) == item.backdrop)
+    }
     val trigger = remember(item.id) { FocusRequester() }
     var pressing by remember { mutableStateOf(false) }
     var longPress by remember { mutableStateOf(false) }
@@ -372,7 +376,8 @@ internal fun AvTile(
             }
             return@Row
         }
-        AvPoster(item, baseUrl, token)
+        AvPoster(item, baseUrl, token, modifier = Modifier.fillMaxWidth(if (wide) .5f else .33f),
+            showFooter = wide, onAspect = { wide = it })
         Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.SpaceBetween) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -402,16 +407,13 @@ internal fun AvTile(
                         fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
                 Spacer(Modifier.weight(1f))
-                if (item.date.isNotBlank()) {
-                    Icon(Icons.Default.DateRange, "发售日期", Modifier.size(14.dp), tint = AppChrome.TextMuted)
-                    Text(item.date, color = AppChrome.TextMuted, fontSize = 12.sp, maxLines = 1)
-                }
+                if (!wide) AvReleaseDate(item.date)
             }
         }
     }
     // 浮层跟随网格的影片键，取消收藏导致卡片移除时，由片库恢复相邻项焦点。
     if (showInfo) {
-        AvInfoDialog(item, baseUrl, token, play = {
+        AvInfoDialog(item, baseUrl, token, wide, onAspect = { wide = it }, play = {
             showInfo = false
             play()
         }, save = save, dismiss = {
@@ -422,8 +424,15 @@ internal fun AvTile(
 }
 
 @Composable
+private fun AvReleaseDate(date: String) {
+    if (date.isBlank()) return
+    Icon(Icons.Default.DateRange, "发售日期", Modifier.size(14.dp), tint = AppChrome.TextMuted)
+    Text(date, color = AppChrome.TextMuted, fontSize = 12.sp, maxLines = 1)
+}
+
+@Composable
 private fun AvInfoDialog(
-    item: TvAvCard, baseUrl: String, token: String,
+    item: TvAvCard, baseUrl: String, token: String, wide: Boolean, onAspect: (Boolean) -> Unit,
     play: () -> Unit, save: () -> Unit, dismiss: () -> Unit,
 ) {
     val density = LocalDensity.current
@@ -440,7 +449,7 @@ private fun AvInfoDialog(
             val saveFocus = remember { FocusRequester() }
             LaunchedTvInitialFocus(item.id) { playFocus.tryRequestFocus() }
 
-            Column(Modifier.width(710.dp).onPreviewKeyEvent { event ->
+            Column(Modifier.width(if (wide) 800.dp else 710.dp).onPreviewKeyEvent { event ->
                 // 阅读时保留当前操作焦点。到达首尾也消费方向键，避免切换到其他控件。
                 when (event.key) {
                     Key.DirectionUp -> if (event.type == KeyEventType.KeyDown) scroll.dispatchRawDelta(-step)
@@ -455,7 +464,8 @@ private fun AvInfoDialog(
                     .background(AppChrome.SurfaceMuted.copy(alpha = 1f), AppChrome.SurfaceShape)
                     .border(1.dp, AppChrome.Divider, AppChrome.SurfaceShape).padding(24.dp),
                     horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                    AvPoster(item, baseUrl, token, modifier = Modifier.fillMaxWidth(.35f).clip(AppChrome.ChipShape))
+                    AvPoster(item, baseUrl, token, onAspect = onAspect,
+                        modifier = Modifier.fillMaxWidth(if (wide) .43f else .35f).clip(AppChrome.ChipShape))
                     Column(Modifier.weight(1f).fillMaxHeight()) {
                         AvInfoHeader(item, dismiss)
                         Box(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll)) {
@@ -526,7 +536,8 @@ private fun AvInfoIcon(icon: ImageVector, label: String, enabled: Boolean = true
 @Composable
 private fun AvPoster(
     item: TvAvCard, baseUrl: String, token: String, compact: Boolean = false,
-    modifier: Modifier = Modifier.fillMaxWidth(if (compact) 1f else .33f),
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    showFooter: Boolean = false, onAspect: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val preferred = item.coverFor(compact)
@@ -544,12 +555,30 @@ private fun AvPoster(
         }.build()
     }
     Box(modifier.fillMaxHeight().background(AppChrome.TextSubtle.copy(alpha = .16f))) {
-        if (request == null) EmptyPoster()
-        else SubcomposeAsyncImage(model = request, contentDescription = null, modifier = Modifier.fillMaxSize(),
-            contentScale = ContentScale.Fit,
-            onError = { if (!retry && alternate != null) retry = true },
-            error = { EmptyPoster() })
-        if (item.duration > 0) Text(formatTvLongFormTime(item.duration * 1000L),
+        val footer = showFooter && (item.date.isNotBlank() || item.duration > 0)
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                if (request == null) EmptyPoster()
+                else SubcomposeAsyncImage(model = request, contentDescription = null, modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Fit,
+                    onSuccess = {
+                        val image = it.result.drawable
+                        if (image.intrinsicWidth > 0 && image.intrinsicHeight > 0) {
+                            onAspect(image.intrinsicWidth > image.intrinsicHeight)
+                        }
+                    },
+                    onError = { if (!retry && alternate != null) retry = true },
+                    error = { EmptyPoster() })
+            }
+            if (footer) Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                AvReleaseDate(item.date)
+                Spacer(Modifier.weight(1f))
+                if (item.duration > 0) Text(formatTvLongFormTime(item.duration * 1000L),
+                    fontSize = 12.sp, color = AppChrome.TextSecondary, maxLines = 1)
+            }
+        }
+        if (!footer && item.duration > 0) Text(formatTvLongFormTime(item.duration * 1000L),
             modifier = Modifier.align(Alignment.BottomEnd).padding(9.dp)
                 .background(Color.Black.copy(alpha = .72f), AppChrome.ChipShape).padding(horizontal = 6.dp),
             fontSize = 12.sp, color = Color.White)
