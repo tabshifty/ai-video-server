@@ -14,12 +14,14 @@ import (
 
 	"video-server/internal/cloud"
 	"video-server/internal/repository"
+	"video-server/internal/services"
 )
 
 func TestTVViewerHTTP(t *testing.T) {
 	db := tvHTTPTestPool(t)
 	ctx := context.Background()
 	api := &API{repo: repository.NewVideoRepository(db)}
+	api.appSvc = services.NewAppService(api.repo)
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -37,6 +39,7 @@ func TestTVViewerHTTP(t *testing.T) {
 			c.Set("auth_user_id", u)
 		}
 	})
+	r.GET("/videos/:id", api.VideoDetail)
 	r.GET("/shows", api.viewerCatalog)
 	r.GET("/shows/:id", api.viewerDetail)
 	r.POST("/shows/:id/favorite", api.viewerFavorite)
@@ -77,6 +80,13 @@ func TestTVViewerHTTP(t *testing.T) {
 	var show repository.ViewerSeries
 	call(owner, "GET", path, nil, 0, &show)
 	ep := show.Episodes[0]
+	var playback struct {
+		PlayURL string `json:"play_url"`
+	}
+	call(owner, "GET", "/videos/"+ep.VideoID.String(), nil, 0, &playback)
+	if playback.PlayURL != "/api/v1/videos/"+ep.VideoID.String()+"/cloud/index.m3u8" {
+		t.Fatal("电视剧未复用鉴权云播放路径")
+	}
 	call(owner, "POST", path+"/start", gin.H{"episode_id": ep.ID, "video_id": uuid.New()}, 404, nil)
 	var started struct{ Session uuid.UUID }
 	call(owner, "POST", path+"/start", gin.H{"episode_id": ep.ID, "video_id": ep.VideoID}, 0, &started)

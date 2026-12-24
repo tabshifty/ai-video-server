@@ -449,6 +449,7 @@ private fun LongFormContent(
                     hasCurrentPlaybackSnapshot = resumedFromHistoryVideoId == detail.id,
                 ),
                 tvSeekStepSeconds = uiState.tvSeekStepSeconds,
+                episodeStartMs = historyMs.takeIf { series != null && resumedFromHistoryVideoId != detail.id },
                 seekPositionMs = media3SeekPositionMs,
                 seekRequestKey = media3SeekRequestKey,
                 outputSurface = playbackRoute.outputSurface,

@@ -68,7 +68,8 @@ internal fun TvSeriesPlayerScreen(
         val loaded = model.store.detail(account, seriesId).getOrNull()
         ensureActive()
         val ep = loaded?.episodes?.find { it.playable && it.videoId == video }
-        if (loaded != null) series = loaded
+        if (loaded != null && loaded.episodes.any { it.playable }) series = loaded
+        else if (loaded != null) series = null
         val opened = ep?.let { model.store.open(account, seriesId, it).getOrNull() }
         ensureActive()
         session = opened
@@ -101,7 +102,9 @@ internal fun TvSeriesPlayerScreen(
                     val seasons = remember(show, current, opened) {
                         show.episodeOptions(if (current != null && opened != null) opened.current(current) else current)
                     }
-                    var selected by remember { mutableIntStateOf(current?.season ?: seasons.first().number) }
+                    var selected by remember {
+                        mutableIntStateOf(current?.season ?: seasons.first { s -> s.episodes.any { it.playable } }.number)
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         TvActionButton(if (autoplay) "自动连播 · 开" else "自动连播 · 关", {
                             autoplay = !autoplay

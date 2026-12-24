@@ -126,6 +126,7 @@ internal fun TvLongFormMedia3Player(
     shouldPlay: Boolean,
     initialPositionMs: Long,
     tvSeekStepSeconds: Int,
+    episodeStartMs: Long? = null,
     seekPositionMs: Long? = null,
     seekRequestKey: Int = 0,
     outputSurface: TvPlaybackOutputSurface = TvPlaybackOutputSurface.TEXTURE_VIEW,
@@ -342,7 +343,11 @@ internal fun TvLongFormMedia3Player(
                 )
                 .build()
             val mediaSource = longFormMediaSourceFactory(dataSourceFactory, sourceUrl).createMediaSource(mediaItem)
-            if (switchingQuality) {
+            if (episodeStartMs != null) {
+                // 分集详情已就绪，首帧前指定起点。准备阶段的零位置和画质回退不能覆盖续播点。
+                player.setMediaSource(mediaSource, episodeStartMs.coerceAtLeast(0L))
+                resumeAppliedSourceKey = sourceKey
+            } else if (switchingQuality) {
                 val position = player.currentPosition.coerceAtLeast(0L)
                 player.setMediaSource(mediaSource, position)
                 resumeAppliedSourceKey = sourceKey
