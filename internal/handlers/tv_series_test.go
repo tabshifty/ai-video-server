@@ -21,13 +21,14 @@ import (
 	"video-server/internal/repository"
 )
 
-func TestSeriesHTTP(t *testing.T) {
+func tvHTTPTestPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
 	dsn := os.Getenv("CLOUD_VIDEO_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("需要隔离 PostgreSQL")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
+	t.Cleanup(cancel)
 	check := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -40,10 +41,10 @@ func TestSeriesHTTP(t *testing.T) {
 	cfg.ConnConfig.RuntimeParams["search_path"] = schema
 	db, err := pgxpool.NewWithConfig(ctx, cfg)
 	check(err)
-	defer db.Close()
+	t.Cleanup(db.Close)
 	exec := func(sql string, args ...any) { t.Helper(); _, e := db.Exec(ctx, sql, args...); check(e) }
 	exec("CREATE SCHEMA " + schema)
-	defer exec("DROP SCHEMA " + schema + " CASCADE")
+	t.Cleanup(func() { exec("DROP SCHEMA " + schema + " CASCADE") })
 	files, err := filepath.Glob("../../migrations/*.up.sql")
 	check(err)
 	for _, file := range files {
@@ -51,8 +52,22 @@ func TestSeriesHTTP(t *testing.T) {
 		check(e)
 		exec(strings.TrimPrefix(string(b), "\ufeff"))
 	}
+	return db
+}
+
+func TestSeriesHTTP(t *testing.T) {
+	db := tvHTTPTestPool(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	owner, id := uuid.New(), uuid.New()
-	exec("INSERT INTO users(id,username,email,password_hash) VALUES($1,'test','test@test','test')", owner)
+	_, err := db.Exec(ctx, "INSERT INTO users(id,username,email,password_hash) VALUES($1,'test','test@test','test')", owner)
+	check(err)
 	api := &API{repo: repository.NewVideoRepository(db)}
 	r := gin.New()
 	r.Use(func(c *gin.Context) { c.Set("auth_user_id", owner); c.Set("auth_role", c.GetHeader("Role")) })
