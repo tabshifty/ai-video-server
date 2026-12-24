@@ -1,5 +1,16 @@
 # plan.md
 
+## 2026-12-25 00:44 +0800 验证 TV 启动器图标与横幅
+- android-tv-app 调试构建及全部 570 项单测通过，包含 TvLauncherIdentitySpecTest 的 4 项检查。分别从 arm64-v8a 和 armeabi-v7a 调试包加载资源，两包在 API 35 模拟器渲染的图标、横幅均与设计预览一致。git diff --check 通过。未在实体电视上验证。
+
+## 2026-12-25 00:43 +0800 接入 TV 胶片播放图标
+- 更新 android-tv-app/tv-app 的 ic_launcher_glyph.xml、ic_launcher_background.xml 和 tv_banner.xml。胶片折面围出播放键，横幅按比例居中复用图形。build.gradle.kts 已升至 166（0.1.166），在 CONTEXT.md 记录裁切和缩放规则。
+- 用 Android 35 模拟器渲染矢量资源，检查了圆形和圆角方形裁切，修正齿孔遮挡和星光间隙。待完成全量单测、调试构建和成包复核。
+
+## 2026-12-25 00:36 +0800 设计 TV 视频娱乐图标
+- 计划在 android-tv-app/tv-app 的启动器矢量资源中用电影胶片、播放三角和星光替换电视轮廓，延续暖金与暗玻璃色板。同步检查普通图标、圆形图标和电视桌面横幅，保留应用名和开屏资源。
+- 待更新 TV 版本和 CONTEXT.md，执行启动器资源单测、调试构建并检查实际渲染。
+
 ## 2026-12-24 23:33 +0800 FC2 补充 JAVStash
 - 完成 internal/services 的 FC2 查询归一、同号过滤回归、补抓及默认策略，更新 CONTEXT.md。定向测试、全量 Go 测试、vet 和差异检查通过。仅部署以上变更与 plan.md，不含 115 批量下载和 docs/examples/，待线上只读复测。
 

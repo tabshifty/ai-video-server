@@ -1,24 +1,60 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 启动器图标前景字形：暖金屏框 + 亮金播放三角 + 暖金底座。
-     自适应图标前景仅中心 72dp 安全区可见，全部描画收在 viewport 18..90 内。
-     色值只允许 AppChrome 家族：E8B85B / EFC463 / D6A64F。 -->
+<!-- 胶片围出播放键，主体位于以 (54,54) 为圆心、半径 33 的自适应图标安全区。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
+    <!-- 胶片背面，两端收进折痕。 -->
+    <path android:pathData="M37,31 C40,27.5 44,27.1 48,29.4 L76,45.6 L78,49 L66,55.1 L46,42.9 L37,42 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="43" android:startY="36" android:endX="74" android:endY="54">
+                <item android:offset="0" android:color="#40D6A64F" />
+                <item android:offset="0.26" android:color="#D6D6A64F" />
+                <item android:offset="0.53" android:color="#FFEFC463" />
+                <item android:offset="0.65" android:color="#FFE8B85B" />
+                <item android:offset="1" android:color="#55D6A64F" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 左侧卷边 -->
+    <path android:pathData="M33,66 V38 C33,29.6 41.2,25.5 48,29.4 C45,28.1 42.9,29.7 43.6,32.9 C44.2,35.6 46,38.1 46,43 V63.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="34" android:startY="29" android:endX="45" android:endY="63">
+                <item android:offset="0" android:color="#FFD6A64F" />
+                <item android:offset="0.31" android:color="#FFEFC463" />
+                <item android:offset="0.56" android:color="#FFE8B85B" />
+                <item android:offset="0.75" android:color="#FFD6A64F" />
+                <item android:offset="1" android:color="#55D6A64F" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 胶片翻至前方，齿孔沿下沿逐渐转向。 -->
     <path
-        android:pathData="M27,33 h54 a6,6 0 0 1 6,6 v30 a6,6 0 0 1 -6,6 h-54 a6,6 0 0 1 -6,-6 v-30 a6,6 0 0 1 6,-6 z"
-        android:strokeColor="#FFE8B85B"
-        android:strokeWidth="4"
-        android:strokeLineJoin="round"
-        android:fillColor="#00000000" />
+        android:fillType="evenOdd"
+        android:pathData="M27,65.6 C42,66.7 60,56.65 74,48.55 C76.2,47.3 75.7,45.4 73.4,44.1 L76,45.6 C83.2,49.8 83.2,58.2 76,62.4 L52,76.3 C41,82.6 31,79 27,65.6 Z
+            M33.5,70.4 L37.2,71.2 L37.8,74.9 L34.3,74 Z
+            M40.6,71.3 L44.3,70.8 L44.9,74.5 L41.2,75 Z
+            M47.8,69.8 L51.2,68.2 L51.8,71.9 L48.4,73.5 Z
+            M54.4,66.4 l3.3,-1.9 l0.6,3.7 l-3.3,1.9 Z
+            M60.8,62.7 l3.3,-1.9 l0.6,3.7 l-3.3,1.9 Z
+            M67.2,59 l3.3,-1.9 l0.6,3.7 l-3.3,1.9 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="28" android:startY="70" android:endX="78" android:endY="50">
+                <item android:offset="0" android:color="#FFD6A64F" />
+                <item android:offset="0.29" android:color="#FFEFC463" />
+                <item android:offset="0.64" android:color="#FFD6A64F" />
+                <item android:offset="1" android:color="#FFEFC463" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- 星光 -->
     <path
-        android:pathData="M48,45 L67,54 L48,63 z"
-        android:fillColor="#FFEFC463" />
-    <path
-        android:pathData="M42,81 L66,81"
-        android:strokeColor="#FFD6A64F"
-        android:strokeWidth="4"
-        android:strokeLineCap="round" />
+        android:fillColor="#FFEFC463"
+        android:pathData="M71.5,26.75 C72.5,31.7 73.8,33 78.75,34 C73.8,35 72.5,36.3 71.5,41.25 C70.5,36.3 69.2,35 64.25,34 C69.2,33 70.5,31.7 71.5,26.75 Z" />
 </vector>
