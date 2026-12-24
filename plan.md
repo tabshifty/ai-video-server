@@ -1,5 +1,9 @@
 # plan.md
 
+## 2026-12-25 02:16 +0800 完成 115 电视剧七步隔离联测并记录未验项
+- 新增 internal/repository/tv_journey_test.go，贯通甲剧 40 集、乙剧 10 集、人工选版、迟到进度、追平后再补第 11 集、换绑解绑和移除监控。更新 03、04、06、07、11、12、19 的验证记录。按用户选择将真实磁力与双电视保留待验，未在正式媒体库部署或发布。
+- 隔离 PostgreSQL 16 串行全量 Go 测试、vet 和四包定向竞态通过。管理端 89 个文件 1092 项通过，构建仍有既有大分块提示。TV 0.1.168 共 580 项单元测试通过，生成 arm64-v8a 和 armeabi-v7a 调试 APK。检查工单链接、中文编码、变更空白及测试分享敏感信息均通过。
+
 ## 2026-12-25 02:16 +0800 核对跨组发布、目录恢复与追更边界
 - internal/repository/tv_batch 对文件名和年份给出建议，拆组与移入同事务。发布时重新锁定分组，防止核验期间开始扫描仍然写回。TV 预览支持整组勾选和改号版本保护。测试复现偏移规则误套其他剧、其他季，已让冲突项留待确认。
 - TestTVPreviewStaleScanAndSplit、TestTVWatchOffsetAndMismatches、TestTVFiftyGroupsAndRecovery、TestTVWatchAndRoot 和 TestTVFullRouterRequiresLogin 均通过，覆盖 50 部剧、不可读子目录恢复、重启过期租约、父子监控交叠与登录保护。管理端 1092 项、构建和模拟浏览器改号重开复测通过。
