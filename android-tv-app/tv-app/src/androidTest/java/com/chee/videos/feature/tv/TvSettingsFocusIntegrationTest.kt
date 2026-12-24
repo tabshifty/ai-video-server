@@ -57,8 +57,6 @@ class TvSettingsFocusIntegrationTest {
                             TvHomeSettingsPanel(
                                 tvSeekStepSeconds = 10,
                                 onSelectTvSeekStepSeconds = {},
-                                seriesAutoplayEnabled = true,
-                                onSetSeriesAutoplayEnabled = {},
                                 onRepair = {}, onLogout = {}, onSwitchServer = {},
                                 firstActionFocusRequester = firstAction,
                                 modifier = Modifier.fillMaxSize(),

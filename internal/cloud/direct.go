@@ -30,17 +30,20 @@ func (d *Drive) Direct(ctx context.Context, f DriveFile, quality string) (Direct
 	}
 	err := d.session(ctx, f.Account, func(s *Session, _ string) error {
 		p, err := loadPlaylist(ctx, s, f, quality, true)
-		if err != nil || !strings.Contains(p.Text, "#EXT-X-ENDLIST") {
-			return errMedia
+		if err != nil {
+			return err
+		}
+		if !strings.Contains(p.Text, "#EXT-X-ENDLIST") {
+			return mediaFailure("直连清单缺少结束标记")
 		}
 		for _, part := range p.Parts {
 			if !directPart(part) {
-				return errMedia
+				return mediaFailure("分片地址不支持直连")
 			}
 		}
 		var ua string
 		if s.Evaluate(ctx, "navigator.userAgent", &ua) != nil || ua == "" || strings.ContainsAny(ua, "\r\n") {
-			return errMedia
+			return mediaFailure("无法取得直连所需的浏览器标识")
 		}
 		out = DirectPlaylist{Text: p.Text, Parts: p.Parts, Agent: ua, Quality: p.quality}
 		return nil

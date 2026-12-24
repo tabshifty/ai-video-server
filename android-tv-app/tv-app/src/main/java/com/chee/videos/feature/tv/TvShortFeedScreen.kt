@@ -112,7 +112,8 @@ fun TvShortFeedScreen(
             repeatMode = Player.REPEAT_MODE_OFF
         }
     }
-    val diagnostics = remember { TvShortPlaybackDiagnostics() }
+    val reportFailure by rememberUpdatedState(LocalPlaybackErrors.current)
+    val diagnostics = remember { TvShortPlaybackDiagnostics().apply { report = { reportFailure(it) } } }
     val imageLoader = remember { context.imageLoader }
     // 预加载并发上限：配合 execute（挂起）把封面预抓取并发钉在 2，外盘休眠时单条缩略图阻塞数秒也不并发打爆磁盘。
     val thumbnailPrefetchSemaphore = remember { Semaphore(permits = 2) }
@@ -315,6 +316,7 @@ fun TvShortFeedScreen(
         val attempt = createTvShortPlaybackAttempt(
             entry = TvShortPlaybackEntry.Local,
             attemptId = playbackAttemptSequence,
+            retries = playbackRetryNonce,
             videoId = currentVideoId,
             sourceUrl = sourceUrl,
         )

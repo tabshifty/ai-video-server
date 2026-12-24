@@ -48,7 +48,7 @@ func (d *Drive) Original(ctx context.Context, f DriveFile) (*OriginalSource, err
 			}
 			fresh, e := loadOriginal(ctx, s, f)
 			if e != nil {
-				return nil, errMedia
+				return nil, e
 			}
 			d.mu.Lock()
 			defer d.mu.Unlock()
@@ -68,7 +68,7 @@ func (d *Drive) Original(ctx context.Context, f DriveFile) (*OriginalSource, err
 		}
 		src = v.(*OriginalSource)
 		if f.Size > 0 && src.Size != f.Size {
-			return errMedia
+			return mediaFailure("原文件大小已变化")
 		}
 		return nil
 	})
@@ -139,7 +139,7 @@ func loadOriginal(ctx context.Context, s *Session, f DriveFile) (*OriginalSource
 	raw, _ := json.Marshal(map[string]string{"pickcode": f.Pick})
 	link, ua, err := downloadRedirect(ctx, s, m115.Encode(raw, key))
 	if err != nil {
-		return nil, errMedia
+		return nil, mediaFailure("无法获取原文件下载地址")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
@@ -157,7 +157,10 @@ func loadOriginal(ctx context.Context, s *Session, f DriveFile) (*OriginalSource
 		State bool
 		Data  string
 	}
-	if rsp.StatusCode != 200 || json.NewDecoder(io.LimitReader(rsp.Body, 1<<20)).Decode(&result) != nil || !result.State || result.Data == "" {
+	if rsp.StatusCode != 200 {
+		return nil, mediaStatus(rsp.StatusCode)
+	}
+	if json.NewDecoder(io.LimitReader(rsp.Body, 1<<20)).Decode(&result) != nil || !result.State || result.Data == "" {
 		return nil, errMedia
 	}
 	decoded, err := m115.Decode(result.Data, key)
@@ -214,12 +217,15 @@ func (src *OriginalSource) Open(ctx context.Context, start, end int64) (io.ReadC
 	req.Header.Set("Accept-Encoding", "identity")
 	res, err := originalClient.Do(req)
 	if err != nil {
-		return nil, errMedia
+		return nil, mediaFailure("原文件分段请求失败")
 	}
 	want := fmt.Sprintf("bytes %d-%d/%d", start, end, src.Size)
 	if res.StatusCode != 206 || res.Header.Get("Content-Range") != want || res.ContentLength != end-start+1 {
 		res.Body.Close()
-		return nil, errMedia
+		if res.StatusCode != 206 {
+			return nil, mediaStatus(res.StatusCode)
+		}
+		return nil, mediaFailure("原文件响应范围或长度不匹配")
 	}
 	return res.Body, nil
 }

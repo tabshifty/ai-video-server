@@ -69,6 +69,7 @@ func (a *API) drivePreview(c *gin.Context) {
 
 func (a *API) cloudVideoPart(c *gin.Context) {
 	if a.drive == nil {
+		a.cloudPlaybackError(c, "CLOUD_DISABLED", 503, nil)
 		c.Status(503)
 		return
 	}
@@ -79,6 +80,7 @@ func (a *API) cloudVideoPart(c *gin.Context) {
 	}
 	file, err := a.repo.CloudSource(c.Request.Context(), id)
 	if err != nil {
+		a.cloudPlaybackError(c, "CLOUD_SOURCE", 404, err)
 		c.Status(404)
 		return
 	}
@@ -87,6 +89,7 @@ func (a *API) cloudVideoPart(c *gin.Context) {
 	case "direct.json":
 		playlist, err := a.drive.Direct(c.Request.Context(), file, c.Query("quality"))
 		if err != nil {
+			a.cloudPlaybackError(c, "CLOUD_DIRECT", 502, err)
 			c.Status(http.StatusBadGateway)
 			return
 		}
@@ -114,6 +117,13 @@ func (a *API) drivePart(c *gin.Context, file cloud.DriveFile) {
 	}
 	p, b, err := a.drive.ReadPlayback(c.Request.Context(), file, idx, c.Query("quality"))
 	if err != nil {
+		if c.Param("id") != "" {
+			stage := "CLOUD_SEGMENT"
+			if idx < 0 {
+				stage = "CLOUD_PLAYLIST"
+			}
+			a.cloudPlaybackError(c, stage, 502, err)
+		}
 		c.Status(502)
 		return
 	}

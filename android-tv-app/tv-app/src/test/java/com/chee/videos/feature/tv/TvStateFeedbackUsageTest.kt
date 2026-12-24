@@ -23,6 +23,8 @@ class TvStateFeedbackUsageTest {
         assertTrue(longFormDetail.contains("TvPageLoadingState("))
         assertTrue(longFormDetail.contains("TvErrorState("))
         assertTrue(longFormPlayer.contains("TvErrorState("))
-        assertTrue(longFormPlayer.contains("onAction = viewModel::load"))
+        val detailFailure = longFormPlayer.substringAfter("if (detail == null)").substringBefore("return")
+        assertTrue(detailFailure.contains("focusActions = true"))
+        assertTrue(detailFailure.substringAfter("onAction = {", "").substringBefore("}").contains("viewModel.load()"))
     }
 }

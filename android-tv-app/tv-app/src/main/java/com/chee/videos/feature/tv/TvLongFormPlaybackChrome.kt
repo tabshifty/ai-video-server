@@ -335,16 +335,13 @@ internal fun TvLongFormPlaybackChrome(
         }
     }
 
-    LaunchedEffect(Unit) {
-        rootFocusRequester.tryRequestFocus()
-    }
-
     Box(
         modifier = modifier
             .fillMaxSize()
             .focusRequester(rootFocusRequester)
-            .focusable()
+            .focusable(enabled = !blockingUiVisible)
             .onPreviewKeyEvent { event ->
+                if (blockingUiVisible) return@onPreviewKeyEvent false
                 val nativeEvent = event.nativeKeyEvent
                 if (nativeEvent.action != AndroidKeyEvent.ACTION_DOWN) {
                     return@onPreviewKeyEvent false
@@ -373,7 +370,7 @@ internal fun TvLongFormPlaybackChrome(
                     performStepSeek(tvSeekStepSeconds.coerceAtLeast(1) * 1_000L)
                     return@onPreviewKeyEvent true
                 }
-                if (blockingUiVisible || mode != TvLongFormInteractionMode.Hidden) {
+                if (mode != TvLongFormInteractionMode.Hidden) {
                     return@onPreviewKeyEvent false
                 }
                 when (keyCode) {

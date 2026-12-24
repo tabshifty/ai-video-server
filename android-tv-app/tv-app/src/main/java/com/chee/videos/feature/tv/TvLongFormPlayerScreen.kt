@@ -66,14 +66,19 @@ private fun LongFormContent(
     val activity = context as? Activity
     var showDolbyVisionDiagnostics by remember { mutableStateOf(false) }
 
+    var playbackRetries by remember(viewModel.videoId) { mutableStateOf(0) }
     if (uiState.loading) {
         BackHandler(onBack = onBack)
         TvLongFormStartupLoadingCanvas()
         return
     }
 
+    val report = LocalPlaybackErrors.current
     val detail = uiState.detail
     if (detail == null) {
+        LaunchedEffect(viewModel.videoId) {
+            report(tvFailure(viewModel.videoId, "long", 0, playbackRetries, "DETAIL_FAILED"))
+        }
         BackHandler(onBack = onBack)
         Box(
             modifier = Modifier
@@ -81,8 +86,12 @@ private fun LongFormContent(
                 .background(Color.Black),
         ) {
             TvErrorState(
+                focusActions = true,
                 message = uiState.errorMessage ?: "播放器数据不存在",
-                onAction = viewModel::load,
+                onAction = {
+                    playbackRetries += 1
+                    viewModel.load()
+                },
             )
         }
         return
@@ -129,6 +138,12 @@ private fun LongFormContent(
     val playableUrl = playUrl?.takeIf { playbackRoute.kind != TvPlaybackRouteKind.BLOCKED }
     val isMedia3Route = playbackRoute.kind == TvPlaybackRouteKind.EXOPLAYER && !playableUrl.isNullOrBlank()
     val canPlay = isMedia3Route
+    LaunchedEffect(canPlay, detail.id, routeRetryNonce) {
+        if (!canPlay) {
+            val code = if (playerBlockMessage != null) "ROUTE_BLOCKED" else "SOURCE_MISSING"
+            report(tvFailure(detail.id, "long", 0, playbackRetries, code))
+        }
+    }
     val latestDetailId by rememberUpdatedState(detail.id)
     var media3Snapshot by remember(detail.id) { mutableStateOf(TvMedia3PlaybackSnapshot(positionMs = 0L, durationMs = 0L)) }
     val latestMedia3Snapshot by rememberUpdatedState(media3Snapshot)
@@ -187,6 +202,7 @@ private fun LongFormContent(
     }
 
     fun requestPlaybackRetry() {
+        playbackRetries += 1
         showDolbyVisionDiagnostics = false
         playerErrorMessage = null
         completedAutomaticRetries = 0
@@ -197,6 +213,7 @@ private fun LongFormContent(
         isPausedByUser = false
     }
 
+    BackHandler(enabled = !showDolbyVisionDiagnostics && (!canPlay || playerErrorMessage != null), onBack = onBack)
     BackHandler(enabled = showDolbyVisionDiagnostics) {
         closeDiagnosticsPanel()
     }
@@ -272,6 +289,7 @@ private fun LongFormContent(
         val retry = scheduledRetry ?: return@LaunchedEffect
         delay(retry.delayMs)
         if (scheduledRetry == retry) {
+            playbackRetries += 1
             scheduledRetry = null
             playerErrorMessage = null
             routeRetryNonce += 1
@@ -351,7 +369,8 @@ private fun LongFormContent(
             .fillMaxSize()
             .background(Color.Black)
             .onPreviewKeyEvent { event ->
-                if (current >= 0 && !drawer && pending == null && !completionVisible &&
+                if (canPlay && playerErrorMessage == null && !showDolbyVisionDiagnostics &&
+                    current >= 0 && !drawer && pending == null && !completionVisible &&
                     interactionMode == TvLongFormInteractionMode.Hidden &&
                     event.key == Key.DirectionUp && event.type == KeyEventType.KeyDown
                 ) {
@@ -367,6 +386,7 @@ private fun LongFormContent(
                 title = detail.title,
                 accessToken = uiState.accessToken,
                 retryKey = routeRetryNonce,
+                retryCount = playbackRetries,
                 shouldPlay = playIntent,
                 initialPositionMs = resolveTvMedia3ResumePositionMs(
                     historyPositionMs = if (uiState.startFromBeginning) {
@@ -418,6 +438,7 @@ private fun LongFormContent(
                     if (eventIdentity == currentPlaybackIdentity) {
                         isPlayerActuallyPlaying = false
                         if (cloud.fallback()) {
+                            playbackRetries += 1
                             changeCloudSource()
                             android.widget.Toast.makeText(context, "该画质播放失败，已切回最高在线画质", android.widget.Toast.LENGTH_SHORT).show()
                         } else when (val action = resolveTvLongFormErrorAction(retryable, completedAutomaticRetries)) {
@@ -428,6 +449,7 @@ private fun LongFormContent(
                             }
 
                             TvLongFormErrorAction.ShowFinalError -> {
+                                drawer = false
                                 scheduledRetry = null
                                 playerErrorMessage = message.ifBlank { "播放失败，请重试" }
                                 updatePlaybackSession(playbackSession.copy(hasStartedPlayback = false))
@@ -546,6 +568,7 @@ private fun LongFormContent(
             )
             if (showDolbyVisionDiagnostics && !playerErrorMessage.isNullOrBlank()) {
                 TvErrorState(
+                    focusActions = true,
                     title = "诊断信息",
                     message = playbackDiagnosticMessage,
                     onAction = {
@@ -556,6 +579,7 @@ private fun LongFormContent(
             } else if (!playerErrorMessage.isNullOrBlank()) {
                 val offerOriginal = cloud.selection.isEmpty() && cloud.choices.any { it.id == "original" }
                 TvErrorState(
+                    focusActions = true,
                     title = "暂不能播放",
                     message = playerErrorMessage.orEmpty(),
                     actionLabel = "重试播放",
@@ -603,6 +627,7 @@ private fun LongFormContent(
         } else {
             if (showDolbyVisionDiagnostics) {
                 TvErrorState(
+                    focusActions = true,
                     title = "诊断信息",
                     message = playbackDiagnosticMessage,
                     onAction = {
@@ -612,9 +637,11 @@ private fun LongFormContent(
                 )
             } else {
                 TvErrorState(
+                    focusActions = true,
                     title = "暂不能播放",
                     message = playerBlockMessage ?: "暂无可播放视频",
                     onAction = {
+                        playbackRetries += 1
                         routeRetryNonce += 1
                         viewModel.load()
                     },

@@ -63,11 +63,11 @@ func (d *Drive) session(ctx context.Context, account string, run func(*Session, 
 	}
 	s, state, err := d.client.EnsureSession(ctx)
 	if err != nil {
-		return errors.New("请检查部署机 115 浏览器并重新扫码登录")
+		return errDriveLogin
 	}
 	defer s.Close()
 	if state.UserID == "" || account != "" && account != state.UserID {
-		return errors.New("115 账号不匹配，请检查登录状态")
+		return errDriveAccount
 	}
 	return run(s, state.UserID)
 }
@@ -198,7 +198,7 @@ func parseMedia(base, text string) (*Playlist, error) {
 	p := &Playlist{expires: time.Now().Add(4 * time.Minute)}
 	lines := strings.Split(strings.TrimSpace(text), "\n")
 	if strings.TrimSpace(lines[0]) != "#EXTM3U" {
-		return nil, errMedia
+		return nil, mediaFailure("播放清单格式无效")
 	}
 	for i, line := range lines {
 		line = strings.TrimSpace(line)
@@ -208,7 +208,7 @@ func parseMedia(base, text string) (*Playlist, error) {
 		if strings.HasPrefix(line, "#") {
 			// 首期仅接收独立 MPEG-TS 分片。拒绝嵌套清单、密钥及其他带资源的标签。
 			if strings.Contains(strings.ToUpper(line), "URI") || strings.Contains(line, "://") || strings.HasPrefix(line, "#EXT-X-STREAM-INF") || strings.HasPrefix(line, "#EXT-X-BYTERANGE") {
-				return nil, errMedia
+				return nil, mediaFailure("播放清单含不支持的资源标签")
 			}
 			continue
 		}
@@ -220,7 +220,7 @@ func parseMedia(base, text string) (*Playlist, error) {
 		p.Parts = append(p.Parts, u)
 	}
 	if len(p.Parts) == 0 {
-		return nil, errMedia
+		return nil, mediaFailure("播放清单缺少分片")
 	}
 	p.Text = strings.Join(lines, "\n") + "\n"
 	return p, nil
@@ -230,19 +230,35 @@ func fetchMedia(ctx context.Context, s *Session, raw string, part bool) ([]byte,
 	if _, err := mediaURL(raw, raw); err != nil {
 		return nil, err
 	}
-	var r struct{ Data []byte }
+	var r struct {
+		Data     []byte
+		Status   int
+		Oversize bool
+	}
 	expr := fmt.Sprintf(`(async()=>{
  const r=await fetch(%s,{credentials:'include',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(18000)})
- if(!r.ok||!r.body)throw Error("media")
+ if(!r.ok||!r.body)return {status:r.status}
  const limit=%d, reader=r.body.getReader(),chunks=[]
  let n=0
  for(;;){const {done,value}=await reader.read();if(done)break
- n+=value.length;if(n>limit){await reader.cancel();throw Error("size")}
+ n+=value.length;if(n>limit){await reader.cancel();return {oversize:true}}
  for(let i=0;i<value.length;i+=16384)chunks.push(String.fromCharCode(...value.subarray(i,i+16384)))}
  return {data:btoa(chunks.join(''))}
  })()`, jsString(raw), map[bool]int{true: 16 << 20, false: 2 << 20}[part])
-	if s.Evaluate(ctx, expr, &r) != nil || len(r.Data) == 0 {
-		return nil, errMedia
+	if s.Evaluate(ctx, expr, &r) != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, mediaFailure("浏览器请求媒体失败或超时")
+	}
+	if r.Status != 0 {
+		return nil, mediaStatus(r.Status)
+	}
+	if r.Oversize {
+		return nil, mediaFailure("上游媒体响应过大")
+	}
+	if len(r.Data) == 0 {
+		return nil, mediaFailure("上游媒体响应为空")
 	}
 	return r.Data, nil
 }
@@ -281,7 +297,7 @@ func (d *Drive) read(ctx context.Context, f DriveFile, index int, playback bool,
 					return err
 				}
 				if p != nil && index >= 0 && next.Text != p.Text {
-					return errMedia
+					return mediaFailure("重取后播放清单已变化")
 				}
 				p = next
 				d.mu.Lock()
@@ -306,7 +322,7 @@ func (d *Drive) read(ctx context.Context, f DriveFile, index int, playback bool,
 				return nil
 			}
 			if index >= len(p.Parts) {
-				return errMedia
+				return mediaFailure("分片序号超出清单范围")
 			}
 			var err error
 			data, err = fetchMedia(ctx, s, p.Parts[index], true)
@@ -319,8 +335,11 @@ func (d *Drive) read(ctx context.Context, f DriveFile, index int, playback bool,
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			if attempt == 1 && err != nil {
+				return err
+			}
 		}
-		return errMedia
+		return mediaFailure("分片内容不是有效的 MPEG-TS")
 	})
 	return p, data, err
 }

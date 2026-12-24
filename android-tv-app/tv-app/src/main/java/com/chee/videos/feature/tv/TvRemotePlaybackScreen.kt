@@ -252,7 +252,8 @@ fun TvRemotePlaybackScreen(
             repeatMode = Player.REPEAT_MODE_OFF
         }
     }
-    val diagnostics = remember { TvShortPlaybackDiagnostics() }
+    val reportFailure by rememberUpdatedState(LocalPlaybackErrors.current)
+    val diagnostics = remember { TvShortPlaybackDiagnostics().apply { report = { reportFailure(it) } } }
 
     var renderedVideoId by remember { mutableStateOf<String?>(null) }
     var isPlayerActuallyPlaying by remember { mutableStateOf(false) }

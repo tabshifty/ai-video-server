@@ -89,8 +89,11 @@ func parseVariants(base, text string) []Quality {
 func master(ctx context.Context, s *Session, f DriveFile) (string, string, []Quality, error) {
 	base := "https://115.com/api/video/m3u8/" + url.PathEscape(f.Pick) + ".m3u8"
 	b, err := fetchMedia(ctx, s, base, false)
-	if err != nil || !strings.HasPrefix(strings.TrimSpace(string(b)), "#EXTM3U") {
-		return "", "", nil, errMedia
+	if err != nil {
+		return "", "", nil, err
+	}
+	if !strings.HasPrefix(strings.TrimSpace(string(b)), "#EXTM3U") {
+		return "", "", nil, mediaFailure("主清单格式无效，请检查转码状态和登录")
 	}
 	return base, string(b), parseVariants(base, string(b)), nil
 }
@@ -122,6 +125,7 @@ func loadPlaylist(ctx context.Context, s *Session, f DriveFile, quality string, 
 	if len(items) == 0 && quality == "" {
 		return parseMedia(base, text)
 	}
+	lastErr := mediaFailure("未找到指定画质")
 	for _, item := range items {
 		if quality != "" && item.ID != quality {
 			continue
@@ -131,10 +135,12 @@ func loadPlaylist(ctx context.Context, s *Session, f DriveFile, quality string, 
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
+			lastErr = e
 			continue
 		}
 		p, e := parseMedia(item.addr, string(b))
 		if e != nil {
+			lastErr = e
 			continue
 		}
 		if playback {
@@ -150,5 +156,5 @@ func loadPlaylist(ctx context.Context, s *Session, f DriveFile, quality string, 
 		}
 		return p, nil
 	}
-	return nil, errMedia
+	return nil, lastErr
 }

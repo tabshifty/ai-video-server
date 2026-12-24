@@ -80,6 +80,8 @@ import com.chee.videos.feature.tv.TvDramaPlayerScreen
 import com.chee.videos.feature.tv.buildTvDramaPlayerRoute
 import com.chee.videos.feature.tv.TvShortFeedRoute
 import com.chee.videos.feature.tv.TvHomeMenuItem
+import com.chee.videos.feature.tv.LocalPlaybackErrors
+import com.chee.videos.feature.tv.TvPlaybackErrors
 import com.chee.videos.feature.tv.TvShortFeedScreen
 import com.chee.videos.feature.tv.TvScreensaverHost
 import com.chee.videos.feature.tv.LocalTvScreensaverController
@@ -135,6 +137,7 @@ private fun TvAuthenticatedNav(
     onSwitchServer: () -> Unit,
 ) {
     val navController = rememberNavController()
+    val playbackErrors: TvPlaybackErrors = hiltViewModel()
     val remoteCoordinatorViewModel: TvRemoteCoordinatorViewModel = hiltViewModel()
     val remoteCoordinatorState by remoteCoordinatorViewModel.uiState.collectAsStateWithLifecycle()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -236,7 +239,10 @@ private fun TvAuthenticatedNav(
         // 否则 TV 首页 hero 大海报会在初始焦点落到底部播放按钮时被强制上滑裁切。
         CompositionLocalProvider(LocalBringIntoViewSpec provides TvMinimalBringIntoViewSpec) {
         SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
-            CompositionLocalProvider(LocalTvSharedTransitionScope provides this@SharedTransitionLayout) {
+            CompositionLocalProvider(
+                LocalTvSharedTransitionScope provides this@SharedTransitionLayout,
+                LocalPlaybackErrors provides { failure -> playbackErrors.report(baseUrl, accessToken, failure) },
+            ) {
                 NavHost(
                     navController = navController,
                     startDestination = "tv-home",

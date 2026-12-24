@@ -54,6 +54,7 @@ data class TvDramaPlaybackState(
     val index: Int = 0,
     val startMs: Long = 0,
     val attempt: Long = 0,
+    val retries: Int = 0,
     val loading: Boolean = true,
     val error: String? = null,
     val removed: Boolean = false,
@@ -92,6 +93,7 @@ class TvDramaPlayerViewModel @Inject constructor(
                 } else {
                     state.value = state.value.copy(detail = detail, index = selected.coerceAtLeast(0),
                         startMs = retryPositionMs ?: (detail.resumeSeconds.coerceAtLeast(0) * 1_000L),
+                        retries = if (retryPositionMs == null) 0 else state.value.retries + 1,
                         attempt = state.value.attempt + 1, loading = false, error = null)
                 }
             }.onFailure {
@@ -108,7 +110,7 @@ class TvDramaPlayerViewModel @Inject constructor(
         val current = state.value
         if (current.loading || index !in (current.detail?.episodes?.indices ?: IntRange.EMPTY)) return false
         ++request
-        state.value = current.copy(index = index, startMs = 0, attempt = current.attempt + 1,
+        state.value = current.copy(index = index, startMs = 0, attempt = current.attempt + 1, retries = 0,
             error = null, direction = if (index >= current.index) 1 else -1)
         return true
     }

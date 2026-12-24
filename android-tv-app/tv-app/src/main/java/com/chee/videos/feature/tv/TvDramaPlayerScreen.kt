@@ -75,6 +75,7 @@ fun TvDramaPlayerScreen(
     val viewportHeightPx = with(LocalDensity.current) { LocalConfiguration.current.screenHeightDp.dp.toPx() }
     val episode = state.episode
     val token = episode?.let { "${it.videoId}:${state.attempt}" }
+    val reportFailure by rememberUpdatedState(LocalPlaybackErrors.current)
     val activeToken by rememberUpdatedState(token)
     val latestOnBack by rememberUpdatedState(onBack)
     val latestIndex by rememberUpdatedState(state.index)
@@ -144,6 +145,8 @@ fun TvDramaPlayerScreen(
                 override fun onPlayerError(error: PlaybackException) {
                     if (!current()) return
                     buffering = false
+                    reportFailure(tvFailure(boundVideoId, "drama", player.currentPosition,
+                        state.retries, error.errorCodeName, error.cause))
                     playerError = "播放失败，按确定键重试；上下键切集"
                     reveal()
                 }

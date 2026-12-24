@@ -1,5 +1,6 @@
 package com.chee.videos.core.ui
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +22,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -107,6 +120,7 @@ fun TvErrorState(
     onSecondaryAction: (() -> Unit)? = null,
     tertiaryActionLabel: String? = null,
     onTertiaryAction: (() -> Unit)? = null,
+    focusActions: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     TvStateContainer(modifier = modifier) {
@@ -120,6 +134,7 @@ fun TvErrorState(
                 onSecondaryAction = onSecondaryAction,
                 tertiaryActionLabel = tertiaryActionLabel,
                 onTertiaryAction = onTertiaryAction,
+                focusActions = focusActions,
             )
         }
     }
@@ -192,17 +207,24 @@ private fun TvStateActions(
     onSecondaryAction: (() -> Unit)?,
     tertiaryActionLabel: String? = null,
     onTertiaryAction: (() -> Unit)? = null,
+    focusActions: Boolean = false,
 ) {
     if (actionLabel == null || onAction == null) {
         return
     }
     val hasSecondaryAction = secondaryActionLabel != null && onSecondaryAction != null
     val hasTertiaryAction = tertiaryActionLabel != null && onTertiaryAction != null
+    val focus = remember { List(3) { FocusRequester() } }
+    if (focusActions) {
+        LaunchedTvInitialFocus(actionLabel) { focus.first().tryRequestFocus() }
+    }
+    val buttons = if (focusActions) focus.take(1 + listOf(hasSecondaryAction, hasTertiaryAction).count { it }) else emptyList()
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         TvStateActionButton(
+            focus = buttons, index = 0,
             text = actionLabel,
             onClick = onAction,
             icon = Icons.Filled.Refresh,
@@ -212,6 +234,7 @@ private fun TvStateActions(
             val secondaryAction = onSecondaryAction
             if (secondaryAction != null) {
                 TvStateActionButton(
+                    focus = buttons, index = 1,
                     text = secondaryActionLabel.orEmpty(),
                     onClick = secondaryAction,
                     icon = Icons.Filled.Info,
@@ -222,6 +245,7 @@ private fun TvStateActions(
             val tertiaryAction = onTertiaryAction
             if (tertiaryAction != null) {
                 TvStateActionButton(
+                    focus = buttons, index = if (hasSecondaryAction) 2 else 1,
                     text = tertiaryActionLabel.orEmpty(),
                     onClick = tertiaryAction,
                     icon = Icons.Filled.Tv,
@@ -233,10 +257,40 @@ private fun TvStateActions(
 
 @Composable
 private fun TvStateActionButton(
+    focus: List<FocusRequester>,
+    index: Int,
     text: String,
     onClick: () -> Unit,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     tone: TvActionButtonTone = TvActionButtonTone.Secondary,
 ) {
-    TvActionButton(text = text, onClick = onClick, icon = icon, tone = tone)
+    var focused by remember { mutableStateOf(false) }
+    var armed by remember { mutableStateOf(false) }
+    val modifier = if (focus.isEmpty()) Modifier else Modifier
+        .focusRequester(focus[index])
+        .onFocusChanged {
+            focused = it.hasFocus
+            if (!focused) armed = false
+        }
+        .onPreviewKeyEvent { event ->
+            val down = event.type == KeyEventType.KeyDown
+            when {
+                isTvPressKey(event.key) -> {
+                    if (down) armed = true
+                    else if (armed) {
+                        armed = false
+                        onClick()
+                    }
+                    true
+                }
+                event.key == Key.DirectionRight || event.key == Key.DirectionLeft -> {
+                    val next = index + if (event.key == Key.DirectionRight) 1 else -1
+                    if (down) focus.getOrNull(next)?.tryRequestFocus()
+                    true
+                }
+                else -> false
+            }
+        }
+        .then(if (focused) Modifier.border(2.dp, Color.White, AppChrome.PillShape) else Modifier)
+    TvActionButton(text = text, onClick = onClick, icon = icon, tone = tone, modifier = modifier)
 }

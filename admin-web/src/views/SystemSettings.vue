@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { CopyDocument, RefreshRight } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import PlaybackErrors from '../components/PlaybackErrors.vue'
 import Layout from '../components/Layout.vue'
 import SectionCard from '../components/base/SectionCard.vue'
 import EmptyState from '../components/base/EmptyState.vue'
@@ -83,7 +84,9 @@ async function runCleanup() {
 <template>
   <Layout>
     <div class="page-shell settings-page" data-density="form">
-      <p class="page-context-note">执行临时文件清理并查看最近系统日志。清理与日志分区独立，互不影响。</p>
+      <p class="page-context-note">查看播放错误和系统日志，或清理上传暂存文件。清理不会删除日志。</p>
+
+      <PlaybackErrors />
 
       <SectionCard>
         <template #title>临时文件清理</template>

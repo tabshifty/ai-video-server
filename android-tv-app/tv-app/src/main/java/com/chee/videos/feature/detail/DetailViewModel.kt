@@ -38,7 +38,7 @@ class DetailViewModel @Inject constructor(
     private val authRepository: AuthRepository,
 ) : ViewModel() {
 
-    private val videoId: String get() = savedStateHandle.get<String>("collectionVideoId") ?: decodeTvRouteArg(savedStateHandle["videoId"])
+    internal val videoId: String get() = savedStateHandle.get<String>("collectionVideoId") ?: decodeTvRouteArg(savedStateHandle["videoId"])
     private val videoType: String = savedStateHandle.get<String>("videoType").orEmpty()
     private val startFromBeginning: Boolean = savedStateHandle.get<Boolean>("startFromBeginning") ?: false
     private var requestVersion = 0

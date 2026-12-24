@@ -25,6 +25,7 @@ internal data class TvShortPlaybackAttempt(
     val videoId: String,
     val sourcePath: String,
     val profile: String,
+    val retries: Int = 0,
 ) {
     fun diagnosticPrefix(event: String): String =
         "event=$event entry=${entry.wireValue} attempt=$attemptId videoId=$videoId " +
@@ -39,6 +40,7 @@ internal fun createTvShortPlaybackAttempt(
     attemptId: Long,
     videoId: String,
     sourceUrl: String,
+    retries: Int = 0,
 ): TvShortPlaybackAttempt {
     val source = sanitizeTvShortPlaybackSource(sourceUrl)
     return TvShortPlaybackAttempt(
@@ -47,6 +49,7 @@ internal fun createTvShortPlaybackAttempt(
         videoId = videoId,
         sourcePath = source.path,
         profile = source.profile,
+        retries = retries,
     )
 }
 
@@ -82,6 +85,7 @@ private fun sanitizeTvShortPlaybackSource(sourceUrl: String): SanitizedTvShortPl
 }
 
 internal class TvShortPlaybackDiagnostics {
+    var report: (TvFailure) -> Unit = {}
     private val analyticsListener = object : AnalyticsListener {
         override fun onVideoDecoderInitialized(
             eventTime: AnalyticsListener.EventTime,
@@ -129,6 +133,9 @@ internal class TvShortPlaybackDiagnostics {
             error: androidx.media3.common.PlaybackException,
         ) {
             val attempt = eventTime.playbackAttempt() ?: return
+            val entry = if (attempt.entry == TvShortPlaybackEntry.Remote) "remote" else "short"
+            report(tvFailure(attempt.videoId, entry, eventTime.eventPlaybackPositionMs,
+                attempt.retries, error.errorCodeName, error.cause))
             Log.e(
                 TvShortPlaybackDiagnosticLogTag,
                 "${attempt.diagnosticPrefix("player_error")} " +

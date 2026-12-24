@@ -19,10 +19,14 @@ func (a *API) cloudQualities(c *gin.Context, file cloud.DriveFile) {
 	// 双端接口超时为 8 秒。为原画探测预留有限时间，单路失败仍返回可用档位。
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 6*time.Second)
 	defer cancel()
-	online := make(chan []cloud.Quality, 1)
+	type result struct {
+		list []cloud.Quality
+		err  error
+	}
+	online := make(chan result, 1)
 	go func() {
-		list, _ := a.drive.Qualities(ctx, file)
-		online <- list
+		list, err := a.drive.Qualities(ctx, file)
+		online <- result{list, err}
 	}()
 	original := false
 	if src, err := a.drive.Original(ctx, file); err == nil {
@@ -36,20 +40,25 @@ func (a *API) cloudQualities(c *gin.Context, file cloud.DriveFile) {
 			a.drive.InvalidateOriginal(file, src)
 		}
 	}
-	var list []cloud.Quality
+	var res result
 	select {
-	case list = <-online:
+	case res = <-online:
 	case <-ctx.Done():
 		// 时间耗尽时仍保留已经完成的在线查询。
 		select {
-		case list = <-online:
+		case res = <-online:
 		default:
 		}
 	}
+	list := res.list
 	if original {
 		list = append(list, cloud.Quality{ID: "original", Label: "原画（原文件）"})
 	}
 	if len(list) == 0 {
+		if res.err == nil {
+			res.err = ctx.Err()
+		}
+		a.cloudPlaybackError(c, "CLOUD_QUALITIES", 502, res.err)
 		c.Status(502)
 		return
 	}
@@ -94,6 +103,7 @@ func (a *API) cloudOriginal(c *gin.Context, file cloud.DriveFile) {
 	ctx := c.Request.Context()
 	src, err := a.drive.Original(ctx, file)
 	if err != nil {
+		a.cloudPlaybackError(c, "CLOUD_ORIGINAL", 502, err)
 		c.Status(502)
 		return
 	}
@@ -143,13 +153,19 @@ func (a *API) cloudOriginal(c *gin.Context, file cloud.DriveFile) {
 			n, e := io.CopyN(c.Writer, body, last-pos+1)
 			body.Close()
 			pos += n
+			if pos > end {
+				return
+			}
 			if e == nil {
 				continue
 			}
 			if e != io.EOF && e != io.ErrUnexpectedEOF {
+				a.cloudPlaybackError(c, "CLOUD_TRANSFER", 0, e)
 				return
 			}
+			readErr = e
 		}
+		err = readErr
 		if refreshed || ctx.Err() != nil {
 			break
 		}
@@ -161,6 +177,9 @@ func (a *API) cloudOriginal(c *gin.Context, file cloud.DriveFile) {
 		}
 	}
 	if !c.Writer.Written() {
+		a.cloudPlaybackError(c, "CLOUD_ORIGINAL", 502, err)
 		c.Status(502)
+	} else if ctx.Err() == nil {
+		a.cloudPlaybackError(c, "CLOUD_TRANSFER", 0, err)
 	}
 }

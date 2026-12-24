@@ -123,6 +123,7 @@ internal fun TvLongFormMedia3Player(
     title: String,
     accessToken: String,
     retryKey: Int,
+    retryCount: Int,
     shouldPlay: Boolean,
     initialPositionMs: Long,
     tvSeekStepSeconds: Int,
@@ -151,6 +152,8 @@ internal fun TvLongFormMedia3Player(
     val latestOnPlayingChanged by rememberUpdatedState(onPlayingChanged)
     val latestOnRenderedFirstFrame by rememberUpdatedState(onRenderedFirstFrame)
     val latestOnError by rememberUpdatedState(onError)
+    val report by rememberUpdatedState(LocalPlaybackErrors.current)
+    val latestRetryCount by rememberUpdatedState(retryCount)
     val latestOnEnded by rememberUpdatedState(onEnded)
     val latestOnSnapshotChanged by rememberUpdatedState(onSnapshotChanged)
     val latestOnLifecyclePauseSnapshot by rememberUpdatedState(onLifecyclePauseSnapshot)
@@ -269,6 +272,8 @@ internal fun TvLongFormMedia3Player(
                     return
                 }
                 isMedia3Playing = false
+                report(tvFailure(eventIdentity.mediaId, "long", eventTime.eventPlaybackPositionMs,
+                    latestRetryCount, error.errorCodeName, error.cause))
                 latestOnPlaybackStatusChanged(TvLongFormPlaybackStatus.Error)
                 latestOnPlayingChanged(false, eventIdentity)
                 latestOnError(
@@ -421,6 +426,7 @@ internal fun TvLongFormMedia3Player(
             applyInternalPlaybackIntent(false)
             val timeoutIdentity = TvLongFormMedia3EventIdentity(mediaId, retryKey)
             latestOnPlayingChanged(false, timeoutIdentity)
+            report(tvFailure(mediaId, "long", player.currentPosition, latestRetryCount, "STARTUP_TIMEOUT"))
             latestOnError(TvLongFormMedia3StartupTimeoutMessage, timeoutIdentity, true)
         }
     }
