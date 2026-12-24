@@ -99,6 +99,10 @@ func TestShareTransferLive(t *testing.T) {
 		if mode != "create" && mode != "check" && mode != sample.kind {
 			continue
 		}
+		expected, err := d.ShareFingerprint(ctx, account, link, sample.entry)
+		if err != nil {
+			t.Fatal(err)
+		}
 		dir := ""
 		list, err := d.Folders(ctx, target, account, 1)
 		if err != nil {
@@ -128,7 +132,7 @@ func TestShareTransferLive(t *testing.T) {
 		}
 		var got DriveFile
 		for i := 0; i < 5; i++ {
-			got, err = d.CheckTransfer(ctx, account, dir, sample.entry)
+			got, err = d.VerifyTransfer(ctx, account, dir, sample.entry, expected)
 			if err == nil {
 				break
 			}

@@ -2,10 +2,12 @@ package cloud
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -48,6 +50,11 @@ type ShareEntry struct {
 
 func (s Share) values() url.Values {
 	return url.Values{"share_code": {s.code}, "receive_code": {s.password}}
+}
+
+// ItemKey 只用于判定本批次是否已提交过同一分享条目，不保留分享凭据。
+func (s Share) ItemKey(id string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(s.code+"/"+id)))
 }
 
 // ShareItems 只读浏览指定分享中的一页，排除精度丢失的编号。
@@ -112,10 +119,110 @@ func (d *Drive) CheckTransfer(ctx context.Context, account, dest string, e Share
 	if err != nil {
 		return DriveFile{}, err
 	}
-	if p.Total != 1 || len(p.Items) != 1 || !e.matches(p.Items[0]) {
+	return uniqueShareResult(p, account, dest, e)
+}
+
+func uniqueShareResult(p Page, account, dest string, e ShareEntry) (DriveFile, error) {
+	if p.Total != 1 || len(p.Items) != 1 || !e.matches(p.Items[0]) ||
+		p.Items[0].Account != account || p.Items[0].ID == dest || p.Items[0].ID == "0" ||
+		!p.Items[0].Folder && (p.Items[0].Parent != dest || !p.Items[0].Valid()) {
 		return DriveFile{}, errors.New("尚未确认唯一转存结果，请核对目录，勿重复提交")
 	}
 	return p.Items[0], nil
+}
+
+// shareFingerprint 用相对路径、大小和内容摘要核对视频集合。目录和文件编号在转存后会改变。
+func shareFingerprint(root ShareEntry, read func(string, int) ([]ShareEntry, int, error)) (string, error) {
+	type folder struct{ id, path string }
+	var dirs []folder
+	var videos []string
+	seen := map[string]bool{"0": true}
+	add := func(path string, entry ShareEntry) error {
+		if seen[entry.ID] || !digits.MatchString(entry.ID) || entry.Name == "" || strings.ContainsAny(entry.Name, "/\x00") {
+			return errors.New("分享目录已变化，请重新核对")
+		}
+		seen[entry.ID] = true
+		path += entry.Name
+		if entry.Folder {
+			dirs = append(dirs, folder{entry.ID, path + "/"})
+		} else if videoName.MatchString(entry.Name) {
+			if len(entry.SHA) != 40 || entry.Size <= 0 {
+				return errors.New("无法核验视频指纹，请手动转存后从网盘补选")
+			}
+			videos = append(videos, fmt.Sprintf("%q:%d:%s", path, entry.Size, strings.ToLower(entry.SHA)))
+		}
+		return nil
+	}
+	if err := add("", root); err != nil {
+		return "", err
+	}
+	pages := 0
+	for i := 0; i < len(dirs); i++ {
+		total := -1
+		for page := 1; ; page++ {
+			pages++
+			if pages > 200 {
+				return "", errors.New("分享超过 200 页，请拆分目录转存")
+			}
+			items, count, err := read(dirs[i].id, page)
+			if err != nil {
+				return "", err
+			}
+			if count < 0 || total != -1 && total != count {
+				return "", errors.New("分享目录已变化，请重新核对")
+			}
+			total = count
+			for _, item := range items {
+				if err := add(dirs[i].path, item); err != nil {
+					return "", err
+				}
+			}
+			if page*50 >= total {
+				break
+			}
+		}
+	}
+	if len(videos) == 0 {
+		return "", errors.New("所选分享没有可识别的视频")
+	}
+	sort.Strings(videos)
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(videos, "\n")))), nil
+}
+
+// ShareFingerprint 提交前核对分享中的视频，只保留清单摘要。
+func (d *Drive) ShareFingerprint(ctx context.Context, account string, link Share, entry ShareEntry) (string, error) {
+	return shareFingerprint(entry, func(dir string, page int) ([]ShareEntry, int, error) {
+		return d.ShareItems(ctx, account, link, dir, page)
+	})
+}
+
+// VerifyTransfer 只读本人网盘的独立转存目录，结果尚未到齐时不交给配集。
+func (d *Drive) VerifyTransfer(ctx context.Context, account, dest string, entry ShareEntry, expected string) (DriveFile, error) {
+	actual, err := d.CheckTransfer(ctx, account, dest, entry)
+	if err != nil {
+		return DriveFile{}, err
+	}
+	asEntry := func(f DriveFile) ShareEntry {
+		return ShareEntry{ID: f.ID, Name: f.Name, Size: f.Size, SHA: f.SHA, Folder: f.Folder}
+	}
+	got, err := shareFingerprint(asEntry(actual), func(dir string, page int) ([]ShareEntry, int, error) {
+		result, err := d.BrowseAccount(ctx, uuid.Nil, dir, "", page, account, false)
+		if err != nil {
+			return nil, 0, err
+		}
+		items := make([]ShareEntry, 0, len(result.Items))
+		for _, file := range result.Items {
+			items = append(items, asEntry(file))
+		}
+		return items, result.Total, nil
+	})
+	if err != nil {
+		return DriveFile{}, err
+	}
+	if got != expected {
+		return DriveFile{}, errors.New("视频数量或内容尚未核对一致，请稍后重试")
+	}
+	return actual, nil
 }
 
 // ReceiveShare 向新建的独立空目录提交一次转存，写入超时只能重新核对。
