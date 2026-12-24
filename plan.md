@@ -1,5 +1,21 @@
 # plan.md
 
+## 2026-12-24 22:34 +0800 完成 MP4 剪辑帧数校验修复
+- 仅提交 internal/services/compression.go、internal/services/compression_test.go、pkg/ffmpeg/check.go、CONTEXT.md 和 plan.md。保留未跟踪的 docs/examples/。
+- go test ./... -count=1、go vet ./...、相关包定向竞态测试、格式及差异检查通过，未安装 golangci-lint。真实片源复核通过，部署机临时测试文件已清理。
+
+## 2026-12-24 22:34 +0800 按不显示的源视频包与实际解码结果复核剪辑帧数
+- internal/services/compression.go 仅在重编码 MP4、MOV 的帧率超差且索引帧数大于成片时复核。pkg/ffmpeg/check.go 先核对正片包总数与 D、C 标记，差额匹配才进一步解码计数。
+- 本地剪辑、丢帧、补帧和变速测试通过。部署机临时测试用 44511 原件实际转出 105 帧、4.416 秒的 AVC 与 AAC 成片，整片严格解码通过。44512 和 44514 均不符合剪辑条件。未修改线上任务。
+
+## 2026-12-24 22:32 +0800 复现剪辑预读帧导致的帧率误报
+- internal/services/compression_test.go 用变帧率片头和非关键帧剪切生成 MP4，索引 114 帧，重编码 105 帧。go test ./internal/services -run TestPlaybackEditedMP4 -count=1 按预期在帧率校验失败。
+- 用例同时要求拒绝少一帧、多一帧和缩短正片时长的结果。待实现剪辑复核并验证损坏片源。
+
+## 2026-12-24 22:31 +0800 计划修正 MP4 剪辑信息引起的帧数误判
+- 44511 原件声明 114 帧，其中 9 个包标记为不显示，实际解码与成片均为 105 帧。拟在 internal/services 与 pkg/ffmpeg 仅对帧率超差且声明帧数多于输出的 MOV、MP4 复核源文件，要求不显示的包和实际解码帧数均可验证。
+- 待验证正常剪辑、额外丢帧、损坏数据和时长变化，运行 Go 检查后按要求推送部署。
+
 ## 2026-12-24 21:54 +0800 完成磁力链自选保存目录验证
 - 提交仅包含 DriveMagnetDialog.vue 及测试、internal/handlers 和 internal/services 相关代码与测试、CONTEXT.md、plan.md。未纳入原有 docs/examples/，无需变更数据库。
 - go test ./... -count=1、go vet ./...、定向竞态测试、管理端 1062 项测试及生产构建通过，构建有现有分包大小提示。模拟浏览器验证通过，未操作真实网盘，未部署。

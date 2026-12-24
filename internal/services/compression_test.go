@@ -591,6 +591,52 @@ func TestVariableFrameRateRemux(t *testing.T) {
 	}
 }
 
+func TestPlaybackEditedMP4(t *testing.T) {
+	requireFFmpegTools(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	base, input, dst := filepath.Join(dir, "base.mp4"), filepath.Join(dir, "edited.mp4"), filepath.Join(dir, "out.mp4")
+	run := func(args ...string) {
+		t.Helper()
+		if data, err := exec.CommandContext(ctx, "ffmpeg", append([]string{"-v", "error"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatal(err, string(data))
+		}
+	}
+	// 前 9 帧以半速播放。非关键帧处剪切会把这 9 帧留在索引中，供解码器预读。
+	run("-f", "lavfi", "-i", "testsrc2=size=160x90:rate=24:duration=4.75", "-vf", "setpts=PTS+min(N\\,9)",
+		"-fps_mode", "vfr", "-c:v", "libx264", "-bf", "0", "-g", "120", base)
+	run("-ss", "0.75", "-i", base, "-c", "copy", input)
+	run("-i", input, "-fps_mode", "vfr", "-enc_time_base", "demux", "-c:v", "libx264", dst)
+	src, err := ffmpeg.Probe(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := ffmpeg.Probe(ctx, dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src.VideoFrames != 114 || out.VideoFrames != 105 || !frameRateChanged(src.FPS, out.FPS) {
+		t.Fatalf("样片未触发剪辑复核，输入 %+v，输出 %+v", src, out)
+	}
+	validate := func(q ffmpeg.VideoProbe) error {
+		return validatePlaybackFile(ctx, input, dst, src, q, ffmpeg.TranscodeOptions{})
+	}
+	if err := validate(out); err != nil {
+		t.Fatal(err)
+	}
+	for _, frames := range []int64{104, 106} {
+		bad := out
+		bad.VideoFrames = frames
+		if validate(bad) == nil {
+			t.Fatalf("剪辑后实际应为 105 帧，放过了 %d 帧", frames)
+		}
+	}
+	out.VideoDuration -= 0.6
+	if validate(out) == nil {
+		t.Fatal("剪辑信息不能掩盖短片变速")
+	}
+}
+
 func TestPlaybackFrameRateVerification(t *testing.T) {
 	src := ffmpeg.VideoProbe{Width: 320, Height: 240, Duration: 4, VideoDuration: 4, FPS: 30, VideoFrames: 80}
 	for _, tc := range []struct {

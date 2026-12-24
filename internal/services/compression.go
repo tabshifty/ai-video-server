@@ -38,6 +38,7 @@ func validatePlaybackFile(ctx context.Context, input, dst string, src, out ffmpe
 		}
 	}
 	if frameRateChanged(src.FPS, out.FPS) {
+		indexed := src.VideoFrames
 		var err error
 		src.VideoFrames, err = ffmpeg.VideoFrameCount(ctx, input, src)
 		if err != nil {
@@ -46,6 +47,16 @@ func validatePlaybackFile(ctx context.Context, input, dst string, src, out ffmpe
 		out.VideoFrames, err = ffmpeg.VideoFrameCount(ctx, dst, out)
 		if err != nil {
 			return fmt.Errorf("输出帧率发生变化（%.3f → %.3f 帧/秒），无法复核输出视频帧数，%w", src.FPS, out.FPS, err)
+		}
+		// MP4 剪辑列表可能保留不参与播放的预读帧，重编码后这些帧不再写入成片。
+		if !opts.CopyVideo && indexed > out.VideoFrames && strings.Contains(src.Format, "mp4") {
+			verified, err := ffmpeg.VerifyEditedFrameCount(ctx, input, indexed, out.VideoFrames)
+			if err != nil {
+				return fmt.Errorf("输出帧率发生变化，无法复核源视频剪辑帧数，%w", err)
+			}
+			if verified {
+				src.VideoFrames = out.VideoFrames
+			}
 		}
 	}
 	return validatePlayback(src, out, opts)
