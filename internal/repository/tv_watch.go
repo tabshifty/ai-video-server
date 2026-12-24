@@ -2,8 +2,10 @@ package repository
 
 import (
 	"context"
+
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
 	"video-server/internal/cloud"
 )
 
@@ -54,6 +56,7 @@ func (r *VideoRepository) ClaimTVScan(ctx context.Context) (j TVScan, err error)
  g.confirmed AND g.series_id IS NOT NULL AND (g.watching OR EXISTS(SELECT FROM tv_batch_groups p WHERE p.id=g.parent_id AND p.watching))`).Scan(&j.Owner, &j.Batch, &j.Group, &j.Lease, &j.Name, &j.Directory, &j.Account, &j.Root, &j.Auto)
 	return
 }
+
 func (r *VideoRepository) TVScanProgress(ctx context.Context, j TVScan, n int) error {
 	tag, e := r.pool.Exec(ctx, "UPDATE tv_batch_groups SET scanned=$3,lease_end=now()+interval '15 minutes' WHERE id=$1 AND lease=$2", j.Group, j.Lease, n)
 	if e == nil && tag.RowsAffected() == 0 {
@@ -61,6 +64,7 @@ func (r *VideoRepository) TVScanProgress(ctx context.Context, j TVScan, n int) e
 	}
 	return e
 }
+
 func (r *VideoRepository) FailTVScan(ctx context.Context, j TVScan, problem string) error {
 	_, e := r.pool.Exec(ctx, "UPDATE tv_batch_groups SET lease=NULL,lease_end=NULL,last_scan=now(),problem=$3,complete=false WHERE id=$1 AND lease=$2", j.Group, j.Lease, problem)
 	return e
@@ -144,6 +148,7 @@ func (r *VideoRepository) QueueTVFolder(ctx context.Context, u, b, g uuid.UUID) 
 	_, e := r.pool.Exec(ctx, `UPDATE tv_batch_groups g SET queued=true FROM tv_batches b WHERE b.id=g.batch_id AND b.owner_id=$1 AND b.id=$2 AND g.id=$3 AND g.directory<>'' AND g.lease IS NULL AND g.last_scan IS NULL`, u, b, g)
 	return e
 }
+
 func (r *VideoRepository) TVPreviewFile(ctx context.Context, u, b, row uuid.UUID) (f cloud.DriveFile, err error) {
 	err = r.pool.QueryRow(ctx, `SELECT account_id,file_id,pick,sha,filename,size FROM tv_batch_rows r JOIN tv_batches b ON b.id=r.batch_id WHERE b.owner_id=$1 AND b.id=$2 AND r.id=$3`, u, b, row).Scan(&f.Account, &f.ID, &f.Pick, &f.SHA, &f.Name, &f.Size)
 	return

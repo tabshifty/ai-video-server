@@ -48,16 +48,19 @@ const states = computed(() => {
   return totals
 })
 const picked = computed(() => rows.value.filter(r=>r.selected && !r.published && !r.ignored))
+const pendingGroup = computed(() => groupRows.value.filter(r=>!r.published && !r.ignored))
+const marked = computed(() => pendingGroup.value.filter(r=>r.selected).length)
 const sources = {drive:'网盘',share:'分享',magnet:'磁力'}
-let version = 0, timer
+let version = 0, timer, adjustmentVersion
 watch([season, filter],()=>page.value=1)
 watch(active,()=>{page.value=1;season.value=0;filter.value='all';syncGroup()})
 function syncGroup() {
   const g=group.value
   target.value=g?.series_id || ''
   rule.value={season:g?.season||0,offset:g?.offset||0}
+  newSeason.value=g?.season || seasons.value[0] || 1
   search.value=g?.suggestion || ''
-  year.value=g?.year || 0
+  year.value=g?.year || ''
   matches.value=[]
   tmdb.value=''
 }
@@ -174,7 +177,7 @@ function assign(series_id){
 }
 function find(){
   run(async()=>{
-    matches.value=(await searchTvMetadata({title:search.value,year:year.value||0,tmdb_id:Number(tmdb.value)||0})).items || []
+    matches.value=(await searchTvMetadata(tmdb.value?{tmdb_id:tmdb.value}:{title:search.value,year:year.value||0})).items || []
     if(!matches.value.length) ElMessage.info('未找到候选，可调整关键词或手工建剧')
   })
 }
@@ -193,6 +196,7 @@ function create(candidate){
     }
     await lists()
     emit('changed')
+    target.value=show.id
     await assign(show.id)
     syncGroup()
   })
@@ -200,22 +204,23 @@ function create(candidate){
 function split(){
   run(async()=>{
     const {value:name}=await ElMessageBox.prompt('移出当前筛选范围内的 '+picked.value.length+' 个已选文件，原有分集保持不变。','拆成新组',{inputPlaceholder:'分组名称',inputPattern:/\S+/,inputErrorMessage:'请输入分组名称',confirmButtonText:'拆分',cancelButtonText:'取消'})
-    const old=picked.value,rev=data.value.revision
-    const {id}=await request.post(url.value+'/append',{split:true,name})
-    await persist(old.map(r=>({...r,group_id:id})),[],rev+1)
-    active.value=id
+    const first=picked.value[0].id
+    await request.put(url.value,{split:name,rows:picked.value,revision:data.value.revision})
+    await read()
+    active.value=data.value.rows.find(r=>r.id===first)?.group_id || ''
   })
 }
 function proposal(){
   try{
     changes.value=proposeNumbers(rows.value,newSeason.value,mode.value,value.value).map(r=>({...r,before:data.value.rows.find(p=>p.id===r.id)}))
+    adjustmentVersion=data.value.revision
     adjust.value=true
   }catch(e){ElMessage.warning(e.message)}
 }
 function apply(){
   run(async()=>{
     const rules=remember.value&&group.value&&mode.value==='offset'?[{...group.value,season:newSeason.value,offset:group.value.offset+value.value}]:[]
-    await persist(changes.value,rules)
+    await persist(changes.value,rules,adjustmentVersion)
     adjust.value=false
     remember.value=false
     syncGroup()
@@ -243,7 +248,7 @@ function apply(){
       </div>
       <div class="content">
         <aside>
-          <button type="button" :class="{current:!active}" @click="active=''">全部分组 · {{ groups.length }}</button>
+          <button type="button" :disabled="busy" :class="{current:!active}" @click="active=''">全部分组 · {{ groups.length }}</button>
           <button v-for="g in groups" :key="g.id" type="button" :disabled="busy" :class="{current:g.id===active}" @click="active=g.id">
             <strong>{{ g.name }}</strong>
             <small v-if="states[g.id]">{{ states[g.id].seasons.size }} 季 · {{ states[g.id].total }} 个文件 · 待办 {{ states[g.id].pending }}</small>
@@ -267,7 +272,7 @@ function apply(){
                 <el-option v-for="s in shows" :key="s.id" :value="s.id" :label="s.title+' '+(s.year||'')" />
               </el-select>
               <span>默认季</span><el-input-number v-model="rule.season" :min="0" :max="999" :precision="0" :controls="false" class="num" />
-              <el-button type="primary" :disabled="!target" @click="run(()=>assign(target))">确认归属</el-button>
+              <el-button type="primary" :disabled="!target || group.busy" @click="run(()=>assign(target))">确认归属</el-button>
               <small>0 表示按目录或文件判断</small>
             </div>
             <div class="toolbar">
@@ -275,7 +280,7 @@ function apply(){
               <el-input v-model.number="year" style="width:75px" placeholder="年份" />
               <el-input v-model="tmdb" style="width:125px" placeholder="TMDB 编号" />
               <el-button @click="find">查找资料</el-button>
-              <el-button :disabled="!search.trim()" @click="create()">手工建剧并关联</el-button>
+              <el-button :disabled="!search.trim() || group.busy" @click="create()">手工建剧并关联</el-button>
             </div>
             <div v-if="matches.length" class="choices">
               <button v-for="m in matches" :key="m.tmdb_id" type="button" @click="create(m)">
@@ -285,6 +290,7 @@ function apply(){
             </div>
           </template>
           <div class="toolbar">
+            <el-checkbox v-if="group && pendingGroup.length" :model-value="marked===pendingGroup.length" :indeterminate="marked>0 && marked<pendingGroup.length" @change="value=>selectRows(pendingGroup,value)">整组（{{ marked }}/{{ pendingGroup.length }}）</el-checkbox>
             <el-select v-model="season" style="width:110px">
               <el-option label="全部季" :value="0" /><el-option v-for="s in seasons" :key="s" :label="'第 '+s+' 季'" :value="s" />
             </el-select>
@@ -292,7 +298,9 @@ function apply(){
               <el-option v-for="(label,key) in {all:'全部文件',pending:'待处理',abnormal:'仅看异常',conflict:'冲突',unknown:'未识别',ignored:'已忽略',failed:'确认失败'}" :label="label" :key="key" :value="key"/>
             </el-select>
             <small>冲突 {{ summary.conflicts }} 集 · 未识别 {{ summary.unknown }} 个 · 忽略 {{ summary.ignored }} 个</small>
-            <el-tooltip :content="summary.gaps.join('、') || '当前分组没有缺号'"><span>本批缺号 {{ summary.missing }} 集</span></el-tooltip>
+            <el-popover trigger="click" width="280" :content="summary.gaps.join('、') || '当前分组没有缺号'">
+              <template #reference><el-button link type="primary">本批缺号 {{ summary.missing }} 集</el-button></template>
+            </el-popover>
           </div>
           <div v-if="rows.length" class="toolbar adjust">
             <el-button link type="primary" @click="selectRows(rows,true)">跨页全选</el-button>

@@ -3,9 +3,11 @@ package repository
 import (
 	"context"
 	"fmt"
-	"github.com/google/uuid"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+
 	"video-server/internal/cloud"
 )
 
@@ -85,5 +87,129 @@ func TestTVWatchAndRoot(t *testing.T) {
 	must(e)
 	if len(detail.Episodes) != 3 || len(get().Rows) != 4 {
 		t.Fatal("定时与手动重复入库")
+	}
+	// 父目录和子目录同时追更，移除父目录后独立监控仍然有效。
+	action(root, "watch")
+	must(r.FinishTVScan(ctx, next(), folders, nil, inspect))
+	action(root, "remove")
+	overlap := next()
+	if overlap.Group != g.ID || !overlap.Auto {
+		t.Fatal("父目录移除误伤独立监控")
+	}
+	must(r.FinishTVScan(ctx, overlap, nil, []TVFile{file(11), file(12)}, inspect))
+	action(g.ID, "scan")
+	must(r.FinishTVScan(ctx, next(), nil, []TVFile{file(12)}, inspect))
+	detail, e = r.SeriesDetail(ctx, s)
+	must(e)
+	if len(detail.Episodes) != 4 || len(get().Groups) != 3 || len(get().Rows) != 5 {
+		t.Fatal("重叠扫描不能重复创建剧和集")
+	}
+}
+
+func TestTVFiftyGroupsAndRecovery(t *testing.T) {
+	ctx := context.Background()
+	pool := cloudVideoTestPool(t)
+	r := NewVideoRepository(pool)
+	must := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	u := uuid.New()
+	_, err := pool.Exec(ctx, "INSERT INTO users(id,username,email,password_hash) VALUES($1,'test','t@t','x')", u)
+	must(err)
+	b, err := r.CreateTVBatch(ctx, u, uuid.Nil, 0)
+	must(err)
+	root, err := r.AddTVGroup(ctx, u, b, TVFolder{Account: "115", Key: "root:8", Source: "drive", Name: "总目录", Root: true, Directory: "8"})
+	must(err)
+	must(r.QueueTVFolder(ctx, u, b, root))
+	next := func() TVScan { t.Helper(); job, e := r.ClaimTVScan(ctx); must(e); return job }
+	var groups []cloud.DriveFile
+	for i := 1; i <= 50; i++ {
+		groups = append(groups, cloud.DriveFile{ID: fmt.Sprint(i + 100), Account: "115", Name: fmt.Sprintf("系列 %02d", i), Folder: true})
+	}
+	first := next()
+	_, err = pool.Exec(ctx, "UPDATE tv_batch_groups SET lease_end=now()-interval '1 second' WHERE id=$1", root)
+	must(err)
+	resumed := next()
+	if resumed.Lease == first.Lease || r.FinishTVScan(ctx, first, groups, nil, nil) == nil {
+		t.Fatal("重启后旧租约写回")
+	}
+	must(r.FinishTVScan(ctx, resumed, groups, nil, nil))
+	var broken uuid.UUID
+	complete := func(job TVScan) {
+		files := []TVFile{}
+		for n := 1; n <= 2; n++ {
+			files = append(files, TVFile{Path: fmt.Sprintf("Season %d", n), File: cloud.DriveFile{ID: fmt.Sprintf("%s%d", job.Directory, n), Name: "EP01.mkv", Parent: job.Directory, Account: "115", Pick: "private", SeenAt: time.Now()}})
+		}
+		must(r.FinishTVScan(ctx, job, nil, files, nil))
+	}
+	for i := 0; i < 50; i++ {
+		j := next()
+		if i == 11 {
+			must(r.FailTVScan(ctx, j, "无权读取目录"))
+			broken = j.Group
+			continue
+		}
+		complete(j)
+	}
+	state, err := r.TVBatch(ctx, u, b)
+	must(err)
+	if len(state.Groups) != 51 || len(state.Rows) != 98 {
+		t.Fatal("单个组读取失败不应影响其它组")
+	}
+	must(r.ControlTVScan(ctx, u, b, broken, state.Revision, "scan"))
+	complete(next())
+	state, err = r.TVBatch(ctx, u, b)
+	must(err)
+	if len(state.Rows) != 100 {
+		t.Fatal("单个分组恢复失败")
+	}
+	for _, g := range state.Groups {
+		if !g.Complete || g.Problem != "" {
+			t.Fatal("分组状态未恢复")
+		}
+	}
+}
+
+func TestTVWatchOffsetAndMismatches(t *testing.T) {
+	ctx := context.Background()
+	pool := cloudVideoTestPool(t)
+	r := NewVideoRepository(pool)
+	must := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	u, s := uuid.New(), uuid.New()
+	_, e := pool.Exec(ctx, "INSERT INTO users(id,username,email,password_hash) VALUES($1,'test','t@t','x')", u)
+	must(e)
+	must(r.CreateSeries(ctx, SeriesInfo{ID: s, Title: "甲剧"}))
+	b, e := r.CreateTVBatch(ctx, u, s, 2)
+	must(e)
+	g, e := r.AddTVGroup(ctx, u, b, TVFolder{Account: "115", Key: "dir:33", Name: "甲剧", Directory: "33", Source: "drive"})
+	must(e)
+	read := func() TVBatch { t.Helper(); v, e := r.TVBatch(ctx, u, b); must(e); return v }
+	batch := read()
+	rule := batch.Groups[0]
+	rule.Offset = -24
+	must(r.EditTVBatch(ctx, u, b, TVEdits{Revision: batch.Revision, Groups: []TVGroup{rule}}))
+	must(r.ControlTVScan(ctx, u, b, g, read().Revision, "watch"))
+	job, e := r.ClaimTVScan(ctx)
+	must(e)
+	sample := func(id int, name string) TVFile {
+		return TVFile{Path: "甲剧", File: cloud.DriveFile{ID: fmt.Sprint(id), Parent: "33", Account: "115", Name: name, Pick: "pc", SeenAt: time.Now()}}
+	}
+	files := []TVFile{sample(10, "25.mkv"), sample(11, "26.mkv"), sample(12, "甲剧.S03E27.mkv"), sample(13, "乙剧.S02E28.mp4"), sample(14, "23.mkv"), sample(15, "29.mkv"), sample(16, "EP29.mp4")}
+	must(r.FinishTVScan(ctx, job, nil, files, func(context.Context, *cloud.DriveFile) error { return nil }))
+	show, e := r.SeriesDetail(ctx, s)
+	must(e)
+	if len(show.Episodes) != 2 || show.Episodes[0].Number != 1 || show.Episodes[1].Number != 2 || show.Episodes[1].Season != 2 {
+		t.Fatalf("偏移只能应用于已确认的剧和季，实际为 %+v", show.Episodes)
+	}
+	if len(read().Rows) != 7 {
+		t.Fatal("未保留存在歧义的候选")
 	}
 }

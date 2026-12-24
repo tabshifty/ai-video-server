@@ -3,12 +3,13 @@ package handlers
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"time"
+
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"log/slog"
-	"strings"
-	"time"
+
 	"video-server/internal/cloud"
 	"video-server/internal/middleware"
 	"video-server/internal/repository"
@@ -26,6 +27,7 @@ func (a *API) registerTVBatches(admin *gin.RouterGroup) {
 	batches.POST("/:id/publish", a.publishTVBatch)
 	batches.GET("/:id/preview/:row/:part", a.previewTVFile)
 }
+
 func (a *API) tvBatches(c *gin.Context) {
 	u, _ := middleware.UserIDFromContext(c)
 	items, err := a.repo.TVBatches(c.Request.Context(), u)
@@ -35,6 +37,7 @@ func (a *API) tvBatches(c *gin.Context) {
 	}
 	ok(c, gin.H{"items": items})
 }
+
 func (a *API) createTVBatch(c *gin.Context) {
 	u, _ := middleware.UserIDFromContext(c)
 	var in struct {
@@ -52,6 +55,7 @@ func (a *API) createTVBatch(c *gin.Context) {
 	}
 	ok(c, gin.H{"id": id})
 }
+
 func batchParams(c *gin.Context) (uuid.UUID, uuid.UUID, bool) {
 	u, logged := middleware.UserIDFromContext(c)
 	b, valid := parseUUID(c.Param("id"))
@@ -61,6 +65,7 @@ func batchParams(c *gin.Context) (uuid.UUID, uuid.UUID, bool) {
 	}
 	return u, b, true
 }
+
 func (a *API) tvBatch(c *gin.Context) {
 	u, b, valid := batchParams(c)
 	if !valid {
@@ -74,6 +79,7 @@ func (a *API) tvBatch(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
 	ok(c, data)
 }
+
 func (a *API) editTVBatch(c *gin.Context) {
 	u, b, valid := batchParams(c)
 	if !valid {
@@ -90,6 +96,7 @@ func (a *API) editTVBatch(c *gin.Context) {
 	}
 	ok(c, gin.H{"saved": true})
 }
+
 func (a *API) addTVFiles(c *gin.Context) {
 	u, b, valid := batchParams(c)
 	if !valid {
@@ -98,22 +105,13 @@ func (a *API) addTVFiles(c *gin.Context) {
 	var in struct {
 		Tokens                   []string
 		Account, Directory, Name string
-		Root, Split              bool
+		Root                     bool
 	}
 	if c.ShouldBindJSON(&in) != nil || len(in.Tokens) > 500 || len(in.Name) > 1024 {
 		bad(c, "请检查文件选择或目录")
 		return
 	}
 	ctx := c.Request.Context()
-	if in.Split {
-		id, e := a.repo.AddTVGroup(ctx, u, b, repository.TVFolder{Account: "manual", Key: uuid.NewString(), Source: "manual", Name: strings.TrimSpace(in.Name)})
-		if e != nil {
-			seriesError(c, e)
-			return
-		}
-		ok(c, gin.H{"id": id})
-		return
-	}
 	if !a.requireDrive(c) {
 		return
 	}
@@ -154,6 +152,7 @@ func (a *API) addTVFiles(c *gin.Context) {
 	}
 	ok(c, gin.H{"saved": true})
 }
+
 func (a *API) appendTVFiles(ctx context.Context, u, b uuid.UUID, source string, files []repository.TVFile) error {
 	if len(files) == 0 {
 		return repository.ErrSeriesConflict
@@ -165,6 +164,7 @@ func (a *API) appendTVFiles(ctx context.Context, u, b uuid.UUID, source string, 
 	}
 	return a.repo.AddTVFiles(ctx, u, b, g, files)
 }
+
 func (a *API) attachTVFolder(ctx context.Context, u, b uuid.UUID, source string, f cloud.DriveFile, root bool) error {
 	key := "dir:" + f.ID
 	if root {
@@ -176,12 +176,14 @@ func (a *API) attachTVFolder(ctx context.Context, u, b uuid.UUID, source string,
 	}
 	return a.repo.QueueTVFolder(ctx, u, b, g)
 }
+
 func (a *API) appendTVImport(ctx context.Context, u, b uuid.UUID, source string, f cloud.DriveFile) error {
 	if f.Folder {
 		return a.attachTVFolder(ctx, u, b, source, f, false)
 	}
 	return a.appendTVFiles(ctx, u, b, source, []repository.TVFile{{File: f}})
 }
+
 func (a *API) previewTVFile(c *gin.Context) {
 	u, b, valid := batchParams(c)
 	if !valid || !a.requireDrive(c) {
@@ -199,6 +201,7 @@ func (a *API) previewTVFile(c *gin.Context) {
 	}
 	a.drivePart(c, f)
 }
+
 func (a *API) publishTVBatch(c *gin.Context) {
 	u, b, valid := batchParams(c)
 	if !valid || !a.requireDrive(c) {
@@ -219,6 +222,7 @@ func (a *API) publishTVBatch(c *gin.Context) {
 	}
 	ok(c, gin.H{"added": n})
 }
+
 func (a *API) tvScanAction(c *gin.Context) {
 	u, b, valid := batchParams(c)
 	if !valid {

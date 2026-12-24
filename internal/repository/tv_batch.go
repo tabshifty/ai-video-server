@@ -3,11 +3,13 @@ package repository
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
 	"video-server/internal/cloud"
 	"video-server/internal/utils"
 )
@@ -75,6 +77,7 @@ type TVFile struct {
 	Path string
 }
 type TVEdits struct {
+	Split    string       `json:"split"`
 	Revision int64        `json:"revision"`
 	Rows     []TVDecision `json:"rows"`
 	Groups   []TVGroup    `json:"groups"`
@@ -99,6 +102,7 @@ func scanHead(row pgx.Row) (h TVBatchHead, err error) {
 	err = row.Scan(&h.ID, &h.SeriesID, &h.Season, &h.Revision, &h.Name, &h.Updated)
 	return
 }
+
 func (r *VideoRepository) TVBatches(ctx context.Context, u uuid.UUID) ([]TVBatchHead, error) {
 	rows, e := r.pool.Query(ctx, batchHeadSQL+" ORDER BY b.updated_at DESC", u)
 	if e != nil {
@@ -106,6 +110,7 @@ func (r *VideoRepository) TVBatches(ctx context.Context, u uuid.UUID) ([]TVBatch
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (TVBatchHead, error) { return scanHead(row) })
 }
+
 func lockTVBatch(ctx context.Context, tx pgx.Tx, u, id uuid.UUID, rev int64) error {
 	var current int64
 	err := tx.QueryRow(ctx, "SELECT revision FROM tv_batches WHERE owner_id=$1 AND id=$2 FOR UPDATE", u, id).Scan(&current)
@@ -117,10 +122,12 @@ func lockTVBatch(ctx context.Context, tx pgx.Tx, u, id uuid.UUID, rev int64) err
 	}
 	return nil
 }
+
 func bumpTV(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
 	_, err := tx.Exec(ctx, "UPDATE tv_batches SET revision=revision+1,updated_at=now() WHERE id=$1", id)
 	return err
 }
+
 func (r *VideoRepository) AddTVGroup(ctx context.Context, u, b uuid.UUID, folder TVFolder) (id uuid.UUID, err error) {
 	err = pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		if e := lockTVBatch(ctx, tx, u, b, 0); e != nil {
@@ -130,13 +137,14 @@ func (r *VideoRepository) AddTVGroup(ctx context.Context, u, b uuid.UUID, folder
 	})
 	return
 }
+
 func insertGroup(ctx context.Context, tx pgx.Tx, b uuid.UUID, f TVFolder, id *uuid.UUID) error {
 	if f.Account == "" || f.Name == "" || f.Key == "" || f.Directory == "0" {
 		return ErrSeriesConflict
 	}
 	err := tx.QueryRow(ctx, `INSERT INTO tv_batch_groups(batch_id,account_id,source_key,source,directory,name,root,parent_id,series_id,season,complete)
- SELECT id,$2,$3,$4,$5,$6,$7,$8,CASE WHEN NOT $7 AND $8::uuid IS NULL THEN series_id END,
- CASE WHEN NOT $7 AND $8::uuid IS NULL THEN season ELSE 0 END,$5=''
+ SELECT id,$2,$3,$4,$5,$6,$7,$8,CASE WHEN NOT $7 AND $8::uuid IS NULL AND $4<>'manual' THEN series_id END,
+ CASE WHEN NOT $7 AND $8::uuid IS NULL AND $4<>'manual' THEN season ELSE 0 END,$5=''
  FROM tv_batches WHERE id=$1 ON CONFLICT(batch_id,account_id,source_key) DO NOTHING RETURNING id`, b, f.Account, f.Key, f.Source, f.Directory, f.Name, f.Root, f.Parent).Scan(id)
 	if err == pgx.ErrNoRows {
 		return tx.QueryRow(ctx, "SELECT id FROM tv_batch_groups WHERE batch_id=$1 AND account_id=$2 AND source_key=$3", b, f.Account, f.Key).Scan(id)
@@ -159,10 +167,12 @@ func (r *VideoRepository) AddTVFiles(ctx context.Context, u, b, g uuid.UUID, fil
 
 // 迟到的文件只能追加，不能借重扫重置选择或覆盖文件身份。
 func insertTVFiles(ctx context.Context, tx pgx.Tx, b, g uuid.UUID, files []TVFile) ([]uuid.UUID, error) {
-	var account, source string
+	var account, source, seriesName string
 	var season, offset int
-	var series *uuid.UUID
-	if err := tx.QueryRow(ctx, "SELECT account_id,source,season,number_offset,series_id FROM tv_batch_groups WHERE batch_id=$1 AND id=$2", b, g).Scan(&account, &source, &season, &offset, &series); err != nil {
+	var confirmed bool
+	var year int
+	if err := tx.QueryRow(ctx, `SELECT account_id,source,season,number_offset,confirmed,COALESCE(s.title,''),COALESCE(s.year,0)
+ FROM tv_batch_groups g LEFT JOIN tv_series s ON g.series_id=s.id WHERE g.batch_id=$1 AND g.id=$2`, b, g).Scan(&account, &source, &season, &offset, &confirmed, &seriesName, &year); err != nil {
 		return nil, err
 	}
 	ids := []uuid.UUID{}
@@ -173,6 +183,18 @@ func insertTVFiles(ctx context.Context, tx pgx.Tx, b, g uuid.UUID, files []TVFil
 			return nil, ErrSeriesConflict
 		}
 		m := utils.MatchTVFile(f.Name, item.Path, season)
+		if confirmed && m.Number > 0 {
+			name := strings.TrimSuffix(f.Name, filepath.Ext(f.Name))
+			title, released := utils.TVTitle(name)
+			switch {
+			case season > 0 && season != m.Season:
+				m = utils.TVMatch{Reason: "与已确认的季号不同，请改配"}
+			case year > 0 && released > 0 && year != released:
+				m = utils.TVMatch{Reason: "与首播年份不符，请核对版本"}
+			case title != "" && title != name && !strings.EqualFold(title, seriesName):
+				m = utils.TVMatch{Reason: "与已确认剧名不符，请核对归属"}
+			}
+		}
 		if m.Number != 0 && offset != 0 {
 			m.Number += offset
 			if m.Number < 1 || m.Number > 9999 {
@@ -217,7 +239,7 @@ func (r *VideoRepository) TVBatch(ctx context.Context, u, id uuid.UUID) (b TVBat
 		if e != nil {
 			return e
 		}
-		rows, e := tx.Query(ctx, `SELECT id,series_id,name,season,number_offset,directory<>'',root,parent_id,confirmed,complete,watching,queued OR lease IS NOT NULL,last_scan,scanned,added,problem FROM tv_batch_groups WHERE batch_id=$1 ORDER BY root DESC,name,id`, id)
+		rows, e := tx.Query(ctx, `SELECT id,series_id,name,season,number_offset,directory<>'',root,parent_id,confirmed,complete AND NOT queued,watching,queued OR lease IS NOT NULL,last_scan,scanned,added,problem FROM tv_batch_groups WHERE batch_id=$1 ORDER BY root DESC,name,id`, id)
 		if e != nil {
 			return e
 		}
@@ -267,7 +289,25 @@ func (r *VideoRepository) TVBatch(ctx context.Context, u, id uuid.UUID) (b TVBat
 	return
 }
 
+// 单文件来源没有剧目录，按首个可识别的文件建议搜索词，仍需人工确认。
 func (b *TVBatch) classify() {
+	suggestions := make(map[uuid.UUID]TVGroup)
+	for _, p := range b.Rows {
+		if _, ok := suggestions[p.GroupID]; ok || p.Ignored {
+			continue
+		}
+		name := strings.TrimSuffix(p.Name, filepath.Ext(p.Name))
+		title, year := utils.TVTitle(name)
+		if title != "" && title != name {
+			suggestions[p.GroupID] = TVGroup{Suggestion: title, Year: year}
+		}
+	}
+	for i := range b.Groups {
+		g := &b.Groups[i]
+		if !g.Directory && (g.Name == "网盘补选" || g.Name == "分享转存" || g.Name == "磁力下载" || g.Name == "总目录散落文件") {
+			g.Suggestion, g.Year = suggestions[g.ID].Suggestion, suggestions[g.ID].Year
+		}
+	}
 	groups := map[uuid.UUID]TVGroup{}
 	for _, g := range b.Groups {
 		groups[g.ID] = g
@@ -326,7 +366,20 @@ func (r *VideoRepository) EditTVBatch(ctx context.Context, u, id uuid.UUID, in T
 				return ErrSeriesConflict
 			}
 		}
+		var split uuid.UUID
+		if in.Split != "" {
+			name := strings.TrimSpace(in.Split)
+			if name == "" || len([]rune(name)) > 150 || len(in.Rows) == 0 {
+				return ErrSeriesConflict
+			}
+			if e := insertGroup(ctx, tx, id, TVFolder{Account: "manual", Key: uuid.NewString(), Source: "manual", Name: name}, &split); e != nil {
+				return e
+			}
+		}
 		for _, p := range in.Rows {
+			if split != uuid.Nil {
+				p.GroupID = split
+			}
 			if p.Season < 0 || p.Season > 999 || p.Number < 0 || p.Number > 9999 || len([]rune(p.Title)) > 200 {
 				return ErrSeriesConflict
 			}
@@ -347,6 +400,7 @@ func (r *VideoRepository) EditTVBatch(ctx context.Context, u, id uuid.UUID, in T
 func (r *VideoRepository) PublishTVBatch(ctx context.Context, u, id uuid.UUID, rev int64, ids []uuid.UUID, inspect TVInspect) (int, error) {
 	return r.publishTV(ctx, u, id, rev, ids, inspect, nil)
 }
+
 func (r *VideoRepository) publishTV(ctx context.Context, u, id uuid.UUID, rev int64, ids []uuid.UUID, inspect TVInspect, guard func(pgx.Tx, TVRow) error) (int, error) {
 	b, err := r.TVBatch(ctx, u, id)
 	if err != nil {
@@ -386,6 +440,21 @@ func (r *VideoRepository) publishTV(ctx context.Context, u, id uuid.UUID, rev in
 	err = pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		if e := lockTVBatch(ctx, tx, u, id, rev); e != nil {
 			return e
+		}
+		// 扫描领取不修改批次版本，需再核对分组是否仍完整并锁定到提交。
+		checked := make(map[uuid.UUID]bool)
+		for _, p := range pending {
+			if checked[p.GroupID] {
+				continue
+			}
+			tag, e := tx.Exec(ctx, `SELECT 1 FROM tv_batch_groups WHERE id=$1 AND series_id=$2 AND complete AND NOT queued FOR UPDATE`, p.GroupID, series[p.GroupID])
+			if e != nil {
+				return e
+			}
+			if tag.RowsAffected() != 1 {
+				return ErrSeriesConflict
+			}
+			checked[p.GroupID] = true
 		}
 		for _, p := range pending {
 			if p.Failure == "" {

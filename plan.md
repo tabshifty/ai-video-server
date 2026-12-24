@@ -1,5 +1,9 @@
 # plan.md
 
+## 2026-12-25 02:16 +0800 核对跨组发布、目录恢复与追更边界
+- internal/repository/tv_batch 对文件名和年份给出建议，拆组与移入同事务。发布时重新锁定分组，防止核验期间开始扫描仍然写回。TV 预览支持整组勾选和改号版本保护。测试复现偏移规则误套其他剧、其他季，已让冲突项留待确认。
+- TestTVPreviewStaleScanAndSplit、TestTVWatchOffsetAndMismatches、TestTVFiftyGroupsAndRecovery、TestTVWatchAndRoot 和 TestTVFullRouterRequiresLogin 均通过，覆盖 50 部剧、不可读子目录恢复、重启过期租约、父子监控交叠与登录保护。管理端 1092 项、构建和模拟浏览器改号重开复测通过。
+
 ## 2026-12-25 02:08 +0800 收紧分集维护和来源复核边界
 - 已注册批次、TMDB、来源任务和观众路由，启用 115 云下载时启动目录和导入任务。旧会话在换绑后失效。internal/cloud 验证已有与实时文件指纹，通用管理拒绝删除、批改与重转码分集，internal/utils 排除特别篇、纠正中文名截断和清晰度后缀。
 - 通用批改和解析边界新增测试先失败，修复后定向回归及 TestTVSeriesJourney 通过。管理端模拟 1320、375 像素场景通过；TV 已完成 580 个本地测试及两种 ABI 调试构建，新增播放保护后再跑。

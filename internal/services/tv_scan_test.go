@@ -3,9 +3,11 @@ package services
 import (
 	"context"
 	"fmt"
-	"github.com/google/uuid"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+
 	"video-server/internal/cloud"
 	"video-server/internal/repository"
 )
@@ -26,6 +28,7 @@ func (d *tvMockDrive) BrowseAccount(_ context.Context, _ uuid.UUID, dir, q strin
 	}
 	return p, nil
 }
+
 func TestTVScanPages(t *testing.T) {
 	job := repository.TVScan{Directory: "1", Account: "115", Root: true}
 	progress := func(int) error { return nil }
