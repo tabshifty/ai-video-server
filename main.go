@@ -353,6 +353,10 @@ func runServer(cfg config.Config, pool *pgxpool.Pool, repo *repository.VideoRepo
 		drive := cloud.NewDrive(cloudClient)
 		scrapeSvc.SetAVDrive(drive)
 		api.SetDrive(drive, cloudRepo)
+		seriesCtx, stopSeries := context.WithCancel(context.Background())
+		defer stopSeries()
+		go api.RunTVScans(seriesCtx, logger)
+		go api.RunTVImports(seriesCtx, logger)
 		api.SetDramaImportService(services.NewDramaImportService(
 			repo, uploadSvc, archiveImportSvc, cloudRepo,
 			dramaImportQueueAdapter{enqueuer: enqueuer}, cfg.StorageRoot, logger,

@@ -70,7 +70,7 @@ const standalonePageViews = [
   'Login.vue', 'ToolboxArchiveImport.vue', 'ToolboxChinaMap.vue', 'ToolboxEd2k.vue',
   'ToolboxImageWorkbench.vue', 'ToolboxOrphanFiles.vue', 'ToolboxPasswordVault.vue'
 ]
-const componentViews = ['AVCollectionMembers.vue', 'CloudArchiveImport.vue', 'ImageWorkbenchMaskEditor.vue']
+const componentViews = ['AVCollectionMembers.vue', 'CloudArchiveImport.vue', 'ImageWorkbenchMaskEditor.vue', 'TvBatchDialog.vue', 'TvImportPanel.vue', 'TvMetadataDialog.vue']
 
 const crudViews = [
   {
@@ -180,7 +180,7 @@ describe('Precision Ops 第一阶段 rollout', () => {
     const actual = readdirSync(new URL('.', import.meta.url)).filter((name) => name.endsWith('.vue')).sort()
     const assigned = [...shellViews, ...standalonePageViews, ...componentViews].sort()
     expect(actual).toEqual(assigned)
-    expect(assigned).toHaveLength(34)
+    expect(assigned).toHaveLength(37)
   })
 
   it('fully removes the ordinary-page compatibility meta', () => {
