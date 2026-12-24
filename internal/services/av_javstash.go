@@ -32,16 +32,26 @@ type javStashScene struct {
 	Images                   []struct{ URL string }
 }
 type javStashData struct {
-	SearchScene []javStashScene
-	FindScene   *javStashScene
+	FindScenesBySceneFingerprints [][]javStashScene
+	SearchScene                   []javStashScene
+	FindScene                     *javStashScene
 }
 
 func (c *javStashCrawler) request(ctx context.Context, query string, variables map[string]string) (javStashData, error) {
+	return c.svc.stashRequest(ctx, c.Name(), query, variables)
+}
+
+// 两个独立的 Stash-Box 仅共享协议，凭据和固定域名成对选择。
+func (s *ScraperService) stashRequest(ctx context.Context, site, query string, variables map[string]string) (javStashData, error) {
+	base, key := javStashBase, javStashKey()
+	if site == "stashdb" {
+		base, key = stashDBBase, s.avStashDBAPIKey
+	}
 	var out struct {
 		Data   *javStashData
 		Errors []struct{ Message string }
 	}
-	key := javStashKey()
+
 	if key == "" {
 		return javStashData{}, errAVLoginRequired
 	}
@@ -49,14 +59,14 @@ func (c *javStashCrawler) request(ctx context.Context, query string, variables m
 	if err != nil {
 		return javStashData{}, err
 	}
-	req, err := http.NewRequestWithContext(avSiteContext(ctx, c.Name()), http.MethodPost, javStashBase+"/graphql", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(avSiteContext(ctx, site), http.MethodPost, base+"/graphql", bytes.NewReader(body))
 	if err != nil {
 		return javStashData{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("ApiKey", key)
 	// 自定义认证头不能跟随重定向，也不能被站点覆盖地址带走。
-	client := *c.svc.avHTTPClient
+	client := *s.avHTTPClient
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)
 	if err != nil {
@@ -92,9 +102,16 @@ func javStashURL(id string) string {
 }
 
 func (d javStashScene) candidate() (avScrapeCandidate, error) {
-	detail := javStashURL(d.ID)
+	return d.stashCandidate("javstash", javStashBase)
+}
+
+func (d javStashScene) stashCandidate(site, base string) (avScrapeCandidate, error) {
+	if javStashURL(d.ID) == "" {
+		return avScrapeCandidate{}, errAVParse
+	}
+	detail := base + "/scenes/" + d.ID
 	title := stripHTMLText(d.Title)
-	if detail == "" || title == "" || d.Code == "" {
+	if title == "" || d.Code == "" {
 		return avScrapeCandidate{}, errAVParse
 	}
 	var actors, tags []string
@@ -104,18 +121,18 @@ func (d javStashScene) candidate() (avScrapeCandidate, error) {
 	for _, t := range d.Tags {
 		tags = appendUniqueString(tags, t.Name)
 	}
-	raw := map[string]any{"site": "javstash", "av_code": d.Code, "detail_url": detail, "studio": d.Studio.Name, "tags": tags}
+	raw := map[string]any{"site": site, "av_code": d.Code, "detail_url": detail, "studio": d.Studio.Name, "tags": tags}
 	if d.Duration > 0 {
 		raw["runtime"] = strconv.Itoa((d.Duration + 30) / 60)
 	}
 	var poster string
 	for _, img := range d.Images {
-		if strings.HasPrefix(img.URL, javStashBase+"/images/") {
+		if strings.HasPrefix(img.URL, base+"/images/") {
 			poster = img.URL
 			break
 		}
 	}
-	return avScrapeCandidate{Source: "javstash", ExternalID: d.ID, DetailURL: detail, Code: d.Code, Title: title, Overview: stripHTMLText(d.Details), Actors: actors, PosterURL: poster, ReleaseDate: d.Date, Raw: raw}, nil
+	return avScrapeCandidate{Source: site, ExternalID: d.ID, DetailURL: detail, Code: d.Code, Title: title, Overview: stripHTMLText(d.Details), Actors: actors, PosterURL: poster, ReleaseDate: d.Date, Raw: raw}, nil
 }
 
 func (c *javStashCrawler) SearchCandidates(ctx context.Context, run *avScrapeRunContext, query string, limit int) ([]avScrapeCandidate, error) {

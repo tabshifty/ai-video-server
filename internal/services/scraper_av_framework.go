@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -333,7 +334,7 @@ func (s *ScraperService) searchAVCandidatesWithTrace(ctx context.Context, keywor
 	raw := make([]avScrapeCandidate, 0, rawLimit)
 	var firstErr error
 
-	if plan.SiteCategory == avSiteCategoryWestern {
+	if plan.SiteCategory == avSiteCategoryWestern && !s.avThePornDBNoHash && slices.Contains(plan.Sources, "theporndb") {
 		hashCandidates, err := s.collectThePornDBHashCandidate(avSiteContext(ctx, "theporndb"), plan.OSHash)
 		if err != nil {
 			run.addError(err)
@@ -2493,7 +2494,7 @@ func mergeAVCandidatesByField(candidates []avScrapeCandidate, targetCode, keywor
 		"raw_candidates":  rawCandidates,
 	}
 	// 保留主来源的匹配依据和扩展字段，供手动预览复核。
-	for _, key := range []string{"match_reason", "selection_reason", "category", "content_id", "studio", "series", "directors", "publisher", "runtime", "rating", "distribution_date", "tags"} {
+	for _, key := range []string{"match_source", "match_reason", "selection_reason", "category", "content_id", "studio", "series", "directors", "publisher", "runtime", "rating", "distribution_date", "tags"} {
 		if value := primary.Raw[key]; value != nil {
 			merged.Raw[key] = value
 		}

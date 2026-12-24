@@ -47,6 +47,9 @@ const retryLabel = computed(() => props.job.mode === 'fc2_missing' ? '重试 FC2
         <li v-for="(result, index) in results" :key="index">{{ result }}</li>
       </ul>
       <span v-else>{{ ['等待', '执行中'].includes(job.state) ? '任务结束后可查看来源结果。' : '暂无详细信息' }}</span>
+      <p v-if="!job.date_review && ['待人工确认', '没有匹配'].includes(job.state)">
+        <router-link :to="{ path: '/av-scrape', query: { video_id: job.video } }">打开手动刮削，核对候选</router-link>
+      </p>
       <p v-if="!job.date_review && /人工确认|发行信息冲突/.test(job.message)">请在共享发行资料的来源历史中核对候选。</p>
       <p v-if="/需要登录|需要年龄验证|需要人机验证|会话不可用/.test(job.message)">
         请在 <router-link to="/av-scrape">AV 刮削配置</router-link> 的“站点与会话”中核对访问状态。JavDB 和 JavBus 可更新会话后重试。

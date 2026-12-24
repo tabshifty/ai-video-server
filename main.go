@@ -199,6 +199,7 @@ func buildAVScraperConfig(cfg config.Config) services.AVScraperConfig {
 		SiteURLs:          cfg.AVSiteURLs,
 		JavDBCookie:       cfg.AVScraperJavDBCookie,
 		JavBusCookie:      cfg.AVScraperJavBusCookie,
+		StashDBAPIKey:     cfg.AVScraperStashDBAPIKey,
 		ThePornDBAPIToken: cfg.AVScraperThePornDBAPIToken,
 		ThePornDBNoHash:   cfg.AVScraperThePornDBNoHash,
 	}
@@ -349,7 +350,9 @@ func runServer(cfg config.Config, pool *pgxpool.Pool, repo *repository.VideoRepo
 		cloudLocalFileSvc := services.NewCloudLocalFileDeletionService(cloudRepo, cloudImportRepo, cfg.DownloadDir, logger)
 		telegramForumDownload = forumdownload.New(pool, cloudSvc, logger)
 		api.SetCloudDownloadService(cloudSvc)
-		api.SetDrive(cloud.NewDrive(cloudClient), cloudRepo)
+		drive := cloud.NewDrive(cloudClient)
+		scrapeSvc.SetAVDrive(drive)
+		api.SetDrive(drive, cloudRepo)
 		api.SetDramaImportService(services.NewDramaImportService(
 			repo, uploadSvc, archiveImportSvc, cloudRepo,
 			dramaImportQueueAdapter{enqueuer: enqueuer}, cfg.StorageRoot, logger,
@@ -431,7 +434,7 @@ func runWorker(cfg config.Config, repo *repository.VideoRepository, transSvc *se
 	workspaceCtx, workspaceCancel := context.WithCancel(context.Background())
 	defer workspaceCancel()
 	go archiveImportSvc.RunWorkspaceReconciler(workspaceCtx)
-	go scrapeSvc.RunAVJobs(workspaceCtx, repo, logger)
+
 	for _, kind := range []string{"match", "poster", "backdrop", "actors"} {
 		go scrapeSvc.RunMovieJobs(workspaceCtx, repo, logger, kind)
 	}
@@ -462,7 +465,9 @@ func runWorker(cfg config.Config, repo *repository.VideoRepository, transSvc *se
 		cloudSvc.SetBatchAutoImporter(cloudImportSvc)
 		cloudImportSvc.SetIngestBatchRepository(cloudBatchRepo)
 		processor.SetCloudDownloadService(cloudSvc)
-		go services.RunCloudLocalizer(workspaceCtx, repo, cloud.NewDrive(cloudClient), cfg.StorageRoot, logger)
+		drive := cloud.NewDrive(cloudClient)
+		scrapeSvc.SetAVDrive(drive)
+		go services.RunCloudLocalizer(workspaceCtx, repo, drive, cfg.StorageRoot, logger)
 		processor.SetCloudDownloadImportService(cloudImportSvc)
 		// Recover rows left behind by a hard deploy kill or a lost enqueue.
 		// asynq task IDs make repeated reconciliation safe across workers.
@@ -471,6 +476,7 @@ func runWorker(cfg config.Config, repo *repository.VideoRepository, transSvc *se
 		go cloudSvc.RunReconciler(reconcileCtx, 2*time.Minute)
 		logger.Info("cloud download worker enabled", "cdp", cfg.CloudBrowserCDP, "download_dir", cfg.DownloadDir)
 	}
+	go scrapeSvc.RunAVJobs(workspaceCtx, repo, logger)
 	processor.Register(mux)
 
 	redisOpt := asynq.RedisClientOpt{Addr: cfg.RedisAddr, Password: cfg.RedisPassword}

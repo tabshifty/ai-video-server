@@ -159,7 +159,7 @@ func (a *API) AVProfile(c *gin.Context) {
 		for i := range matches {
 			matches[i] = services.AVMediaView(matches[i])
 		}
-		ok(c, gin.H{"profile": services.AVMediaView(p), "code": code, "original_code": original, "matches": matches, "actors": actors})
+		ok(c, gin.H{"stashdb_enabled": a.scrapeSvc.StashDBEnabled(), "profile": services.AVMediaView(p), "code": code, "original_code": original, "matches": matches, "actors": actors})
 		return
 	}
 	var in struct {

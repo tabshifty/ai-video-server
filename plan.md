@@ -1,5 +1,25 @@
 # plan.md
 
+## 2026-12-24 12:30 +0800 完成 115 关联欧美 AV 的 StashDB 刮削验证
+- 提交范围为 main.go、.env.example、internal 下相关配置、管理接口与服务、pkg/oshash、admin-web 查询与任务入口、CONTEXT.md 和 plan.md。未纳入已有 docs/examples/ 或私有环境配置。没有部署、迁移或批量修改真实片库。
+- 隔离 PostgreSQL 下 go test ./... -count=1、go vet ./...、相关包定向竞态测试、管理端 npm test（1058 项）及 npm run build 通过。只读验证 StashDB 的实际指纹反查，未提供 DRIVE_TEST_CDP，115 分段和异常使用测试替身验证。
+
+## 2026-12-24 12:30 +0800 补齐手动刮削入口并复核场景冲突
+- admin-web 的 AVManualScrape、AVJobRow、查询接口及辅助函数支持指纹来源、StashID、候选核对入口。选站辅助函数测试先按预期失败，补齐后管理端 1058 项单测、构建均通过。构建保留体积提示。
+- internal/services 对不同场景标识做严格比对，保护已有发行，阻止 API 密钥跟随跳转，读取前校验云端文件。StashDB 站内样本用 OSHash 反查同一场景成功。已补充分段短响应、双站凭据隔离及冲突回归，待最终复验。
+
+## 2026-12-24 12:24 +0800 接通 115 欧美 AV 自动任务与手动预览
+- main.go、internal/config、internal/services、internal/handlers、pkg/oshash 和 .env.example 已接通原画读取、指纹缓存、StashDB 查询与共享发行采用。保留日本、FC2 和本地上传原有路径。未修改 App。
+- 只读实测 GraphQL 三种查询通过。隔离 PostgreSQL 下 AVCloudProfileJob、CloudWesternJobs 及定向用例通过，115 取源使用替身。待管理端和全量验证。
+
+## 2026-12-24 12:18 +0800 确认远程指纹和欧美文件名回归用例
+- 新增 pkg/oshash/oshash_test.go 和 internal/services/av_western_test.go 用例。定向测试按预期因缺少分段计算、StashDB 客户端和文件名解析失败。
+- StashDB 只读接口以合成查询验证通过。计划复用现有 JavStash 的 GraphQL 传输与资料转换，隔离端点及密钥，后台与手动预览共用远程读取。
+
+## 2026-12-24 12:16 +0800 规划 115 关联欧美 AV 指纹识别
+- 仅对已关联的欧美 AV 扩展资料任务和手动预览。复用原画分段读取、持久化 OSHash，接入 StashDB、ThePornDB 与清洗后的文件名检索，弱匹配保留手动选择。保持发布状态，不增加转码、整片下载或 pHash。
+- 影响 main.go、internal 下配置、服务、仓库和管理接口、pkg/oshash、admin-web、示例配置及技术文档。待验证分段、降级、无番号采用、凭据隔离及后台兼容性。
+
 ## 2026-12-24 11:28 +0800 完成 TV 长简介阅读与兼容验证
 - TvAvCatalog.kt 根据正文可见高度限制滚动步长，调整海报和操作按钮样式。TvAvIntroTest.kt 增加两倍字号下的滚动覆盖检查与触控长按、关闭回归。
 - TV 单测 566 项全部通过，调试包与测试包构建成功，两个 ARM 架构的 APK 均为 0.1.163。Android 15 横屏模拟器 6 项测试通过，使用模拟卡片与回调，未在实体电视上联调。未改动手机端和服务端。

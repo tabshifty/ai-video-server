@@ -153,3 +153,11 @@ export function enableJapaneseSource(form, site) {
   // 空顺序沿用后端的全部已启用站点，不能变成仅查询一个站点。
   if (order.length && !order.includes(site)) form.japanese_order = [...order, site].join(', ')
 }
+
+export function cloudWesternSources(target, category, sites) {
+  const video = target?.video
+  const sources = sites.filter(site => site !== 'stashdb')
+  if (target?.stashdb_enabled && video?.cloud_only && video.metadata?.site_category === 'western' &&
+      (!category || category === 'western')) sources.unshift('stashdb')
+  return sources
+}

@@ -45,6 +45,7 @@ type Config struct {
 	AVSiteURLs                  map[string]string
 	AVScraperJavDBCookie        string
 	AVScraperJavBusCookie       string
+	AVScraperStashDBAPIKey      string
 	AVScraperThePornDBAPIToken  string
 	AVScraperThePornDBNoHash    bool
 	MaxTranscodeWorkers         int
@@ -120,6 +121,7 @@ func Load() (Config, error) {
 		AVSiteURLs:                  loadAVSiteURLs(),
 		AVScraperJavDBCookie:        os.Getenv("AV_SCRAPER_JAVDB_COOKIE"),
 		AVScraperJavBusCookie:       os.Getenv("AV_SCRAPER_JAVBUS_COOKIE"),
+		AVScraperStashDBAPIKey:      os.Getenv("AV_SCRAPER_STASHDB_API_KEY"),
 		AVScraperThePornDBAPIToken:  os.Getenv("AV_SCRAPER_THEPORNDB_API_TOKEN"),
 		AVScraperThePornDBNoHash:    getBoolEnv("AV_SCRAPER_THEPORNDB_NO_HASH", false),
 		AsynqQueue:                  getEnv("ASYNQ_QUEUE", "transcode"),

@@ -55,6 +55,9 @@ func AmbiguousAVCode(input string) bool {
 }
 
 func parseOriginalAVCode(input string) (string, bool) {
+	if westernSceneCode.MatchString(input) {
+		return input, false
+	}
 	raw := strings.ToUpper(strings.TrimSpace(input))
 	raw = raw[strings.LastIndexAny(raw, "/\\")+1:]
 	// 仅移除文件名开头的“域名@”，保留正文中的多番号冲突检查。
@@ -204,6 +207,12 @@ const (
 )
 
 func avNumberMatch(found, query string) avMatchKind {
+	if westernSceneCode.MatchString(found) || westernSceneCode.MatchString(query) {
+		if found == query {
+			return avMatchExact
+		}
+		return avMatchNone
+	}
 	found = strings.ToUpper(strings.TrimSpace(found))
 	query = strings.ToUpper(strings.TrimSpace(query))
 	if found == "" || query == "" || avNumberFold.Replace(found) == "" || avNumberFold.Replace(query) == "" {

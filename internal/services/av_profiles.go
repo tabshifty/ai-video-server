@@ -187,6 +187,10 @@ func finalizeAVFields(p *models.AVProfile) bool {
 }
 
 func (s *ScraperService) AVPlan(ctx context.Context, r *repository.VideoRepository, id uuid.UUID, mode, site string) (models.AVProfile, []string, error) {
+	return s.avPlan(ctx, r, id, mode, site, &westernInput{})
+}
+
+func (s *ScraperService) avPlan(ctx context.Context, r *repository.VideoRepository, id uuid.UUID, mode, site string, w *westernInput) (models.AVProfile, []string, error) {
 	v, e := r.GetVideoByID(ctx, id)
 	if e != nil || v.Type != "av" || v.Status != "ready" {
 		return models.AVProfile{}, nil, errors.New("仅支持已发布的 AV 视频")
@@ -194,6 +198,24 @@ func (s *ScraperService) AVPlan(ctx context.Context, r *repository.VideoReposito
 	p, e := r.AVProfile(ctx, id)
 	if e != nil {
 		return p, nil, e
+	}
+	if mode != "fc2_missing" {
+		*w, e = s.westernInput(ctx, r, v, site)
+		if e != nil {
+			return p, nil, e
+		}
+		if len(w.sites) > 0 {
+			// 首次识别失败或需要确认时没有发行，也没有历史快照可用于重试。
+			if p.ID == uuid.Nil {
+				return p, w.sites, nil
+			}
+			w.sites = AVPending(p, w.sites, mode, site)
+			return p, w.sites, nil
+		}
+	}
+	if westernSceneCode.MatchString(p.Code) {
+		// 来源 ID 只在对应的云端识别路径使用，不能作为普通番号向其它站点检索。
+		return p, nil, nil
 	}
 	if p.OriginalCode == "" {
 		name, e := r.AVFilename(ctx, id)
@@ -326,7 +348,8 @@ func (scan avSiteScan) match(p models.AVProfile, query string) models.AVSnapshot
 }
 
 func (s *ScraperService) processAV(ctx context.Context, r *repository.VideoRepository, j models.AVJob) (string, string) {
-	p, sites, e := s.AVPlan(ctx, r, j.Video, j.Mode, j.Site)
+	var w westernInput
+	p, sites, e := s.avPlan(ctx, r, j.Video, j.Mode, j.Site, &w)
 	if e != nil {
 		return "失败", "请检查视频及番号"
 	}
@@ -335,6 +358,23 @@ func (s *ScraperService) processAV(ctx context.Context, r *repository.VideoRepos
 	}
 	if j.Profile != nil && p.ID != *j.Profile {
 		return "失败", "视频关联已变化，请重新提交"
+	}
+	var scans []avSiteScan
+	if len(w.sites) > 0 {
+		scans = s.westernSearch(ctx, r, w, "")
+		code, state, msg := westernEvidence(scans, p)
+		if state != "" {
+			return state, msg
+		}
+		if p.ID == uuid.Nil {
+			p.Code, p.OriginalCode = code, code
+		}
+		for _, scan := range scans {
+			for i := range scan.hits {
+				scan.hits[i].Code = p.Code
+				scan.hits[i].Raw["match_reason"] = "原文件指纹匹配"
+			}
+		}
 	}
 	if p.ID == uuid.Nil {
 		if _, e = r.LinkAVOriginal(ctx, j.Video, p.Code, uuid.Nil, false, p.OriginalCode); e != nil {
@@ -362,6 +402,9 @@ func (s *ScraperService) processAV(ctx context.Context, r *repository.VideoRepos
 	readCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	read := orderedAVReads(readCtx, len(sites), avFC2Number.MatchString(query), func(i int) avSiteScan {
+		if len(scans) > 0 {
+			return scans[i]
+		}
 		return s.readAVSite(readCtx, query, sites[i])
 	})
 	for i, site := range sites {

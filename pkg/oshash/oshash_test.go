@@ -70,3 +70,18 @@ func bytesOf(value byte, n int) []byte {
 	}
 	return data
 }
+
+func TestRangeHash(t *testing.T) {
+	var starts []int64
+	got, err := ComputeRanges(256*1024, func(off int64, b []byte) error {
+		starts = append(starts, off)
+		if len(b) != ChunkSize {
+			t.Fatal(len(b))
+		}
+		copy(b, bytesOf(0x42, len(b)))
+		return nil
+	})
+	if err != nil || got != "9090909090948000" || len(starts) != 2 || starts[0] != 0 || starts[1] != 192*1024 {
+		t.Fatal(got, err, starts)
+	}
+}

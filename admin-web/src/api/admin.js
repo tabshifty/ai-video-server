@@ -229,7 +229,7 @@ export const scrapeConfirm = (payload) => request.put('/admin/scrape/confirm', p
 export const scrapeSkip = (payload) => request.put('/admin/scrape/skip', payload)
 export const getAVScrapeConfig = () => request.get('/admin/av-scrape/config')
 export const updateAVScrapeConfig = (payload) => request.put('/admin/av-scrape/config', payload)
-export const avScrapePreview = (payload) => request.post('/admin/av-scrape/preview', payload)
+export const avScrapePreview = (payload) => request.post('/admin/av-scrape/preview', payload, { timeout: 105000 })
 export const avScrapeConfirm = (payload) => request.put('/admin/av-scrape/confirm', payload)
 
 export const listCloudDownloads = (params) => request.get('/admin/cloud-downloads', { params })

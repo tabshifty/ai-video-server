@@ -176,6 +176,8 @@ func (a *API) AdminAVScrapePreview(c *gin.Context) {
 		BypassCache  *bool  `json:"bypass_cache"`
 	}
 	osHash := ""
+	var result services.AVPreviewResult
+	var handled bool
 	if err := c.ShouldBindJSON(&req); err != nil {
 		bad(c, "invalid payload")
 		return
@@ -195,6 +197,13 @@ func (a *API) AdminAVScrapePreview(c *gin.Context) {
 		if video.Status == "cloud_pending" {
 			bad(c, "请先关联 115 播放源再刮削")
 			return
+		}
+		if req.SiteCategory == "" || req.SiteCategory == "western" {
+			result, handled, err = a.scrapeSvc.PreviewCloudWestern(c.Request.Context(), a.repo, video, strings.TrimSpace(req.Title), req.SiteSource)
+			if err != nil {
+				response.Error(c, 3, err.Error())
+				return
+			}
 		}
 		osHash = video.OSHash
 		if strings.TrimSpace(req.SiteCategory) == "" {
@@ -216,18 +225,21 @@ func (a *API) AdminAVScrapePreview(c *gin.Context) {
 	if req.BypassCache != nil {
 		bypassCache = *req.BypassCache
 	}
-	result, err := a.scrapeSvc.PreviewAVSearch(c.Request.Context(), req.Title, services.AVPreviewOptions{
-		ForSelection: true,
-		BypassCache:  bypassCache,
-		SiteCategory: req.SiteCategory,
-		SiteSource:   req.SiteSource,
-		FilePath:     req.FilePath,
-		DetailURL:    req.DetailURL,
-		OSHash:       osHash,
-	})
-	if err != nil {
-		response.Error(c, 3, err.Error())
-		return
+	if !handled {
+		var err error
+		result, err = a.scrapeSvc.PreviewAVSearch(c.Request.Context(), req.Title, services.AVPreviewOptions{
+			ForSelection: true,
+			BypassCache:  bypassCache,
+			SiteCategory: req.SiteCategory,
+			SiteSource:   req.SiteSource,
+			FilePath:     req.FilePath,
+			DetailURL:    req.DetailURL,
+			OSHash:       osHash,
+		})
+		if err != nil {
+			response.Error(c, 3, err.Error())
+			return
+		}
 	}
 	ok(c, gin.H{
 		"from_cache":         false,

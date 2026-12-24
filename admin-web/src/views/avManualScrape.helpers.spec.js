@@ -5,6 +5,7 @@ import {
   AV_SITE_OPTIONS,
   enableJapaneseSource,
   usesAVProfile,
+  cloudWesternSources,
   buildAVSelectionPayload,
   applyAVScrapeConfig,
   applyAVManualScrapeRouteQuery,
@@ -202,4 +203,13 @@ it('启用 JAVStash 时优先查询且保留原有站点顺序', () => {
   enableJapaneseSource(form, 'javstash')
   expect(form.enabled_sites).toEqual(['javstash', 'javdb'])
   expect(form.japanese_order).toBe('javstash, javdb, jav321')
+})
+
+it('仅对已启用的 115 欧美影片显示 StashDB，不污染其它分类的选站列表', () => {
+  const target = { stashdb_enabled: true, video: { cloud_only: true, metadata: { site_category: 'western' } } }
+  const sites = ['theporndb', 'stashdb']
+  expect(cloudWesternSources(target, '', sites)).toEqual(['stashdb', 'theporndb'])
+  expect(cloudWesternSources(target, 'fc2', sites)).toEqual(['theporndb'])
+  expect(cloudWesternSources(null, '', sites)).toEqual(['theporndb'])
+  expect(cloudWesternSources({ ...target, stashdb_enabled: false }, '', sites)).toEqual(['theporndb'])
 })

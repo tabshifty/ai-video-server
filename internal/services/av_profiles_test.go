@@ -39,7 +39,8 @@ func TestAVAggregateAndPending(t *testing.T) {
 	}
 }
 
-func TestAVCloudProfileJob(t *testing.T) {
+func avTestDB(t *testing.T) *pgxpool.Pool {
+	t.Helper()
 	dsn := os.Getenv("CLOUD_VIDEO_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("需要隔离 PostgreSQL")
@@ -57,16 +58,35 @@ func TestAVCloudProfileJob(t *testing.T) {
 	cfg.ConnConfig.RuntimeParams["search_path"] = schema
 	db, e := pgxpool.NewWithConfig(ctx, cfg)
 	check(e)
-	defer db.Close()
+	t.Cleanup(db.Close)
 	exec := func(sql string) { t.Helper(); _, err := db.Exec(ctx, sql); check(err) }
 	exec("CREATE SCHEMA " + schema)
-	defer exec("DROP SCHEMA " + schema + " CASCADE")
+	t.Cleanup(func() { exec("DROP SCHEMA " + schema + " CASCADE") })
 	paths, e := filepath.Glob("../../migrations/*.up.sql")
 	check(e)
 	for _, file := range paths {
 		b, e := os.ReadFile(file)
 		check(e)
 		exec(strings.TrimPrefix(string(b), "\uFEFF"))
+	}
+	return db
+}
+
+func TestAVCloudProfileJob(t *testing.T) {
+	ctx := context.Background()
+	db := avTestDB(t)
+	exec := func(sql string) {
+		t.Helper()
+		_, err := db.Exec(ctx, sql)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	r := repository.NewVideoRepository(db)
 	check(r.UpsertAVScraperConfig(ctx, models.AVScraperSiteConfig{EnabledSites: []string{"javdb", "jav321"}}))

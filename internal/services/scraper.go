@@ -48,6 +48,8 @@ type ScraperService struct {
 	avBlocks            sync.Map // 站点名对应 avSessionBlock
 	avJavDBCookie       string
 	avJavBusCookie      string
+	avStashDBAPIKey     string
+	avRemoteHash        remoteAVHash
 	avThePornDBAPIToken string
 	avThePornDBNoHash   bool
 	avProvider          avCrawlerProvider
@@ -74,6 +76,7 @@ type AVScraperConfig struct {
 	SiteURLs          map[string]string
 	JavDBCookie       string
 	JavBusCookie      string
+	StashDBAPIKey     string
 	ThePornDBAPIToken string
 	ThePornDBNoHash   bool
 }
@@ -152,6 +155,7 @@ func (s *ScraperService) ConfigureAVScraperConfig(cfg AVScraperConfig) {
 	}
 	s.avJavDBCookie = strings.TrimSpace(cfg.JavDBCookie)
 	s.avJavBusCookie = strings.TrimSpace(cfg.JavBusCookie)
+	s.avStashDBAPIKey = strings.TrimSpace(cfg.StashDBAPIKey)
 	s.avThePornDBAPIToken = strings.TrimSpace(cfg.ThePornDBAPIToken)
 	s.avThePornDBNoHash = cfg.ThePornDBNoHash
 }
@@ -363,6 +367,13 @@ func (s *ScraperService) PreviewAVSearch(ctx context.Context, title string, opts
 	if err != nil {
 		return AVPreviewResult{}, err
 	}
+	if opts.BypassCache {
+		cacheKey = ""
+	}
+	return s.avPreviewResult(candidates, trace, plan, opts.ForSelection, cacheKey), nil
+}
+
+func (s *ScraperService) avPreviewResult(candidates []avScrapeCandidate, trace map[string]any, plan avSearchPlan, forSelection bool, cacheKey string) AVPreviewResult {
 	out := make([]map[string]any, 0, len(candidates))
 	usedSource := ""
 	for _, candidate := range candidates {
@@ -398,7 +409,7 @@ func (s *ScraperService) PreviewAVSearch(ctx context.Context, title string, opts
 			"scrape_source":   scrapeSource,
 			"site_category":   plan.SiteCategory,
 		})
-		if opts.ForSelection {
+		if forSelection {
 			// 只采用服务端预览过的候选，不重查站点或信任客户端传入的资源地址。
 			key := uuid.NewString()
 			candidate.Source = scrapeSource
@@ -414,7 +425,7 @@ func (s *ScraperService) PreviewAVSearch(ctx context.Context, title string, opts
 			item["poster_key"] = key
 		}
 	}
-	if !opts.BypassCache {
+	if cacheKey != "" {
 		s.setPreviewCache(cacheKey, out)
 	}
 	return AVPreviewResult{
@@ -423,7 +434,7 @@ func (s *ScraperService) PreviewAVSearch(ctx context.Context, title string, opts
 		RecommendedSource: plan.RecommendedSource,
 		UsedSource:        chooseStr(usedSource, plan.RecommendedSource),
 		EnabledSources:    append([]string(nil), plan.Config.EnabledSites...),
-	}, nil
+	}
 }
 
 func (s *ScraperService) buildAVPreviewCacheKey(keyword string, plan avSearchPlan) string {

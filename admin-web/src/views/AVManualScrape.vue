@@ -26,6 +26,7 @@ import {
   buildAVManualScrapePreviewPayload,
   buildAVScrapeConfigPayload,
   usesAVProfile,
+  cloudWesternSources,
   buildAVSelectionPayload
 } from './avManualScrape.helpers'
 
@@ -103,6 +104,12 @@ onMounted(async () => {
 })
 
 const target = ref(null)
+const previewSources = computed(() => cloudWesternSources(target.value, form.site_category,
+  enabledSources.value.length ? enabledSources.value : AV_SITE_OPTIONS))
+const useStashDB = computed(() => previewSources.value.includes('stashdb'))
+watch(useStashDB, enabled => {
+  if (!enabled && form.site_source === 'stashdb') form.site_source = ''
+})
 const targetLoading = ref(false)
 const targetError = ref('')
 const profileCode = ref('')
@@ -148,7 +155,7 @@ watch(() => form.video_id.trim(), async (id, previous, cleanup) => {
     if (signal.aborted) return
     target.value = { video, ...data }
     if (shared.value && !selectedCandidate.value && (!form.title || form.title === route.query.title)) {
-      form.title = data.original_code || data.code || form.title || video.title
+      form.title = useStashDB.value ? '' : data.original_code || data.code || form.title || video.title
     }
     if (!selectedCandidate.value && video.status === 'av_scrape_pending') loadPendingPreviewFromVideo(video)
   } catch (error) {
@@ -255,7 +262,9 @@ function candidateMatchSource(item) {
 function matchSourceLabel(value) {
   const normalized = String(value || '').trim().toLowerCase()
   const map = {
-    oshash: 'hash 命中',
+    oshash: '原文件指纹命中',
+    stashid: '指定 StashID',
+    'keyword:stashdb': '关键词候选，需核对',
     'keyword:scenes': '场景关键字',
     'keyword:movies': '影片关键字',
     manual_retry: '手动重搜'
@@ -362,9 +371,9 @@ async function confirmProfile() {
         <template #description>填写任意一项即可预览。只填视频 ID 时，会自动读取视频标题或文件名。</template>
         <el-form class="av-filter-form" label-position="top" :disabled="previewLoading || saveLoading" @submit.prevent>
           <div class="query-row">
-            <el-form-item label="标题、文件名或番号">
-              <el-input v-model="form.title" @input="filename = ''" placeholder="例如 ABC-001" clearable @keyup.enter="doPreview">
-                <template #append><el-button :disabled="previewLoading || saveLoading || !form.title.trim()" @click="recognize">识别番号</el-button></template>
+            <el-form-item :label="useStashDB ? '标题、文件名或 StashID' : '标题、文件名或番号'">
+              <el-input v-model="form.title" @input="filename = ''" :placeholder="useStashDB ? '留空按原文件识别' : '例如 ABC-001'" clearable @keyup.enter="doPreview">
+                <template v-if="!useStashDB" #append><el-button :disabled="previewLoading || saveLoading || !form.title.trim()" @click="recognize">识别番号</el-button></template>
               </el-input>
             </el-form-item>
             <el-form-item label="视频 ID（保存时必填）">
@@ -375,6 +384,7 @@ async function confirmProfile() {
           <p v-if="targetLoading" class="hint" role="status">正在读取目标视频…</p>
           <p v-else-if="targetError" class="review-note" role="alert">{{ targetError }}</p>
           <p v-else-if="target" class="hint">目标视频 · {{ target.video.title }} · {{ shared ? '保存到 AV 资料' : '覆盖视频刮削资料' }}</p>
+          <p v-if="useStashDB" class="hint">留空时先查 115 原文件指纹，未命中再查文件名。也可输入片名、演员或 StashDB 场景链接。保存前请核对片商与日期。</p>
           <details v-if="filename" class="hint">
             <summary>查看原始输入<span v-if="bindingKey"> · 关联键 {{ bindingKey }}</span></summary>
             {{ filename }}
@@ -396,7 +406,7 @@ async function confirmProfile() {
             <el-form-item label="目标站点">
               <el-select v-model="form.site_source" clearable filterable placeholder="使用自动推荐">
                 <el-option label="使用自动推荐" value="" />
-                <el-option v-for="site in enabledSources.length ? enabledSources : AV_SITE_OPTIONS" :key="site" :label="site" :value="site" />
+                <el-option v-for="site in previewSources" :key="site" :label="site" :value="site" />
               </el-select>
             </el-form-item>
             <el-form-item class="bypass-cache-item" label="绕过缓存">
@@ -450,7 +460,9 @@ async function confirmProfile() {
               <div class="candidate-meta">
                 <span>{{ toText(item.av_code, item.external_id) }}</span>
                 <span>{{ item.scrape_source }}</span>
+                <span v-if="item.metadata?.studio">{{ item.metadata.studio }}</span>
                 <span>{{ item.release_date }}</span>
+                <span v-if="useStashDB && item.actors?.length">{{ item.actors.join('、') }}</span>
                 <span v-if="candidateMatchSource(item)">{{ matchSourceLabel(candidateMatchSource(item)) }}</span>
               </div>
               <p v-if="item.metadata?.match_reason || item.overview" class="hint">{{ item.metadata?.match_reason || item.overview }}</p>
@@ -477,7 +489,7 @@ async function confirmProfile() {
             请核对：{{ selectedCandidate.metadata.scrape_trace.review_reason }}
           </p>
           <el-form class="edit-form" label-position="top" :disabled="saveLoading" @submit.prevent>
-            <el-form-item v-if="shared" label="发行番号（必填）"><el-input v-model="profileCode" placeholder="例如 SONE-573" /></el-form-item>
+            <el-form-item v-if="shared" :label="useStashDB ? '发行标识（自动填入）' : '发行番号（必填）'"><el-input v-model="profileCode" placeholder="例如 SONE-573" /></el-form-item>
             <el-form-item v-else label="AVID（必填）"><el-input v-model="edit.external_id" placeholder="影片在来源站点的 ID" /></el-form-item>
             <el-form-item label="发布日期"><el-input v-model="edit.release_date" placeholder="年-月-日" /></el-form-item>
             <el-form-item class="wide" label="标题"><el-input v-model="edit.title" type="textarea" :autosize="{ minRows: 1, maxRows: 5 }" /></el-form-item>
