@@ -37,22 +37,27 @@ fun TvDetailGlassPanel(
                     ),
                 ),
         )
-        val panelBaseModifier = if (supportsBlur) {
+        val panelShape = RoundedCornerShape(
+            topStart = TvDetailPanelTokens.TopCornerRadiusDp,
+            topEnd = TvDetailPanelTokens.TopCornerRadiusDp,
+        )
+        // blur 会模糊整个子树，只让独立的背景层参与模糊。
+        val backgroundBlur = if (supportsBlur) {
             Modifier.blur(TvDetailPanelTokens.BlurRadiusDp)
         } else {
             Modifier
         }
-        Surface(
-            color = scrimColor,
-            shape = RoundedCornerShape(
-                topStart = TvDetailPanelTokens.TopCornerRadiusDp,
-                topEnd = TvDetailPanelTokens.TopCornerRadiusDp,
-            ),
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .then(panelBaseModifier),
-        ) {
-            content()
-        }
+                .matchParentSize()
+                .then(backgroundBlur)
+                .background(scrimColor, panelShape),
+        )
+        Surface(
+            color = Color.Transparent,
+            shape = panelShape,
+            modifier = Modifier.fillMaxWidth(),
+            content = content,
+        )
     }
 }
