@@ -34,11 +34,17 @@ func TestTVRepairKeepsIdentityAndHistory(t *testing.T) {
 	old := detail().Episodes[0]
 	video := *old.VideoID
 	check(r.UpsertViewHistory(ctx, uid, video, 754, false))
+	session, err := r.ViewerStart(ctx, uid, id, old.ID, video)
+	check(err)
+	check(r.ViewerProgress(ctx, uid, id, ViewerReport{Session: session, Sequence: 1, Seconds: 754, Duration: 3000}))
 	change := func(rev int, action string, next *cloud.DriveFile) error {
 		return r.RepairEpisode(ctx, id, old.ID, EpisodeRepair{Action: action, Revision: rev}, next)
 	}
 	check(r.ClaimDriveRecycle(ctx, uid, blocked))
-	for _, sample := range []cloud.DriveFile{other, blocked} {
+	occupied := file("141")
+	_, _, err = r.AddCloudVideo(ctx, &uid, occupied, CloudVideoInput{Type: "movie", SkipMovieScrape: true}, 0)
+	check(err)
+	for _, sample := range []cloud.DriveFile{other, blocked, occupied} {
 		if change(old.Revision, "replace", &sample) == nil {
 			t.Fatal("允许已占用或回收中的文件换绑")
 		}
@@ -61,6 +67,12 @@ func TestTVRepairKeepsIdentityAndHistory(t *testing.T) {
 	if row.ID != old.ID || row.Title != "手填" || *row.VideoID != video || row.File == f.Name {
 		t.Fatalf("换绑后信息异常 %+v", row)
 	}
+	check(r.ViewerProgress(ctx, uid, id, ViewerReport{Session: session, Sequence: 2, Seconds: 1300, Duration: 3000}))
+	view, err := r.ViewerDetail(ctx, uid, id)
+	check(err)
+	if view.ResumeSeconds != 754 {
+		t.Fatal("旧文件迟到进度覆盖换绑前的记录", view.ResumeSeconds)
+	}
 	check(change(row.Revision, "invalid", nil))
 	list, err := r.SeriesList(ctx, true)
 	check(err)
@@ -81,10 +93,27 @@ func TestTVRepairKeepsIdentityAndHistory(t *testing.T) {
 		t.Fatal("未记录人工换绑和解绑排除")
 	}
 	next := file("123")
+	next.Duration = 600
 	check(r.SaveEpisode(ctx, uid, id, EpisodeInput{Season: 1, Number: 1}, &next))
 	row = detail().Episodes[0]
 	if !row.Playable || *row.VideoID != video {
 		t.Fatal("解绑后补集丢失身份")
+	}
+	view, err = r.ViewerDetail(ctx, uid, id)
+	check(err)
+	if view.ResumeSeconds != 0 || view.Episodes[0].Seconds != 754 {
+		t.Fatal("新文件更短时未保留原进度并允许从头播放", view)
+	}
+	race := file("124")
+	go func() { results <- change(row.Revision, "replace", &race) }()
+	go func() { results <- r.ClaimDriveRecycle(ctx, uid, race) }()
+	a, b = <-results, <-results
+	if (a == nil) == (b == nil) {
+		t.Fatalf("换绑和回收必须且只能有一方成功 %v %v", a, b)
+	}
+	row = detail().Episodes[0]
+	if !row.Playable || (row.File != race.Name && row.File != next.Name) {
+		t.Fatal("换绑和回收竞争丢失了原关联")
 	}
 	check(r.RepairEpisode(ctx, id, old.ID, EpisodeRepair{Action: "edit", Revision: row.Revision, EpisodeInput: EpisodeInput{Season: 2, Number: 7, Title: "重排"}}, nil))
 	if detail().Episodes[1].ID != old.ID {

@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -63,6 +64,9 @@ func TestTVMetadataReconcile(t *testing.T) {
 	newer := detail()
 	if newer.Title != d.Title || newer.Description != "更新简介" || newer.Poster != d.Poster || !newer.Completed || !newer.Seasons[0].Completed || len(newer.Episodes) != 3 || !updated.Equal(summaries().Updated) {
 		t.Fatalf("手改被覆盖 %+v", newer)
+	}
+	if err = repo.SaveEpisode(ctx, owner, second, EpisodeInput{Season: 1, Number: 1}, &video); !errors.Is(err, ErrSeriesConflict) || !strings.Contains(err.Error(), "手工剧名 · 第 1 季第 1 集") {
+		t.Fatal("没有展示文件当前关联位置", err)
 	}
 	metadata.ID = second
 	metadata.Revision = 1

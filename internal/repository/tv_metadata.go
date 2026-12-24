@@ -81,7 +81,10 @@ func (r *VideoRepository) SaveTVMetadata(ctx context.Context, d SeriesDetail) er
  actors=CASE WHEN cardinality($12::text[])>0 OR $15 THEN COALESCE($12,'{}') ELSE actors END,
  genres=CASE WHEN cardinality($13::text[])>0 OR $15 THEN COALESCE($13,'{}') ELSE genres END,
  warnings=COALESCE($14::text[],'{}') WHERE id=$1`, d.ID, d.TMDBID, d.Title, d.Description, d.Year, d.Poster, d.Backdrop, d.Completed, d.Rating, d.FirstAirDate, d.Expected, d.Actors, d.Genres, d.Warnings, rematch)
-		return err
+		if err != nil {
+			return err
+		}
+		return refreshEpisodeTitles(ctx, tx, d.ID)
 	}))
 }
 

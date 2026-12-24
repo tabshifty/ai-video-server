@@ -65,6 +65,11 @@ func TestTVMetadataChineseAndPartialRetry(t *testing.T) {
 	if err != nil || len(fixed.Warnings) != 0 || season1.Load() != 1 || season2.Load() != 2 || len(fixed.Episodes) != 1 || fixed.Episodes[0].Season != 2 {
 		t.Fatalf("仅补失败季 %+v %v", fixed, err)
 	}
+	expired, stop := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+	defer stop()
+	if _, err = s.FetchTVMetadata(expired, d, 71, false); err != context.DeadlineExceeded {
+		t.Fatalf("未正确返回超时 %v", err)
+	}
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
 	if _, err = s.FetchTVMetadata(cancelled, d, 71, false); err == nil {

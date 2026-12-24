@@ -54,15 +54,29 @@ func (r *VideoRepository) EditSeries(ctx context.Context, s SeriesInfo) error {
 	if !s.valid() || !validSeriesPoster(s.Poster) {
 		return ErrSeriesConflict
 	}
-	tag, err := r.pool.Exec(ctx, `UPDATE tv_series SET title=$3,year=$4,description=$5,poster=$6,completed=$7,
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE tv_series SET title=$3,year=$4,description=$5,poster=$6,completed=$7,
  manual_fields=ARRAY(SELECT DISTINCT x FROM unnest(manual_fields || ARRAY[
  CASE WHEN title<>$3 THEN 'title' END,CASE WHEN year<>$4 THEN 'year' END,
  CASE WHEN description<>$5 THEN 'description' END,CASE WHEN poster<>$6 THEN 'poster' END,
  CASE WHEN completed<>$7 THEN 'completed' END]) x WHERE x IS NOT NULL),
  revision=revision+1 WHERE id=$1 AND revision=$2`, s.ID, s.Revision, s.Title, s.Year, s.Description, s.Poster, s.Completed)
-	if err == nil && tag.RowsAffected() != 1 {
-		return ErrSeriesConflict
-	}
+		if err == nil && tag.RowsAffected() != 1 {
+			return ErrSeriesConflict
+		}
+		if err != nil {
+			return err
+		}
+		return refreshEpisodeTitles(ctx, tx, s.ID)
+	})
+}
+
+// 通用文件占用提示展示视频标题，剧名变化时同步更新。
+func refreshEpisodeTitles(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	_, err := tx.Exec(ctx, `UPDATE videos v SET title=x.name FROM (
+ SELECT e.video_id,format('%s · 第 %s 季第 %s 集',s.title,e.season,e.number) AS name
+ FROM tv_series s JOIN tv_episodes e ON e.series_id=s.id WHERE s.id=$1
+ ) x WHERE v.id=x.video_id AND v.type='episode' AND v.title IS DISTINCT FROM x.name`, id)
 	return err
 }
 
@@ -135,6 +149,10 @@ func (r *VideoRepository) RepairEpisode(ctx context.Context, id, episode uuid.UU
 				return ErrSeriesConflict
 			}
 			if err != nil {
+				return err
+			}
+			// 旧文件的播放器可能稍后才退出。保留已经落库的进度，拒绝该来源的迟到回报。
+			if _, err = tx.Exec(ctx, "UPDATE tv_episode_progress SET session_id=gen_random_uuid() WHERE episode_id=$1", episode); err != nil {
 				return err
 			}
 			// 人工确认失效时保留引用，临时取源失败不走此分支。

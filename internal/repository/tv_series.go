@@ -211,13 +211,14 @@ func saveEpisode(ctx context.Context, tx pgx.Tx, owner, id uuid.UUID, in Episode
 	}
 	sha := cloudVideoSHA(f.SHA)
 	var occupied uuid.UUID
-	var oldSHA, oldID string
-	err := tx.QueryRow(ctx, `SELECT video_id,file_id,sha1 FROM video_cloud_sources WHERE account_id=$1 AND (file_id=$2 OR ($3<>'' AND sha1=$3)) ORDER BY file_id=$2 DESC LIMIT 1`, f.Account, f.ID, sha).Scan(&occupied, &oldID, &oldSHA)
+	var oldSHA, oldID, destination string
+	err := tx.QueryRow(ctx, `SELECT c.video_id,c.file_id,c.sha1,v.title FROM video_cloud_sources c JOIN videos v ON v.id=c.video_id
+ WHERE c.account_id=$1 AND (c.file_id=$2 OR ($3<>'' AND c.sha1=$3)) ORDER BY c.file_id=$2 DESC LIMIT 1`, f.Account, f.ID, sha).Scan(&occupied, &oldID, &oldSHA, &destination)
 	if err == nil {
 		if video != nil && *video == occupied && oldID == f.ID && (sha == "" || oldSHA == "" || sha == oldSHA) {
 			return nil
 		}
-		return ErrSeriesConflict
+		return fmt.Errorf("文件已关联到《%s》。%w", destination, ErrSeriesConflict)
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return err
