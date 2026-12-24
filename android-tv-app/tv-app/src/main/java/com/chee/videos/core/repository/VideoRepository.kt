@@ -1,6 +1,11 @@
 package com.chee.videos.core.repository
 
 import com.chee.videos.core.data.AppPreferencesStore
+import com.chee.videos.core.model.TvSeries
+import com.chee.videos.core.model.TvSeriesCatalog
+import com.chee.videos.core.model.TvSeriesEpisode
+import com.chee.videos.core.model.TvSeriesReport
+import com.chee.videos.core.model.tvDramaAccountKey
 import com.chee.videos.core.model.ActionTogglePayload
 import com.chee.videos.core.model.ApiEnvelope
 import com.chee.videos.core.model.AppException
@@ -38,6 +43,32 @@ class VideoRepository @Inject constructor(
     private val authRepository: AuthRepository,
     private val playbackProfileResolver: PlaybackProfileResolver,
 ) {
+    private suspend fun <T> seriesCall(
+        account: String,
+        call: suspend (String, String) -> ApiEnvelope<T>,
+    ): Result<T> = callWithAuth { base, bearer ->
+        check(tvDramaAccountKey(base, bearer) == account) { "账号已切换，请重新进入电视剧" }
+        call("${UrlBuilder.normalizeBaseUrl(base)}/api/v1/tv/series", bearer)
+    }
+
+    suspend fun seriesCatalog(account: String): Result<TvSeriesCatalog> = seriesCall(account, api::seriesCatalog)
+
+    suspend fun seriesDetail(account: String, id: String): Result<TvSeries> = seriesCall(account) { url, token ->
+        api.seriesDetail("$url/$id", token)
+    }
+
+    suspend fun seriesFavorite(account: String, id: String, value: Boolean) = seriesCall(account) { url, token ->
+        api.seriesFavorite("$url/$id/favorite", token, mapOf("enabled" to value))
+    }
+
+    suspend fun seriesStart(account: String, id: String, ep: TvSeriesEpisode): Result<String> =
+        seriesCall(account) { url, token ->
+            api.seriesStart("$url/$id/start", token, mapOf("episode_id" to ep.id, "video_id" to requireNotNull(ep.videoId)))
+        }.mapCatching { it.getValue("session") }
+
+    suspend fun seriesProgress(account: String, id: String, report: TvSeriesReport) =
+        seriesCall(account) { url, token -> api.seriesProgress("$url/$id/progress", token, report) }
+
     suspend fun fetchDramas(page: Int): Result<com.chee.videos.core.model.TvDramaCatalog> = callWithAuth { base, bearer ->
         api.dramas("${UrlBuilder.normalizeBaseUrl(base)}/api/v1/dramas", bearer, page, 24)
     }

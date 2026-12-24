@@ -58,3 +58,11 @@ internal fun encodeTvRouteSegment(value: String): String {
 internal fun buildTvCatalogItemRoute(id: String, type: String): String =
     if (normalizeTvLongFormVideoType(type) == "av") buildTvLongFormPlayerRoute(id, "av")
     else buildTvLongFormDetailRoute(id, type)
+
+internal const val TvSeriesIdArg = "seriesId"
+internal const val TvSeriesDetailRoute = "tv/series/{$TvSeriesIdArg}"
+internal const val TvPlayerRoutePattern = "tv/series/{$TvSeriesIdArg}/play/{$TvLongFormVideoIdArg}/{$TvLongFormStartFromBeginningArg}"
+
+internal fun buildTvSeriesDetailRoute(id: String) = "tv/series/${encodeTvRouteSegment(id)}"
+internal fun buildTvSeriesPlayerRoute(series: String, video: String, restart: Boolean) =
+    "${buildTvSeriesDetailRoute(series)}/play/${encodeTvRouteSegment(video)}/$restart"

@@ -37,6 +37,8 @@ internal fun TvLongFormCompletionOverlay(
     onBackToDetail: () -> Unit,
     onReplay: () -> Unit,
     modifier: Modifier = Modifier,
+    onEpisodes: (() -> Unit)? = null,
+    onNext: (() -> Unit)? = null,
 ) {
     val backFocusRequester = remember { FocusRequester() }
     LaunchedTvInitialFocus(headline, title) {
@@ -76,6 +78,8 @@ internal fun TvLongFormCompletionOverlay(
                     onClick = onBackToDetail,
                     modifier = Modifier.focusRequester(backFocusRequester),
                 )
+                if (onEpisodes != null) TvLongFormCompletionAction("选集", onEpisodes)
+                if (onNext != null) TvLongFormCompletionAction("下一集", onNext)
                 TvLongFormCompletionAction(
                     label = replayLabel,
                     onClick = onReplay,

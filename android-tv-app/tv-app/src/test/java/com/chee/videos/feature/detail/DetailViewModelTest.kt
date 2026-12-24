@@ -211,6 +211,11 @@ private fun videoDetail(
 )
 
 private class FakeDetailApiService : ApiService {
+    override suspend fun seriesCatalog(url: String, authorization: String): ApiEnvelope<com.chee.videos.core.model.TvSeriesCatalog> = error("unused")
+    override suspend fun seriesDetail(url: String, authorization: String): ApiEnvelope<com.chee.videos.core.model.TvSeries> = error("unused")
+    override suspend fun seriesStart(url: String, authorization: String, target: Map<String, String>): ApiEnvelope<Map<String, String>> = error("unused")
+    override suspend fun seriesProgress(url: String, authorization: String, report: com.chee.videos.core.model.TvSeriesReport): ApiEnvelope<Map<String, Boolean>> = error("unused")
+    override suspend fun seriesFavorite(url: String, authorization: String, favorite: Map<String, Boolean>): ApiEnvelope<Map<String, Boolean>> = error("unused")
     override suspend fun dramas(url: String, authorization: String, page: Int, pageSize: Int): ApiEnvelope<com.chee.videos.core.model.TvDramaCatalog> = error("unused")
     override suspend fun drama(url: String, authorization: String): ApiEnvelope<com.chee.videos.core.model.TvDramaDetail> = error("unused")
     override suspend fun dramaProgress(url: String, authorization: String, progress: com.chee.videos.core.model.TvDramaProgress): ApiEnvelope<Map<String, Boolean>> = error("unused")
@@ -417,6 +422,11 @@ private class FakeDetailApiService : ApiService {
 }
 
 private class DelayedDetailApiService : ApiService {
+    override suspend fun seriesCatalog(url: String, authorization: String): ApiEnvelope<com.chee.videos.core.model.TvSeriesCatalog> = error("unused")
+    override suspend fun seriesDetail(url: String, authorization: String): ApiEnvelope<com.chee.videos.core.model.TvSeries> = error("unused")
+    override suspend fun seriesStart(url: String, authorization: String, target: Map<String, String>): ApiEnvelope<Map<String, String>> = error("unused")
+    override suspend fun seriesProgress(url: String, authorization: String, report: com.chee.videos.core.model.TvSeriesReport): ApiEnvelope<Map<String, Boolean>> = error("unused")
+    override suspend fun seriesFavorite(url: String, authorization: String, favorite: Map<String, Boolean>): ApiEnvelope<Map<String, Boolean>> = error("unused")
     override suspend fun dramas(url: String, authorization: String, page: Int, pageSize: Int): ApiEnvelope<com.chee.videos.core.model.TvDramaCatalog> = error("unused")
     override suspend fun drama(url: String, authorization: String): ApiEnvelope<com.chee.videos.core.model.TvDramaDetail> = error("unused")
     override suspend fun dramaProgress(url: String, authorization: String, progress: com.chee.videos.core.model.TvDramaProgress): ApiEnvelope<Map<String, Boolean>> = error("unused")

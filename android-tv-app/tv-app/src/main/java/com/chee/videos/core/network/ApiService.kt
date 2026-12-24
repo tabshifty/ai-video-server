@@ -32,6 +32,25 @@ import retrofit2.http.Url
 
 interface ApiService {
     @GET
+    suspend fun seriesCatalog(@Url url: String, @Header("Authorization") authorization: String): ApiEnvelope<com.chee.videos.core.model.TvSeriesCatalog>
+
+    @GET
+    suspend fun seriesDetail(@Url url: String, @Header("Authorization") authorization: String): ApiEnvelope<com.chee.videos.core.model.TvSeries>
+
+    @POST
+    suspend fun seriesStart(@Url url: String, @Header("Authorization") authorization: String,
+        @Body target: Map<String, String>): ApiEnvelope<Map<String, String>>
+
+    @POST
+    suspend fun seriesProgress(@Url url: String, @Header("Authorization") authorization: String,
+        @Body report: com.chee.videos.core.model.TvSeriesReport): ApiEnvelope<Map<String, Boolean>>
+
+    @POST
+    suspend fun seriesFavorite(@Url url: String, @Header("Authorization") authorization: String,
+        @Body favorite: Map<String, Boolean>): ApiEnvelope<Map<String, Boolean>>
+
+
+    @GET
     suspend fun dramas(@Url url: String, @Header("Authorization") authorization: String,
         @Query("page") page: Int, @Query("page_size") pageSize: Int): ApiEnvelope<com.chee.videos.core.model.TvDramaCatalog>
 

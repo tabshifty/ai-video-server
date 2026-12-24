@@ -86,7 +86,7 @@ class TvCatalogViewModel @Inject constructor(
                 }
                 loadTvPlaybackSettings()
             }
-            menuItem == TvHomeMenuItem.Drama -> {
+            menuItem == TvHomeMenuItem.Drama || menuItem == TvHomeMenuItem.Series -> {
                 invalidateCatalogRequests()
                 _uiState.update { it.copy(selectedMenu = menuItem, loading = false, errorMessage = null) }
             }

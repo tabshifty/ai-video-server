@@ -42,13 +42,14 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun TvLongFormPlayerScreen(
     collection: TvAvCatalogViewModel? = null,
+    series: SeriesPlayback? = null,
     onBack: () -> Unit,
     viewModel: DetailViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var shuffle by rememberSaveable { mutableStateOf(false) }
     androidx.compose.runtime.key(uiState.detail?.id) {
-        LongFormContent(onBack, viewModel, uiState, collection, shuffle) { shuffle = it }
+        LongFormContent(onBack, viewModel, uiState, collection, series, shuffle) { shuffle = it }
     }
 }
 
@@ -58,6 +59,7 @@ private fun LongFormContent(
     viewModel: DetailViewModel,
     uiState: com.chee.videos.feature.detail.DetailUiState,
     collection: TvAvCatalogViewModel?,
+    series: SeriesPlayback?,
     shuffle: Boolean,
     onShuffle: (Boolean) -> Unit,
 ) {
@@ -88,6 +90,10 @@ private fun LongFormContent(
             TvErrorState(
                 focusActions = true,
                 message = uiState.errorMessage ?: "播放器数据不存在",
+                secondaryActionLabel = series?.let { "选集" },
+                onSecondaryAction = series?.openDrawer,
+                tertiaryActionLabel = series?.let { "返回" },
+                onTertiaryAction = onBack,
                 onAction = {
                     playbackRetries += 1
                     viewModel.load()
@@ -97,6 +103,10 @@ private fun LongFormContent(
         return
     }
 
+    val mediaTitle = series?.title ?: detail.title
+    val fromBeginning = series?.restart ?: uiState.startFromBeginning
+    val historyMs = if (fromBeginning) 0L else
+        (series?.episode?.resumeSeconds ?: detail.userState.watchSeconds.coerceAtLeast(0)) * 1000L
     LaunchedEffect(detail.id) {
         showDolbyVisionDiagnostics = false
     }
@@ -224,7 +234,17 @@ private fun LongFormContent(
         )
     }
 
+    fun saveProgress(snapshot: TvMedia3PlaybackSnapshot, ended: Boolean = false) {
+        if (series != null) {
+            if (resumedFromHistoryVideoId == detail.id || ended) series.history.report(snapshot, ended)
+        } else {
+            if (ended) reportTvLongFormMedia3History(viewModel, detail.id, snapshot, completedOverride = true)
+            else reportTvLongFormMedia3History(viewModel, detail.id, snapshot)
+        }
+    }
+
     fun updatePlaybackSession(nextSession: LongFormPlaybackSession) {
+        if (series != null && nextSession.isPausedByUser && !isPausedByUser) saveProgress(latestMedia3Snapshot)
         hasStartedPlayback = nextSession.hasStartedPlayback
         isPausedByUser = nextSession.isPausedByUser
     }
@@ -275,7 +295,7 @@ private fun LongFormContent(
         }
         while (true) {
             delay(TvPeriodicHistoryReportIntervalMillis)
-            reportTvLongFormMedia3History(viewModel, detail.id, latestMedia3Snapshot)
+            saveProgress(latestMedia3Snapshot)
         }
     }
 
@@ -326,7 +346,7 @@ private fun LongFormContent(
     DisposableEffect(isMedia3Route, latestDetailId) {
         onDispose {
             if (isMedia3Route && !completionVisible && pending == null) {
-                reportTvLongFormMedia3History(viewModel, latestDetailId, latestMedia3Snapshot)
+                saveProgress(latestMedia3Snapshot)
             }
         }
     }
@@ -344,6 +364,39 @@ private fun LongFormContent(
         members?.items?.indexOfFirst { it.id == detail.id } ?: -1
     }
     var drawer by remember { mutableStateOf(false) }
+    val next = series?.next
+    var ended by remember { mutableStateOf(false) }
+    var cancelled by remember { mutableStateOf(false) }
+    var countdown by remember { mutableStateOf<Int?>(null) }
+    val canAdvance = allowSeriesAdvance(interactionMode, isPausedByUser || series?.drawer == true ||
+        playerErrorMessage != null || showDolbyVisionDiagnostics)
+    val automatic = series?.autoplay == true && !cancelled && next != null
+    val playNext: (() -> Unit)? = if (series != null && next != null) {
+        { series.switch(next, true) }
+    } else null
+    if (series != null) {
+        val timer = remember(automatic) { SeriesEndTimer() }
+        LaunchedEffect(screenPositionMs, screenDurationMs, automatic, canAdvance, ended) {
+            if (!ended && automatic && screenDurationMs > 0) {
+                countdown = timer.update(screenDurationMs - screenPositionMs, canAdvance)
+            }
+        }
+        // 面板内允许正片自然结束，挂起自动推进。关闭后给足取消时间。
+        LaunchedEffect(ended, canAdvance, automatic) {
+            if (!ended || !canAdvance || completionVisible) return@LaunchedEffect
+            if (automatic) {
+                if (timer.remainingMs > 500L) {
+                    while ((countdown ?: 0) > 0) {
+                        delay(1000)
+                        countdown = (countdown ?: 1) - 1
+                    }
+                }
+                playNext?.invoke()
+            } else {
+                completionVisible = true
+            }
+        }
+    }
 
     fun selectMember(index: Int, id: String) {
         drawer = false
@@ -370,11 +423,11 @@ private fun LongFormContent(
             .background(Color.Black)
             .onPreviewKeyEvent { event ->
                 if (canPlay && playerErrorMessage == null && !showDolbyVisionDiagnostics &&
-                    current >= 0 && !drawer && pending == null && !completionVisible &&
+                    (current >= 0 || series != null) && !drawer && pending == null && !completionVisible &&
                     interactionMode == TvLongFormInteractionMode.Hidden &&
                     event.key == Key.DirectionUp && event.type == KeyEventType.KeyDown
                 ) {
-                    drawer = true
+                    if (series != null) series.openDrawer() else drawer = true
                     true
                 } else false
             },
@@ -385,17 +438,13 @@ private fun LongFormContent(
             TvLongFormMedia3Player(
                 sourceUrl = playableUrl,
                 mediaId = detail.id,
-                title = detail.title,
+                title = mediaTitle,
                 accessToken = uiState.accessToken,
                 retryKey = routeRetryNonce,
                 retryCount = playbackRetries,
                 shouldPlay = playIntent,
                 initialPositionMs = resolveTvMedia3ResumePositionMs(
-                    historyPositionMs = if (uiState.startFromBeginning) {
-                        0L
-                    } else {
-                        detail.userState.watchSeconds.coerceAtLeast(0).times(1000L)
-                    },
+                    historyPositionMs = historyMs,
                     currentSnapshotPositionMs = latestMedia3Snapshot.positionMs,
                     hasCurrentPlaybackSnapshot = resumedFromHistoryVideoId == detail.id,
                 ),
@@ -422,11 +471,7 @@ private fun LongFormContent(
                             completedAutomaticRetries = 0
                             scheduledRetry = null
                             if (detail.id.isNotBlank() && resumedFromHistoryVideoId != detail.id) {
-                                val resumePositionMs = if (uiState.startFromBeginning) {
-                                    0L
-                                } else {
-                                    detail.userState.watchSeconds.coerceAtLeast(0).times(1000L)
-                                }
+                                val resumePositionMs = historyMs
                                 resumedFromHistoryVideoId = detail.id
                                 if (shouldTriggerResumePrompt(resumePositionMs)) {
                                     resumePromptLastPositionMs = resumePositionMs
@@ -460,20 +505,20 @@ private fun LongFormContent(
                     }
                 },
                 onEnded = { eventIdentity ->
-                    if (eventIdentity == currentPlaybackIdentity) {
-                        reportTvLongFormMedia3History(
-                            viewModel,
-                            detail.id,
-                            latestMedia3Snapshot,
-                            completedOverride = true,
-                        )
+                    if (eventIdentity == currentPlaybackIdentity && !ended) {
+                        saveProgress(latestMedia3Snapshot, ended = true)
                         updatePlaybackSession(playbackSession.copy(hasStartedPlayback = false))
                         drawer = false
-                        pending = nextCollectionIndex(current, members?.total ?: 0, shuffle)
-                        completionVisible = pending == null
+                        if (series == null) {
+                            pending = nextCollectionIndex(current, members?.total ?: 0, shuffle)
+                            completionVisible = pending == null
+                        } else {
+                            ended = true
+                        }
                     }
                 },
                 onSnapshotChanged = { snapshot ->
+                    if (resumedFromHistoryVideoId == detail.id) series?.history?.capture(snapshot)
                     media3Snapshot = snapshot
                     screenPositionMs = snapshot.positionMs
                     screenDurationMs = snapshot.durationMs
@@ -482,7 +527,7 @@ private fun LongFormContent(
                     media3Snapshot = snapshot
                     screenPositionMs = snapshot.positionMs
                     screenDurationMs = snapshot.durationMs
-                    reportTvLongFormMedia3History(viewModel, detail.id, snapshot)
+                    saveProgress(snapshot)
                 },
                 onLifecyclePaused = {
                     isPausedByUser = true
@@ -514,8 +559,8 @@ private fun LongFormContent(
                         changeCloudSource()
                     }
                 },
-                title = detail.title,
-                secondaryTitle = if (current >= 0) "↑ 合集列表 · ${if (shuffle) "随机播放" else "顺序播放"}" else null,
+                title = mediaTitle,
+                secondaryTitle = if (series != null) "↑ 选集 · ${if (series.autoplay) "自动连播" else "单集播放"}" else if (current >= 0) "↑ 合集列表 · ${if (shuffle) "随机播放" else "顺序播放"}" else null,
                 isPlaying = playbackSession.hasStartedPlayback && !playbackSession.isPausedByUser && isPlayerActuallyPlaying,
                 positionMs = screenPositionMs,
                 durationMs = screenDurationMs,
@@ -526,7 +571,8 @@ private fun LongFormContent(
                 audioTracks = media3AudioTracks,
                 selectedAudioTrackId = selectedAudioTrackId?.takeIf { it.isNotBlank() },
                 seasons = emptyList(),
-                currentEpisodeId = null,
+                currentEpisodeId = series?.episode?.id,
+                onOpenEpisodes = series?.openDrawer,
                 onTogglePlayPause = {
                     updatePlaybackSession(playbackSession.togglePlayPause(canPlay = canPlay))
                 },
@@ -554,7 +600,7 @@ private fun LongFormContent(
                     viewModel.saveTvAudioPreference(preference)
                 },
                 onSelectEpisode = {},
-                onPlayNextEpisode = null,
+                onPlayNextEpisode = playNext,
                 onExitPlayback = onBack,
                 resumeNoticeText = if (!resumePromptDismissed && resumePromptLastPositionMs > 0L) {
                     "已从 ${formatTvLongFormTime(resumePromptLastPositionMs)} 继续播放"
@@ -564,7 +610,7 @@ private fun LongFormContent(
                 } else {
                     loadingFeedback
                 },
-                blockingUiVisible = drawer || pending != null || showDolbyVisionDiagnostics || !playerErrorMessage.isNullOrBlank() || completionVisible,
+                blockingUiVisible = series?.drawer == true || drawer || pending != null || showDolbyVisionDiagnostics || !playerErrorMessage.isNullOrBlank() || completionVisible,
                 onInteractionModeChanged = { mode -> interactionMode = mode },
                 modifier = Modifier.fillMaxSize(),
             )
@@ -589,11 +635,14 @@ private fun LongFormContent(
                     secondaryActionLabel = "返回详情",
                     onSecondaryAction = onBack,
                     tertiaryActionLabel = when {
+                        series != null -> "选集"
                         offerOriginal -> "播放原画"
                         showDolbyVisionDiagnosticsButton -> "诊断信息"
                         else -> null
                     },
-                    onTertiaryAction = if (offerOriginal) {
+                    onTertiaryAction = if (series != null) {
+                        series.openDrawer
+                    } else if (offerOriginal) {
                         {
                             cloud.select("original")
                             media3SeekPositionMs = null
@@ -608,13 +657,22 @@ private fun LongFormContent(
                     },
                 )
             }
+            if (automatic && next != null && canAdvance && !completionVisible && (countdown ?: 0) > 0) {
+                TvSeriesCountdown(countdown ?: 1, next) { cancelled = true }
+            }
             if (completionVisible) {
                 TvLongFormCompletionOverlay(
-                    headline = "播放结束",
-                    title = detail.title,
+                    headline = series?.show?.ending(series.episode) ?: "播放结束",
+                    onEpisodes = series?.openDrawer,
+                    onNext = playNext,
+                    title = mediaTitle,
                     replayLabel = "重新播放",
                     onBackToDetail = onBack,
                     onReplay = {
+                        if (series != null) {
+                            series.switch(series.episode, true)
+                            return@TvLongFormCompletionOverlay
+                        }
                         completionVisible = false
                         completedAutomaticRetries = 0
                         scheduledRetry = null
@@ -647,8 +705,12 @@ private fun LongFormContent(
                         routeRetryNonce += 1
                         if (cloud.failure != null) cloud.retry() else viewModel.load()
                     },
-                    secondaryActionLabel = if (showDolbyVisionDiagnosticsButton) "诊断信息" else null,
-                    onSecondaryAction = if (showDolbyVisionDiagnosticsButton) {
+                    tertiaryActionLabel = series?.let { "返回" },
+                    onTertiaryAction = onBack,
+                    secondaryActionLabel = if (series != null) "选集" else if (showDolbyVisionDiagnosticsButton) "诊断信息" else null,
+                    onSecondaryAction = if (series != null) {
+                        series.openDrawer
+                    } else if (showDolbyVisionDiagnosticsButton) {
                         {
                             showDolbyVisionDiagnostics = true
                         }

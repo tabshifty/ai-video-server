@@ -95,6 +95,7 @@ internal data class TvLongFormEpisodeOption(
     val progressPercent: Int,
     val playable: Boolean,
     val current: Boolean,
+    val status: String = "",
 )
 
 internal data class TvLongFormSeasonOption(
@@ -154,6 +155,7 @@ internal fun TvLongFormPlaybackChrome(
     modifier: Modifier = Modifier,
     cloud: CloudPlayback? = null,
     onSelectQuality: (String) -> Unit = {},
+    onOpenEpisodes: (() -> Unit)? = null,
     resumeNoticeText: String? = null,
     loadingFeedback: TvLongFormLoadingFeedback = TvLongFormLoadingFeedback.Hidden,
     blockingUiVisible: Boolean = false,
@@ -179,12 +181,12 @@ internal fun TvLongFormPlaybackChrome(
     var centerFeedbackJob by remember { mutableStateOf<Job?>(null) }
 
     val hasQualities = cloud?.choices?.isNotEmpty() == true
-    val capabilities = remember(hasQualities, subtitleTracks.size, audioTracks.size, seasons, onPlayNextEpisode) {
+    val capabilities = remember(hasQualities, subtitleTracks.size, audioTracks.size, seasons, onPlayNextEpisode, onOpenEpisodes) {
         TvLongFormPlaybackCapabilities(
             subtitleTrackCount = subtitleTracks.size,
             audioTrackCount = audioTracks.size,
             hasQualities = hasQualities,
-            hasEpisodePicker = seasons.any { it.episodes.isNotEmpty() },
+            hasEpisodePicker = onOpenEpisodes != null || seasons.any { it.episodes.isNotEmpty() },
             hasNextEpisode = onPlayNextEpisode != null,
         )
     }
@@ -462,7 +464,7 @@ internal fun TvLongFormPlaybackChrome(
                         TvLongFormControlAction.Subtitles -> updateMode(TvLongFormInteractionMode.SubtitlePanel)
                         TvLongFormControlAction.Quality -> updateMode(TvLongFormInteractionMode.QualityPanel)
                         TvLongFormControlAction.AudioTracks -> updateMode(TvLongFormInteractionMode.AudioPanel)
-                        TvLongFormControlAction.Episodes -> updateMode(TvLongFormInteractionMode.EpisodePanel)
+                        TvLongFormControlAction.Episodes -> onOpenEpisodes?.invoke() ?: updateMode(TvLongFormInteractionMode.EpisodePanel)
                     }
                 },
             )
@@ -976,7 +978,7 @@ private fun TvLongFormOptionList(
 }
 
 @Composable
-private fun TvLongFormEpisodePanel(
+internal fun TvLongFormEpisodePanel(
     seasons: List<TvLongFormSeasonOption>,
     selectedSeasonNumber: Int?,
     currentEpisodeId: String?,
@@ -984,31 +986,18 @@ private fun TvLongFormEpisodePanel(
     onSelectEpisode: (TvLongFormEpisodeOption) -> Unit,
 ) {
     Text("选集", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-    val seasonFocusRequesters = remember(seasons) {
-        seasons.associate { it.number to FocusRequester() }
-    }
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-        itemsIndexed(seasons, key = { _, season -> season.number }) { index, season ->
+    val seasonState = rememberLazyListState(seasons.indexOfFirst { it.number == selectedSeasonNumber }.coerceAtLeast(0))
+    LazyRow(state = seasonState, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        items(seasons, key = { it.number }) { season ->
             val selected = season.number == selectedSeasonNumber
+            var focused by remember { mutableStateOf(false) }
             Surface(
                 color = if (selected) AppChrome.Accent else AppChrome.SurfaceElevated,
                 contentColor = if (selected) AppChrome.Canvas else Color.White,
                 shape = AppChrome.ChipShape,
+                border = if (focused) BorderStroke(2.dp, Color.White) else null,
                 modifier = Modifier
-                    .focusRequester(seasonFocusRequesters.getValue(season.number))
-                    .onPreviewKeyEvent { event ->
-                        if (event.nativeKeyEvent.action != AndroidKeyEvent.ACTION_DOWN) {
-                            return@onPreviewKeyEvent false
-                        }
-                        val targetIndex = when (event.nativeKeyEvent.keyCode) {
-                            AndroidKeyEvent.KEYCODE_DPAD_LEFT -> (index - 1).coerceAtLeast(0)
-                            AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> (index + 1).coerceAtMost(seasons.lastIndex)
-                            else -> return@onPreviewKeyEvent false
-                        }
-                        seasonFocusRequesters[seasons[targetIndex].number]?.tryRequestFocus()
-                        true
-                    }
-                    .tvFocusableScaleOnly(focusedScale = 1.04f)
+                    .onFocusChanged { focused = it.hasFocus }
                     .clickable { onSelectSeason(season.number) },
             ) {
                 Text(
@@ -1043,6 +1032,7 @@ private fun TvLongFormEpisodePanel(
             TvLongFormPanelRow(
                 title = "第 ${episode.episodeNumber} 集  ${episode.title}".trim(),
                 supporting = when {
+                    episode.status.isNotBlank() -> (if (episode.current) "当前集 · " else "") + episode.status
                     !episode.playable -> "暂不可播放"
                     episode.progressPercent > 0 -> "已观看 ${episode.progressPercent.coerceIn(0, 100)}%"
                     else -> ""
@@ -1087,7 +1077,6 @@ private fun TvLongFormPanelRow(
                         AndroidKeyEvent.KEYCODE_DPAD_RIGHT,
                     )
             }
-            .focusable(enabled)
             .clickable(enabled = enabled, onClick = onClick),
     ) {
         Column(

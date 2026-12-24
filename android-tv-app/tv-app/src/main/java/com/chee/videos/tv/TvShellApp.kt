@@ -74,6 +74,14 @@ import com.chee.videos.feature.tv.TvCatalogWallTitleArg
 import com.chee.videos.feature.tv.TvRemotePlaybackRoutePattern
 import com.chee.videos.feature.tv.TvRemotePlaybackScreen
 import com.chee.videos.feature.tv.TvRemotePlaybackSessionIdArg
+import com.chee.videos.feature.tv.TvSeriesDetailRoute
+import com.chee.videos.feature.tv.TvSeriesDetailScreen
+import com.chee.videos.feature.tv.TvSeriesPlayerScreen
+import com.chee.videos.feature.tv.TvPlayerRoutePattern
+import com.chee.videos.feature.tv.TvSeriesIdArg
+import com.chee.videos.feature.tv.buildTvSeriesDetailRoute
+import com.chee.videos.feature.tv.buildTvSeriesPlayerRoute
+import com.chee.videos.core.model.tvDramaAccountKey
 import com.chee.videos.feature.tv.TvDramaIdArg
 import com.chee.videos.feature.tv.TvDramaPlayerRoutePattern
 import com.chee.videos.feature.tv.TvDramaPlayerScreen
@@ -137,6 +145,10 @@ private fun TvAuthenticatedNav(
     onSwitchServer: () -> Unit,
 ) {
     val navController = rememberNavController()
+    val seriesAccount = remember(baseUrl, accessToken) { tvDramaAccountKey(baseUrl, accessToken).orEmpty() }
+    val playSeries: (String, String, Boolean) -> Unit = { seriesId, videoId, restart ->
+        navController.navigate(buildTvSeriesPlayerRoute(seriesId, videoId, restart))
+    }
     val playbackErrors: TvPlaybackErrors = hiltViewModel()
     val remoteCoordinatorViewModel: TvRemoteCoordinatorViewModel = hiltViewModel()
     val remoteCoordinatorState by remoteCoordinatorViewModel.uiState.collectAsStateWithLifecycle()
@@ -260,6 +272,9 @@ private fun TvAuthenticatedNav(
                     composable("tv-home") {
                         com.chee.videos.feature.tv.TvCatalogScreen(
                             baseUrl = baseUrl,
+                            seriesAccount = seriesAccount,
+                            onSeries = { navController.navigate(buildTvSeriesDetailRoute(it)) },
+                            onResumeSeries = playSeries,
                             onPlayDrama = { navController.navigate(buildTvDramaPlayerRoute(it)) },
                             onOpenLongForm = { videoId, videoType ->
                                 navController.navigate(buildTvCatalogItemRoute(videoId, videoType))
@@ -377,6 +392,34 @@ private fun TvAuthenticatedNav(
                         TvRemotePlaybackScreen(
                             accessToken = accessToken,
                             onSessionEnded = remoteCoordinatorViewModel::dismissSession,
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
+                    composable(
+                        route = TvSeriesDetailRoute,
+                        arguments = listOf(navArgument(TvSeriesIdArg) { type = NavType.StringType }),
+                    ) {
+                        androidx.compose.runtime.key(seriesAccount) {
+                            TvSeriesDetailScreen(
+                                baseUrl, seriesAccount, it.arguments?.getString(TvSeriesIdArg).orEmpty(),
+                                onPlay = playSeries, onBack = { navController.popBackStack() },
+                            )
+                        }
+                    }
+                    composable(
+                        route = TvPlayerRoutePattern,
+                        arguments = listOf(
+                            navArgument(TvSeriesIdArg) { type = NavType.StringType },
+                            navArgument(TvLongFormVideoIdArg) { type = NavType.StringType },
+                            navArgument(TvLongFormStartFromBeginningArg) { type = NavType.BoolType },
+                        ),
+                        enterTransition = { EnterTransition.None },
+                        exitTransition = { ExitTransition.None },
+                        popEnterTransition = { EnterTransition.None },
+                        popExitTransition = { ExitTransition.None },
+                    ) {
+                        TvSeriesPlayerScreen(
+                            seriesAccount, it.arguments?.getString(TvSeriesIdArg).orEmpty(),
                             onBack = { navController.popBackStack() },
                         )
                     }
@@ -519,7 +562,8 @@ internal fun shouldHandleTvShellBack(route: String?): Boolean {
 }
 
 private fun String.isTvPlaybackRoute(): Boolean =
-    this == TvLongFormPlayerRoutePattern ||
+    this == TvPlayerRoutePattern ||
+        this == TvLongFormPlayerRoutePattern ||
         startsWith("tv/long-form-player/") ||
         this == TvRemotePlaybackRoutePattern ||
         startsWith("tv/remote-shorts/")

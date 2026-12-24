@@ -40,7 +40,7 @@ class DetailViewModel @Inject constructor(
 
     internal val videoId: String get() = savedStateHandle.get<String>("collectionVideoId") ?: decodeTvRouteArg(savedStateHandle["videoId"])
     private val videoType: String = savedStateHandle.get<String>("videoType").orEmpty()
-    private val startFromBeginning: Boolean = savedStateHandle.get<Boolean>("startFromBeginning") ?: false
+    internal val startFromBeginning: Boolean = savedStateHandle.get<Boolean>("startFromBeginning") ?: false
     private var requestVersion = 0
 
     private val _uiState = MutableStateFlow(DetailUiState())
@@ -63,6 +63,9 @@ class DetailViewModel @Inject constructor(
             val baseUrl = videoRepository.readActiveBaseUrl().orEmpty()
             val accessToken = videoRepository.readAccessToken().orEmpty()
 
+            val profile = videoRepository.preferredLongFormPlaybackProfile().wireValue
+            val seekStep = videoRepository.readTvSeekStepSeconds()
+            if (versionAtRequest != requestVersion) return@launch
             _uiState.update {
                 val hasExistingDetail = it.detail != null
                 it.copy(
@@ -71,8 +74,8 @@ class DetailViewModel @Inject constructor(
                     videoType = videoType,
                     baseUrl = baseUrl,
                     accessToken = accessToken,
-                    preferredPlaybackProfile = videoRepository.preferredLongFormPlaybackProfile().wireValue,
-                    tvSeekStepSeconds = videoRepository.readTvSeekStepSeconds(),
+                    preferredPlaybackProfile = profile,
+                    tvSeekStepSeconds = seekStep,
                     startFromBeginning = startFromBeginning,
                     errorMessage = null,
                 )

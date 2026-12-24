@@ -7,6 +7,7 @@ enum class TvHomeMenuItem(
     val homeKind: String,
 ) {
     Movie("电影", "movie"),
+    Series("电视剧", ""),
     Adult("18+", "av"),
     AVCollections("AV 合集", ""),
     Drama("短剧", ""),
@@ -19,7 +20,7 @@ enum class TvHomeMenuItem(
         get() = this == Movie || this == Adult
 
     companion object {
-        fun defaults(): List<TvHomeMenuItem> = listOf(Movie, Adult, AVCollections, Drama, Shorts, Search, Settings)
+        fun defaults(): List<TvHomeMenuItem> = listOf(Movie, Series, Adult, AVCollections, Drama, Shorts, Search, Settings)
         fun defaultSelected(): TvHomeMenuItem = Movie
     }
 }

@@ -172,6 +172,9 @@ fun TvCatalogScreen(
     onOpenCatalogWall: (String, String) -> Unit = { _, _ -> },
     onOpenShorts: () -> Unit = {},
     onPlayDrama: (String) -> Unit = {},
+    seriesAccount: String = "",
+    onSeries: (String) -> Unit = {},
+    onResumeSeries: (String, String, Boolean) -> Unit = { _, _, _ -> },
     baseUrl: String = "",
     homeContentFocusRequester: FocusRequester? = null,
     requestedMenuFocusItem: TvHomeMenuItem? = null,
@@ -227,7 +230,7 @@ fun TvCatalogScreen(
         val requester = when (uiState.selectedMenu) {
             TvHomeMenuItem.Search -> searchFocusRequester
             TvHomeMenuItem.Settings -> settingsFocusRequester
-            TvHomeMenuItem.Drama -> dramaFocusRequester
+            TvHomeMenuItem.Drama, TvHomeMenuItem.Series -> dramaFocusRequester
             else -> when (initialFocusTarget) {
                 TvCatalogInitialFocusTarget.FEATURED -> featuredFocusRequester
                 TvCatalogInitialFocusTarget.CONTINUE_WATCHING -> continueFocusRequester
@@ -247,7 +250,7 @@ fun TvCatalogScreen(
             return@LaunchedTvInitialFocus
         }
         if (uiState.loading || isSearching || menuHasFocus) return@LaunchedTvInitialFocus
-        if (uiState.selectedMenu == TvHomeMenuItem.Drama) return@LaunchedTvInitialFocus
+        if (uiState.selectedMenu == TvHomeMenuItem.Drama || uiState.selectedMenu == TvHomeMenuItem.Series) return@LaunchedTvInitialFocus
         if (uiState.selectedMenu == TvHomeMenuItem.Settings) {
             menuFocusRequester.tryRequestFocus()
             return@LaunchedTvInitialFocus
@@ -283,6 +286,12 @@ fun TvCatalogScreen(
         )
         if (uiState.loading) {
             TvPageLoadingState(message = "正在加载${uiState.selectedMenu.label}")
+            return
+        }
+        if (uiState.selectedMenu == TvHomeMenuItem.Series) {
+            androidx.compose.runtime.key(seriesAccount) {
+                TvSeriesCatalogScreen(baseUrl, seriesAccount, dramaFocusRequester, menuFocusRequester, onSeries, onResumeSeries)
+            }
             return
         }
         if (uiState.selectedMenu == TvHomeMenuItem.Drama) {
@@ -903,6 +912,7 @@ private fun TvHomeAllEntry(
 private fun tvHomeMenuIcon(item: TvHomeMenuItem): ImageVector {
     return when (item) {
         TvHomeMenuItem.Movie -> Icons.Filled.Movie
+        TvHomeMenuItem.Series -> Icons.Filled.Tv
         TvHomeMenuItem.Adult -> Icons.Filled.Explicit
         TvHomeMenuItem.AVCollections -> Icons.Filled.VideoLibrary
         TvHomeMenuItem.Drama -> Icons.Filled.LocalMovies
