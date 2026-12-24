@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.SubcomposeAsyncImage
@@ -219,9 +220,9 @@ private fun AvLibrary(
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             val hint = when {
                 directory -> "方向键选择合集     确认查看影片"
-                member -> "确认播放     长按确认收藏     播放时按 ↑ 查看合集"
-                state.legacy -> "确认播放     更新服务端后可使用完整片库功能"
-                else -> "确认播放     长按确认收藏"
+                state.legacy -> "确认播放     长按确认查看简介     更新服务端后可使用完整片库功能"
+                member -> "确认播放     长按确认查看简介与收藏     播放时按 ↑ 查看合集"
+                else -> "确认播放     长按确认查看简介与收藏"
             }
             Text(hint, fontSize = 13.sp, color = AppChrome.TextMuted)
             if (q.keyword.isNotBlank()) Text("搜索「${q.keyword}」", Modifier.widthIn(max = 160.dp), color = gold,
@@ -308,17 +309,18 @@ private fun AvControl(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AvTile(
+internal fun AvTile(
     item: TvAvCard, baseUrl: String, token: String, modifier: Modifier,
     compact: Boolean, directory: Boolean,
     play: () -> Unit, save: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
     val shape = AppChrome.SurfaceShape
-    val label = if (item.saved == true) "取消收藏" else "收藏"
+    var showInfo by remember(item.id) { mutableStateOf(false) }
+    val trigger = remember(item.id) { FocusRequester() }
     var pressing by remember { mutableStateOf(false) }
     var longPress by remember { mutableStateOf(false) }
-    Row(modifier.onFocusChanged {
+    Row(modifier.focusRequester(trigger).onFocusChanged {
             focused = it.isFocused
             if (!focused) pressing = false
         }
@@ -340,14 +342,15 @@ private fun AvTile(
             } else if (event.type == KeyEventType.KeyUp && pressing) {
                 pressing = false
                 if (!native.isCanceled) {
-                    if (item.saved != null && (longPress || native.eventTime - native.downTime >= ViewConfiguration.getLongPressTimeout())) save()
-                    else play()
+                    val held = longPress || native.eventTime - native.downTime >= ViewConfiguration.getLongPressTimeout()
+                    if (!directory && held) showInfo = true else play()
                 }
             }
             true
         }
         .combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
-            onClick = play, onLongClickLabel = label, onLongClick = save.takeIf { item.saved != null })) {
+            onClick = play, onLongClickLabel = "查看作品信息",
+            onLongClick = if (directory) null else ({ showInfo = true }))) {
         if (compact) {
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -380,9 +383,7 @@ private fun AvTile(
                     if (item.quality.isNotBlank()) Text(item.quality, color = gold, fontSize = 11.sp,
                         modifier = Modifier.border(1.dp, AppChrome.Divider, AppChrome.ChipShape).padding(horizontal = 6.dp))
                 }
-                if (item.saved != null) Icon(if (item.saved) Icons.Default.Favorite else Icons.Default.FavoriteBorder, label,
-                    Modifier.size(28.dp).focusProperties { canFocus = false }.clickable(onClick = save).padding(4.dp),
-                    tint = if (item.saved) gold else AppChrome.TextMuted)
+                if (item.saved == true) Icon(Icons.Default.Favorite, "已收藏", Modifier.size(20.dp), tint = gold)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Icon(Icons.Default.PersonOutline, null, Modifier.size(16.dp), tint = AppChrome.TextMuted)
@@ -408,10 +409,125 @@ private fun AvTile(
             }
         }
     }
+    // 浮层跟随网格的影片键，取消收藏导致卡片移除时，由片库恢复相邻项焦点。
+    if (showInfo) {
+        AvInfoDialog(item, baseUrl, token, play = {
+            showInfo = false
+            play()
+        }, save = save, dismiss = {
+            showInfo = false
+            trigger.tryRequestFocus()
+        })
+    }
 }
 
 @Composable
-private fun AvPoster(item: TvAvCard, baseUrl: String, token: String, compact: Boolean = false) {
+private fun AvInfoDialog(
+    item: TvAvCard, baseUrl: String, token: String,
+    play: () -> Unit, save: () -> Unit, dismiss: () -> Unit,
+) {
+    val density = LocalDensity.current
+    Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        // 独立窗口沿用片库按 960 × 540 计算的密度。
+        CompositionLocalProvider(LocalDensity provides density) {
+            val scroll = rememberScrollState()
+            val canScroll = scroll.maxValue in 1 until Int.MAX_VALUE
+            val lineHeight = 24.sp
+            val linePx = with(density) { lineHeight.toPx() }
+            // 大字号下正文可能只露出一两行，每次滚动不超过可见区域。
+            val step = minOf(2 * linePx, scroll.viewportSize * .8f)
+            val playFocus = remember { FocusRequester() }
+            val saveFocus = remember { FocusRequester() }
+            LaunchedTvInitialFocus(item.id) { playFocus.tryRequestFocus() }
+
+            Column(Modifier.width(710.dp).onPreviewKeyEvent { event ->
+                // 阅读时保留当前操作焦点。到达首尾也消费方向键，避免切换到其他控件。
+                when (event.key) {
+                    Key.DirectionUp -> if (event.type == KeyEventType.KeyDown) scroll.dispatchRawDelta(-step)
+                    Key.DirectionDown -> if (event.type == KeyEventType.KeyDown) scroll.dispatchRawDelta(step)
+                    Key.DirectionLeft -> if (event.type == KeyEventType.KeyDown) playFocus.tryRequestFocus()
+                    Key.DirectionRight -> if (event.type == KeyEventType.KeyDown && item.saved != null) saveFocus.tryRequestFocus()
+                    else -> return@onPreviewKeyEvent false
+                }
+                true
+            }, horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(Modifier.fillMaxWidth().height(364.dp)
+                    .background(AppChrome.SurfaceMuted.copy(alpha = 1f), AppChrome.SurfaceShape)
+                    .border(1.dp, AppChrome.Divider, AppChrome.SurfaceShape).padding(24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                    AvPoster(item, baseUrl, token, modifier = Modifier.fillMaxWidth(.35f).clip(AppChrome.ChipShape))
+                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                        AvInfoHeader(item, dismiss)
+                        Box(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll)) {
+                            Text(item.summary, color = AppChrome.TextSecondary, fontSize = 15.sp, lineHeight = lineHeight)
+                        }
+                        Row(Modifier.fillMaxWidth().padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val pill = Modifier.background(Color.White.copy(alpha = .18f), AppChrome.PillShape)
+                            AvControl(if (item.progress > 0) "继续播放" else "立即播放", Icons.Default.PlayArrow,
+                                modifier = pill.focusRequester(playFocus), action = play)
+                            if (item.saved != null) {
+                                AvControl(if (item.saved) "取消收藏" else "收藏",
+                                    if (item.saved) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                    selected = item.saved, modifier = pill.focusRequester(saveFocus), action = save)
+                            }
+                            if (canScroll) {
+                                Spacer(Modifier.weight(1f))
+                                Text("${scroll.value * 100L / scroll.maxValue}%", color = AppChrome.TextMuted, fontSize = 12.sp)
+                                AvInfoIcon(Icons.Default.KeyboardArrowUp, "向上滚动", scroll.canScrollBackward) {
+                                    scroll.dispatchRawDelta(-step)
+                                }
+                                AvInfoIcon(Icons.Default.KeyboardArrowDown, "向下滚动", scroll.canScrollForward) {
+                                    scroll.dispatchRawDelta(step)
+                                }
+                            }
+                        }
+                    }
+                }
+                val hints = buildList {
+                    if (canScroll) add("↑ ↓ 滚动阅读")
+                    if (item.saved != null) add("← → 选择操作")
+                    add("返回关闭")
+                }
+                Text(hints.joinToString("     ·     "), Modifier.padding(top = 12.dp)
+                    .background(AppChrome.Canvas.copy(alpha = .85f), AppChrome.PillShape)
+                    .padding(horizontal = 16.dp, vertical = 6.dp), fontSize = 13.sp, color = AppChrome.TextSecondary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AvInfoHeader(item: TvAvCard, dismiss: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("作品信息", Modifier.weight(1f), color = gold, fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
+        AvInfoIcon(Icons.Default.Close, "关闭简介", action = dismiss)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(item.code, Modifier.weight(1f, fill = false), color = AppChrome.TextPrimary,
+            fontSize = 25.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (item.quality.isNotBlank()) Text(item.quality, color = gold, fontSize = 11.sp,
+            modifier = Modifier.border(1.dp, AppChrome.Divider, AppChrome.ChipShape).padding(horizontal = 6.dp))
+    }
+    Text(listOf(item.actors, item.date).filter { it.isNotBlank() }.joinToString("    ·    "),
+        Modifier.padding(top = 5.dp), color = AppChrome.TextMuted, fontSize = 13.sp,
+        maxLines = 1, overflow = TextOverflow.Ellipsis)
+    HorizontalDivider(Modifier.padding(vertical = 12.dp), color = AppChrome.Divider)
+}
+
+@Composable
+private fun AvInfoIcon(icon: ImageVector, label: String, enabled: Boolean = true, action: () -> Unit) {
+    Icon(icon, label, Modifier.size(28.dp).clip(AppChrome.PillShape).background(Color.White.copy(alpha = .07f))
+        .focusProperties { canFocus = false }.clickable(enabled = enabled, onClick = action).padding(5.dp),
+        tint = if (enabled) AppChrome.TextPrimary else AppChrome.TextMuted.copy(alpha = .35f))
+}
+
+@Composable
+private fun AvPoster(
+    item: TvAvCard, baseUrl: String, token: String, compact: Boolean = false,
+    modifier: Modifier = Modifier.fillMaxWidth(if (compact) 1f else .33f),
+) {
     val context = LocalContext.current
     val preferred = item.coverFor(compact)
     val alternate = item.coverFor(!compact)?.takeUnless { it == preferred }
@@ -427,7 +543,7 @@ private fun AvPoster(item: TvAvCard, baseUrl: String, token: String, compact: Bo
             }
         }.build()
     }
-    Box(Modifier.fillMaxHeight().fillMaxWidth(if (compact) 1f else .33f).background(AppChrome.TextSubtle.copy(alpha = .16f))) {
+    Box(modifier.fillMaxHeight().background(AppChrome.TextSubtle.copy(alpha = .16f))) {
         if (request == null) EmptyPoster()
         else SubcomposeAsyncImage(model = request, contentDescription = null, modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Fit,
