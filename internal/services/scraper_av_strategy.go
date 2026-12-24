@@ -81,6 +81,7 @@ func defaultAVScraperSiteConfig() AVScraperSiteConfig {
 		PosterCropMode:    avPosterCropModeCenter,
 	}
 	if javStashKey() != "" {
+		cfg.CategorySiteOrder[avSiteCategoryFC2] = append(cfg.CategorySiteOrder[avSiteCategoryFC2], "javstash")
 		cfg.EnabledSites = append([]string{"javstash"}, cfg.EnabledSites...)
 		cfg.CategorySiteOrder[avSiteCategoryJapanese] = append([]string{"javstash"}, cfg.CategorySiteOrder[avSiteCategoryJapanese]...)
 	}

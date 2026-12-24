@@ -161,6 +161,9 @@ func AVSearchQueriesForSite(site, keyword, code string) []string {
 	}
 	out := []string{number}
 	if m := avFC2Number.FindStringSubmatch(number); m != nil {
+		if site == "javstash" {
+			return []string{"FC2-PPV-" + m[2]}
+		}
 		out = appendUniqueString(out, "FC2-PPV-"+m[2])
 		return appendUniqueString(out, "FC2-"+m[2])
 	}

@@ -127,7 +127,7 @@ func fc2NeedsSite(p models.AVProfile, site string) bool {
 		fields = append(fields, "overview", "release_date", "studio", "runtime", "tags")
 	case "fc2cmadb", "fc2ppvdb", "fc2hub", "fc2club":
 		fields = append(fields, "actors", "release_date", "studio", "runtime", "tags")
-	case "javdb":
+	case "javdb", "javstash":
 		fields = append(fields, "actors", "overview", "release_date", "studio", "runtime", "tags")
 	}
 	for _, k := range fields {
