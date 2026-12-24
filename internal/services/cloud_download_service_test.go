@@ -1521,3 +1521,42 @@ func TestCloudTargetRetry(t *testing.T) {
 		}
 	}
 }
+
+func (f *fakeCloudRepo) CompleteMagnet(_ context.Context, id int64, result models.CloudDownloadTask) error {
+	f.task.CloudFileID, f.task.DeclaredName = result.CloudFileID, result.DeclaredName
+	f.task.Status = models.CloudDownloadCompleted
+	return nil
+}
+
+func TestDriveMagnet(t *testing.T) {
+	ctx := context.Background()
+	for _, result := range []cloud.Task{
+		{Name: "单片.mkv", FileCategory: 1, DeleteFileID: "21", PickCode: "pick"},
+		{Name: "合集", FileID: "22"},
+		{Name: "说明.txt", FileCategory: 1, DeleteFileID: "23"},
+	} {
+		t.Run(result.Name, func(t *testing.T) {
+			result.Status = "finished"
+			repo := &fakeCloudRepo{createCreated: true, nextCreatedID: 123}
+			session := &fakeCloudSession{submitResult: cloud.SubmitResult{State: true}, waitTask: &result}
+			svc := newCloudTestService(repo, session, &fakeCloudEnqueuer{}, t.TempDir())
+			svc.ensureSession = func(context.Context) (cloudSession, cloud.State, error) {
+				return session, cloud.State{UserID: "1"}, nil
+			}
+			task, created, err := svc.SubmitMagnet(ctx, "magnet:?xt=urn:btih:"+strings.Repeat("a", 40), nil)
+			if err != nil || !created || !task.CloudOnly {
+				t.Fatal(task, err)
+			}
+			if err = svc.Process(ctx, task.ID); err != nil || repo.task.Status != "completed" || repo.task.DeclaredName != result.Name || repo.task.CloudFileID == "" || session.triggered != 0 || repo.triggerClaims != 0 {
+				t.Fatal(repo.task, err)
+			}
+		})
+	}
+	repo := &fakeCloudRepo{task: models.CloudDownloadTask{ID: 3, Status: "failed", Protocol: "magnet"}}
+	svc := newCloudTestService(repo, &fakeCloudSession{}, &fakeCloudEnqueuer{}, t.TempDir())
+	for _, link := range []string{testED2KLink("x.mp4", strings.Repeat("a", 32)), "magnet:?xt=urn:btih:" + strings.Repeat("b", 40)} {
+		if _, _, err := svc.SubmitMagnet(ctx, link, nil); err == nil || repo.bumpRetryCalls > 0 {
+			t.Fatal("不得提交非磁力链或重启旧本地任务")
+		}
+	}
+}

@@ -182,7 +182,7 @@ export function redownloadNextStep(task) {
 
 export function resolveCloudImportAction(task, now = Date.now()) {
   if (task?.status === 'failed' || task?.status === 'blocked') return 'retry-download'
-  if (task?.status && task.status !== 'completed') return 'none'
+  if (task?.cloud_only || (task?.status && task.status !== 'completed')) return 'none'
   const dramaStatus = String(task?.drama_import?.status || '')
   if (dramaStatus) {
     if (dramaStatus === 'queued' || dramaStatus === 'extracting' || dramaStatus === 'importing') return 'drama-importing'

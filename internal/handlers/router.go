@@ -380,6 +380,9 @@ func (a *API) Register(r *gin.Engine) {
 			// Keep the routes registered when the feature is off so every
 			// endpoint returns the same 503 envelope instead of a raw 404.
 			admin.GET("/cloud-drive/files", a.driveBrowse)
+			admin.POST("/cloud-drive/recycle", a.driveRecycle)
+			admin.POST("/cloud-drive/magnets", a.driveMagnetCreate)
+			admin.GET("/cloud-drive/magnets/:id", a.driveMagnetStatus)
 			admin.GET("/cloud-drive/folders", a.driveFolders)
 			admin.POST("/cloud-drive/folders", a.driveCreateFolder)
 			admin.GET("/cloud-drive/preview/:token/:part", a.drivePreview)

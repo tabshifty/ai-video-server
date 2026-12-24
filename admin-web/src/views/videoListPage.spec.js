@@ -471,6 +471,8 @@ async function load() {
     expect(script).not.toContain('PageHeader')
     expect(template).not.toContain('<PageHeader')
     expect(template).toContain('<template #header-actions>')
+    expect(headerActions).toContain('@click="magnetDialog.open()">磁力链下载')
+    expect(headerActions).toContain('@click="cloudPicker.open()">从 115 网盘选择')
     const uploadLink = extractElement(
       headerActions,
       /<RouterLink\b(?=[^>]*\bcustom\b)(?=[^>]*\bto="\/upload")[^>]*>/,

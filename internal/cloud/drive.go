@@ -16,13 +16,16 @@ import (
 )
 
 type DriveFile struct {
-	ID                 string `json:"id"`
-	Name               string `json:"name"`
-	Folder             bool   `json:"folder"`
-	Size               int64  `json:"size"`
-	Duration           int    `json:"duration"`
-	Token              string `json:"token,omitempty"`
-	Account, Pick, SHA string `json:"-"`
+	ID                 string    `json:"id"`
+	Name               string    `json:"name"`
+	Other              bool      `json:"other,omitempty"`
+	Folder             bool      `json:"folder"`
+	Size               int64     `json:"size"`
+	Duration           int       `json:"duration"`
+	Token              string    `json:"token,omitempty"`
+	Parent             string    `json:"-"`
+	SeenAt             time.Time `json:"-"`
+	Account, Pick, SHA string    `json:"-"`
 }
 type Page struct {
 	Account string      `json:"account,omitempty"`
@@ -50,8 +53,17 @@ func NewDrive(c *Client) *Drive {
 var digits = regexp.MustCompile("^[0-9]{1,24}$")
 var videoName = regexp.MustCompile("(?i)[.](mp4|mkv|m4v|avi|mov|ts|webm|wmv|flv|mpg|mpeg|m2ts|rmvb)$")
 
+func (f DriveFile) regular() bool {
+	return !f.Folder && digits.MatchString(f.ID) && f.ID != "0" && f.Account != "" && f.Pick != "" && strings.TrimSpace(f.Name) != ""
+}
+
 func (f DriveFile) Valid() bool {
-	return !f.Folder && digits.MatchString(f.ID) && f.ID != "0" && f.Account != "" && f.Pick != "" && videoName.MatchString(f.Name)
+	return f.regular() && videoName.MatchString(f.Name)
+}
+
+// Recyclable 只接受浏览时记录了真实父目录的单文件，不用搜索目录推断父目录。
+func (f DriveFile) Recyclable() bool {
+	return f.regular() && digits.MatchString(f.Parent) && f.Parent != f.ID
 }
 
 func (d *Drive) session(ctx context.Context, account string, run func(*Session, string) error) error {
@@ -73,14 +85,20 @@ func (d *Drive) session(ctx context.Context, account string, run func(*Session, 
 }
 
 func (d *Drive) Browse(ctx context.Context, owner uuid.UUID, dir, query string, page int) (Page, error) {
-	return d.browse(ctx, owner, dir, query, page, false, "")
+	return d.browse(ctx, owner, dir, query, page, false, "", false)
+}
+
+// BrowseAccount 限定磁力链结果目录与任务完成时使用同一账号。
+func (d *Drive) BrowseAccount(ctx context.Context, owner uuid.UUID, dir, query string, page int, account string, includeOthers bool) (Page, error) {
+	return d.browse(ctx, owner, dir, query, page, false, account, includeOthers)
 }
 
 func (d *Drive) Folders(ctx context.Context, dir, account string, page int) (Page, error) {
-	return d.browse(ctx, uuid.Nil, dir, "", page, true, account)
+	return d.browse(ctx, uuid.Nil, dir, "", page, true, account, false)
 }
 
-func (d *Drive) browse(ctx context.Context, owner uuid.UUID, dir, query string, page int, folders bool, expectedAccount string) (Page, error) {
+func (d *Drive) browse(ctx context.Context, owner uuid.UUID, dir, query string, page int, folders bool, expectedAccount string, includeOthers bool) (Page, error) {
+	seenAt := time.Now()
 	var out Page
 	if !digits.MatchString(dir) || page < 1 || page > 100000 || len(query) > 500 {
 		return out, errors.New("目录或搜索参数无效")
@@ -91,7 +109,9 @@ func (d *Drive) browse(ctx context.Context, owner uuid.UUID, dir, query string, 
 		path += "/search"
 		params.Del("aid")
 		params.Set("search_value", query)
-		params.Set("type", "4")
+		if !includeOthers {
+			params.Set("type", "4")
+		}
 	} else {
 		params.Set("show_dir", "1")
 		params.Set("cur", "1")
@@ -106,20 +126,21 @@ func (d *Drive) browse(ctx context.Context, owner uuid.UUID, dir, query string, 
 		var result struct {
 			Total int
 			Items []struct {
-				ID, Name, Pick, SHA string
-				Folder              bool
-				Size                json.Number
-				Duration            json.Number
+				ID, Name, Pick, SHA, Parent string
+				Folder                      bool
+				Size                        json.Number
+				Duration                    json.Number
 			}
 		}
 		expr := fmt.Sprintf(`(async()=>{
  const r=await fetch(%s,{credentials:'include',cache:'no-store',signal:AbortSignal.timeout(12000)})
  const j=await r.json()
  if(!r.ok||![true,1,'1'].includes(j.state)||!Array.isArray(j.data))throw Error("list")
+ if(j.data.some(f=>[f.fid,f.cid].some(id=>typeof id==='number'&&!Number.isSafeInteger(id))))throw Error("unsafe id")
  if(%t && j.path?.length && String(j.path.at(-1).cid)!==%s)throw Error("directory")
  return {total:Number(j.count)||j.data.length,items:j.data.map(f=>({
- id:String(f.fid||f.cid||''),folder:!f.fid,name:String(f.n||''),pick:String(f.pc||''),sha:String(f.sha||''),size:Number(f.s)||0,duration:Math.floor(Number(f.play_long)||0)}))}
- })()`, jsString(path+"?"+params.Encode()), folders, jsString(dir))
+ id:String(f.fid||f.cid||''),parent:String(f.cid??''),folder:!f.fid,name:String(f.n||''),pick:String(f.pc||''),sha:String(f.sha||''),size:Number(f.s)||0,duration:Math.floor(Number(f.play_long)||0)}))}
+ })()`, jsString(path+"?"+params.Encode()), folders || expectedAccount != "" && query == "", jsString(dir))
 		if evalErr := s.Evaluate(ctx, expr, &result); evalErr != nil {
 			return errors.New("读取网盘失败，请检查登录或稍后再试")
 		}
@@ -136,13 +157,17 @@ func (d *Drive) browse(ctx context.Context, owner uuid.UUID, dir, query string, 
 		for _, row := range result.Items {
 			size, _ := row.Size.Int64()
 			duration, _ := row.Duration.Int64()
-			f := DriveFile{Account: account, ID: row.ID, Name: row.Name, Size: size, Duration: int(duration), Folder: row.Folder, Pick: row.Pick, SHA: row.SHA}
+			f := DriveFile{Account: account, Parent: row.Parent, SeenAt: seenAt, ID: row.ID, Name: row.Name, Size: size, Duration: int(duration), Folder: row.Folder, Pick: row.Pick, SHA: row.SHA}
 			if !digits.MatchString(f.ID) {
 				continue
 			}
 			if !f.Folder {
-				if folders || !f.Valid() {
+				f.Other = !f.Valid()
+				if folders || !f.regular() || (f.Other && !includeOthers) {
 					continue
+				}
+				if f.Parent == "" && query == "" {
+					f.Parent = dir
 				}
 				if len(d.files) >= 5000 {
 					for k := range d.files {
@@ -161,6 +186,17 @@ func (d *Drive) browse(ctx context.Context, owner uuid.UUID, dir, query string, 
 }
 
 func (d *Drive) Selected(owner uuid.UUID, key string) (DriveFile, bool) {
+	f, ok := d.selection(owner, key)
+	return f, ok && !f.Other
+}
+
+// RecycleSelection 可以选择附件，播放、入库和补绑仍然只接受视频。
+func (d *Drive) RecycleSelection(owner uuid.UUID, key string) (DriveFile, bool) {
+	f, ok := d.selection(owner, key)
+	return f, ok && f.Recyclable()
+}
+
+func (d *Drive) selection(owner uuid.UUID, key string) (DriveFile, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	v, ok := d.files[key]
@@ -347,22 +383,43 @@ func (d *Drive) read(ctx context.Context, f DriveFile, index int, playback bool,
 // Check 核对账号及文件身份。尚未转码的视频也允许先建立记录。
 func (d *Drive) Check(ctx context.Context, f DriveFile) error {
 	return d.session(ctx, f.Account, func(s *Session, _ string) error {
-		var attrs struct {
-			OK       bool
-			ID, Pick string
-			Hidden   bool
-		}
-		expr := fmt.Sprintf(`(async()=>{
+		return checkDriveFile(ctx, s, f)
+	})
+}
+
+func checkDriveFile(ctx context.Context, s *Session, f DriveFile) error {
+	var attrs struct {
+		OK       bool
+		ID, Pick string
+		Hidden   bool
+	}
+	expr := fmt.Sprintf(`(async()=>{
  const r=await fetch(%s,{credentials:'include',cache:'no-store',signal:AbortSignal.timeout(8000)})
  const j=await r.json(), v=j.data||j
  return {ok:r.ok&&[1,'1',true].includes(j.state),id:String(v.file_id||v.fid||''),pick:String(v.pick_code||v.pc||''),hidden:[v.hidden,v.is_hidden,v.is_private].some(n=>Number(n)===1)}
  })()`, jsString("https://webapi.115.com/category/get?aid=1&cid="+url.QueryEscape(f.ID)))
-		err := s.Evaluate(ctx, expr, &attrs)
-		if err != nil || !attrs.OK || attrs.Hidden || attrs.ID == "" && attrs.Pick == "" || attrs.ID != "" && attrs.ID != f.ID || attrs.Pick != "" && attrs.Pick != f.Pick {
-			return errors.New("115 文件校验失败，请重新选取或检查登录状态")
+	err := s.Evaluate(ctx, expr, &attrs)
+	if err != nil || !attrs.OK || attrs.Hidden || attrs.ID == "" && attrs.Pick == "" || attrs.ID != "" && attrs.ID != f.ID || attrs.Pick != "" && attrs.Pick != f.Pick {
+		return errors.New("115 文件校验失败，请重新选取或检查登录状态")
+	}
+	return nil
+}
+
+// Recycle 在同一登录会话内复核文件身份，再移入 115 回收站。空结果表示未发出删除请求。
+func (d *Drive) Recycle(ctx context.Context, f DriveFile) (*DeleteFileResult, error) {
+	var result *DeleteFileResult
+	if !f.Recyclable() {
+		return result, errors.New("无法确认文件或父目录")
+	}
+	err := d.session(ctx, f.Account, func(s *Session, _ string) error {
+		if err := checkDriveFile(ctx, s, f); err != nil {
+			return err
 		}
-		return nil
+		res, err := DeleteFile(ctx, s, f.Parent, f.ID)
+		result = &res
+		return err
 	})
+	return result, err
 }
 
 func ValidFolderID(id string) bool { return digits.MatchString(id) }

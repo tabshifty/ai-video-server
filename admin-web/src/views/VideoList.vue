@@ -6,6 +6,8 @@ import { useRouter } from 'vue-router'
 import { storageMessage } from './compressionResult'
 import CompressionResult from '../components/CompressionResult.vue'
 import VideoPreviewCover from '../components/VideoPreviewCover.vue'
+import CloudPicker from '../components/CloudPicker.vue'
+import DriveMagnetDialog from '../components/DriveMagnetDialog.vue'
 import CloudPlayer from '../components/CloudPlayer.vue'
 import CloudActions from '../components/CloudActions.vue'
 import VideoQuickPreview from '../components/VideoQuickPreview.vue'
@@ -147,6 +149,8 @@ const batchEditForm = reactive({
   tags: []
 })
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const cloudPicker = ref(null)
+const magnetDialog = ref(null)
 const router = useRouter()
 
 const query = reactive({ page: 1, page_size: 20, q: '', type: '', status: '', collection_id: '', sort_by: '', sort_order: '' })
@@ -1709,12 +1713,16 @@ onBeforeUnmount(() => {
             </el-checkbox>
           </el-checkbox-group>
         </el-popover>
+        <el-button plain @click="magnetDialog.open()">磁力链下载</el-button>
+        <el-button type="primary" plain @click="cloudPicker.open()">从 115 网盘选择</el-button>
         <RouterLink v-slot="{ href, navigate }" to="/upload" custom>
           <el-button tag="a" type="primary" :href="href" @click="navigate">上传视频</el-button>
         </RouterLink>
       </div>
     </template>
 
+    <CloudPicker ref="cloudPicker" @completed="load()" />
+    <DriveMagnetDialog ref="magnetDialog" @select="cloudPicker.openMagnet($event)" />
     <div class="page-shell video-list-page" data-density="compact" ref="videoPageRef">
       <SavedViewTabs
         :items="availableViews"

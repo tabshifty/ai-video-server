@@ -31,6 +31,11 @@ type fakeBatchCloudDownloadService struct {
 	ingestErr    error
 }
 
+func (f *fakeBatchCloudDownloadService) SubmitMagnet(_ context.Context, link string, _ *uuid.UUID) (models.CloudDownloadTask, bool, error) {
+	f.links = append(f.links, link)
+	return models.CloudDownloadTask{ID: 12, Status: "queued", SourceURL: link}, true, f.err
+}
+
 func (f *fakeBatchCloudDownloadService) Submit(context.Context, *uuid.UUID, string, *uuid.UUID, string) (models.CloudDownloadTask, bool, error) {
 	return models.CloudDownloadTask{}, false, nil
 }

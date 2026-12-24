@@ -39,3 +39,29 @@ func TestDriveSelectionScope(t *testing.T) {
 		t.Fatal("复用过期选择")
 	}
 }
+
+func TestDriveAttachmentSelection(t *testing.T) {
+	d := NewDrive(nil)
+	owner := uuid.New()
+	f := DriveFile{ID: "7", Account: "1", Pick: "p", Parent: "0", Name: "字幕.srt", Other: true}
+	d.files["attachment"] = selection{file: f, owner: owner, until: time.Now().Add(time.Minute)}
+	if _, ok := d.Selected(owner, "attachment"); ok || f.Valid() {
+		t.Fatal("附件可以被选为视频")
+	}
+	if _, ok := d.RecycleSelection(owner, "attachment"); !ok {
+		t.Fatal("未关联附件不能回收")
+	}
+	if _, ok := d.RecycleSelection(uuid.New(), "attachment"); ok {
+		t.Fatal("跨管理员回收")
+	}
+	f.Folder = true
+	if f.Recyclable() {
+		t.Fatal("目录可回收")
+	}
+	f.Folder = false
+	for _, f.Parent = range []string{"", "7", "invalid"} {
+		if f.Recyclable() {
+			t.Fatal("无效父目录可回收")
+		}
+	}
+}

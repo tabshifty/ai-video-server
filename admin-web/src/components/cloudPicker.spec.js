@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { driveStatus, filterDriveRows, reconcileDriveSelection } from './cloudPicker.helpers'
+import { canRecycle, driveStatus, filterDriveRows, reconcileDriveSelection } from './cloudPicker.helpers'
 
 const folder = { id: '1', folder: true }
 const fresh = { id: '2', token: 'new', link: null }
@@ -23,4 +23,15 @@ describe('115 网盘选择', () => {
     expect(reconcileDriveSelection(selected, rows)).toEqual([other, fresh, sameID])
     expect(selected).toHaveLength(5)
   })
+})
+
+it('只允许移入已确认未关联且有有效令牌的文件', () => {
+  expect([...rows, { token: 'unknown' }, { link: null }].map(canRecycle)).toEqual([false, true, false, false, false, false])
+})
+
+it('非视频附件可单独回收，不可加入选片结果', () => {
+  const attachment = { ...fresh, other: true, name: '字幕.srt' }
+  expect(driveStatus(attachment).selectable).toBe(false)
+  expect(canRecycle(attachment)).toBe(true)
+  expect(filterDriveRows([attachment, linked], true)).toEqual([attachment])
 })

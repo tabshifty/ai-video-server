@@ -509,3 +509,15 @@ WHERE t.info_hash = ANY($1)`, infoHashes)
 	}
 	return out, rows.Err()
 }
+
+// CompleteMagnet 原子保存 115 实际结果，不以磁力链声明的名称或大小识别视频。
+func (r *CloudDownloadRepository) CompleteMagnet(ctx context.Context, id int64, result models.CloudDownloadTask) error {
+	_, err := r.pool.Exec(ctx, `
+UPDATE cloud_download_tasks SET status='completed', progress_percent=100, progress_updated_at=now(),
+    finished_at=now(), updated_at=now(), blocked_reason=NULL, error_message=NULL,
+    declared_name=$2, declared_size=$3, cloud_file_id=$4, cloud_parent_id=$5,
+    cloud_user_id=$6, cloud_file_category=$7, pick_code=$8
+WHERE id=$1 AND cloud_only AND protocol='magnet' AND ingest_batch_id IS NULL
+  AND status IN ('pending','submitting','queued','ready')`, id, result.DeclaredName, result.DeclaredSize, result.CloudFileID, result.CloudParentID, result.CloudUserID, result.CloudFileCategory, result.PickCode)
+	return err
+}

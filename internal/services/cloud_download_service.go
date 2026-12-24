@@ -42,6 +42,7 @@ type cloudDownloadRepository interface {
 	Touch(ctx context.Context, id int64) error
 	RequeueStale(ctx context.Context, id int64, staleBefore time.Time) (int, bool, error)
 	SetProgress(ctx context.Context, id int64, percent float64, cloudStatus string) error
+	CompleteMagnet(ctx context.Context, id int64, result models.CloudDownloadTask) error
 	SetReady(ctx context.Context, id int64, pickCode, cloudFileID, cloudParentID, cloudUserID string, cloudFileCategory int) error
 	SetLocalPath(ctx context.Context, id int64, localPath string) error
 	BumpRetry(ctx context.Context, id int64) (bool, error)
@@ -205,7 +206,20 @@ func (s *CloudDownloadService) SetFileDeletionSummaryRepository(repo cloudFileDe
 // Submit parses a link, records the task (deduplicated by info hash) and
 // schedules it. It returns the task plus whether this call created it.
 func (s *CloudDownloadService) Submit(ctx context.Context, postID *uuid.UUID, rawLink string, createdBy *uuid.UUID, source string) (models.CloudDownloadTask, bool, error) {
-	return s.submit(ctx, postID, rawLink, createdBy, source, true, nil)
+	return s.submit(ctx, postID, rawLink, createdBy, source, true, false, nil)
+}
+
+// SubmitMagnet 提交独立的云端任务，重复提交不改变已有任务的下载模式。
+func (s *CloudDownloadService) SubmitMagnet(ctx context.Context, raw string, owner *uuid.UUID) (models.CloudDownloadTask, bool, error) {
+	if len(raw) > 8192 || strings.ContainsAny(strings.TrimSpace(raw), "\r\n") {
+		return models.CloudDownloadTask{}, false, cloud.ErrMalformedLink
+	}
+	return s.submit(ctx, nil, raw, owner, models.CloudDownloadSourceManual, true, true, func(task models.CloudDownloadTask) error {
+		if !task.DriveMagnet() {
+			return models.ErrCloudDownloadNotRetryable
+		}
+		return nil
+	})
 }
 
 // SubmitInTransaction persists the normal submission without publishing uncommitted tasks.
@@ -213,7 +227,7 @@ func (s *CloudDownloadService) Submit(ctx context.Context, postID *uuid.UUID, ra
 func (s *CloudDownloadService) SubmitInTransaction(ctx context.Context, tx pgx.Tx, postID uuid.UUID, link string, confirmedRetry int) (models.CloudDownloadTask, bool, error) {
 	clone := *s
 	clone.repo = repository.NewCloudDownloadRepositoryWithTx(tx)
-	return clone.submit(ctx, &postID, link, nil, models.CloudDownloadSourceForumPost, false, func(task models.CloudDownloadTask) error {
+	return clone.submit(ctx, &postID, link, nil, models.CloudDownloadSourceForumPost, false, false, func(task models.CloudDownloadTask) error {
 		if (task.Status == models.CloudDownloadFailed || task.Status == models.CloudDownloadBlocked) && task.RetryCount != confirmedRetry {
 			return models.ErrCloudDownloadNotRetryable
 		}
@@ -226,10 +240,13 @@ func (s *CloudDownloadService) EnqueueCommittedTask(task models.CloudDownloadTas
 	return s.enqueuer.EnqueueCloudDownload(task.ID, task.RetryCount)
 }
 
-func (s *CloudDownloadService) submit(ctx context.Context, postID *uuid.UUID, rawLink string, createdBy *uuid.UUID, source string, enqueue bool, retryPolicy func(models.CloudDownloadTask) error) (models.CloudDownloadTask, bool, error) {
+func (s *CloudDownloadService) submit(ctx context.Context, postID *uuid.UUID, rawLink string, createdBy *uuid.UUID, source string, enqueue, magnetOnly bool, retryPolicy func(models.CloudDownloadTask) error) (models.CloudDownloadTask, bool, error) {
 	link, err := cloud.ParseLink(rawLink)
 	if err != nil {
 		return models.CloudDownloadTask{}, false, err
+	}
+	if magnetOnly && link.Kind != cloud.KindMagnet {
+		return models.CloudDownloadTask{}, false, cloud.ErrUnsupportedLink
 	}
 	source = strings.TrimSpace(source)
 	if source == "" {
@@ -244,6 +261,7 @@ func (s *CloudDownloadService) submit(ctx context.Context, postID *uuid.UUID, ra
 		return models.CloudDownloadTask{}, false, fmt.Errorf("invalid cloud download source %q", source)
 	}
 	task, created, err := s.repo.CreateOrGet(ctx, models.CloudDownloadTask{
+		CloudOnly:    magnetOnly,
 		PostID:       postID,
 		Source:       source,
 		Protocol:     string(link.Kind),
@@ -916,6 +934,23 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 		}
 		// A failed read is inconclusive. Let the queue retry the lookup.
 		return fmt.Errorf("查询 115 云下载进度失败: %w", err)
+	}
+	if task.DriveMagnet() {
+		if cloudTask == nil || !cloudTask.Finished() || state.UserID == "" || cloudTaskUnusable(cloudTask) {
+			return s.fail(ctx, id, "无法确认 115 账号或下载结果，请检查任务后重试")
+		}
+		// 目录可能没有提取码。只有实际单文件才允许作为直接播放源。
+		result := models.CloudDownloadTask{
+			DeclaredName: cloudTask.Name, CloudUserID: state.UserID, CloudFileCategory: cloudTask.FileCategory,
+			CloudFileID: cloudTask.DeleteFileID, CloudParentID: cloudTask.WPPathID, PickCode: cloudTask.PickCode,
+		}
+		if cloudTask.Size > 0 {
+			result.DeclaredSize = &cloudTask.Size
+		}
+		if cloudTask.FileCategory != 1 && result.CloudFileID == "" && cloudTask.FileID != cloudTask.WPPathID {
+			result.CloudFileID = cloudTask.FileID
+		}
+		return s.repo.CompleteMagnet(ctx, id, result)
 	}
 	if cloudTask == nil || cloudTask.PickCode == "" {
 		return errors.New("115 未返回 pick_code")

@@ -39,7 +39,22 @@ func (a *API) driveBrowse(c *gin.Context) {
 		return
 	}
 	owner, _ := middleware.UserIDFromContext(c)
-	page, err := a.drive.Browse(c.Request.Context(), owner, c.DefaultQuery("dir", "0"), strings.TrimSpace(c.Query("q")), parsePage(c.Query("page"), 1))
+	dir, account := c.DefaultQuery("dir", "0"), ""
+	if raw := c.Query("magnet_id"); raw != "" {
+		t, ok := a.readDriveMagnet(c, raw)
+		if !ok {
+			return
+		}
+		if magnetResult(t) != "folder" {
+			bad(c, "当前任务没有可浏览的结果目录")
+			return
+		}
+		account = t.CloudUserID
+		if !c.Request.URL.Query().Has("dir") {
+			dir = t.CloudFileID
+		}
+	}
+	page, err := a.drive.BrowseAccount(c.Request.Context(), owner, dir, strings.TrimSpace(c.Query("q")), parsePage(c.Query("page"), 1), account, c.Query("include_others") == "true")
 	if err != nil {
 		response.Error(c, 500, err.Error())
 		return
@@ -153,14 +168,11 @@ func (a *API) driveImport(c *gin.Context) {
 	f, found := a.drive.Selected(owner, in.Token)
 	if in.Task > 0 {
 		t, err := a.driveTasks.GetByID(ctx, in.Task)
-		if err != nil || t.Status != models.CloudDownloadCompleted || t.CloudFileCategory != 1 || t.CloudOnly {
+		if err != nil || t.Status != models.CloudDownloadCompleted || t.CloudFileCategory != 1 || (t.CloudOnly && !t.DriveMagnet()) {
 			bad(c, "请选择已完成且仍有云端源的单文件任务")
 			return
 		}
-		f = cloud.DriveFile{ID: t.CloudFileID, Account: t.CloudUserID, Pick: t.PickCode, Name: t.DeclaredName}
-		if t.DeclaredSize != nil {
-			f.Size = *t.DeclaredSize
-		}
+		f = taskDriveFile(t)
 		found = f.Valid()
 	}
 	if !found {

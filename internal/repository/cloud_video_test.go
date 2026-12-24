@@ -6,8 +6,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -484,5 +486,99 @@ func TestCloudVideoEntries(t *testing.T) {
 	}
 	if !strings.Contains(string(b), `"token":"preview-token"`) || !strings.Contains(string(b), `"link":null`) || !strings.Contains(string(b), `"video_id":"`+id.String()+`"`) {
 		t.Fatal("选片返回值不完整")
+	}
+}
+
+func TestCloudDriveRecycle(t *testing.T) {
+	ctx := context.Background()
+	pool := cloudVideoTestPool(t)
+	r := NewVideoRepository(pool)
+	owner := uuid.New()
+	f := cloud.DriveFile{Account: "25", ID: "100", Name: "视频.mp4", Pick: "x", SHA: strings.Repeat("a", 40), Parent: "0"}
+	in := CloudVideoInput{Type: "movie"}
+	if _, _, err := r.AddCloudVideo(ctx, nil, f, in, 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"100", "101"} {
+		f.ID = id
+		if err := r.ClaimDriveRecycle(ctx, owner, f); err == nil {
+			t.Fatal("未保护已关联视频或同内容文件")
+		}
+	}
+	f.SHA = ""
+	if err := r.ClaimDriveRecycle(ctx, owner, f); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ClaimDriveRecycle(ctx, owner, f); err == nil {
+		t.Fatal("重复回收")
+	}
+	if _, _, err := r.AddCloudVideo(ctx, nil, f, in, 0); err == nil {
+		t.Fatal("删除中仍能关联")
+	}
+	if err := r.FinishDriveRecycle(ctx, f, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := r.AddCloudVideo(ctx, nil, f, in, 0); err == nil {
+		t.Fatal("已回收仍能关联")
+	}
+	f.SeenAt = time.Now()
+	if _, _, err := r.AddCloudVideo(ctx, nil, f, in, 0); err != nil {
+		t.Fatal("恢复后重新选取失败", err)
+	}
+	f.ID = "102"
+	if err := r.ClaimDriveRecycle(ctx, owner, f); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.FinishDriveRecycle(ctx, f, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := r.AddCloudVideo(ctx, nil, f, in, 0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDriveMagnetCompletion(t *testing.T) {
+	ctx := context.Background()
+	pool := cloudVideoTestPool(t)
+	r := NewCloudDownloadRepository(pool)
+	hash := strings.Repeat("a", 40)
+	task, created, err := r.CreateOrGet(ctx, models.CloudDownloadTask{
+		CloudOnly: true, Source: "manual", Protocol: "magnet", InfoHash: hash,
+		SourceURL: "magnet:?xt=urn:btih:" + hash, Status: "pending", DeclaredName: "误导.mp4",
+	})
+	if err != nil || !created {
+		t.Fatal(err)
+	}
+	result := models.CloudDownloadTask{CloudFileID: "5123456789123456789", CloudParentID: "1", CloudUserID: "18", DeclaredName: "合集"}
+	if err = r.CompleteMagnet(ctx, task.ID, result); err != nil {
+		t.Fatal(err)
+	}
+	if err = r.CompleteMagnet(ctx, task.ID, models.CloudDownloadTask{}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.GetByID(ctx, task.ID)
+	if err != nil || !got.DriveMagnet() || got.Status != "completed" || got.DeclaredName != "合集" || got.CloudFileID != result.CloudFileID || got.CloudUserID != "18" || got.LocalPath != "" || got.FinishedAt == nil {
+		t.Fatal(got, err)
+	}
+}
+
+func TestDriveRecycleConcurrentPublish(t *testing.T) {
+	ctx := context.Background()
+	pool := cloudVideoTestPool(t)
+	r := NewVideoRepository(pool)
+	for i := 1; i <= 8; i++ {
+		f := cloud.DriveFile{Account: "5", ID: strconv.Itoa(i), Name: "影片.mp4", Pick: "p", Parent: "0", SeenAt: time.Now()}
+		start := make(chan struct{})
+		done := make(chan error, 1)
+		go func() {
+			<-start
+			done <- r.ClaimDriveRecycle(ctx, uuid.New(), f)
+		}()
+		close(start)
+		_, _, pubErr := r.AddCloudVideo(ctx, nil, f, CloudVideoInput{Type: "movie"}, 0)
+		recycleErr := <-done
+		if (pubErr == nil) == (recycleErr == nil) {
+			t.Fatalf("回收和关联必须只有一个成功：%v / %v", pubErr, recycleErr)
+		}
 	}
 }

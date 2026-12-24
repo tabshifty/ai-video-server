@@ -18,6 +18,7 @@ import (
 
 // cloudDownloadService is the admin-facing contract for cloud downloads.
 type cloudDownloadService interface {
+	SubmitMagnet(context.Context, string, *uuid.UUID) (models.CloudDownloadTask, bool, error)
 	Submit(ctx context.Context, postID *uuid.UUID, rawLink string, createdBy *uuid.UUID, source string) (models.CloudDownloadTask, bool, error)
 	SubmitBatch(ctx context.Context, links []string, createdBy *uuid.UUID) (models.CloudDownloadBatchResult, error)
 	SubmitIngestBatch(ctx context.Context, input models.CloudIngestBatchInput, createdBy *uuid.UUID) (models.CloudIngestBatch, models.CloudDownloadBatchResult, error)

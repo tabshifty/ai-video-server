@@ -223,3 +223,8 @@ type CloudTarget struct {
 	Path    string `json:"path,omitempty"`
 	Account string `json:"account,omitempty"`
 }
+
+// DriveMagnet 标识视频管理发起的免落盘、手动选片任务。
+func (t CloudDownloadTask) DriveMagnet() bool {
+	return t.Protocol == "magnet" && t.CloudOnly && t.IngestBatchID == nil
+}

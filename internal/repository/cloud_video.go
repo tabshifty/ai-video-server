@@ -126,7 +126,9 @@ func (r *VideoRepository) publishCloudVideo(ctx context.Context, owner *uuid.UUI
 		return uuid.Nil, false, err
 	}
 	var deleting bool
-	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cloud_download_file_deletions WHERE file_id=$1 AND status IN ('deleting','deleted'))`, f.ID).Scan(&deleting); err != nil || deleting {
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cloud_download_file_deletions WHERE file_id=$1 AND status IN ('deleting','deleted'))
+ OR EXISTS(SELECT FROM cloud_drive_recycle WHERE file_id=$1 AND account_id=$2 AND status<>'failed'
+    AND LEAST($3::timestamptz,now()) <= COALESCE(finished_at,requested_at+interval '5 minutes'))`, f.ID, f.Account, f.SeenAt).Scan(&deleting); err != nil || deleting {
 		return uuid.Nil, false, errors.New("云盘文件已清理或正在清理")
 	}
 	// 先认领任务。视频、播放源和回执全部写入成功后才提交完成状态。

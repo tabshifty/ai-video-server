@@ -1,5 +1,24 @@
 # plan.md
 
+## 2026-12-24 19:53 +0800 完成视频管理 115 功能验证与提交范围复核
+- 本次提交仅含 admin-web 的入口、对话框、任务页和测试，internal 的云盘、任务、接口、仓库代码和测试，迁移 0069、CONTEXT.md 及 plan.md。既有 docs/examples/ 不纳入。
+- 隔离 PostgreSQL 16 中迁移正向、回滚、再正向通过，四个 Go 包定向竞态测试及全量 go test ./... -count=1、go vet ./... 通过。管理端测试与构建、模拟浏览器选片和回收通过。未连接真实 115、未部署。
+
+## 2026-12-24 19:52 +0800 完成混合目录与回收并发验证
+- admin-web/src/components/CloudPicker.vue、internal/cloud/drive.go 增加按需显示附件，附件不能预览或入库。internal/handlers、repository 测试覆盖结果分类、拒绝无效令牌、任务重复完成、恢复后重新选取与并发互斥。
+- 浏览器模拟已覆盖桌面和窄屏，首次续选脚本沿用了单片响应，修正模拟数据后任务列表续选通过。Go 全量、vet、管理端 1061 项测试及构建通过。
+
+## 2026-12-24 19:46 +0800 接通磁力链队列、网盘回收和管理端入口
+- internal 的任务提交和完成、管理员接口、网盘令牌与 migrations/0069 已实现，按文件加锁并保留最近一次回收记录。admin-web/src/views 和 components 已移入入口，支持任务进度与继续选片。
+- Go 定向测试、隔离库 TestCloudDriveRecycle 和 TestCloudVideoLifecycle 通过。管理端 84 个文件共 1059 项测试和构建通过，保留现有大分包提示。待检查模拟浏览器、并发与全量回归。
+
+## 2026-12-24 19:42 +0800 复现磁力链提交和网盘回收能力缺口
+- internal/services/cloud_download_service_test.go、internal/repository/cloud_video_test.go 和 admin-web/src/components/cloudPicker.spec.js 已补用例。Go 缺少提交与回收方法，Vitest 缺少回收判定函数，红灯符合预期。临时 PostgreSQL 16 已启动。
+
+## 2026-12-24 19:40 +0800 规划视频管理的 115 磁力链与网盘回收
+- 视频管理并列放置磁力链、网盘选择和本地上传。复用 115 浏览器和任务队列，磁力链仅存云盘，完成后按实际结果确认单视频或逐层选择目录内视频，支持从任务列表继续。
+- 影响 admin-web、internal/cloud、handlers、services、repository 和迁移。网盘单文件回收需校验选择令牌、文件身份与关联，和入库互斥，保留操作记录。先验证失败用例，再跑隔离库、Go 与管理端测试及构建。
+
 ## 2026-12-24 19:14 +0800 完成 TV 0.1.165 混合封面布局与回归验证
 - TvAvCatalog.kt 的详细卡片和简介按实际图片比例调整，横图卡片下方放日期与时长，海报模式保留整图。补充 TvAvIntroTest.kt，更新 build.gradle.kts 和 CONTEXT.md。演示数据仅在原型分支 692c06c。
 - Go 全量测试与 vet 通过，TV 片库使用临时 PostgreSQL 16 测试。TV 570 项单测和两个架构调试构建通过。首次模拟器回归受系统桌面无响应弹窗影响，解除遮挡后 14 项全通过，包含图片边缘、备用图切换、长按收藏、方向键和错误上报。未连接真实片库、部署服务或安装到实体电视。

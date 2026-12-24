@@ -368,3 +368,9 @@ it('云端进度不能表示本地下载已完成', () => {
   expect(resolveDownloadProgress({ status: 'queued', progress_percent: 42 })).toBe(42)
   expect(resolveDownloadProgress({ status: 'completed' })).toBe(100)
 })
+
+it('仅云端的磁力链不报告本地文件缺失，失败时可重试', () => {
+  const task = { protocol: 'magnet', cloud_only: true, status: 'completed' }
+  expect(resolveCloudImportAction(task)).toBe('none')
+  expect(resolveCloudImportAction({ ...task, status: 'failed' })).toBe('retry-download')
+})

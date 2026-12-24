@@ -1,8 +1,8 @@
 <script setup>
 import { computed, ref, reactive, watch } from 'vue'
 import { Folder } from '@element-plus/icons-vue'
-import { driveStatus, filterDriveRows, reconcileDriveSelection } from './cloudPicker.helpers'
-import { ElMessage } from 'element-plus'
+import { canRecycle, driveStatus, filterDriveRows, reconcileDriveSelection } from './cloudPicker.helpers'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '../api/request'
 import { getAdminCollections, getAdminImageCollections, getAdminImages, getAdminVideoDetail } from '../api/admin'
 import AVCategorySelect from './AVCategorySelect.vue'
@@ -13,6 +13,8 @@ const emit = defineEmits(['completed'])
 const visible = ref(false)
 const task = ref(null)
 const binding = ref(null)
+const magnet = ref(null)
+const recycling = ref('')
 const crumbs = ref([])
 const keyword = ref('')
 const selected = ref([])
@@ -33,6 +35,7 @@ const groups = [
 ]
 const ready = computed(() => selected.value.filter(f => !f.done))
 const unlinkedOnly = ref(false)
+const includeOthers = ref(false)
 const visibleRows = computed(() => filterDriveRows(rows.value, unlinkedOnly.value))
 const unlinkedCount = computed(() => rows.value.filter(row => driveStatus(row).selectable).length)
 const linkedCount = computed(() => rows.value.filter(row => row.link).length)
@@ -70,7 +73,7 @@ async function browse(target = 1) {
   rows.value = []
   try {
     const data = await request.get('/admin/cloud-drive/files', {
-      params: { dir: crumbs.value.at(-1).id, page: target, q: keyword.value.trim() }
+      params: { dir: crumbs.value.at(-1).id, magnet_id: magnet.value?.id, include_others: includeOthers.value, page: target, q: keyword.value.trim() }
     })
     if (current !== sequence) return
     if (data.items.some(row => !row.folder && row.link === undefined)) {
@@ -93,8 +96,10 @@ function navigate(path) {
   keyword.value = ''
   browse()
 }
-function open(item = null) {
+function open(item = null, folder = null) {
+  magnet.value = folder
   unlinkedOnly.value = false
+  includeOthers.value = false
   binding.value = null
   task.value = item
   selected.value = item ? [{ id: item.id, name: item.declared_name, task_id: item.id }] : []
@@ -103,13 +108,52 @@ function open(item = null) {
   configuring.value = false
   visible.value = true
   if (item) configure()
+  else if (folder) navigate([{ name: folder.declared_name || '磁力链下载目录' }])
   else navigate([{ name: '我的网盘', id: '0' }])
 }
 function openBinding(row) {
   open()
   binding.value = row
 }
-defineExpose({ open, openBinding })
+async function openMagnet(row) {
+  try {
+    const result = row.result ? row : await request.get('/admin/cloud-drive/magnets/' + row.id)
+    if (result.result === 'video') return open(result)
+    if (result.result === 'folder') return open(null, result)
+    if (result.result === 'linked') return ElMessage.info('此视频已关联播放')
+    if (!result.result) return ElMessage.info('请等待 115 下载完成')
+    ElMessage.info('未识别到可直接关联的视频，请在网盘中手动确认')
+    open()
+  } catch (e) {
+    ElMessage.error(e.message)
+  }
+}
+defineExpose({ open, openBinding, openMagnet })
+
+async function recycle(row) {
+  if (busy.value || saving.value || !canRecycle(row)) return
+  try {
+    await ElMessageBox.confirm('确定把「' + row.name + '」移入 115 回收站？如需恢复，请前往 115 回收站。', '移入 115 回收站', {
+      type: 'warning', confirmButtonText: '移入回收站', cancelButtonText: '取消'
+    })
+  } catch { return }
+  saving.value = true
+  recycling.value = row.token
+  let refreshPage = page.value
+  try {
+    await request.post('/admin/cloud-drive/recycle', { token: row.token, confirm: true })
+    selected.value = selected.value.filter(file => file.id !== row.id)
+    if (page.value > 1 && total.value === (page.value - 1) * 50 + 1) refreshPage--
+    ElMessage.success('已移入 115 回收站')
+    emit('completed')
+  } catch (e) {
+    ElMessage.error(e.message)
+  } finally {
+    await browse(refreshPage)
+    recycling.value = ''
+    saving.value = false
+  }
+}
 function toggle(file) {
   if (saving.value || !driveStatus(file).selectable) return
   const index = selected.value.findIndex(f => f.id === file.id)
@@ -172,8 +216,10 @@ async function submit() {
     style="--el-dialog-padding-primary: 0px" top="6vh" @closed="preview = ''; selected = []; busy = false; sequence++">
     <template v-if="!configuring">
       <el-alert v-if="binding" class="binding-hint" type="info" :closable="false" :title="'为「' + (binding.ingest_title || binding.declared_name) + '」选择一个视频。关联后将保留原资料并结束此下载任务。'" />
-      <div class="drive-browser">
+      <div class="drive-browser" v-loading="!!recycling">
+        <el-alert v-if="magnet" type="info" :closable="false" title="可进入子目录，跨目录勾选视频。每个视频单独入库，其他文件保留在 115。" />
         <div class="drive-bar">
+          <el-button v-if="magnet" @click="magnet = null; navigate([{ name: '我的网盘', id: '0' }])">浏览全部网盘</el-button>
           <el-input v-model="keyword" aria-label="搜索文件名或番号" placeholder="搜索文件名或番号" clearable @keyup.enter="browse()" @clear="browse()" />
           <el-button type="primary" @click="browse()">搜索</el-button>
         </div>
@@ -184,8 +230,11 @@ async function submit() {
           </template>
         </nav>
         <div class="drive-filter">
-          <el-checkbox v-model="unlinkedOnly">仅看未关联</el-checkbox>
-          <span role="status">本页 {{ unlinkedCount }} 个未关联 · {{ linkedCount }} 个已关联或重复</span>
+          <div>
+            <el-checkbox v-model="unlinkedOnly">仅看未关联</el-checkbox>
+            <el-checkbox v-if="!binding" v-model="includeOthers" @change="browse()">显示其他文件</el-checkbox>
+          </div>
+          <span role="status">本页 {{ unlinkedCount }} 个未关联视频 · {{ linkedCount }} 个已关联或重复</span>
         </div>
         <el-alert v-if="error" :title="error" type="warning" :closable="false" />
         <ul v-loading="busy" class="drive-files" aria-label="网盘文件">
@@ -207,11 +256,15 @@ async function submit() {
                 <el-tag size="small" :type="driveStatus(row).type">{{ driveStatus(row).label }}</el-tag>
                 <el-button v-if="row.link" link :title="row.link.title" @click="detailRow = row">查看影片</el-button>
               </div>
-              <el-button link type="primary" class="file-preview" @click="preview = '/admin/cloud-drive/preview/' + row.token + '/index.m3u8'">预览</el-button>
+              <div class="file-actions">
+                <el-button link type="primary" v-if="!row.other" class="file-preview" @click="preview = '/admin/cloud-drive/preview/' + row.token + '/index.m3u8'">预览</el-button>
+                <el-button link type="danger" :disabled="saving || !canRecycle(row)" :title="row.link ? '已关联或内容重复，不能移入回收站' : ''"
+                  @click="recycle(row)">移入回收站</el-button>
+              </div>
             </template>
           </li>
           <li v-if="!busy && !error && !visibleRows.length" class="drive-empty">
-            {{ unlinkedOnly && linkedCount ? '本页没有未关联的视频，请翻页或取消筛选。' : '本页没有目录或视频' }}
+            {{ unlinkedOnly && linkedCount ? '本页没有未关联的视频，请翻页或取消筛选。' : '本页没有目录或支持的视频，请检查其他页或返回上级目录。' }}
           </li>
         </ul>
         <el-pagination size="small" layout="prev, pager, next" :pager-count="5" :current-page="page" :page-size="50" :total="total" @current-change="browse" />
@@ -277,10 +330,15 @@ async function submit() {
   container-type: inline-size;
 }
 
+.drive-browser > .el-alert {
+  margin-bottom: var(--space-3);
+}
+
 .drive-bar,
 .drive-path,
 .drive-filter,
 .drive-footer,
+.file-actions,
 .file-link {
   display: flex;
   gap: var(--space-2);
@@ -373,6 +431,11 @@ async function submit() {
   color: var(--text-primary);
 }
 
+.file-actions .el-button {
+  margin: 0;
+  min-height: 28px;
+}
+
 .file-link .el-tag {
   min-width: 64px;
 }
@@ -438,14 +501,16 @@ async function submit() {
   }
 
   .file-link {
-    grid-column: 2 / -1;
+    grid-column: 2;
     grid-row: 2;
+    flex-wrap: wrap;
     min-height: 32px;
   }
 
-  .file-preview {
+  .file-actions {
+    flex-direction: column;
     grid-column: 3;
-    grid-row: 1;
+    grid-row: 1 / 3;
   }
 
   .drive-filter {
