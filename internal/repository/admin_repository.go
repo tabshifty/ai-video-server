@@ -431,6 +431,9 @@ func (r *VideoRepository) AdminBatchUpdateVideo(ctx context.Context, videoID uui
 	if err != nil {
 		return fmt.Errorf("get video for admin batch update: %w", err)
 	}
+	if video.Type == "episode" {
+		return ErrSeriesConflict
+	}
 
 	title := video.Title
 	if patch.UpdateTitle {
@@ -687,6 +690,9 @@ WHERE id=$1
 FOR UPDATE
 `, videoID).Scan(&video.Type, &video.Status, &video.Metadata); err != nil {
 		return models.Video{}, fmt.Errorf("lock video for admin update: %w", err)
+	}
+	if video.Type == "episode" {
+		return models.Video{}, ErrSeriesConflict
 	}
 	return video, nil
 }

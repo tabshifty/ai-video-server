@@ -694,6 +694,10 @@ func (a *API) AdminRetranscodeVideo(c *gin.Context) {
 		response.Error(c, 1011, err.Error())
 		return
 	}
+	if video.Type == "episode" {
+		bad(c, "电视剧分集仅支持在剧库中维护")
+		return
+	}
 	if services.SourcePlaybackPathFromMetadata(video.Metadata) != "" {
 		response.Error(c, 1012, "当前视频保留了杜比视界原始播放源，禁止重转码")
 		return

@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"video-server/internal/cloud"
+	"video-server/internal/models"
 )
 
 func TestTVSeriesCloudLifecycle(t *testing.T) {
@@ -49,6 +50,12 @@ func TestTVSeriesCloudLifecycle(t *testing.T) {
 		t.Fatalf("分集状态不符 %+v", detail)
 	}
 	ep := detail.Episodes[0]
+	if r.AdminBatchUpdateVideo(ctx, *ep.VideoID, models.AdminBatchVideoPatch{UpdateTitle: true, Title: "误改"}) == nil {
+		t.Fatal("通用批改可改动分集")
+	}
+	if r.DeleteVideoByID(ctx, *ep.VideoID) == nil {
+		t.Fatal("通用删除可绕过剧库解绑")
+	}
 	source, err := r.CloudSource(ctx, *ep.VideoID)
 	must(err)
 	if source.ID != f.ID || source.Pick != f.Pick {

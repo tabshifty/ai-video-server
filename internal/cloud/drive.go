@@ -428,9 +428,17 @@ func checkDriveFile(ctx context.Context, s *Session, f *DriveFile) error {
 	if err != nil || !attrs.OK || attrs.Hidden || attrs.ID == "" && attrs.Pick == "" || attrs.ID != "" && attrs.ID != f.ID || attrs.Pick != "" && attrs.Pick != f.Pick {
 		return errors.New("115 文件校验失败，请重新选取或检查登录状态")
 	}
-	if f.SHA == "" && len(attrs.SHA) == 40 {
-		f.SHA = attrs.SHA
+	return f.verifySHA(attrs.SHA)
+}
+
+func (f *DriveFile) verifySHA(latest string) error {
+	if len(latest) != 40 {
+		return nil
 	}
+	if len(f.SHA) == 40 && !strings.EqualFold(f.SHA, latest) {
+		return errors.New("115 文件内容已变化，请重新选择并核对")
+	}
+	f.SHA = latest
 	return nil
 }
 

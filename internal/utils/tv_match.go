@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 type TVMatch struct {
@@ -22,6 +23,7 @@ var (
 	tvExtra     = regexp.MustCompile("(?i)预告|花絮|样片|先导片|特辑|幕后|番外|(?:^|[^a-z])(trailer|extras?|samples?|teasers?|specials?|sp)[0-9]*(?:$|[^a-z])")
 	tvRange     = regexp.MustCompile("(?i)(?:[0-9]|[一二三四五六七八九十集])[ ]*(?:[-~至+&、][ ]*(?:第|ep?)?[0-9一二三四五六七八九十]|ep?[0-9]+[ ]*ep?[0-9])")
 	tvYear      = regexp.MustCompile("(?:^|[ ._(（-])((?:19|20)[0-9]{2})(?:[ ._)）-]|$)")
+	tvQuality   = regexp.MustCompile("(?i)(?:[-._ ](?:480|720|1080|2160|4320)[pi]|[-._ ](?:2|4|8)k)(?:$|[ ._-])")
 )
 
 func tvMatchNumber(m []string) int {
@@ -42,7 +44,13 @@ func TVTitle(name string) (string, int) {
 	}
 	for _, rx := range []*regexp.Regexp{seasonName, episodeName} {
 		if m := rx.FindStringIndex(name); m != nil {
-			name = name[:m[0]]
+			end := m[0]
+			// 英文标记前一个字可能是中文剧名的一部分。
+			_, size := utf8.DecodeRuneInString(name[end:])
+			if end+size < len(name) && strings.ContainsRune("SsEe", rune(name[end+size])) {
+				end += size
+			}
+			name = name[:end]
 		}
 	}
 	return strings.Trim(name, " ._-/()（）"), year
@@ -55,12 +63,20 @@ func MatchTVFile(name, folder string, preferred int) TVMatch {
 		return TVMatch{Ignored: true, Reason: "预告、样片或附片"}
 	}
 	unknown := func(reason string) TVMatch { return TVMatch{Reason: reason} }
-	// 仅对集号附近检查范围，避免把 S02E03 的季号识别成范围起点。
+	// 先排除清晰度后缀，避免将 E03-1080p 判为多集范围。
+	base = tvQuality.ReplaceAllString(base, " ")
 	ep := episodeName.FindAllStringSubmatch(base, -1)
 	if len(ep) > 1 || tvRange.MatchString(base) {
 		return unknown("可能含多集，请手动确认")
 	}
-	s := tvMatchNumber(seasonName.FindStringSubmatch(base))
+	explicit := seasonName.FindAllStringSubmatch(base, -1)
+	s := 0
+	if len(explicit) > 0 {
+		s = tvMatchNumber(explicit[0])
+		if len(explicit) > 1 || s == 0 {
+			return unknown("季号有歧义或为特别篇")
+		}
+	}
 	for _, m := range seasonName.FindAllStringSubmatch(folder, -1) {
 		n := tvMatchNumber(m)
 		if n == 0 || n > 999 || s != 0 && s != n {

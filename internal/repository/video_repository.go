@@ -311,6 +311,13 @@ func (r *VideoRepository) DeleteVideoByID(ctx context.Context, videoID uuid.UUID
 	}
 	defer tx.Rollback(ctx)
 
+	var typ string
+	if err := tx.QueryRow(ctx, "SELECT type FROM videos WHERE id=$1 FOR UPDATE", videoID).Scan(&typ); err != nil {
+		return err
+	}
+	if typ == "episode" {
+		return ErrSeriesConflict
+	}
 	if err := deleteVideoDependencies(ctx, tx, videoID); err != nil {
 		return err
 	}

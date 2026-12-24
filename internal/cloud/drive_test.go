@@ -65,3 +65,17 @@ func TestDriveAttachmentSelection(t *testing.T) {
 		}
 	}
 }
+
+func TestDriveFileFingerprint(t *testing.T) {
+	f := DriveFile{SHA: strings.Repeat("a", 40)}
+	if f.verifySHA(strings.Repeat("b", 40)) == nil {
+		t.Fatal("接受了与所选文件不一致的内容指纹")
+	}
+	if f.verifySHA(strings.Repeat("A", 40)) != nil || f.verifySHA("") != nil {
+		t.Fatal("应兼容大小写、上游未提供指纹")
+	}
+	f.SHA = ""
+	if f.verifySHA(strings.Repeat("c", 40)) != nil || len(f.SHA) != 40 {
+		t.Fatal("应补齐文件指纹")
+	}
+}

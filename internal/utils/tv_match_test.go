@@ -29,3 +29,20 @@ func TestTVMatch(t *testing.T) {
 		}
 	}
 }
+
+func TestTVNameAndAmbiguity(t *testing.T) {
+	for _, s := range []string{"示例剧S02E03", "示例剧.第二季", "示例剧 (2026) Season 2"} {
+		title, _ := TVTitle(s)
+		if title != "示例剧" {
+			t.Errorf("%s 识别为 %s", s, title)
+		}
+	}
+	for _, file := range []string{"S00E01.mp4", "S01E02 E03.mkv", "S01E02-E04.mkv", "S01E02-S01E04.mkv", "S01E01E02.mkv", "S02E01 至 第三集.mkv"} {
+		if m := MatchTVFile(file, "", 1); m.Number != 0 {
+			t.Errorf("%s 自动配为 %+v", file, m)
+		}
+	}
+	if m := MatchTVFile("示例剧.S02E03-1080p.mkv", "", 0); m.Number != 3 {
+		t.Error(m)
+	}
+}
