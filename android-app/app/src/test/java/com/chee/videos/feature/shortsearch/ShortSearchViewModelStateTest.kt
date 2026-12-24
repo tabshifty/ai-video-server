@@ -341,6 +341,8 @@ private class FakeShortSearchApiService(
         url: String,
         pageSize: Int,
         excludeIds: String?,
+        authorization: String,
+        mode: String,
     ): ApiEnvelope<FeedPayload> = error("unused")
 
     override suspend fun shortDiscover(

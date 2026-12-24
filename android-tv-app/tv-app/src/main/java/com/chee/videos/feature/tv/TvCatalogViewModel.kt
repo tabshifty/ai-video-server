@@ -28,6 +28,8 @@ data class TvCatalogUiState(
     val av: List<TvHomeShelfItemUiModel> = emptyList(),
     val searchResults: List<TvSearchResultUiModel> = emptyList(),
     val searchLoading: Boolean = false,
+    val smartShortFeed: Boolean = true,
+    val shortFeedSettingError: String? = null,
     val tvSeekStepSeconds: Int = TvPlaybackSeekStepSetting.defaultSeconds,
     val errorMessage: String? = null,
 )
@@ -104,6 +106,17 @@ class TvCatalogViewModel @Inject constructor(
                 searchLoading = false,
                 errorMessage = null,
             )
+        }
+    }
+
+    fun selectSmartShortFeed(enabled: Boolean) {
+        viewModelScope.launch {
+            try {
+                repository.saveSmartShortFeed(enabled)
+                _uiState.update { it.copy(smartShortFeed = enabled, shortFeedSettingError = null) }
+            } catch (_: java.io.IOException) {
+                _uiState.update { it.copy(shortFeedSettingError = "短视频设置保存失败，请重试") }
+            }
         }
     }
 
@@ -295,8 +308,13 @@ class TvCatalogViewModel @Inject constructor(
 
     private fun loadTvPlaybackSettings() {
         viewModelScope.launch {
-            val stepSeconds = TvPlaybackSeekStepSetting.normalize(repository.readTvSeekStepSeconds())
-            _uiState.update { it.copy(tvSeekStepSeconds = stepSeconds) }
+            try {
+                val stepSeconds = TvPlaybackSeekStepSetting.normalize(repository.readTvSeekStepSeconds())
+                val smart = repository.readSmartShortFeed()
+                _uiState.update { it.copy(tvSeekStepSeconds = stepSeconds, smartShortFeed = smart, shortFeedSettingError = null) }
+            } catch (_: java.io.IOException) {
+                _uiState.update { it.copy(shortFeedSettingError = "播放设置读取失败，请重新进入设置") }
+            }
         }
     }
 

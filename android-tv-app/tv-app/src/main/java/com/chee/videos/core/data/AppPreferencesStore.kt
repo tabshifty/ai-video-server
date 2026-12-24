@@ -35,6 +35,7 @@ class AppPreferencesStore @Inject constructor(
         val shortFitMode = stringPreferencesKey("short_fit_mode")
         val shortDiscoverFitMode = stringPreferencesKey("short_discover_fit_mode")
         val unifiedShortFitMode = stringPreferencesKey("unified_short_fit_mode")
+        val smartShortFeed = booleanPreferencesKey("smart_short_feed")
         val shortPlaybackMode = stringPreferencesKey("short_playback_mode")
         val legacyTvSubtitleTrackPreferences = stringPreferencesKey("tv_subtitle_preferences")
         val legacyTvAudioTrackPreferences = stringPreferencesKey("tv_audio_preferences")
@@ -151,6 +152,12 @@ class AppPreferencesStore @Inject constructor(
         dataStore.edit { prefs ->
             prefs[Keys.unifiedShortFitMode] = mode.rawValue
         }
+    }
+
+    suspend fun readSmartShortFeed(): Boolean = dataStore.data.first()[Keys.smartShortFeed] ?: true
+
+    suspend fun saveSmartShortFeed(enabled: Boolean) {
+        dataStore.edit { it[Keys.smartShortFeed] = enabled }
     }
 
     suspend fun saveShortPlaybackMode(mode: ShortPlaybackMode) {

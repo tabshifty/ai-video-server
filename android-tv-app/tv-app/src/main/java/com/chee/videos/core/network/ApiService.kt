@@ -65,7 +65,9 @@ interface ApiService {
     suspend fun randomShort(
         @Url url: String,
         @Query("page_size") pageSize: Int,
-        @Query("exclude_ids") excludeIds: String? = null,
+        @Query("exclude_ids") excludeIds: String?,
+        @Header("Authorization") authorization: String,
+        @Query("mode") mode: String,
     ): ApiEnvelope<FeedPayload>
 
     @GET

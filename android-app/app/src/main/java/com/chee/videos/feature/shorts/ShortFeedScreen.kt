@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
@@ -45,6 +46,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -490,6 +493,13 @@ fun ShortFeedScreen(
                             }
                         }
 
+                        if (!sheetOpen) {
+                            ShortFeedModePicker(
+                                smart = uiState.smartShortFeed,
+                                onSelect = viewModel::selectSmartShortFeed,
+                                modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
+                            )
+                        }
                         if (!uiState.loadMoreErrorMessage.isNullOrBlank()) {
                             Surface(
                                 color = Color(0xCC11141A),
@@ -808,6 +818,46 @@ private fun VerticalVideoPage(
                     text = "演员：${actorNames.joinToString(" / ")}",
                     color = AppChrome.TextSecondary,
                     style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShortFeedModePicker(smart: Boolean, onSelect: (Boolean) -> Unit, modifier: Modifier) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier) {
+        Surface(
+            onClick = { expanded = true },
+            shape = CircleShape,
+            color = Color.Black.copy(alpha = 0.54f),
+            contentColor = Color.White,
+        ) {
+            Row(
+                modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(if (smart) "智能随机" else "纯随机", style = MaterialTheme.typography.labelLarge)
+                Icon(Icons.Filled.ArrowDropDown, contentDescription = "切换短视频模式")
+            }
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            listOf(true, false).forEach { enabled ->
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(if (enabled) "智能随机" else "纯随机",
+                                fontWeight = if (enabled == smart) FontWeight.Bold else FontWeight.Normal)
+                            Text(if (enabled) "优先未看、新片和兴趣内容" else "不按观看历史排序",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelect(enabled)
+                    },
                 )
             }
         }

@@ -2,6 +2,7 @@ package com.chee.videos.core.data
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.chee.videos.core.model.ServerEndpoint
@@ -30,6 +31,7 @@ class AppPreferencesStore @Inject constructor(
         val shortFitMode = stringPreferencesKey("short_fit_mode")
         val shortDiscoverFitMode = stringPreferencesKey("short_discover_fit_mode")
         val unifiedShortFitMode = stringPreferencesKey("unified_short_fit_mode")
+        val smartShortFeed = booleanPreferencesKey("smart_short_feed")
         val shortPlaybackMode = stringPreferencesKey("short_playback_mode")
         val lastTvRemoteDeviceId = stringPreferencesKey("last_tv_remote_device_id")
     }
@@ -110,6 +112,12 @@ class AppPreferencesStore @Inject constructor(
         dataStore.edit { prefs ->
             prefs[Keys.unifiedShortFitMode] = mode.rawValue
         }
+    }
+
+    suspend fun readSmartShortFeed(): Boolean = dataStore.data.first()[Keys.smartShortFeed] ?: true
+
+    suspend fun saveSmartShortFeed(enabled: Boolean) {
+        dataStore.edit { it[Keys.smartShortFeed] = enabled }
     }
 
     suspend fun saveShortPlaybackMode(mode: ShortPlaybackMode) {

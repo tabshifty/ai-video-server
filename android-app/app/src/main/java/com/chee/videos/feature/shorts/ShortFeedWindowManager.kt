@@ -45,6 +45,7 @@ object ShortFeedWindowManager {
         snapshot: ShortFeedWindowSnapshot,
         incoming: List<FeedVideoDto>,
         anchorVideoId: String?,
+        anchorPage: Int? = null,
     ): ShortFeedWindowMergeResult {
         val currentIDs = snapshot.items.map { it.id }.toSet()
         val uniqueBatch = incoming.distinctBy { it.id }
@@ -60,7 +61,9 @@ object ShortFeedWindowManager {
             !anchorVideoId.isNullOrBlank()
         ) {
             val extraItems = mergedItems.size - MaxWindowSize
-            val anchorIndex = mergedItems.indexOfFirst { it.id == anchorVideoId }
+            // 小片库回退后同一编号可能多次出现，必须定位当前页，不能跳回最早的一条。
+            val anchorIndex = anchorPage?.takeIf { snapshot.items.getOrNull(it)?.id == anchorVideoId }
+                ?: snapshot.items.indexOfLast { it.id == anchorVideoId }
             if (anchorIndex >= 0) {
                 val maxTrim = (anchorIndex - KeepItemsBeforeAnchor).coerceAtLeast(0)
                 trimmedHeadCount = min(extraItems, maxTrim)

@@ -26,7 +26,6 @@ class TvShortFeedViewModel @Inject constructor(
     private val repository: TvRepository,
 ) : ViewModel() {
     private var requestVersion = 0
-    private val seenVideoIds = linkedSetOf<String>()
     private val _uiState = MutableStateFlow(TvShortFeedUiState())
     val uiState: StateFlow<TvShortFeedUiState> = _uiState.asStateFlow()
 
@@ -44,9 +43,6 @@ class TvShortFeedViewModel @Inject constructor(
             return
         }
         val versionAtRequest = nextRequestVersion()
-        if (force) {
-            seenVideoIds.clear()
-        }
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -58,7 +54,7 @@ class TvShortFeedViewModel @Inject constructor(
                     pausedByUserVideoIds = if (force) emptySet() else it.pausedByUserVideoIds,
                 )
             }
-            repository.fetchShortFeed(pageSize = TvShortFeedLoadBatchSize, excludeIds = seenVideoIds.toList())
+            repository.fetchShortFeed(pageSize = TvShortFeedLoadBatchSize)
                 .onSuccess { incoming ->
                     if (versionAtRequest != requestVersion) {
                         return@onSuccess
@@ -67,7 +63,6 @@ class TvShortFeedViewModel @Inject constructor(
                         currentItems = if (force) emptyList() else _uiState.value.items,
                         incoming = incoming,
                     )
-                    seenVideoIds.addAll(nextItems.map { it.id })
                     _uiState.update { stateAfterLoad ->
                         stateAfterLoad.copy(
                             loading = false,
@@ -107,7 +102,7 @@ class TvShortFeedViewModel @Inject constructor(
         viewModelScope.launch {
             repository.fetchShortFeed(
                 pageSize = TvShortFeedLoadBatchSize,
-                excludeIds = seenVideoIds.toList(),
+                excludeIds = state.items.takeLast(TvShortFeedExcludeCount).map { it.id },
             ).onSuccess { incoming ->
                 if (versionAtRequest != requestVersion) {
                     return@onSuccess
@@ -116,7 +111,6 @@ class TvShortFeedViewModel @Inject constructor(
                     currentItems = _uiState.value.items,
                     incoming = incoming,
                 )
-                seenVideoIds.addAll(nextItems.map { it.id })
                 _uiState.update { latest ->
                     latest.copy(
                         loadingMore = false,
@@ -193,7 +187,7 @@ class TvShortFeedViewModel @Inject constructor(
         currentItems: List<FeedVideoDto>,
         incoming: List<FeedVideoDto>,
     ): List<FeedVideoDto> {
-        val currentIds = currentItems.map { it.id }.toSet()
+        val currentIds = currentItems.takeLast(TvShortFeedExcludeCount).map { it.id }.toSet()
         val uniqueBatch = incoming
             .filter { it.id.isNotBlank() }
             .distinctBy { it.id }
@@ -203,6 +197,7 @@ class TvShortFeedViewModel @Inject constructor(
     }
 
     private companion object {
+        const val TvShortFeedExcludeCount = 60
         const val TvShortFeedLoadBatchSize = 20
         const val TvShortFeedLoadMoreThreshold = 5
     }

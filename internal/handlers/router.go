@@ -192,7 +192,15 @@ func (a *API) Register(r *gin.Engine) {
 		v1.DELETE("/upload/session/:id", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.UploadAbort)
 		v1.POST("/upload", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.Upload)
 		v1.POST("/scrape", a.Scrape)
-		v1.GET("/short/random", a.RandomShort)
+		// 旧客户端不传 mode，继续使用匿名随机流。新版两种模式都需要按账号过滤点踩。
+		feedAuth := middleware.AuthMiddleware(a.jwtSecret, a.redis)
+		v1.GET("/short/random", func(c *gin.Context) {
+			if c.Query("mode") != "" {
+				feedAuth(c)
+				return
+			}
+			c.Next()
+		}, a.RandomShort)
 		v1.GET("/short/discover", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.ShortDiscover)
 		v1.GET("/tv/home", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.TVHome)
 		v1.GET("/tv/search", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.TVSearch)

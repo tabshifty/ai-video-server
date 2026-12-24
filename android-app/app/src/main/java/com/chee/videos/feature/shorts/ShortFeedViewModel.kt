@@ -44,6 +44,7 @@ data class ShortFeedUiState(
     val pagerInitialPage: Int = 0,
     val pagerAnchorVideoId: String? = null,
     val playbackMode: ShortPlaybackMode = ShortPlaybackMode.LOOP_ONE,
+    val smartShortFeed: Boolean = true,
 )
 
 @HiltViewModel
@@ -54,6 +55,7 @@ class ShortFeedViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(ShortFeedUiState())
+    private var feedVersion = 0
     val uiState: StateFlow<ShortFeedUiState> = _uiState.asStateFlow()
 
     val accessToken = store.accessTokenFlow.stateIn(
@@ -75,23 +77,46 @@ class ShortFeedViewModel @Inject constructor(
         }
     }
 
-    fun load(force: Boolean = false) {
+    fun selectSmartShortFeed(enabled: Boolean) {
+        if (_uiState.value.loading || enabled == _uiState.value.smartShortFeed) return
+        load(force = true, newMode = enabled)
+    }
+
+    fun load(force: Boolean = false, newMode: Boolean? = null) {
         loadViewerRoleIfNeeded()
         val currentState = _uiState.value
         if ((currentState.loaded || currentState.loading) && !force) {
             return
         }
+        val version = ++feedVersion
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     loading = true,
                     loaded = false,
+                    loadingMore = false,
+                    items = if (force) emptyList() else it.items,
                     errorMessage = null,
                     loadMoreErrorMessage = null,
                 )
             }
-            videoRepository.fetchShortFeed(pageSize = ShortFeedWindowManager.LoadBatchSize)
+            try {
+                if (newMode != null) store.saveSmartShortFeed(newMode)
+                val smart = newMode ?: store.readSmartShortFeed()
+                if (version != feedVersion) return@launch
+                _uiState.update { it.copy(smartShortFeed = smart) }
+            } catch (_: java.io.IOException) {
+                if (version == feedVersion) {
+                    _uiState.update { it.copy(loading = false, errorMessage = "短视频设置读写失败，请重试") }
+                }
+                return@launch
+            }
+            videoRepository.fetchShortFeed(
+                pageSize = ShortFeedWindowManager.LoadBatchSize,
+                excludeIds = if (newMode != null) listOfNotNull(currentState.pagerAnchorVideoId) else emptyList(),
+            )
                 .onSuccess { items ->
+                    if (version != feedVersion) return@onSuccess
                     val itemIDs = items.map { it.id }.toSet()
                     _uiState.update { state ->
                         val nextInitialPage = if (force) {
@@ -127,6 +152,7 @@ class ShortFeedViewModel @Inject constructor(
                     }
                 }
                 .onFailure { err ->
+                    if (version != feedVersion) return@onFailure
                     handleAuthError(err)
                     _uiState.update {
                         it.copy(
@@ -149,17 +175,24 @@ class ShortFeedViewModel @Inject constructor(
             return
         }
 
+        val version = feedVersion
         viewModelScope.launch {
             _uiState.update { it.copy(loadingMore = true, loadMoreErrorMessage = null) }
             videoRepository.fetchShortFeed(
                 pageSize = ShortFeedWindowManager.LoadBatchSize,
                 excludeIds = state.items.map { it.id },
             ).onSuccess { incoming ->
+                if (version != feedVersion) return@onSuccess
                 _uiState.update { latest ->
                     val merged = ShortFeedWindowManager.mergeAppend(
                         snapshot = latest.toWindowSnapshot(),
-                        incoming = incoming,
-                        anchorVideoId = currentVideoId,
+                        incoming = incoming.filterNot { item ->
+                            // 请求发出后刚点踩的内容不能随旧回执追加。
+                            latest.detailByVideoId[item.id]?.userState?.isDisliked == true &&
+                                state.detailByVideoId[item.id]?.userState?.isDisliked != true
+                        },
+                        anchorVideoId = latest.pagerAnchorVideoId ?: currentVideoId,
+                        anchorPage = latest.pagerInitialPage,
                     )
                     latest.copy(
                         loadingMore = false,
@@ -178,6 +211,7 @@ class ShortFeedViewModel @Inject constructor(
                     )
                 }
             }.onFailure { err ->
+                if (version != feedVersion) return@onFailure
                 handleAuthError(err)
                 _uiState.update {
                     it.copy(
@@ -370,7 +404,14 @@ class ShortFeedViewModel @Inject constructor(
                             "dislike" -> detail.userState.copy(isDisliked = result.enabled, isLiked = false, isFavorited = false)
                             else -> detail.userState
                         }
+                        val items = if (result.action == "dislike" && result.enabled) {
+                            // 保留当前页以便撤销点踩，去掉小片库回退时已经预取的同一视频。
+                            state.items.filterIndexed { index, item ->
+                                index <= state.pagerInitialPage || item.id != videoId
+                            }
+                        } else state.items
                         state.copy(
+                            items = items,
                             detailByVideoId = state.detailByVideoId + (videoId to detail.copy(userState = nextUserState)),
                             actionBusyVideoIds = state.actionBusyVideoIds - videoId,
                         )
