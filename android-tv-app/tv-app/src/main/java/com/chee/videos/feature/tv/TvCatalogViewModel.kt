@@ -45,6 +45,11 @@ class TvCatalogViewModel @Inject constructor(
         loadHome()
     }
 
+    internal suspend fun resumeMovies() = repository.fetchHomeHistory()?.let(::movieResumeCards)
+
+    internal suspend fun enrichMovie(movie: TvHomeShelfItemUiModel) =
+        repository.fetchHomeDetail(movie.playbackId)?.let(movie::withMovieDetail) ?: movie
+
     fun selectMenu(menuItem: TvHomeMenuItem) {
         if (menuItem == _uiState.value.selectedMenu) return
         when {

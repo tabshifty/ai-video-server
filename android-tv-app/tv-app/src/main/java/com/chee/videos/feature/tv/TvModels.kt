@@ -20,7 +20,17 @@ data class TvHomeShelfItemUiModel(
     val backdropUrl: String? = null,
     val videoId: String? = null,
     val progressPercent: Int = 0,
-)
+    val remainingSeconds: Int = 0,
+    val metaLine: String = "",
+    val rating: String? = null,
+) {
+    val playbackId get() = videoId?.trim()?.ifEmpty { null } ?: id.trim()
+    val progressLabel get() = if (remainingSeconds > 0) {
+        "剩余 ${(remainingSeconds + 59L) / 60} 分钟"
+    } else {
+        "已观看 ${progressPercent.coerceIn(0, 100)}%"
+    }
+}
 
 data class TvSearchResultUiModel(
     val id: String,
@@ -39,6 +49,7 @@ data class TvContinueWatchingUiModel(
     val backdropUrl: String? = null,
     val watchSeconds: Int = 0,
     val progressPercent: Int,
+    val durationSeconds: Int = 0,
 )
 
 data class TvCatalogWallUiState(

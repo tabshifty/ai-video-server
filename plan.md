@@ -1,5 +1,25 @@
 # plan.md
 
+## 2026-12-24 18:41 +0800 完成 TV 0.1.164 首页验证
+- 提交范围为 TV 首页、展示模型、已有接口的 TV 仓库适配、测试、版本、CONTEXT.md 和 plan.md。原型与演示素材留在原型分支，已有 docs/examples/ 未纳入。未改 AV 播放和上报实现，未部署。
+- TV 570 项单测通过，arm64-v8a 和 armeabi-v7a 调试包构建成功。只读 Android 15 模拟器下 10 项测试通过，覆盖首页方向键和确认键、AV 长按简介和合集、错误诊断和 Media3 502 脱敏上报。截图使用本地示例素材，未接入真实片库或实体电视。
+
+## 2026-12-24 18:40 +0800 校正影院首页遥控焦点和布局
+- TvCatalogScreen.kt 将推荐主操作的左键绑定当前菜单，调匀横卡两侧间距并保留横图渐变。TvContentReferenceStyleSpecTest.kt 校验真实侧栏金底前景和共享操作按钮，替换已删除的续播横幅断言。
+- 首次全量 570 项有一项旧文案结构断言失败。新增 TvCinemaHomeFocusTest.kt，在只读 Android 15 模拟器上转用系统方向键后，验证左侧返回、向下续看、推荐首尾、跨行滚动和焦点可见性均通过。已移除临时截图用例，待最终全量复验。
+
+## 2026-12-24 18:33 +0800 接入 A 方案的电影推荐与续播
+- 调整 TvCatalogScreen、TvCatalogViewModel、TvModels、TvPresentation、TvMappers、TvRepository 与测试替身，TV 版本升到 0.1.164（164）。手动切换推荐，详情按当前影片加载，续播卡按账号历史筛选。
+- 首页导航、数据映射、推荐动效定向测试通过，待模拟器检查并复核全量测试。
+
+## 2026-12-24 18:29 +0800 锁定 TV 电影首页的真实数据边界
+- TvCinemaHomeTest.kt 覆盖推荐优先级、类型隔离、续播去重、剩余时长、旧接口与详情错配。现有 TV 首页只组装一条历史，沿用现成的继续观看和详情接口补齐。
+- 定向测试按预期因缺少 recommendations 等映射逻辑而编译失败，待接入实现。
+
+## 2026-12-24 18:28 +0800 落实 TV 原型 A 沉浸影院首页
+- 依据原型分支 codex/tv-layout-prototype 的 692a3eb，改造 TV 侧栏、电影推荐、继续观看横卡和最近更新海报。复用首页、观看历史和详情读取，按电影类型隔离，继续使用现有播放和详情路由。保持 AV 片库、播放器、上报和服务端不变。
+- 范围为 android-tv-app 的首页视图、数据映射、测试、版本、CONTEXT.md 和 plan.md。待验证稀疏数据、断网回退、遥控操作、全量单测和调试包。
+
 ## 2026-12-24 12:30 +0800 完成 115 关联欧美 AV 的 StashDB 刮削验证
 - 提交范围为 main.go、.env.example、internal 下相关配置、管理接口与服务、pkg/oshash、admin-web 查询与任务入口、CONTEXT.md 和 plan.md。未纳入已有 docs/examples/ 或私有环境配置。没有部署、迁移或批量修改真实片库。
 - 隔离 PostgreSQL 下 go test ./... -count=1、go vet ./...、相关包定向竞态测试、管理端 npm test（1058 项）及 npm run build 通过。只读验证 StashDB 的实际指纹反查，未提供 DRIVE_TEST_CDP，115 分段和异常使用测试替身验证。

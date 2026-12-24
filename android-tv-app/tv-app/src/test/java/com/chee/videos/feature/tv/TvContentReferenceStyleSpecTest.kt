@@ -64,8 +64,13 @@ class TvContentReferenceStyleSpecTest {
         }
 
         val catalog = Path.of("src/main/java/com/chee/videos/feature/tv/TvCatalogScreen.kt").readText()
-        assertTrue("TV 首页金色主按钮文字/图标应使用深色画布前景", catalog.contains("tint = AppChrome.Canvas"))
-        assertTrue("TV 首页金色标签文字应使用深色画布前景", catalog.contains("color = AppChrome.Canvas"))
+        val menu = catalog.substringAfter("private fun TvHomeSideMenuButton(").substringBefore("@Composable")
+        assertTrue("侧栏选中项的图标和文字应使用金底深色前景",
+            menu.contains("selected -> CinemaGold") && menu.contains("if (selected) AppChrome.Canvas") &&
+                menu.contains("tint = contentColor") && menu.contains("color = contentColor"))
+        val hero = catalog.substringAfter("private fun TvFeaturedHero(").substringBefore("private fun TvFeaturedPoster(")
+        assertTrue("首页金色播放和次操作应使用共享按钮", hero.split("TvActionButton(").size == 3 &&
+            hero.contains("tone = TvActionButtonTone.Secondary"))
 
         val detail = Path.of("src/main/java/com/chee/videos/feature/tv/TvLongFormDetailScreen.kt").readText()
         assertTrue("长视频详情页主/次操作必须委托共享 TvActionButton", detail.contains("TvActionButton("))

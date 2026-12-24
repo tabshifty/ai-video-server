@@ -40,6 +40,9 @@ class FakeTvRepository(
     var currentRemoteSession: TvRemoteSessionDto? = null
     private var shortFeedRequestIndex = 0
 
+    override suspend fun fetchHomeHistory() = null
+    override suspend fun fetchHomeDetail(videoId: String) = null
+
     override suspend fun fetchHome(kind: String, query: String, page: Int, pageSize: Int): Result<TvHomePayload> {
         homeRequests += TvHomeRequest(kind = kind, query = query, page = page, pageSize = pageSize)
         homeError?.let { return Result.failure(it) }
@@ -173,6 +176,9 @@ class DelayedSourceTvRepository(
 ) : TvRepository {
     private val pendingSourceUrls = linkedMapOf<String, CompletableDeferred<String>>()
 
+    override suspend fun fetchHomeHistory() = null
+    override suspend fun fetchHomeDetail(videoId: String) = null
+
     override suspend fun fetchHome(kind: String, query: String, page: Int, pageSize: Int): Result<TvHomePayload> =
         Result.success(TvHomePayload())
 
@@ -246,6 +252,9 @@ class DelayedCatalogTvRepository(
     val homeRequests = mutableListOf<TvHomeRequest>()
     val searchRequests = mutableListOf<TvSearchRequest>()
     val posterWallRequests = mutableListOf<TvPosterWallRequest>()
+
+    override suspend fun fetchHomeHistory() = null
+    override suspend fun fetchHomeDetail(videoId: String) = null
 
     override suspend fun fetchHome(kind: String, query: String, page: Int, pageSize: Int): Result<TvHomePayload> {
         homeRequests += TvHomeRequest(kind = kind, query = query, page = page, pageSize = pageSize)

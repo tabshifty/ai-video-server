@@ -15,6 +15,7 @@ internal fun tvContinueWatchingToUiModel(dto: TvContinueWatchingDto): TvContinue
         posterUrl = dto.posterUrl,
         backdropUrl = dto.backdropUrl,
         watchSeconds = dto.watchSeconds,
+        durationSeconds = dto.durationSeconds,
         progressPercent = dto.progressPercent,
     )
 

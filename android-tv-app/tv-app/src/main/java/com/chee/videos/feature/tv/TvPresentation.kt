@@ -1,30 +1,12 @@
 package com.chee.videos.feature.tv
 
+import com.chee.videos.core.model.HistoryItemDto
 import com.chee.videos.core.model.VideoDetailDto
 import com.chee.videos.core.model.TvCatalogWallItemDto
 import com.chee.videos.core.model.resolveAvPoster
 import com.chee.videos.core.model.resolveAvPosterUrl
 import com.chee.videos.core.util.UrlBuilder
 import java.util.Locale
-
-internal enum class TvFeaturedContentSource {
-    CONTINUE_WATCHING,
-    SHELF,
-}
-
-internal data class TvFeaturedContentUiModel(
-    val source: TvFeaturedContentSource,
-    val targetId: String,
-    val targetType: String,
-    val eyebrow: String,
-    val title: String,
-    val subtitle: String,
-    val description: String,
-    val posterUrl: String? = null,
-    val backdropUrl: String? = null,
-    val progressPercent: Int = 0,
-    val videoId: String? = null,
-)
 
 internal data class TvLongFormDetailHeroUiModel(
     val eyebrow: String,
@@ -51,54 +33,64 @@ internal data class TvCatalogWallSpec(
     val subtitle: String,
 )
 
-internal fun resolveTvContinueWatchingPlaybackTargetId(item: TvContinueWatchingUiModel): String {
-    return item.videoId?.trim()?.takeIf { it.isNotBlank() } ?: item.title
+internal fun TvCatalogUiState.updatedMovies() = recentUpdates.ifEmpty { movies }
+    .filter { it.type == "movie" && it.playbackId.isNotBlank() }
+    .distinctBy { it.playbackId }
+
+internal fun TvCatalogUiState.recommendations(updates: List<TvHomeShelfItemUiModel> = updatedMovies()) =
+    (listOfNotNull(featured) + updates)
+        .filter { it.type == "movie" && it.playbackId.isNotBlank() }
+        .distinctBy { it.playbackId }
+        .take(5)
+
+// 兼容只提供 continue_watching 的旧服务端。片名不能用作播放标识。
+internal fun TvCatalogUiState.resumeFallback(): List<TvHomeShelfItemUiModel> {
+    val legacy = continueWatching?.takeIf { it.type == "movie" && !it.videoId.isNullOrBlank() }?.let {
+        TvHomeShelfItemUiModel(
+            id = it.videoId.orEmpty(), type = it.type, title = it.title, description = "",
+            posterUrl = it.posterUrl, backdropUrl = it.backdropUrl, progressPercent = it.progressPercent,
+            remainingSeconds = (it.durationSeconds - it.watchSeconds).coerceAtLeast(0),
+        )
+    }
+    return (recentWatching + listOfNotNull(legacy))
+        .filter { it.type == "movie" && it.playbackId.isNotBlank() && it.progressPercent < 100 }
+        .distinctBy { it.playbackId }
+        .map { if (it.playbackId == legacy?.playbackId) it.copy(remainingSeconds = legacy.remainingSeconds) else it }
 }
 
-internal fun resolveTvFeaturedContent(
-    continueWatching: TvContinueWatchingUiModel?,
-    movies: List<TvHomeShelfItemUiModel>,
-    av: List<TvHomeShelfItemUiModel>,
-): TvFeaturedContentUiModel? {
-    continueWatching?.let { item ->
-        return TvFeaturedContentUiModel(
-            source = TvFeaturedContentSource.CONTINUE_WATCHING,
-            targetId = resolveTvContinueWatchingPlaybackTargetId(item),
-            targetType = item.type,
-            eyebrow = when (item.type) {
-                "movie" -> "继续看电影"
-                "av" -> "继续看18+"
-                else -> "继续观看"
-            },
-            title = item.title,
-            subtitle = "继续播放",
-            description = "已观看 ${item.progressPercent.coerceIn(0, 100)}%",
-            posterUrl = item.posterUrl,
-            backdropUrl = item.backdropUrl ?: item.posterUrl,
-            progressPercent = item.progressPercent,
-            videoId = item.videoId,
-        )
-    }
-    listOf(
-        "电影精选" to movies.firstOrNull(),
-        "18+精选" to av.firstOrNull(),
-    ).firstOrNull { it.second != null }?.let { (eyebrow, item) ->
-        item ?: return null
-        return TvFeaturedContentUiModel(
-            source = TvFeaturedContentSource.SHELF,
-            targetId = item.id,
-            targetType = item.type,
-            eyebrow = eyebrow,
-            title = item.title,
-            subtitle = tvTypeLabel(item.type),
-            description = item.description,
-            posterUrl = item.posterUrl,
-            backdropUrl = item.backdropUrl ?: item.posterUrl,
-            progressPercent = item.progressPercent,
-            videoId = item.videoId,
-        )
-    }
-    return null
+internal fun movieResumeCards(history: List<HistoryItemDto>): List<TvHomeShelfItemUiModel> =
+    history.asSequence()
+        .filter { it.type == "movie" && it.videoId.isNotBlank() }
+        .filter { shouldOfferTvLongFormContinuePlayback(it.watchSeconds, it.duration) }
+        .distinctBy { it.videoId }
+        .map {
+            TvHomeShelfItemUiModel(
+                id = it.videoId, type = it.type, title = it.title, description = "",
+                posterUrl = it.thumbnailPath,
+                progressPercent = (it.watchSeconds * 100L / it.duration).toInt(),
+                remainingSeconds = it.duration - it.watchSeconds,
+            )
+        }.toList()
+
+internal fun TvHomeShelfItemUiModel.withMovieDetail(detail: VideoDetailDto): TvHomeShelfItemUiModel {
+    if (detail.id != playbackId) return this
+    val tmdb = detail.metadata?.get("tmdb") as? Map<*, *>
+    val year = extractTvLongFormYear(detail.metadata)
+        ?: anyString(tmdb?.get("release_date"))?.let { YEAR_REGEX.find(it)?.value }
+    val genres = (tmdb?.get("genres") as? List<*>)?.mapNotNull { anyString((it as? Map<*, *>)?.get("name")) }
+    val score = (tmdb?.get("vote_average") as? Number)?.toDouble()
+    return copy(
+        backdropUrl = if (hasLocalMovieBackdrop(detail.metadata)) {
+            "/api/v1/videos/$playbackId/thumbnail?variant=backdrop"
+        } else backdropUrl,
+        description = detail.description?.trim()?.takeIf { it.isNotEmpty() } ?: description,
+        rating = score?.takeIf { it > 0 && it <= 10 }?.let { String.format(Locale.ROOT, "%.1f", it) },
+        metaLine = buildList {
+            year?.let(::add)
+            addAll(genres.orEmpty().ifEmpty { detail.tags.orEmpty() }.filter { it.isNotBlank() }.take(2))
+            if (detail.duration > 0) add(formatTvDuration(detail.duration))
+        }.joinToString("  ·  "),
+    )
 }
 
 internal fun buildTvLongFormDetailHero(
@@ -371,11 +363,6 @@ private fun appendTvPlaybackProfileQuery(rawUrl: String, preferredPlaybackProfil
     }
     val separator = if (rawUrl.contains("?")) "&" else "?"
     return "$rawUrl${separator}profile=$normalizedProfile"
-}
-
-private fun tvTypeLabel(type: String): String = when (type) {
-    "movie" -> "电影"
-    else -> type.ifBlank { "长视频" }
 }
 
 private val YEAR_REGEX = Regex("""\b(19|20)\d{2}\b""")

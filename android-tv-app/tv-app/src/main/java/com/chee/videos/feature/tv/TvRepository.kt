@@ -1,5 +1,7 @@
 package com.chee.videos.feature.tv
 
+import com.chee.videos.core.model.HistoryItemDto
+import com.chee.videos.core.model.VideoDetailDto
 import com.chee.videos.core.model.TvHomePayload
 import com.chee.videos.core.model.TvCatalogWallPayload
 import com.chee.videos.core.model.TvRemoteSessionDto
@@ -11,6 +13,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 interface TvRepository {
+    suspend fun fetchHomeHistory(): List<HistoryItemDto>?
+    suspend fun fetchHomeDetail(videoId: String): VideoDetailDto?
     suspend fun fetchHome(kind: String = "tv", query: String = "", page: Int = 1, pageSize: Int = 20): Result<TvHomePayload>
     suspend fun fetchSearch(query: String, page: Int = 1, pageSize: Int = 20): Result<TvSearchPayload>
     suspend fun fetchCatalogWall(
@@ -42,6 +46,12 @@ interface TvRepository {
 class NetworkTvRepository @Inject constructor(
     private val videoRepository: VideoRepository,
 ) : TvRepository {
+    override suspend fun fetchHomeHistory(): List<HistoryItemDto>? =
+        videoRepository.fetchContinueHistory(limit = 60).getOrNull()?.items
+
+    override suspend fun fetchHomeDetail(videoId: String): VideoDetailDto? =
+        videoRepository.fetchDetail(videoId).getOrNull()
+
     override suspend fun fetchHome(kind: String, query: String, page: Int, pageSize: Int): Result<TvHomePayload> =
         videoRepository.fetchTvHome(kind, query, page, pageSize)
 
