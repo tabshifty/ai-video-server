@@ -375,7 +375,7 @@ func buildTaskListExpression(stat int, page int, infoHash string) string {
 			throw new Error('115 云下载任务列表异常');
 		}
 		// 不将被浏览器舍入的数字标识用作自动扫描目录或文件。
-		const safeId = id => typeof id !== 'number' || Number.isSafeInteger(id)
+		const safeId = id => typeof id !== 'number' || `+safeDriveInteger+`(id)
 		return j.tasks.map(x => ({
 			info_hash: String(x.info_hash || '').toLowerCase(),
 			name: String(x.name || ''),

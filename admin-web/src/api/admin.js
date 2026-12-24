@@ -277,6 +277,11 @@ export const confirmRotationBatch = (id, angle) => request.post(`/admin/video-ro
 export const discardRotationBatch = (id) => request.delete(`/admin/video-rotation-batches/${id}`)
 export const stopRotationBatch = (id) => request.post(`/admin/video-rotation-batches/${id}/stop`)
 
+export const listAdminTvSeries = () => request.get('/admin/tv/series')
+export const createAdminTvSeries = payload => request.post('/admin/tv/series', payload)
+export const getAdminTvSeries = id => request.get('/admin/tv/series/' + id)
+export const saveAdminTvEpisode = (id, payload) => request.post('/admin/tv/series/' + id + '/episodes', payload)
+
 export const getAdminDramas = (params) => request.get('/admin/dramas', { params })
 export const createAdminDrama = (payload) => request.post('/admin/dramas', payload)
 export const getAdminDrama = (id) => request.get(`/admin/dramas/${id}`)

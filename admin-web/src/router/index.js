@@ -37,6 +37,7 @@ const routes = [
   { path: '/', redirect: '/dashboard' },
   { path: '/dashboard', component: Dashboard },
   { path: '/videos', component: VideoList },
+  { path: '/tv-series', component: () => import('../views/TvSeriesManage.vue') },
   { path: '/dramas', component: DramaManage },
   { path: '/dramas/:id', component: DramaDetail },
   { path: '/short-pending-delete', component: PendingDeleteShorts },

@@ -57,7 +57,7 @@ func cloudBatchVideoInput(b models.CloudIngestBatch, t models.CloudDownloadTask)
 }
 
 func insertCloudVideo(ctx context.Context, tx pgx.Tx, owner *uuid.UUID, in CloudVideoInput, name, status string, duration int) (uuid.UUID, error) {
-	if in.Type == "movie" {
+	if in.Type == "movie" || in.Type == "episode" {
 		in.Site = ""
 	} else if in.Site != "western" && in.Site != "fc2" {
 		in.Site = "japanese"

@@ -95,7 +95,7 @@ WHERE f.file_id<>''`, accounts, ids, hashes)
 
 func (r *VideoRepository) CloudSource(ctx context.Context, id uuid.UUID) (cloud.DriveFile, error) {
 	var f cloud.DriveFile
-	err := r.pool.QueryRow(ctx, `SELECT account_id,file_id,pick_code,file_name,file_size,sha1 FROM video_cloud_sources s JOIN videos v ON v.id=s.video_id WHERE video_id=$1 AND NOT localized AND v.status='ready' AND v.type IN ('movie','av')`, id).Scan(&f.Account, &f.ID, &f.Pick, &f.Name, &f.Size, &f.SHA)
+	err := r.pool.QueryRow(ctx, `SELECT account_id,file_id,pick_code,file_name,file_size,sha1 FROM video_cloud_sources s JOIN videos v ON v.id=s.video_id WHERE video_id=$1 AND NOT localized AND v.status='ready' AND v.type IN ('movie','av','episode')`, id).Scan(&f.Account, &f.ID, &f.Pick, &f.Name, &f.Size, &f.SHA)
 	return f, err
 }
 
@@ -122,15 +122,8 @@ func (r *VideoRepository) publishCloudVideo(ctx context.Context, owner *uuid.UUI
 		return uuid.Nil, false, err
 	}
 	defer tx.Rollback(ctx)
-	// 与回收站删除前的检查串行，先认领删除的文件不得新增引用。
-	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, f.ID); err != nil {
+	if err = lockCloudFile(ctx, tx, f); err != nil {
 		return uuid.Nil, false, err
-	}
-	var deleting bool
-	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cloud_download_file_deletions WHERE file_id=$1 AND status IN ('deleting','deleted'))
- OR EXISTS(SELECT FROM cloud_drive_recycle WHERE file_id=$1 AND account_id=$2 AND status<>'failed'
-    AND LEAST($3::timestamptz,now()) <= COALESCE(finished_at,requested_at+interval '5 minutes'))`, f.ID, f.Account, f.SeenAt).Scan(&deleting); err != nil || deleting {
-		return uuid.Nil, false, errors.New("云盘文件已清理或正在清理")
 	}
 	// 先认领任务。视频、播放源和回执全部写入成功后才提交完成状态。
 	var pending *uuid.UUID
@@ -291,7 +284,7 @@ func (r *CloudIngestBatchRepository) FinishCloud(ctx context.Context, t models.C
 
 func (r *VideoRepository) QueueCloudCopy(ctx context.Context, id uuid.UUID) error {
 	tag, err := r.pool.Exec(ctx, `UPDATE video_cloud_sources SET local_state='queued',touched_at=now()
- WHERE video_id=$1 AND NOT localized AND local_state IN ('idle','failed') AND EXISTS(SELECT 1 FROM videos WHERE id=$1 AND status='ready')`, id)
+ WHERE video_id=$1 AND NOT localized AND local_state IN ('idle','failed') AND EXISTS(SELECT 1 FROM videos WHERE id=$1 AND status='ready' AND type IN ('movie','av'))`, id)
 	if err != nil || tag.RowsAffected() != 1 {
 		return errors.New("无法提交，请检查视频状态或等待正在执行的任务完成")
 	}
@@ -372,6 +365,20 @@ func (r *VideoRepository) SetCloudFrame(ctx context.Context, id uuid.UUID, path 
 	}
 	if tag.RowsAffected() != 1 {
 		return ErrCloudFrameBlocked
+	}
+	return nil
+}
+
+func lockCloudFile(ctx context.Context, tx pgx.Tx, f cloud.DriveFile) error {
+	// 与回收站删除前的检查串行，先认领删除的文件不得新增引用。
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, f.ID); err != nil {
+		return err
+	}
+	var deleting bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM cloud_download_file_deletions WHERE file_id=$1 AND status IN ('deleting','deleted'))
+ OR EXISTS(SELECT FROM cloud_drive_recycle WHERE file_id=$1 AND account_id=$2 AND status<>'failed'
+    AND LEAST($3::timestamptz,now()) <= COALESCE(finished_at,requested_at+interval '5 minutes'))`, f.ID, f.Account, f.SeenAt).Scan(&deleting); err != nil || deleting {
+		return errors.New("云盘文件已清理或正在清理")
 	}
 	return nil
 }

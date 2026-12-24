@@ -9,7 +9,13 @@ import AVCategorySelect from './AVCategorySelect.vue'
 import { categoryForFile } from '../views/fc2Category'
 import CloudPlayer from './CloudPlayer.vue'
 
-const emit = defineEmits(['completed'])
+const props = defineProps({ selectionOnly: Boolean, single: Boolean })
+const emit = defineEmits(['completed', 'selected'])
+function chooseFiles() {
+  if (busy.value || !selected.value.length || (props.single && selected.value.length !== 1)) return
+  emit('selected', selected.value.map(({ token, name }) => ({ token, name })))
+  visible.value = false
+}
 const visible = ref(false)
 const task = ref(null)
 const binding = ref(null)
@@ -158,7 +164,7 @@ function toggle(file) {
   if (saving.value || !driveStatus(file).selectable) return
   const index = selected.value.findIndex(f => f.id === file.id)
   if (index >= 0) selected.value.splice(index, 1)
-  else if (binding.value) selected.value = [{ ...file }]
+  else if (binding.value || props.single) selected.value = [{ ...file }]
   else if (selected.value.length >= 50) ElMessage.warning('每批最多选择 50 个视频')
   else selected.value.push({ ...file })
 }
@@ -258,7 +264,7 @@ async function submit() {
               </div>
               <div class="file-actions">
                 <el-button link type="primary" v-if="!row.other" class="file-preview" @click="preview = '/admin/cloud-drive/preview/' + row.token + '/index.m3u8'">预览</el-button>
-                <el-button link type="danger" :disabled="saving || !canRecycle(row)" :title="row.link ? '已关联或内容重复，不能移入回收站' : ''"
+                <el-button v-if="!selectionOnly" link type="danger" :disabled="saving || !canRecycle(row)" :title="row.link ? '已关联或内容重复，不能移入回收站' : ''"
                   @click="recycle(row)">移入回收站</el-button>
               </div>
             </template>
@@ -296,7 +302,8 @@ async function submit() {
       <div class="drive-footer">
         <span v-if="binding && selected.length" class="binding-name" :title="selected[0].name">已选文件「{{ selected[0].name }}」</span>
         <el-button :disabled="saving" @click="visible = false">关闭</el-button>
-        <template v-if="binding">
+        <el-button v-if="selectionOnly" type="primary" :disabled="busy || !selected.length" @click="chooseFiles">使用所选文件（{{ selected.length }}）</el-button>
+        <template v-else-if="binding">
           <el-button type="primary" :loading="saving" :disabled="busy || selected.length !== 1" @click="bindSelected">确认关联</el-button>
         </template>
         <el-button v-else-if="!configuring" type="primary" :disabled="busy || !selected.length" @click="configure">确认选择（{{ selected.length }}）</el-button>
@@ -315,7 +322,7 @@ async function submit() {
       <dl v-else-if="detail">
         <dt>演员</dt>
         <dd>{{ detail.actors?.map(actor => actor.name).join('、') || '暂未关联演员' }}</dd>
-        <dt>类型</dt><dd>{{ detail.type === 'av' ? 'AV' : '电影' }}</dd>
+        <dt>类型</dt><dd>{{ detail.type === 'episode' ? '电视剧' : detail.type === 'av' ? 'AV' : '电影' }}</dd>
         <dt>片源</dt><dd>{{ detail.cloud_only ? '115 云端' : '已转本地' }}</dd>
         <dt v-if="detail.tags?.length">标签</dt><dd v-if="detail.tags?.length">{{ detail.tags.join('、') }}</dd>
         <dt>视频 ID</dt><dd>{{ detail.id }}</dd>

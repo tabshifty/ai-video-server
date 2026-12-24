@@ -50,6 +50,9 @@ func NewDrive(c *Client) *Drive {
 	return &Drive{client: c, slots: make(chan struct{}, 4), files: map[string]selection{}, playlists: map[string]*Playlist{}}
 }
 
+// 部分 115 网页会替换全局 Number，不能依赖页面提供的 isSafeInteger。
+const safeDriveInteger = `(v => typeof v === "number" && v >= 0 && v <= 9007199254740991 && Math.floor(v) === v)`
+
 var digits = regexp.MustCompile("^[0-9]{1,24}$")
 var videoName = regexp.MustCompile("(?i)[.](mp4|mkv|m4v|avi|mov|ts|webm|wmv|flv|mpg|mpeg|m2ts|rmvb)$")
 
@@ -141,10 +144,10 @@ func (d *Drive) browse(ctx context.Context, owner uuid.UUID, dir, query string, 
  const r=await fetch(%s,{credentials:'include',cache:'no-store',signal:AbortSignal.timeout(12000)})
  const j=await r.json()
  if(!r.ok||![true,1,'1'].includes(j.state)||!Array.isArray(j.data))throw Error("list")
- if(j.data.some(f=>[f.fid,f.cid].some(id=>typeof id==='number'&&!Number.isSafeInteger(id))))throw Error("unsafe id")
+ if(j.data.some(f=>[f.fid,f.cid].some(id=>typeof id==='number'&&!`+safeDriveInteger+`(id))))throw Error("unsafe id")
  if(%t){
    const count=Number(j.count), offset=%d
-   if(!j.path?.length||!Number.isSafeInteger(count)||count<offset||j.data.length!==Math.min(50,count-offset))throw Error("incomplete")
+   if(!j.path?.length||!`+safeDriveInteger+`(count)||count<offset||j.data.length!==Math.min(50,count-offset))throw Error("incomplete")
  }
  if(%t && j.path?.length && String(j.path.at(-1).cid)!==%s)throw Error("directory")
  return {total:Number(j.count)||j.data.length,items:j.data.map(f=>({
@@ -461,7 +464,7 @@ func (d *Drive) CreateFolder(ctx context.Context, account, parent, name string) 
 		expr := fmt.Sprintf(`(async()=>{
  const r=await fetch("https://webapi.115.com/files/add",{method:"POST",credentials:"include",signal:AbortSignal.timeout(12000),body:new URLSearchParams(%s)})
  const j=await r.json()
- if(!r.ok||![true,1,'1'].includes(j.state)||typeof j.cid==='number'&&!Number.isSafeInteger(j.cid))throw Error("create")
+ if(!r.ok||![true,1,'1'].includes(j.state)||typeof j.cid==='number'&&!`+safeDriveInteger+`(j.cid))throw Error("create")
  return {id:String(j.cid||''),name:String(j.cname||%s),folder:true}
  })()`, jsString(body), jsString(name))
 		if err := s.Evaluate(ctx, expr, &folder); err != nil || !digits.MatchString(folder.ID) || folder.ID == "0" {

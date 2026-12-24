@@ -111,7 +111,7 @@ func adminVideoOrderClause(sortBy, sortOrder string) string {
 
 func adminVideoWhereClause(f models.AdminVideoFilter) (string, []any) {
 	// 短剧集只在短剧管理页维护，不混入视频列表。
-	where := []string{"v.type <> 'drama'"}
+	where := []string{"v.type <> 'drama' AND v.type <> 'episode'"}
 	args := make([]any, 0, 10)
 	next := func(v any) string {
 		args = append(args, v)
@@ -362,6 +362,9 @@ func (r *VideoRepository) AdminUpdateVideo(ctx context.Context, videoID uuid.UUI
 	}
 	if video.Status == "pending_delete" && nextType != "short" {
 		return ErrAdminPendingDeleteStatusEdit
+	}
+	if video.Type == "episode" || nextType == "episode" {
+		return errors.New("请在电视剧管理中编辑分集")
 	}
 	if (video.Type == "drama" || nextType == "drama") && nextType != video.Type {
 		return ErrDramaTypeImmutable
