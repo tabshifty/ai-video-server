@@ -28,18 +28,7 @@ func (a *API) cloudQualities(c *gin.Context, file cloud.DriveFile) {
 		list, err := a.drive.Qualities(ctx, file)
 		online <- result{list, err}
 	}()
-	original := false
-	if src, err := a.drive.Original(ctx, file); err == nil {
-		body, e := src.Open(ctx, 0, 0)
-		if e == nil {
-			defer body.Close()
-			if n, e := io.Copy(io.Discard, body); e == nil && n == 1 {
-				original = true
-			}
-		} else if ctx.Err() == nil {
-			a.drive.InvalidateOriginal(file, src)
-		}
-	}
+	originalErr := a.probeOriginal(ctx, file)
 	var res result
 	select {
 	case res = <-online:
@@ -51,7 +40,7 @@ func (a *API) cloudQualities(c *gin.Context, file cloud.DriveFile) {
 		}
 	}
 	list := res.list
-	if original {
+	if originalErr == nil {
 		list = append(list, cloud.Quality{ID: "original", Label: "原画（原文件）"})
 	}
 	if len(list) == 0 {
@@ -59,10 +48,47 @@ func (a *API) cloudQualities(c *gin.Context, file cloud.DriveFile) {
 			res.err = ctx.Err()
 		}
 		a.cloudPlaybackError(c, "CLOUD_QUALITIES", 502, res.err)
-		c.Status(502)
+		c.JSON(http.StatusBadGateway, gin.H{
+			"code": http.StatusBadGateway,
+			"msg":  cloudQualityFailure(res.err, originalErr),
+			"data": nil,
+		})
 		return
 	}
 	ok(c, list)
+}
+
+func (a *API) probeOriginal(ctx context.Context, file cloud.DriveFile) error {
+	src, err := a.drive.Original(ctx, file)
+	if err != nil {
+		return err
+	}
+	body, err := src.Open(ctx, 0, 0)
+	if err == nil {
+		defer body.Close()
+		var n int64
+		n, err = io.Copy(io.Discard, body)
+		if err == nil && n == 1 {
+			return nil
+		}
+		if err == nil {
+			err = io.ErrUnexpectedEOF
+		}
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	a.drive.InvalidateOriginal(file, src)
+	return err
+}
+
+// 上游错误可能带有签名地址，只返回经过归类的原因。
+func cloudQualityFailure(onlineErr, originalErr error) string {
+	online, original := cloud.PlaybackFailureReason(onlineErr), cloud.PlaybackFailureReason(originalErr)
+	if online == original {
+		return "在线转码和原画均不可用（" + online + "）"
+	}
+	return fmt.Sprintf("在线转码不可用（%s），原画不可用（%s）", online, original)
 }
 
 func originalRange(raw string, size int64) (int64, int64, bool) {

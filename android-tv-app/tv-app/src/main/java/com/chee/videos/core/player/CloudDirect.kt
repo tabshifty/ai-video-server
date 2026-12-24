@@ -3,6 +3,11 @@
 package com.chee.videos.core.player
 
 import android.net.Uri
+import androidx.media3.common.C
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.datasource.ByteArrayDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceInputStream
@@ -107,6 +112,29 @@ private fun fetchPart(url: String, agent: String): ByteArray? {
     } catch (_: IOException) {
         null
     }
+}
+
+// 清单或原文件已经由服务端处理过取源失败。保留分片、字幕和网络中断的默认重试。
+private object CloudLoadPolicy : DefaultLoadErrorHandlingPolicy() {
+    override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+        val status = (loadErrorInfo.exception as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+        val path = loadErrorInfo.loadEventInfo.dataSpec.uri.path.orEmpty()
+        if ((status == 401 || status == 403 || status == 404 || status == 502) &&
+            (path.endsWith("/cloud/index.m3u8") || path.endsWith("/cloud/original"))
+        ) {
+            return C.TIME_UNSET
+        }
+        return super.getRetryDelayMsFor(loadErrorInfo)
+    }
+}
+
+internal fun longFormMediaSourceFactory(proxy: DataSource.Factory, sourceUrl: String): DefaultMediaSourceFactory {
+    val factory = DefaultMediaSourceFactory(cloudPlaybackFactory(proxy, sourceUrl))
+    val path = sourceUrl.substringBefore('?')
+    if (path.endsWith("/cloud/index.m3u8") || path.endsWith("/cloud/original")) {
+        factory.setLoadErrorHandlingPolicy(CloudLoadPolicy)
+    }
+    return factory
 }
 
 internal fun cloudPlaybackFactory(

@@ -45,7 +45,7 @@ class DetailViewModel @Inject constructor(
         load()
     }
 
-    suspend fun cloudQualities() = videoRepository.fetchCloudQualities(videoId).getOrNull().orEmpty()
+    suspend fun cloudQualities() = videoRepository.fetchCloudQualities(videoId)
 
     fun load() {
         if (!isPhoneSupportedVideoType(videoType)) {

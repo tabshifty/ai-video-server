@@ -76,8 +76,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import com.chee.videos.core.player.cloudPlaybackFactory
+import com.chee.videos.core.player.longFormMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.chee.videos.core.model.VideoDetailDto
@@ -277,7 +276,7 @@ fun DetailScreen(
                             baseUrl = uiState.baseUrl,
                             selectedSubtitleTrack = resolveSelectedSubtitleTrack(detail.subtitleTracks, selectedSubtitleTrackId),
                         )
-                        val mediaSource = DefaultMediaSourceFactory(cloudPlaybackFactory(dataSourceFactory, playUrl)).createMediaSource(mediaItem)
+                        val mediaSource = longFormMediaSourceFactory(dataSourceFactory, playUrl).createMediaSource(mediaItem)
                         exoPlayer.setMediaSource(mediaSource, true)
                         exoPlayer.prepare()
                         if (restorePositionMs > 0L) {
@@ -343,9 +342,9 @@ fun DetailScreen(
 
                         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                             if (cloud.fallback()) {
-                                android.widget.Toast.makeText(context, "该画质播放失败，已切回最高在线画质", android.widget.Toast.LENGTH_SHORT).show()
+                                android.widget.Toast.makeText(context, cloud.switchMessage, android.widget.Toast.LENGTH_SHORT).show()
                             } else {
-                                playerErrorMessage = friendlyLongFormPlaybackErrorMessage(error)
+                                playerErrorMessage = cloud.playbackError(friendlyLongFormPlaybackErrorMessage(error))
                             }
                             isPlayerActuallyPlaying = false
                         }
@@ -413,7 +412,7 @@ fun DetailScreen(
                             }
                         } else {
                             Text(
-                                text = "暂无可播放视频",
+                                text = cloud.unavailableMessage,
                                 color = Color(0xFFEDEFF4),
                                 modifier = Modifier.align(Alignment.Center),
                             )
@@ -523,18 +522,18 @@ fun DetailScreen(
                                     }
                                     PlayerOverlayIconButton(
                                         icon = Icons.Filled.PlayArrow,
-                                        contentDescription = "播放",
+                                        contentDescription = if (cloud.failure != null) "重试播放" else "播放",
                                         onClick = {
-                                            updatePlaybackSession(
+                                            if (cloud.failure != null) cloud.retry() else updatePlaybackSession(
                                                 playbackSession.requestPlay(canPlay = canPlay),
                                             )
                                         },
-                                        enabled = canPlay,
+                                        enabled = canPlay || cloud.failure != null,
                                         modifier = Modifier.align(Alignment.Center),
                                     )
                                     if (!canPlay) {
                                         Text(
-                                            text = "暂无可播放视频",
+                                            text = cloud.unavailableMessage,
                                             color = Color(0xFFB9C0CD),
                                             modifier = Modifier
                                                 .align(Alignment.BottomCenter)
@@ -724,14 +723,14 @@ private fun AvDetailPage(
                 )
                 PlayerOverlayIconButton(
                     icon = Icons.Filled.PlayArrow,
-                    contentDescription = "播放",
-                    onClick = onRequestPlay,
-                    enabled = canPlay,
+                    contentDescription = if (cloud.failure != null) "重试播放" else "播放",
+                    onClick = if (cloud.failure != null) cloud::retry else onRequestPlay,
+                    enabled = canPlay || cloud.failure != null,
                     modifier = Modifier.align(Alignment.Center),
                 )
                 if (!canPlay) {
                     Text(
-                        text = "暂无可播放视频",
+                        text = cloud.unavailableMessage,
                         color = Color(0xFFB9C0CD),
                         modifier = Modifier
                             .align(Alignment.BottomCenter)

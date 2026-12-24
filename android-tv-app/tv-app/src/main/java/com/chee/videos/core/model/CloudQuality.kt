@@ -17,5 +17,3 @@ internal fun cloudQualityUrl(defaultUrl: String?, id: String): String? {
         else -> defaultUrl
     }
 }
-
-internal fun cloudQualityFallback(id: String): String? = if (id.isEmpty()) null else ""

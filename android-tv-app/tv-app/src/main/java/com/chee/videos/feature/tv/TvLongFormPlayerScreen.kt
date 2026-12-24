@@ -138,8 +138,8 @@ private fun LongFormContent(
     val playableUrl = playUrl?.takeIf { playbackRoute.kind != TvPlaybackRouteKind.BLOCKED }
     val isMedia3Route = playbackRoute.kind == TvPlaybackRouteKind.EXOPLAYER && !playableUrl.isNullOrBlank()
     val canPlay = isMedia3Route
-    LaunchedEffect(canPlay, detail.id, routeRetryNonce) {
-        if (!canPlay) {
+    LaunchedEffect(canPlay, cloud.loading, detail.id, routeRetryNonce) {
+        if (!canPlay && !cloud.loading) {
             val code = if (playerBlockMessage != null) "ROUTE_BLOCKED" else "SOURCE_MISSING"
             report(tvFailure(detail.id, "long", 0, playbackRetries, code))
         }
@@ -379,7 +379,9 @@ private fun LongFormContent(
                 } else false
             },
     ) {
-        if (isMedia3Route && playableUrl != null) {
+        if (cloud.loading) {
+            TvLongFormStartupLoadingCanvas()
+        } else if (isMedia3Route && playableUrl != null) {
             TvLongFormMedia3Player(
                 sourceUrl = playableUrl,
                 mediaId = detail.id,
@@ -440,8 +442,8 @@ private fun LongFormContent(
                         if (cloud.fallback()) {
                             playbackRetries += 1
                             changeCloudSource()
-                            android.widget.Toast.makeText(context, "该画质播放失败，已切回最高在线画质", android.widget.Toast.LENGTH_SHORT).show()
-                        } else when (val action = resolveTvLongFormErrorAction(retryable, completedAutomaticRetries)) {
+                            android.widget.Toast.makeText(context, cloud.switchMessage, android.widget.Toast.LENGTH_SHORT).show()
+                        } else when (val action = resolveTvLongFormErrorAction(retryable && !cloud.isCloud, completedAutomaticRetries)) {
                             is TvLongFormErrorAction.ScheduleRetry -> {
                                 completedAutomaticRetries = action.attempt
                                 scheduledRetry = action
@@ -451,7 +453,7 @@ private fun LongFormContent(
                             TvLongFormErrorAction.ShowFinalError -> {
                                 drawer = false
                                 scheduledRetry = null
-                                playerErrorMessage = message.ifBlank { "播放失败，请重试" }
+                                playerErrorMessage = cloud.playbackError(message.ifBlank { "请稍后重试" })
                                 updatePlaybackSession(playbackSession.copy(hasStartedPlayback = false))
                             }
                         }
@@ -639,11 +641,11 @@ private fun LongFormContent(
                 TvErrorState(
                     focusActions = true,
                     title = "暂不能播放",
-                    message = playerBlockMessage ?: "暂无可播放视频",
+                    message = playerBlockMessage ?: cloud.failure ?: "暂无可播放视频",
                     onAction = {
                         playbackRetries += 1
                         routeRetryNonce += 1
-                        viewModel.load()
+                        if (cloud.failure != null) cloud.retry() else viewModel.load()
                     },
                     secondaryActionLabel = if (showDolbyVisionDiagnosticsButton) "诊断信息" else null,
                     onSecondaryAction = if (showDolbyVisionDiagnosticsButton) {
