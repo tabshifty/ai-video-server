@@ -78,23 +78,30 @@ func (a *API) adminSaveEpisode(c *gin.Context) {
 	}
 	var file *cloud.DriveFile
 	if !in.Empty {
-		if !a.requireDrive(c) {
+		file = a.checkedEpisodeSource(c, owner, in.Token)
+		if file == nil {
 			return
 		}
-		f, found := a.drive.Selected(owner, in.Token)
-		if !found || !f.Valid() {
-			bad(c, "文件选择已过期，请重新选择")
-			return
-		}
-		if err := a.drive.InspectVideo(c.Request.Context(), &f); err != nil {
-			bad(c, "无法核验 115 文件，请检查账号或重新选择")
-			return
-		}
-		file = &f
 	}
 	if err := a.repo.SaveEpisode(c.Request.Context(), owner, id, in.EpisodeInput, file); err != nil {
 		seriesError(c, err)
 		return
 	}
 	ok(c, gin.H{"saved": true})
+}
+
+func (a *API) checkedEpisodeSource(c *gin.Context, owner uuid.UUID, token string) *cloud.DriveFile {
+	if !a.requireDrive(c) {
+		return nil
+	}
+	f, found := a.drive.Selected(owner, token)
+	if !found || !f.Valid() {
+		bad(c, "文件选择已过期，请重新选择")
+		return nil
+	}
+	if err := a.drive.InspectVideo(c.Request.Context(), &f); err != nil {
+		bad(c, "无法核验 115 文件，请检查账号或重新选择")
+		return nil
+	}
+	return &f
 }

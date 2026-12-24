@@ -14,11 +14,21 @@ import (
 
 // SeriesInfo 表示独立于云盘文件的整剧资料。
 type SeriesInfo struct {
-	ID          uuid.UUID `json:"id"`
-	Title       string    `json:"title"`
-	Year        int       `json:"year"`
-	Description string    `json:"description"`
-	Completed   bool      `json:"completed"`
+	ID           uuid.UUID `json:"id"`
+	Title        string    `json:"title"`
+	Year         int       `json:"year"`
+	Description  string    `json:"description"`
+	Completed    bool      `json:"completed"`
+	Revision     int       `json:"revision"`
+	TMDBID       int       `json:"tmdb_id"`
+	Poster       string    `json:"poster"`
+	Backdrop     string    `json:"backdrop"`
+	Rating       float64   `json:"rating"`
+	FirstAirDate string    `json:"first_air_date"`
+	Actors       []string  `json:"actors"`
+	Genres       []string  `json:"genres"`
+	Expected     int       `json:"expected"`
+	Warnings     []string  `json:"warnings,omitempty"`
 }
 
 // SeriesSummary 按整剧聚合，空位不计作已关联。
@@ -26,6 +36,10 @@ type SeriesSummary struct {
 	SeriesInfo
 	Seasons int       `json:"seasons"`
 	Total   int       `json:"total"`
+	Bound   int       `json:"bound"`
+	Missing int       `json:"missing"`
+	Pending int       `json:"pending"`
+	Repair  int       `json:"repair"`
 	Ready   int       `json:"ready"`
 	Created time.Time `json:"created_at"`
 	Updated time.Time `json:"updated_at"`
@@ -41,16 +55,32 @@ type EpisodeInput struct {
 // SeriesEpisode 标识稳定分集和当前绑定的播放入口。
 type SeriesEpisode struct {
 	EpisodeInput
-	ID       uuid.UUID  `json:"id"`
-	Revision int        `json:"revision"`
-	VideoID  *uuid.UUID `json:"video_id,omitempty"`
-	File     string     `json:"file,omitempty"`
-	Playable bool       `json:"playable"`
+	ID          uuid.UUID  `json:"id"`
+	Revision    int        `json:"revision"`
+	VideoID     *uuid.UUID `json:"video_id,omitempty"`
+	File        string     `json:"file,omitempty"`
+	Invalid     bool       `json:"invalid"`
+	Still       string     `json:"still"`
+	AirDate     string     `json:"air_date"`
+	Description string     `json:"description"`
+	Missing     bool       `json:"missing"`
+	Playable    bool       `json:"playable"`
+}
+
+type SeriesSeason struct {
+	Season       int    `json:"season"`
+	Title        string `json:"title"`
+	Description  string `json:"description"`
+	Poster       string `json:"poster"`
+	EpisodeCount int    `json:"episode_count"`
+	Completed    bool   `json:"completed"`
+	Synced       bool   `json:"synced"`
 }
 
 // SeriesDetail 按季号和集号排序。
 type SeriesDetail struct {
 	SeriesInfo
+	Seasons  []SeriesSeason  `json:"seasons"`
 	Episodes []SeriesEpisode `json:"episodes"`
 }
 
@@ -75,20 +105,39 @@ func (r *VideoRepository) CreateSeries(ctx context.Context, s SeriesInfo) error 
 	return err
 }
 
+const seriesFields = `s.id,s.title,s.year,s.description,s.completed,s.revision,s.tmdb_id,s.poster,s.backdrop,s.rating,s.first_air_date,s.actors,s.genres,s.expected,s.warnings`
+const seriesMissing = `(c.video_id IS NULL AND (e.manual OR (e.air_date<>'' AND e.air_date<=to_char(now() AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'))))`
+
+func (s *SeriesInfo) fields() []any {
+	return []any{&s.ID, &s.Title, &s.Year, &s.Description, &s.Completed, &s.Revision, &s.TMDBID, &s.Poster, &s.Backdrop, &s.Rating, &s.FirstAirDate, &s.Actors, &s.Genres, &s.Expected, &s.Warnings}
+}
+
 // SeriesList 管理端可查看空剧，观众只看到有播放入口的剧。
 func (r *VideoRepository) SeriesList(ctx context.Context, admin bool) ([]SeriesSummary, error) {
-	rows, err := r.pool.Query(ctx, `SELECT s.id,s.title,s.year,s.description,s.completed,
- count(DISTINCT e.season),count(e.id),count(c.video_id),s.created_at,s.updated_at FROM tv_series s
+	rows, err := r.pool.Query(ctx, `SELECT `+seriesFields+`,
+ (SELECT count(*) FROM tv_seasons WHERE series_id=s.id),count(e.id),
+ count(c.video_id) FILTER (WHERE v.status='ready' AND NOT e.invalid),
+ count(c.video_id),count(e.id) FILTER (WHERE `+seriesMissing+`),count(e.id) FILTER (WHERE e.invalid),
+ COALESCE(todo.n,0),s.created_at,s.updated_at FROM tv_series s
+ LEFT JOIN (
+    SELECT g.series_id,count(*) AS n FROM tv_batch_groups g
+    JOIN tv_batch_rows r ON r.group_id=g.id
+    WHERE NOT r.published AND NOT r.ignored AND g.series_id IS NOT NULL GROUP BY g.series_id
+ ) todo ON todo.series_id=s.id AND $1
  LEFT JOIN tv_episodes e ON e.series_id=s.id
- LEFT JOIN videos v ON v.id=e.video_id AND v.status='ready' AND v.type='episode'
+ LEFT JOIN videos v ON v.id=e.video_id AND v.type='episode'
  LEFT JOIN video_cloud_sources c ON c.video_id=v.id AND NOT c.localized
- GROUP BY s.id HAVING $1 OR count(c.video_id)>0 ORDER BY s.updated_at DESC,s.id`, admin)
+ GROUP BY s.id,todo.n HAVING $1 OR count(c.video_id) FILTER (WHERE v.status='ready' AND NOT e.invalid)>0
+ ORDER BY s.updated_at DESC,s.id`, admin)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (SeriesSummary, error) {
 		var s SeriesSummary
-		err := row.Scan(&s.ID, &s.Title, &s.Year, &s.Description, &s.Completed, &s.Seasons, &s.Total, &s.Ready, &s.Created, &s.Updated)
+		err := row.Scan(append(s.fields(), &s.Seasons, &s.Total, &s.Ready, &s.Bound, &s.Missing, &s.Repair, &s.Pending, &s.Created, &s.Updated)...)
+		if !admin {
+			s.Warnings = nil
+		}
 		return s, err
 	})
 }
@@ -96,10 +145,19 @@ func (r *VideoRepository) SeriesList(ctx context.Context, admin bool) ([]SeriesS
 // SeriesDetail 只返回文件名和视频编号，云盘凭据始终留在服务端。
 func (r *VideoRepository) SeriesDetail(ctx context.Context, id uuid.UUID) (SeriesDetail, error) {
 	s := SeriesDetail{}
-	if err := r.pool.QueryRow(ctx, "SELECT id,title,year,description,completed FROM tv_series WHERE id=$1", id).Scan(&s.ID, &s.Title, &s.Year, &s.Description, &s.Completed); err != nil {
+	if err := r.pool.QueryRow(ctx, "SELECT "+seriesFields+" FROM tv_series s WHERE s.id=$1", id).Scan(s.fields()...); err != nil {
 		return s, err
 	}
-	rows, err := r.pool.Query(ctx, `SELECT e.id,e.season,e.number,e.title,e.revision,e.video_id,COALESCE(c.file_name,''),COALESCE(v.status='ready' AND v.type='episode' AND NOT c.localized,false)
+	rows, err := r.pool.Query(ctx, `SELECT season,title,description,poster,episode_count,completed,synced FROM tv_seasons WHERE series_id=$1 ORDER BY season`, id)
+	if err != nil {
+		return s, err
+	}
+	s.Seasons, err = pgx.CollectRows(rows, pgx.RowToStructByPos[SeriesSeason])
+	if err != nil {
+		return s, err
+	}
+	rows, err = r.pool.Query(ctx, `SELECT e.id,e.season,e.number,e.title,e.revision,e.video_id,COALESCE(c.file_name,''),COALESCE(v.status='ready' AND v.type='episode' AND NOT c.localized AND NOT e.invalid,false),
+ e.invalid,e.still,e.air_date,e.description,`+seriesMissing+`
  FROM tv_episodes e LEFT JOIN videos v ON v.id=e.video_id LEFT JOIN video_cloud_sources c ON c.video_id=v.id
  WHERE e.series_id=$1 ORDER BY e.season,e.number`, id)
 	if err != nil {
@@ -107,7 +165,7 @@ func (r *VideoRepository) SeriesDetail(ctx context.Context, id uuid.UUID) (Serie
 	}
 	s.Episodes, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (SeriesEpisode, error) {
 		var e SeriesEpisode
-		err := row.Scan(&e.ID, &e.Season, &e.Number, &e.Title, &e.Revision, &e.VideoID, &e.File, &e.Playable)
+		err := row.Scan(&e.ID, &e.Season, &e.Number, &e.Title, &e.Revision, &e.VideoID, &e.File, &e.Playable, &e.Invalid, &e.Still, &e.AirDate, &e.Description, &e.Missing)
 		return e, err
 	})
 	return s, err
@@ -129,19 +187,24 @@ func saveEpisode(ctx context.Context, tx pgx.Tx, owner, id uuid.UUID, in Episode
 	if _, err := tx.Exec(ctx, "INSERT INTO tv_seasons(series_id,season) VALUES($1,$2) ON CONFLICT DO NOTHING", id, in.Season); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO tv_episodes(series_id,season,number,title) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, id, in.Season, in.Number, strings.TrimSpace(in.Title)); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO tv_episodes(series_id,season,number,title,manual_title) VALUES($1,$2,$3,$4,$4<>'') ON CONFLICT DO NOTHING`, id, in.Season, in.Number, strings.TrimSpace(in.Title)); err != nil {
 		return err
 	}
 	var episode uuid.UUID
 	var video *uuid.UUID
-	if err := tx.QueryRow(ctx, "SELECT id,video_id FROM tv_episodes WHERE series_id=$1 AND season=$2 AND number=$3 FOR UPDATE", id, in.Season, in.Number).Scan(&episode, &video); err != nil {
+	var bound bool
+	if err := tx.QueryRow(ctx, "SELECT id,video_id,EXISTS(SELECT 1 FROM video_cloud_sources c WHERE c.video_id=e.video_id) FROM tv_episodes e WHERE series_id=$1 AND season=$2 AND number=$3 FOR UPDATE", id, in.Season, in.Number).Scan(&episode, &video, &bound); err != nil {
 		return err
 	}
 	if f == nil {
-		if video != nil {
+		if bound {
 			return ErrSeriesConflict
 		}
-		return nil
+		if _, err := tx.Exec(ctx, "UPDATE tv_episodes SET manual=true WHERE id=$1", episode); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "UPDATE tv_series SET revision=revision+1 WHERE id=$1", id)
+		return err
 	}
 	if err := lockCloudFile(ctx, tx, *f); err != nil {
 		return err
@@ -159,20 +222,31 @@ func saveEpisode(ctx context.Context, tx pgx.Tx, owner, id uuid.UUID, in Episode
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	if video != nil {
+	if bound {
 		return ErrSeriesConflict
 	}
 	title := fmt.Sprintf("%s · 第 %d 季第 %d 集", name, in.Season, in.Number)
-	vid, err := insertCloudVideo(ctx, tx, &owner, CloudVideoInput{Type: "episode", Title: title}, f.Name, "ready", f.Duration)
+	var vid uuid.UUID
+	newVideo := video == nil
+	if newVideo {
+		vid, err = insertCloudVideo(ctx, tx, &owner, CloudVideoInput{Type: "episode", Title: title}, f.Name, "ready", f.Duration)
+	} else {
+		vid = *video
+		_, err = tx.Exec(ctx, `UPDATE videos SET status='ready',title=$2,duration_seconds=$3,updated_at=now() WHERE id=$1 AND type='episode'`, vid, title, f.Duration)
+	}
 	if err != nil {
 		return err
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO video_cloud_sources(video_id,account_id,file_id,pick_code,file_name,file_size,sha1) VALUES($1,$2,$3,$4,$5,$6,$7)`, vid, f.Account, f.ID, f.Pick, f.Name, f.Size, sha); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, `UPDATE tv_episodes SET video_id=$2,revision=revision+1,title=COALESCE(NULLIF($3,''),title) WHERE id=$1`, episode, vid, strings.TrimSpace(in.Title)); err != nil {
+	if _, err = tx.Exec(ctx, `UPDATE tv_episodes SET video_id=$2,revision=revision+1,invalid=false,manual=true,
+ title=CASE WHEN manual_title THEN title ELSE COALESCE(NULLIF($3,''),title) END,manual_title=manual_title OR ($3<>'' AND title<>$3) WHERE id=$1`, episode, vid, strings.TrimSpace(in.Title)); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, "UPDATE tv_series SET updated_at=now() WHERE id=$1", id)
+	if _, err = tx.Exec(ctx, `DELETE FROM tv_episode_exclusions WHERE series_id=$1 AND account_id=$2 AND file_id=$3`, id, f.Account, f.ID); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, "UPDATE tv_series SET revision=revision+1,updated_at=CASE WHEN $2 THEN now() ELSE updated_at END WHERE id=$1", id, newVideo)
 	return err
 }
