@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.focus.FocusRequester
@@ -20,6 +21,8 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
@@ -49,6 +52,7 @@ class TvSettingsFocusIntegrationTest {
     @Test
     fun remoteFocusHasVisibleBorderWithoutChangingSelectionAndKeepsBottomSpace() {
         val firstAction = FocusRequester()
+        val smart = mutableStateOf(true)
         composeRule.runOnUiThread {
             composeRule.activity.setContent {
                 MaterialTheme {
@@ -57,6 +61,8 @@ class TvSettingsFocusIntegrationTest {
                             TvHomeSettingsPanel(
                                 tvSeekStepSeconds = 10,
                                 onSelectTvSeekStepSeconds = {},
+                                smartShortFeed = smart.value,
+                                onSelectSmartShortFeed = { smart.value = it },
                                 onRepair = {}, onLogout = {}, onSwitchServer = {},
                                 firstActionFocusRequester = firstAction,
                                 modifier = Modifier.fillMaxSize(),
@@ -75,7 +81,7 @@ class TvSettingsFocusIntegrationTest {
             composeRule.onAllNodes(androidx.compose.ui.test.hasText("5 秒")).fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithText("重新配对").assertIsFocused()
-        repeat(7) {
+        repeat(8) {
             composeRule.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionDown) }
             composeRule.waitForIdle()
             val focused = composeRule.onNode(isFocused()).fetchSemanticsNode().boundsInRoot
@@ -120,5 +126,12 @@ class TvSettingsFocusIntegrationTest {
         File(composeRule.activity.cacheDir, "tv-settings-focus.png").outputStream().use {
             composeRule.onRoot().captureToImage().asAndroidBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
         }
+        val mode = composeRule.onNodeWithText("短视频智能随机")
+        mode.performSemanticsAction(SemanticsActions.RequestFocus)
+        composeRule.waitForIdle()
+        mode.assertIsFocused().assertIsOn()
+        mode.performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.waitForIdle()
+        mode.assertIsFocused().assertIsOff()
     }
 }

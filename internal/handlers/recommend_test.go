@@ -1,11 +1,47 @@
 package handlers
 
 import (
+	"encoding/json"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
+
+func TestShortFeedAuthAndLimits(t *testing.T) {
+	api := &API{}
+	router := gin.New()
+	api.Register(router)
+	assertCode := func(rec *httptest.ResponseRecorder, expected int) {
+		t.Helper()
+		var result struct{ Code int }
+		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || result.Code != expected {
+			t.Fatalf("期望 %d, 得到 %s", expected, rec.Body.String())
+		}
+	}
+	for _, mode := range []string{"smart", "random"} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/short/random?mode="+mode, nil))
+		assertCode(rec, 401)
+	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/short/random?exclude_ids=bad", nil))
+	assertCode(rec, 1) // 旧请求仍可匿名进入参数校验
+	ids := make([]string, 61)
+	for i := range ids {
+		ids[i] = uuid.NewString()
+	}
+	for _, q := range []string{"mode=bad", "mode=smart&exclude_ids=" + strings.Join(ids, ",")} {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest("GET", "/?"+q, nil)
+		c.Set("auth_user_id", uuid.New())
+		api.RandomShort(c)
+		assertCode(rec, 1)
+	}
+}
 
 func TestParseUUIDCSV(t *testing.T) {
 	id1 := uuid.New()

@@ -294,6 +294,9 @@ fun TvCatalogScreen(
             TvHomeSettingsPanel(
                 tvSeekStepSeconds = uiState.tvSeekStepSeconds,
                 onSelectTvSeekStepSeconds = viewModel::selectTvSeekStepSeconds,
+                smartShortFeed = uiState.smartShortFeed,
+                onSelectSmartShortFeed = viewModel::selectSmartShortFeed,
+                shortFeedSettingError = uiState.shortFeedSettingError,
                 onRepair = onRepair,
                 onLogout = onLogout,
                 onSwitchServer = onSwitchServer,
@@ -656,6 +659,9 @@ private fun TvHomeSideMenuButton(
 internal fun TvHomeSettingsPanel(
     tvSeekStepSeconds: Int,
     onSelectTvSeekStepSeconds: (Int) -> Unit,
+    smartShortFeed: Boolean,
+    onSelectSmartShortFeed: (Boolean) -> Unit,
+    shortFeedSettingError: String? = null,
     onRepair: () -> Unit,
     onLogout: () -> Unit,
     onSwitchServer: () -> Unit,
@@ -717,6 +723,34 @@ internal fun TvHomeSettingsPanel(
                 selectedSeconds = tvSeekStepSeconds,
                 onSelectSeconds = onSelectTvSeekStepSeconds,
             )
+            // toggleable 已提供焦点，避免额外焦点层在确认切换时抢走遥控输入。
+            var modeFocused by remember { mutableStateOf(false) }
+            Surface(
+                color = AppChrome.SurfaceElevated,
+                shape = AppChrome.SurfaceShape,
+                border = if (modeFocused) BorderStroke(2.dp, AppChrome.TextPrimary) else null,
+                modifier = Modifier.fillMaxWidth()
+                    .onFocusChanged { modeFocused = it.isFocused }
+                    .toggleable(value = smartShortFeed, role = Role.Switch, onValueChange = onSelectSmartShortFeed),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("短视频智能随机", color = AppChrome.TextPrimary,
+                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (smartShortFeed) "优先未看、新片和兴趣内容，尽量避开近 7 天看过的视频"
+                            else "纯随机播放，不按观看历史排序",
+                            color = AppChrome.TextMuted, style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Switch(checked = smartShortFeed, onCheckedChange = null)
+                }
+            }
+            shortFeedSettingError?.let { Text(it, color = AppChrome.TextPrimary) }
             TvScreensaverSettingsSection()
         }
     }

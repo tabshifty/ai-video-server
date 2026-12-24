@@ -64,6 +64,20 @@ class ShortFeedWindowManagerTest {
     }
 
     @Test
+    fun smallLibraryKeepsCurrentOccurrenceWhenWindowRepeats() {
+        val items = (0 until 60).map { feedItem(it % 10) }
+        val merged = ShortFeedWindowManager.mergeAppend(
+            snapshot = ShortFeedWindowSnapshot(items = items),
+            incoming = items.take(10),
+            anchorVideoId = "id-5",
+            anchorPage = 55,
+        )
+        assertEquals(60, merged.items.size)
+        assertEquals(45, merged.anchorPageAfterTrim)
+        assertEquals("id-5", merged.items[45].id)
+    }
+
+    @Test
     fun `merge append falls back to repeated batch when incoming only duplicates`() {
         val items = (0 until 20).map { feedItem(it) }
         val incoming = listOf(feedItem(1), feedItem(2), feedItem(2), feedItem(3))

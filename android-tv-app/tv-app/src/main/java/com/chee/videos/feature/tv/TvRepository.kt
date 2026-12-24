@@ -38,6 +38,8 @@ interface TvRepository {
     suspend fun saveTvSubtitlePreference(preference: TvTrackPreference?)
     suspend fun readTvAudioPreference(): TvTrackPreference?
     suspend fun saveTvAudioPreference(preference: TvTrackPreference?)
+    suspend fun readSmartShortFeed(): Boolean
+    suspend fun saveSmartShortFeed(enabled: Boolean)
     suspend fun readTvSeekStepSeconds(): Int
     suspend fun saveTvSeekStepSeconds(seconds: Int)
 }
@@ -111,6 +113,10 @@ class NetworkTvRepository @Inject constructor(
     override suspend fun saveTvAudioPreference(preference: TvTrackPreference?) {
         videoRepository.saveTvAudioPreference(preference)
     }
+
+    override suspend fun readSmartShortFeed() = videoRepository.readSmartShortFeed()
+
+    override suspend fun saveSmartShortFeed(enabled: Boolean) = videoRepository.saveSmartShortFeed(enabled)
 
     override suspend fun readTvSeekStepSeconds(): Int =
         videoRepository.readTvSeekStepSeconds()

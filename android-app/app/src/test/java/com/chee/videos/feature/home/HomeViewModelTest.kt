@@ -7,6 +7,7 @@ import com.chee.videos.core.model.ApiEnvelope
 import com.chee.videos.core.model.ActorWorksPayload
 import com.chee.videos.core.model.ContinueHistoryPayload
 import com.chee.videos.core.model.FeedPayload
+import com.chee.videos.core.model.FeedVideoDto
 import com.chee.videos.core.model.ImageCollectionDetailDto
 import com.chee.videos.core.model.ImageCollectionsPayload
 import com.chee.videos.core.model.LoginPayload
@@ -30,6 +31,7 @@ import com.chee.videos.core.network.ApiService
 import com.chee.videos.core.player.PlaybackProfileResolver
 import com.chee.videos.core.repository.AuthRepository
 import com.chee.videos.core.repository.VideoRepository
+import com.chee.videos.feature.shorts.ShortFeedViewModel
 import com.google.gson.Gson
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -351,7 +353,51 @@ class HomeViewModelTest {
         }
     }
 
-    private suspend fun buildViewModel(api: FakeHomeApiService): HomeViewModel {
+    @Test
+    fun shortFeedDislikeRemovesAlreadyQueuedRepeatsButKeepsCurrentPage() = runTest {
+        withMainDispatcher {
+            val api = FakeHomeApiService()
+            val store = buildStore()
+            val auth = AuthRepository(api, store)
+            val videos = VideoRepository(api, store, auth, PlaybackProfileResolver())
+            val feed = ShortFeedViewModel(videos, store, auth)
+            feed.load()
+            awaitUntil { feed.uiState.value.loaded }
+            feed.rememberPagerAnchor(0, "smart")
+            feed.loadMoreIfNeeded(0, "smart")
+            awaitUntil { feed.uiState.value.items.size == 2 }
+            feed.toggleDislike("smart")
+            awaitUntil { feed.uiState.value.detailByVideoId["smart"]?.userState?.isDisliked == true }
+            assertEquals("smart", feed.uiState.value.items.single().id)
+        }
+    }
+
+    @Test
+    fun shortFeedUsesAccountAndRestoresRandomMode() = runTest {
+        withMainDispatcher {
+            val api = FakeHomeApiService()
+            val store = buildStore()
+            val auth = AuthRepository(api, store)
+            val videos = VideoRepository(api, store, auth, PlaybackProfileResolver())
+            val feed = ShortFeedViewModel(videos, store, auth)
+            feed.load()
+            awaitUntil { feed.uiState.value.loaded }
+            assertEquals("smart", feed.uiState.value.items.single().id)
+            assertEquals("Bearer access-token", api.feedAuthorization)
+            feed.selectSmartShortFeed(false)
+            awaitUntil { feed.uiState.value.items.singleOrNull()?.id == "random" }
+            val reopened = ShortFeedViewModel(videos, store, auth)
+            reopened.load()
+            awaitUntil { reopened.uiState.value.loaded }
+            assertFalse(reopened.uiState.value.smartShortFeed)
+            assertEquals("random", reopened.uiState.value.items.single().id)
+            videos.fetchShortFeed(excludeIds = (1..80).map { "id-$it" } + "id-72").getOrThrow()
+            assertEquals(59, api.feedExclusions.split(",").size)
+            assertEquals("id-72", api.feedExclusions.substringAfterLast(','))
+        }
+    }
+
+    private suspend fun buildStore(): AppPreferencesStore {
         val store = AppPreferencesStore(
             dataStore = PreferenceDataStoreFactory.create(
                 produceFile = {
@@ -370,6 +416,11 @@ class HomeViewModelTest {
             ),
         )
 
+        return store
+    }
+
+    private suspend fun buildViewModel(api: FakeHomeApiService): HomeViewModel {
+        val store = buildStore()
         val authRepository = AuthRepository(api = api, store = store)
         val videoRepository = VideoRepository(
             api = api,
@@ -483,11 +534,19 @@ private class FakeHomeApiService(
         pageSize: Int,
     ): ApiEnvelope<FeedPayload> = error("unused")
 
+    var feedAuthorization = ""
+    var feedExclusions = ""
     override suspend fun randomShort(
         url: String,
         pageSize: Int,
         excludeIds: String?,
-    ): ApiEnvelope<FeedPayload> = error("unused")
+        authorization: String,
+        mode: String,
+    ): ApiEnvelope<FeedPayload> {
+        feedAuthorization = authorization
+        feedExclusions = excludeIds.orEmpty()
+        return ApiEnvelope(code = 0, data = FeedPayload(listOf(FeedVideoDto(mode, "片名", "short"))))
+    }
 
     override suspend fun markShortVideoPendingDelete(
         url: String,
@@ -581,7 +640,7 @@ private class FakeHomeApiService(
     override suspend fun detail(
         url: String,
         authorization: String,
-    ): ApiEnvelope<VideoDetailDto> = error("unused")
+    ): ApiEnvelope<VideoDetailDto> = ApiEnvelope(code = 0, data = VideoDetailDto(id = "smart", title = "测试短片"))
 
     override suspend fun actorDetail(
         url: String,
@@ -603,7 +662,7 @@ private class FakeHomeApiService(
     override suspend fun toggleDislike(
         url: String,
         authorization: String,
-    ): ApiEnvelope<ActionTogglePayload> = error("unused")
+    ): ApiEnvelope<ActionTogglePayload> = ApiEnvelope(code = 0, data = ActionTogglePayload("dislike", true))
 
     override suspend fun recordHistory(
         url: String,
@@ -635,7 +694,7 @@ private class FakeHomeApiService(
     override suspend fun userProfile(
         url: String,
         authorization: String,
-    ): ApiEnvelope<UserProfileDto> = error("unused")
+    ): ApiEnvelope<UserProfileDto> = ApiEnvelope(code = 0, data = UserProfileDto())
 }
 
 private data class BrowseErrorKey(

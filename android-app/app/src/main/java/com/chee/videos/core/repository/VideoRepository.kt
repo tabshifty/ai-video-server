@@ -40,22 +40,17 @@ class VideoRepository @Inject constructor(
     suspend fun fetchShortFeed(
         pageSize: Int = 20,
         excludeIds: List<String> = emptyList(),
-    ): Result<List<FeedVideoDto>> {
-        val baseUrl = store.readActiveBaseUrl()
-            ?: return Result.failure(AppException("请先配置服务器地址"))
-
-        return runCatching {
-            val resp = api.randomShort(
-                url = UrlBuilder.randomShort(baseUrl),
-                pageSize = pageSize,
-                excludeIds = excludeIds.distinct().filter { it.isNotBlank() }.takeIf { it.isNotEmpty() }?.joinToString(","),
-            )
-            if (resp.code != 0 || resp.data == null) {
-                throw AppException(resp.msg.ifBlank { "短视频加载失败(code=${resp.code})" })
-            }
-            resp.data.items
-        }
-    }
+    ): Result<List<FeedVideoDto>> = callWithAuth { baseUrl, bearer ->
+        // 从队尾去重，最后一个编号供服务端判断跨批次的合集衔接。
+        val recent = excludeIds.takeLast(60).asReversed().filter { it.isNotBlank() }.distinct().asReversed()
+        api.randomShort(
+            url = UrlBuilder.randomShort(baseUrl),
+            pageSize = pageSize,
+            excludeIds = recent.takeIf { it.isNotEmpty() }?.joinToString(","),
+            authorization = bearer,
+            mode = if (store.readSmartShortFeed()) "smart" else "random",
+        )
+    }.map { it.items }
 
     suspend fun fetchAv(page: Int = 1, pageSize: Int = 30): Result<SearchPayload> {
         return callWithAuth { baseUrl, bearer ->

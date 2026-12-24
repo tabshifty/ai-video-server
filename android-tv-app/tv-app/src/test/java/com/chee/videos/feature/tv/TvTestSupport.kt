@@ -127,6 +127,10 @@ class FakeTvRepository(
         storedAudioPreference = preference
     }
 
+    private var smartShortFeed = true
+    override suspend fun readSmartShortFeed() = smartShortFeed
+    override suspend fun saveSmartShortFeed(enabled: Boolean) { smartShortFeed = enabled }
+
     override suspend fun readTvSeekStepSeconds(): Int = tvSeekStepSeconds
 
     override suspend fun saveTvSeekStepSeconds(seconds: Int) {
@@ -230,6 +234,9 @@ class DelayedSourceTvRepository(
 
     override suspend fun saveTvAudioPreference(preference: TvTrackPreference?) = Unit
 
+    override suspend fun readSmartShortFeed() = true
+    override suspend fun saveSmartShortFeed(enabled: Boolean) = Unit
+
     override suspend fun readTvSeekStepSeconds(): Int = 10
 
     override suspend fun saveTvSeekStepSeconds(seconds: Int) = Unit
@@ -321,6 +328,9 @@ class DelayedCatalogTvRepository(
     override suspend fun readTvAudioPreference(): TvTrackPreference? = null
 
     override suspend fun saveTvAudioPreference(preference: TvTrackPreference?) = Unit
+
+    override suspend fun readSmartShortFeed() = true
+    override suspend fun saveSmartShortFeed(enabled: Boolean) = Unit
 
     override suspend fun readTvSeekStepSeconds(): Int = 10
 

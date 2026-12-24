@@ -15,6 +15,25 @@ func (a *API) RandomShort(c *gin.Context) {
 		bad(c, "invalid exclude_ids")
 		return
 	}
+	if mode := c.Query("mode"); mode != "" {
+		userID, authorized := middleware.UserIDFromContext(c)
+		if !authorized {
+			response.Error(c, 401, "请先登录")
+			return
+		}
+		if (mode != "smart" && mode != "random") || len(excludeIDs) > 60 {
+			bad(c, "短视频模式无效或排除列表超过 60 条")
+			return
+		}
+		c.Header("Cache-Control", "private, no-store")
+		videos, err := a.repo.ShortFeed(c.Request.Context(), userID, mode == "smart", pageSize, excludeIDs)
+		if err != nil {
+			response.Error(c, 7, "短视频加载失败")
+			return
+		}
+		ok(c, gin.H{"items": videos})
+		return
+	}
 	videos, err := a.recSvc.RandomShortFeed(c.Request.Context(), pageSize, excludeIDs)
 	if err != nil {
 		response.Error(c, 7, err.Error())

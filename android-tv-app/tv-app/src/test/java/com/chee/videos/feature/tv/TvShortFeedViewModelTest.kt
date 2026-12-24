@@ -96,6 +96,39 @@ class TvShortFeedViewModelTest {
         assertEquals(listOf("short-1", "short-2", "short-1"), viewModel.uiState.value.items.map { it.id })
     }
 
+    @Test
+    fun longSessionSendsOnlyLastSixtyItemsAndKeepsOlderPicks() = runTest {
+        val pages = (1..80).map { shortFeedItem("short-$it") }.chunked(20)
+        val repository = FakeTvRepository(
+            shortFeedPages = pages + listOf(listOf(shortFeedItem("short-1"), shortFeedItem("short-81"))),
+        )
+        val viewModel = TvShortFeedViewModel(repository)
+        viewModel.load()
+        advanceUntilIdle()
+        for (index in listOf(15, 35, 55, 75)) {
+            while (viewModel.uiState.value.currentIndex < index) assertTrue(viewModel.moveNext())
+            viewModel.ensureMoreLoaded(index)
+            advanceUntilIdle()
+        }
+        assertEquals((21..80).map { "short-$it" }, repository.shortFeedRequests.last().excludeIds)
+        assertEquals(listOf("short-1", "short-81"), viewModel.uiState.value.items.takeLast(2).map { it.id })
+    }
+
+    @Test
+    fun shortFeedModeIsRestoredWhenReopeningSettings() = runTest {
+        val repository = FakeTvRepository()
+        val catalog = TvCatalogViewModel(repository)
+        catalog.selectMenu(TvHomeMenuItem.Settings)
+        advanceUntilIdle()
+        assertTrue(catalog.uiState.value.smartShortFeed)
+        catalog.selectSmartShortFeed(false)
+        advanceUntilIdle()
+        val reopened = TvCatalogViewModel(repository)
+        reopened.selectMenu(TvHomeMenuItem.Settings)
+        advanceUntilIdle()
+        assertFalse(reopened.uiState.value.smartShortFeed)
+    }
+
     private fun shortFeedItem(id: String): FeedVideoDto = FeedVideoDto(
         id = id,
         title = "标题 $id",

@@ -254,6 +254,8 @@ private class FakeDetailApiService : ApiService {
         url: String,
         pageSize: Int,
         excludeIds: String?,
+        authorization: String,
+        mode: String,
     ): ApiEnvelope<FeedPayload> = error("unused")
 
     override suspend fun search(
@@ -457,6 +459,8 @@ private class DelayedDetailApiService : ApiService {
         url: String,
         pageSize: Int,
         excludeIds: String?,
+        authorization: String,
+        mode: String,
     ): ApiEnvelope<FeedPayload> = error("unused")
 
     override suspend fun search(
