@@ -206,15 +206,18 @@ func (s *CloudDownloadService) SetFileDeletionSummaryRepository(repo cloudFileDe
 // Submit parses a link, records the task (deduplicated by info hash) and
 // schedules it. It returns the task plus whether this call created it.
 func (s *CloudDownloadService) Submit(ctx context.Context, postID *uuid.UUID, rawLink string, createdBy *uuid.UUID, source string) (models.CloudDownloadTask, bool, error) {
-	return s.submit(ctx, postID, rawLink, createdBy, source, true, false, nil)
+	return s.submit(ctx, postID, rawLink, createdBy, source, true, nil, nil)
 }
 
 // SubmitMagnet 提交独立的云端任务，重复提交不改变已有任务的下载模式。
-func (s *CloudDownloadService) SubmitMagnet(ctx context.Context, raw string, owner *uuid.UUID) (models.CloudDownloadTask, bool, error) {
+func (s *CloudDownloadService) SubmitMagnet(ctx context.Context, raw string, target models.CloudTarget, owner *uuid.UUID) (models.CloudDownloadTask, bool, error) {
 	if len(raw) > 8192 || strings.ContainsAny(strings.TrimSpace(raw), "\r\n") {
 		return models.CloudDownloadTask{}, false, cloud.ErrMalformedLink
 	}
-	return s.submit(ctx, nil, raw, owner, models.CloudDownloadSourceManual, true, true, func(task models.CloudDownloadTask) error {
+	if !ValidCloudTarget(target) {
+		return models.CloudDownloadTask{}, false, errors.New("请重新选择 115 保存目录")
+	}
+	return s.submit(ctx, nil, raw, owner, models.CloudDownloadSourceManual, true, &target, func(task models.CloudDownloadTask) error {
 		if !task.DriveMagnet() {
 			return models.ErrCloudDownloadNotRetryable
 		}
@@ -227,7 +230,7 @@ func (s *CloudDownloadService) SubmitMagnet(ctx context.Context, raw string, own
 func (s *CloudDownloadService) SubmitInTransaction(ctx context.Context, tx pgx.Tx, postID uuid.UUID, link string, confirmedRetry int) (models.CloudDownloadTask, bool, error) {
 	clone := *s
 	clone.repo = repository.NewCloudDownloadRepositoryWithTx(tx)
-	return clone.submit(ctx, &postID, link, nil, models.CloudDownloadSourceForumPost, false, false, func(task models.CloudDownloadTask) error {
+	return clone.submit(ctx, &postID, link, nil, models.CloudDownloadSourceForumPost, false, nil, func(task models.CloudDownloadTask) error {
 		if (task.Status == models.CloudDownloadFailed || task.Status == models.CloudDownloadBlocked) && task.RetryCount != confirmedRetry {
 			return models.ErrCloudDownloadNotRetryable
 		}
@@ -240,13 +243,17 @@ func (s *CloudDownloadService) EnqueueCommittedTask(task models.CloudDownloadTas
 	return s.enqueuer.EnqueueCloudDownload(task.ID, task.RetryCount)
 }
 
-func (s *CloudDownloadService) submit(ctx context.Context, postID *uuid.UUID, rawLink string, createdBy *uuid.UUID, source string, enqueue, magnetOnly bool, retryPolicy func(models.CloudDownloadTask) error) (models.CloudDownloadTask, bool, error) {
+func (s *CloudDownloadService) submit(ctx context.Context, postID *uuid.UUID, rawLink string, createdBy *uuid.UUID, source string, enqueue bool, magnetTarget *models.CloudTarget, retryPolicy func(models.CloudDownloadTask) error) (models.CloudDownloadTask, bool, error) {
 	link, err := cloud.ParseLink(rawLink)
 	if err != nil {
 		return models.CloudDownloadTask{}, false, err
 	}
-	if magnetOnly && link.Kind != cloud.KindMagnet {
-		return models.CloudDownloadTask{}, false, cloud.ErrUnsupportedLink
+	var target models.CloudTarget
+	if magnetTarget != nil {
+		if link.Kind != cloud.KindMagnet {
+			return models.CloudDownloadTask{}, false, cloud.ErrUnsupportedLink
+		}
+		target = *magnetTarget
 	}
 	source = strings.TrimSpace(source)
 	if source == "" {
@@ -261,7 +268,8 @@ func (s *CloudDownloadService) submit(ctx context.Context, postID *uuid.UUID, ra
 		return models.CloudDownloadTask{}, false, fmt.Errorf("invalid cloud download source %q", source)
 	}
 	task, created, err := s.repo.CreateOrGet(ctx, models.CloudDownloadTask{
-		CloudOnly:    magnetOnly,
+		CloudOnly:    magnetTarget != nil,
+		Target:       target,
 		PostID:       postID,
 		Source:       source,
 		Protocol:     string(link.Kind),

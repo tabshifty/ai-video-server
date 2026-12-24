@@ -14,6 +14,7 @@ import (
 	"video-server/internal/models"
 	"video-server/internal/repository"
 	"video-server/internal/response"
+	"video-server/internal/services"
 )
 
 func taskDriveFile(t models.CloudDownloadTask) cloud.DriveFile {
@@ -43,9 +44,32 @@ func magnetResult(t models.CloudDownloadTask) string {
 	return "unknown"
 }
 
-func writeMagnet(c *gin.Context, t models.CloudDownloadTask) {
+func writeMagnet(c *gin.Context, t models.CloudDownloadTask, reused bool) {
 	c.Header("Cache-Control", "no-store")
-	ok(c, gin.H{"id": t.ID, "declared_name": t.DeclaredName, "status": t.Status, "progress_percent": t.ProgressPercent, "result": magnetResult(t)})
+	ok(c, gin.H{
+		"id": t.ID, "declared_name": t.DeclaredName, "status": t.Status,
+		"progress_percent": t.ProgressPercent, "result": magnetResult(t),
+		"target_path": t.Target.Path, "reused": reused,
+	})
+}
+
+// 在任务入队前确认目标目录仍可访问，并且登录账号没有变化。
+func (a *API) confirmDriveTarget(c *gin.Context, target models.CloudTarget) bool {
+	if target == (models.CloudTarget{}) {
+		return true
+	}
+	if !services.ValidCloudTarget(target) {
+		bad(c, "请重新选择 115 保存目录")
+		return false
+	}
+	if !a.requireDrive(c) {
+		return false
+	}
+	if _, err := a.drive.Folders(c.Request.Context(), target.ID, target.Account, 1); err != nil {
+		response.Error(c, 400, "无法确认 115 保存目录，请检查账号并重新选择目录："+err.Error())
+		return false
+	}
+	return true
 }
 
 func (a *API) driveMagnetCreate(c *gin.Context) {
@@ -53,15 +77,19 @@ func (a *API) driveMagnetCreate(c *gin.Context) {
 		return
 	}
 	var input struct {
-		Link string `json:"link"`
+		Link   string             `json:"link"`
+		Target models.CloudTarget `json:"target"`
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
 	if c.ShouldBindJSON(&input) != nil {
 		bad(c, "请粘贴一条磁力链")
 		return
 	}
+	if !a.confirmDriveTarget(c, input.Target) {
+		return
+	}
 	owner, _ := middleware.UserIDFromContext(c)
-	t, _, err := a.cloudDownload.SubmitMagnet(c.Request.Context(), input.Link, &owner)
+	t, created, err := a.cloudDownload.SubmitMagnet(c.Request.Context(), input.Link, input.Target, &owner)
 	switch {
 	case errors.Is(err, cloud.ErrEmptyLink), errors.Is(err, cloud.ErrUnsupportedLink), errors.Is(err, cloud.ErrMalformedLink):
 		bad(c, "请粘贴一条含有效 BTIH 的 magnet 磁力链")
@@ -70,7 +98,7 @@ func (a *API) driveMagnetCreate(c *gin.Context) {
 	case err != nil:
 		response.Error(c, 500, "提交磁力链失败，请在 115 云下载中检查任务")
 	default:
-		writeMagnet(c, t)
+		writeMagnet(c, t, !created)
 	}
 }
 
@@ -93,7 +121,7 @@ func (a *API) driveMagnetStatus(c *gin.Context) {
 		return
 	}
 	if t, found := a.readDriveMagnet(c, c.Param("id")); found {
-		writeMagnet(c, t)
+		writeMagnet(c, t, false)
 	}
 }
 

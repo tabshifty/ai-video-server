@@ -1,10 +1,13 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import request from '../api/request'
+import CloudFolderPicker from './CloudFolderPicker.vue'
 
 const emit = defineEmits(['select'])
 const visible = ref(false)
 const link = ref('')
+const target = ref(null)
+const reused = ref(false)
 const task = ref(null)
 const saving = ref(false)
 const error = ref('')
@@ -16,6 +19,8 @@ const active = computed(() => task.value && !['completed', 'blocked', 'failed'].
 
 function open() {
   link.value = ''
+  target.value = null
+  reused.value = false
   task.value = null
   error.value = ''
   visible.value = true
@@ -27,7 +32,11 @@ async function submit() {
   saving.value = true
   error.value = ''
   try {
-    task.value = await request.post('/admin/cloud-drive/magnets', { link: link.value.trim() })
+    task.value = await request.post('/admin/cloud-drive/magnets', {
+      link: link.value.trim(),
+      target: target.value || undefined
+    })
+    reused.value = task.value.reused
     link.value = ''
   } catch (e) {
     error.value = e.message
@@ -68,10 +77,16 @@ watch([visible, active], ([shown, running], _, onCleanup) => {
       <template v-if="!task">
         <el-input v-model="link" type="textarea" :rows="4" maxlength="8192" :disabled="saving"
           aria-label="磁力链" placeholder="粘贴一条 magnet:?xt=urn:btih:… 磁力链" />
-        <p>下载到 115 默认目录，可能消耗云下载配额。完成后可选择视频关联播放，字幕、图片等文件只保留在网盘。</p>
+        <div class="magnet-folder" :inert="saving">
+          <span>保存目录：{{ target?.path || '115 默认目录' }}</span>
+          <CloudFolderPicker @select="target = $event" />
+          <el-button v-if="target" link @click="target = null">恢复默认目录</el-button>
+        </div>
+        <p>可在「选择文件夹」中新建目录。下载可能消耗云下载配额，完成后可选择视频关联播放，其他文件保留在网盘。</p>
       </template>
       <template v-else>
         <strong>{{ task.declared_name || '磁力链任务 #' + task.id }}</strong>
+        <p>{{ reused ? '已沿用原任务，保存目录' : '保存目录' }}：{{ task.target_path || '115 默认目录' }}</p>
         <span role="status">{{ labels[task.status] || '正在处理' }}</span>
         <el-progress v-if="active" :percentage="Math.min(100, Math.max(0, Math.round(task.progress_percent || 0)))" />
         <p v-if="active">可先关闭此窗口，稍后在「115 云下载」中继续选片。</p>
@@ -97,6 +112,16 @@ watch([visible, active], ([shown, running], _, onCleanup) => {
   display: grid;
   gap: var(--space-3);
   overflow-wrap: anywhere;
+}
+.magnet-folder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.magnet-folder > span {
+  flex: 1 1 12rem;
+  min-width: 0;
 }
 .magnet-body p {
   margin: 0;

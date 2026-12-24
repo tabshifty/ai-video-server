@@ -47,6 +47,7 @@ func TestDriveActions(t *testing.T) {
 	r.POST("/recycle", a.driveRecycle)
 	for _, tc := range []struct{ path, body, want string }{
 		{"/magnet", `{"link":"magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`, `"status":"queued"`},
+		{"/magnet", `{"link":"magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","target":{"id":"0"}}`, "请重新选择 115 保存目录"},
 		{"/recycle", `{"token":"unknown"}`, "请确认"},
 		{"/recycle", `{"confirm":true,"file_id":"19"}`, "文件选择失效"},
 	} {
@@ -56,5 +57,15 @@ func TestDriveActions(t *testing.T) {
 		if body := rec.Body.String(); !strings.Contains(body, tc.want) || strings.Contains(body, "magnet:?") {
 			t.Fatal(body)
 		}
+	}
+}
+
+func TestDriveMagnetTargetResponse(t *testing.T) {
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	writeMagnet(c, models.CloudDownloadTask{Target: models.CloudTarget{ID: "9876543210123456789", Account: "12345678", Path: "我的云盘 / 原目录"}}, true)
+	body := rec.Body.String()
+	if !strings.Contains(body, `"target_path":"我的云盘 / 原目录"`) || !strings.Contains(body, `"reused":true`) || strings.Contains(body, "9876543210123456789") || strings.Contains(body, "12345678") {
+		t.Fatal(body)
 	}
 }

@@ -1543,7 +1543,7 @@ func TestDriveMagnet(t *testing.T) {
 			svc.ensureSession = func(context.Context) (cloudSession, cloud.State, error) {
 				return session, cloud.State{UserID: "1"}, nil
 			}
-			task, created, err := svc.SubmitMagnet(ctx, "magnet:?xt=urn:btih:"+strings.Repeat("a", 40), nil)
+			task, created, err := svc.SubmitMagnet(ctx, "magnet:?xt=urn:btih:"+strings.Repeat("a", 40), models.CloudTarget{}, nil)
 			if err != nil || !created || !task.CloudOnly {
 				t.Fatal(task, err)
 			}
@@ -1555,8 +1555,48 @@ func TestDriveMagnet(t *testing.T) {
 	repo := &fakeCloudRepo{task: models.CloudDownloadTask{ID: 3, Status: "failed", Protocol: "magnet"}}
 	svc := newCloudTestService(repo, &fakeCloudSession{}, &fakeCloudEnqueuer{}, t.TempDir())
 	for _, link := range []string{testED2KLink("x.mp4", strings.Repeat("a", 32)), "magnet:?xt=urn:btih:" + strings.Repeat("b", 40)} {
-		if _, _, err := svc.SubmitMagnet(ctx, link, nil); err == nil || repo.bumpRetryCalls > 0 {
+		if _, _, err := svc.SubmitMagnet(ctx, link, models.CloudTarget{}, nil); err == nil || repo.bumpRetryCalls > 0 {
 			t.Fatal("不得提交非磁力链或重启旧本地任务")
+		}
+	}
+}
+
+func TestDriveMagnetTarget(t *testing.T) {
+	ctx := context.Background()
+	link := "magnet:?xt=urn:btih:" + strings.Repeat("c", 40)
+	for _, id := range []string{"", "0", "1234567890123456789"} {
+		t.Run("目录"+id, func(t *testing.T) {
+			target := models.CloudTarget{}
+			wantDir := "55"
+			if id != "" {
+				target = models.CloudTarget{ID: id, Account: "42", Path: "我的云盘 / 新目录"}
+				wantDir = id
+			}
+			repo := &fakeCloudRepo{createCreated: true, nextCreatedID: 12}
+			session := &fakeCloudSession{dirID: "55", submitErr: errors.New("记录提交目录后停止")}
+			svc := newCloudTestService(repo, session, &fakeCloudEnqueuer{}, t.TempDir())
+			svc.ensureSession = func(context.Context) (cloudSession, cloud.State, error) {
+				return session, cloud.State{UserID: "42"}, nil
+			}
+			task, created, err := svc.SubmitMagnet(ctx, link, target, nil)
+			if err != nil || !created || task.Target != target {
+				t.Fatal(task, err)
+			}
+			repo.createCreated = false
+			again, created, err := svc.SubmitMagnet(ctx, link, models.CloudTarget{Account: "42", ID: "78", Path: "其他目录"}, nil)
+			if err != nil || created || again.Target != target {
+				t.Fatal("重复提交改变目录", again, err)
+			}
+			if err = svc.Process(ctx, task.ID); !errors.Is(err, session.submitErr) || session.submittedDir != wantDir {
+				t.Fatal(session.submittedDir, err)
+			}
+		})
+	}
+	repo := &fakeCloudRepo{createCreated: true}
+	svc := newCloudTestService(repo, nil, &fakeCloudEnqueuer{}, t.TempDir())
+	for _, target := range []models.CloudTarget{{ID: "0"}, {ID: "-1", Account: "42", Path: "电影"}, {ID: "12", Account: "0", Path: "电影"}, {ID: "12", Account: "42", Path: " "}} {
+		if _, _, err := svc.SubmitMagnet(ctx, link, target, nil); err == nil || repo.lastCreate.SourceURL != "" {
+			t.Fatal("无效目录进入队列", target)
 		}
 	}
 }

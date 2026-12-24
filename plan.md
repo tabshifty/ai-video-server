@@ -1,5 +1,20 @@
 # plan.md
 
+## 2026-12-24 21:54 +0800 完成磁力链自选保存目录验证
+- 提交仅包含 DriveMagnetDialog.vue 及测试、internal/handlers 和 internal/services 相关代码与测试、CONTEXT.md、plan.md。未纳入原有 docs/examples/，无需变更数据库。
+- go test ./... -count=1、go vet ./...、定向竞态测试、管理端 1062 项测试及生产构建通过，构建有现有分包大小提示。模拟浏览器验证通过，未操作真实网盘，未部署。
+
+## 2026-12-24 21:53 +0800 接入磁力链目录选择、账号校验和路径回显
+- DriveMagnetDialog.vue 复用 CloudFolderPicker，支持选择任意层级、创建并进入、恢复默认。internal/handlers 和 services 在提交前检查目录及账号，按既有规则存储并保留重复任务的原路径。
+- 定向 Go 和管理端测试通过。模拟浏览器已验证新建子目录、19 位编号、显式根目录、恢复默认与重复提交后轮询回显。待确认全量测试和管理端构建。
+
+## 2026-12-24 21:51 +0800 确认磁力链接口未处理指定目录
+- 新增 internal/services/cloud_download_service_test.go 和 internal/handlers/cloud_drive_actions_test.go 用例。服务提交方法缺少目录参数，旧接口将不完整的目录当作默认目录并返回成功，定向测试按预期失败。
+
+## 2026-12-24 21:51 +0800 规划磁力链保存目录选择与新建
+- 复用 admin-web/src/components/CloudFolderPicker.vue 和既有目录浏览、新建接口，在 DriveMagnetDialog.vue 展示选择与任务实际提交路径。internal/handlers 和 services 复用云端批量入库的账号与目录校验，沿用 target_folder 存储和 worker 提交流程，无需新增迁移。
+- 验证默认目录、根目录、新建子目录、长编号、账号变化和重复任务保留旧目录，再跑 Go 与管理端回归。
+
 ## 2026-12-24 19:53 +0800 完成视频管理 115 功能验证与提交范围复核
 - 本次提交仅含 admin-web 的入口、对话框、任务页和测试，internal 的云盘、任务、接口、仓库代码和测试，迁移 0069、CONTEXT.md 及 plan.md。既有 docs/examples/ 不纳入。
 - 隔离 PostgreSQL 16 中迁移正向、回滚、再正向通过，四个 Go 包定向竞态测试及全量 go test ./... -count=1、go vet ./... 通过。管理端测试与构建、模拟浏览器选片和回收通过。未连接真实 115、未部署。

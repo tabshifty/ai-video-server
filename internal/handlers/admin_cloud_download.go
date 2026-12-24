@@ -18,7 +18,7 @@ import (
 
 // cloudDownloadService is the admin-facing contract for cloud downloads.
 type cloudDownloadService interface {
-	SubmitMagnet(context.Context, string, *uuid.UUID) (models.CloudDownloadTask, bool, error)
+	SubmitMagnet(context.Context, string, models.CloudTarget, *uuid.UUID) (models.CloudDownloadTask, bool, error)
 	Submit(ctx context.Context, postID *uuid.UUID, rawLink string, createdBy *uuid.UUID, source string) (models.CloudDownloadTask, bool, error)
 	SubmitBatch(ctx context.Context, links []string, createdBy *uuid.UUID) (models.CloudDownloadBatchResult, error)
 	SubmitIngestBatch(ctx context.Context, input models.CloudIngestBatchInput, createdBy *uuid.UUID) (models.CloudIngestBatch, models.CloudDownloadBatchResult, error)
@@ -335,15 +335,8 @@ func (a *API) AdminCloudDownloadIngestBatchCreate(c *gin.Context) {
 	if userID, okUser := middleware.UserIDFromContext(c); okUser {
 		createdBy = &userID
 	}
-	// 记住的目录可能已被删除或属于另一个账号，在创建预入库视频前按批检查一次。
-	if req.CloudOnly && req.Target.ID != "" {
-		if !a.requireDrive(c) {
-			return
-		}
-		if _, err := a.drive.Folders(c.Request.Context(), req.Target.ID, req.Target.Account, 1); err != nil {
-			response.Error(c, 400, "无法确认 115 保存目录，请检查账号并重新选择目录："+err.Error())
-			return
-		}
+	if req.CloudOnly && !a.confirmDriveTarget(c, req.Target) {
+		return
 	}
 	batch, result, err := a.cloudDownload.SubmitIngestBatch(c.Request.Context(), req, createdBy)
 	if err != nil {

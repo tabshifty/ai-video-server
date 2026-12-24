@@ -22,6 +22,13 @@ const maxInlineAutoImports = 5
 // become a runaway heading.
 const CloudIngestBatchTitleMaxRunes = 200
 
+// ValidCloudTarget 接受默认目录（空对象）或账号、目录编号、展示路径齐全的目录快照。
+func ValidCloudTarget(target models.CloudTarget) bool {
+	return target == (models.CloudTarget{}) ||
+		(cloud.ValidFolderID(target.ID) && cloud.ValidFolderID(target.Account) && target.Account != "0" &&
+			strings.TrimSpace(target.Path) != "" && len(target.Path) <= 4096 && !strings.ContainsRune(target.Path, 0))
+}
+
 // normalizeCloudIngestBatchInput validates one explicit 批量入库 request and
 // produces the batch preset row plus the confirmed links in display order.
 func normalizeCloudIngestBatchInput(input models.CloudIngestBatchInput) (models.CloudIngestBatch, []models.CloudIngestBatchLink, error) {
@@ -66,9 +73,7 @@ func normalizeCloudIngestBatchInput(input models.CloudIngestBatchInput) (models.
 		return models.CloudIngestBatch{}, nil, fmt.Errorf("%w: 视频 type 只能是 short/movie/av", models.ErrCloudIngestBatchInvalidInput)
 	}
 	if target := input.Target; target != (models.CloudTarget{}) {
-		if !batch.CloudOnly || !cloud.ValidFolderID(target.ID) ||
-			!cloud.ValidFolderID(target.Account) || target.Account == "0" ||
-			strings.TrimSpace(target.Path) == "" || len(target.Path) > 4096 || strings.ContainsRune(target.Path, 0) {
+		if !batch.CloudOnly || !ValidCloudTarget(target) {
 			return models.CloudIngestBatch{}, nil, fmt.Errorf("%w: 请重新选择 115 保存目录", models.ErrCloudIngestBatchInvalidInput)
 		}
 	}
