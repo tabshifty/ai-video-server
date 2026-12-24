@@ -1,0 +1,421 @@
+package repository
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"video-server/internal/cloud"
+	"video-server/internal/utils"
+)
+
+type TVBatchHead struct {
+	ID       uuid.UUID  `json:"id"`
+	SeriesID *uuid.UUID `json:"series_id"`
+	Season   int        `json:"season"`
+	Revision int64      `json:"revision"`
+	Name     string     `json:"name"`
+	Updated  time.Time  `json:"updated_at"`
+}
+type TVBatch struct {
+	TVBatchHead
+	Groups []TVGroup `json:"groups"`
+	Rows   []TVRow   `json:"rows"`
+}
+type TVGroup struct {
+	ID         uuid.UUID  `json:"id"`
+	SeriesID   *uuid.UUID `json:"series_id"`
+	Name       string     `json:"name"`
+	Suggestion string     `json:"suggestion"`
+	Year       int        `json:"year"`
+	Season     int        `json:"season"`
+	Offset     int        `json:"offset"`
+	Directory  bool       `json:"directory"`
+	Root       bool       `json:"root"`
+	Parent     *uuid.UUID `json:"parent_id"`
+	Confirmed  bool       `json:"confirmed"`
+	Complete   bool       `json:"complete"`
+	Watching   bool       `json:"watching"`
+	Busy       bool       `json:"busy"`
+	LastScan   *time.Time `json:"last_scan"`
+	Scanned    int        `json:"scanned"`
+	Added      int        `json:"added"`
+	Problem    string     `json:"problem"`
+}
+type TVDecision struct {
+	ID      uuid.UUID `json:"id"`
+	GroupID uuid.UUID `json:"group_id"`
+	EpisodeInput
+	Selected bool `json:"selected"`
+	Ignored  bool `json:"ignored"`
+}
+type TVRow struct {
+	TVDecision
+	Name      string          `json:"name"`
+	Source    string          `json:"source"`
+	Path      string          `json:"path"`
+	Reason    string          `json:"reason"`
+	Published bool            `json:"published"`
+	Failure   string          `json:"failure"`
+	Conflict  string          `json:"conflict"`
+	Occupied  string          `json:"occupied"`
+	Manual    bool            `json:"manual"`
+	File      cloud.DriveFile `json:"-"`
+}
+type TVFolder struct {
+	Account, Key, Source, Name, Directory string
+	Root                                  bool
+	Parent                                *uuid.UUID
+}
+type TVFile struct {
+	File cloud.DriveFile
+	Path string
+}
+type TVEdits struct {
+	Revision int64        `json:"revision"`
+	Rows     []TVDecision `json:"rows"`
+	Groups   []TVGroup    `json:"groups"`
+}
+type TVInspect func(context.Context, *cloud.DriveFile) error
+
+func (r *VideoRepository) CreateTVBatch(ctx context.Context, u, s uuid.UUID, season int) (id uuid.UUID, err error) {
+	if season < 0 || season > 999 {
+		return id, ErrSeriesConflict
+	}
+	var series *uuid.UUID
+	if s != uuid.Nil {
+		series = &s
+	}
+	err = r.pool.QueryRow(ctx, "INSERT INTO tv_batches(owner_id,series_id,season) VALUES($1,$2,$3) RETURNING id", u, series, season).Scan(&id)
+	return
+}
+
+const batchHeadSQL = `SELECT b.id,b.series_id,b.season,b.revision,COALESCE(s.title,(SELECT name FROM tv_batch_groups WHERE batch_id=b.id ORDER BY root DESC,name LIMIT 1),'新配集'),b.updated_at FROM tv_batches b LEFT JOIN tv_series s ON s.id=b.series_id WHERE b.owner_id=$1`
+
+func scanHead(row pgx.Row) (h TVBatchHead, err error) {
+	err = row.Scan(&h.ID, &h.SeriesID, &h.Season, &h.Revision, &h.Name, &h.Updated)
+	return
+}
+func (r *VideoRepository) TVBatches(ctx context.Context, u uuid.UUID) ([]TVBatchHead, error) {
+	rows, e := r.pool.Query(ctx, batchHeadSQL+" ORDER BY b.updated_at DESC", u)
+	if e != nil {
+		return nil, e
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (TVBatchHead, error) { return scanHead(row) })
+}
+func lockTVBatch(ctx context.Context, tx pgx.Tx, u, id uuid.UUID, rev int64) error {
+	var current int64
+	err := tx.QueryRow(ctx, "SELECT revision FROM tv_batches WHERE owner_id=$1 AND id=$2 FOR UPDATE", u, id).Scan(&current)
+	if err != nil {
+		return err
+	}
+	if rev != 0 && rev != current {
+		return ErrSeriesConflict
+	}
+	return nil
+}
+func bumpTV(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {
+	_, err := tx.Exec(ctx, "UPDATE tv_batches SET revision=revision+1,updated_at=now() WHERE id=$1", id)
+	return err
+}
+func (r *VideoRepository) AddTVGroup(ctx context.Context, u, b uuid.UUID, folder TVFolder) (id uuid.UUID, err error) {
+	err = pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if e := lockTVBatch(ctx, tx, u, b, 0); e != nil {
+			return e
+		}
+		return insertGroup(ctx, tx, b, folder, &id)
+	})
+	return
+}
+func insertGroup(ctx context.Context, tx pgx.Tx, b uuid.UUID, f TVFolder, id *uuid.UUID) error {
+	if f.Account == "" || f.Name == "" || f.Key == "" || f.Directory == "0" {
+		return ErrSeriesConflict
+	}
+	err := tx.QueryRow(ctx, `INSERT INTO tv_batch_groups(batch_id,account_id,source_key,source,directory,name,root,parent_id,series_id,season,complete)
+ SELECT id,$2,$3,$4,$5,$6,$7,$8,CASE WHEN NOT $7 AND $8::uuid IS NULL THEN series_id END,
+ CASE WHEN NOT $7 AND $8::uuid IS NULL THEN season ELSE 0 END,$5=''
+ FROM tv_batches WHERE id=$1 ON CONFLICT(batch_id,account_id,source_key) DO NOTHING RETURNING id`, b, f.Account, f.Key, f.Source, f.Directory, f.Name, f.Root, f.Parent).Scan(id)
+	if err == pgx.ErrNoRows {
+		return tx.QueryRow(ctx, "SELECT id FROM tv_batch_groups WHERE batch_id=$1 AND account_id=$2 AND source_key=$3", b, f.Account, f.Key).Scan(id)
+	}
+	if err != nil {
+		return err
+	}
+	return bumpTV(ctx, tx, b)
+}
+
+func (r *VideoRepository) AddTVFiles(ctx context.Context, u, b, g uuid.UUID, files []TVFile) error {
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := lockTVBatch(ctx, tx, u, b, 0); err != nil {
+			return err
+		}
+		_, err := insertTVFiles(ctx, tx, b, g, files)
+		return err
+	})
+}
+
+// 迟到的文件只能追加，不能借重扫重置选择或覆盖文件身份。
+func insertTVFiles(ctx context.Context, tx pgx.Tx, b, g uuid.UUID, files []TVFile) ([]uuid.UUID, error) {
+	var account, source string
+	var season, offset int
+	var series *uuid.UUID
+	if err := tx.QueryRow(ctx, "SELECT account_id,source,season,number_offset,series_id FROM tv_batch_groups WHERE batch_id=$1 AND id=$2", b, g).Scan(&account, &source, &season, &offset, &series); err != nil {
+		return nil, err
+	}
+	ids := []uuid.UUID{}
+	batch := &pgx.Batch{}
+	for _, item := range files {
+		f := item.File
+		if !f.Valid() || account != f.Account {
+			return nil, ErrSeriesConflict
+		}
+		m := utils.MatchTVFile(f.Name, item.Path, season)
+		if m.Number != 0 && offset != 0 {
+			m.Number += offset
+			if m.Number < 1 || m.Number > 9999 {
+				m.Number = 0
+				m.Reason = "偏移后集号越界"
+			} else {
+				m.Reason += fmt.Sprintf("，集号偏移 %+d", offset)
+			}
+		}
+		batch.Queue(`INSERT INTO tv_batch_rows(batch_id,group_id,account_id,file_id,parent,pick,sha,filename,folder,size,duration,seen_at,source,reason,season,number,selected,ignored)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+ ON CONFLICT(batch_id,account_id,file_id) DO NOTHING RETURNING id`, b, g, account, f.ID, f.Parent, f.Pick, cloudVideoSHA(f.SHA), f.Name, item.Path, f.Size, f.Duration, f.SeenAt, source, m.Reason, m.Season, m.Number, !m.Ignored && m.Number > 0, m.Ignored)
+	}
+	if batch.Len() == 0 {
+		return ids, nil
+	}
+	results := tx.SendBatch(ctx, batch)
+	defer results.Close()
+	for range files {
+		var row uuid.UUID
+		if e := results.QueryRow().Scan(&row); e != nil {
+			if e == pgx.ErrNoRows {
+				continue
+			}
+			return nil, e
+		}
+		ids = append(ids, row)
+	}
+	if e := results.Close(); e != nil {
+		return nil, e
+	}
+	if len(ids) > 0 {
+		return ids, bumpTV(ctx, tx, b)
+	}
+	return ids, nil
+}
+
+func (r *VideoRepository) TVBatch(ctx context.Context, u, id uuid.UUID) (b TVBatch, err error) {
+	err = pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var e error
+		b.TVBatchHead, e = scanHead(tx.QueryRow(ctx, batchHeadSQL+" AND b.id=$2", u, id))
+		if e != nil {
+			return e
+		}
+		rows, e := tx.Query(ctx, `SELECT id,series_id,name,season,number_offset,directory<>'',root,parent_id,confirmed,complete,watching,queued OR lease IS NOT NULL,last_scan,scanned,added,problem FROM tv_batch_groups WHERE batch_id=$1 ORDER BY root DESC,name,id`, id)
+		if e != nil {
+			return e
+		}
+		b.Groups, e = pgx.CollectRows(rows, func(row pgx.CollectableRow) (TVGroup, error) {
+			var g TVGroup
+			err := row.Scan(&g.ID, &g.SeriesID, &g.Name, &g.Season, &g.Offset, &g.Directory, &g.Root, &g.Parent, &g.Confirmed, &g.Complete, &g.Watching, &g.Busy, &g.LastScan, &g.Scanned, &g.Added, &g.Problem)
+			parts := strings.Split(g.Name, " / ")
+			g.Suggestion, g.Year = utils.TVTitle(parts[len(parts)-1])
+			if g.Suggestion == "" && len(parts) > 1 {
+				g.Suggestion, g.Year = utils.TVTitle(parts[len(parts)-2])
+			}
+			return g, err
+		})
+		if e != nil {
+			return e
+		}
+		rows, e = tx.Query(ctx, `SELECT r.id,r.group_id,r.season,r.number,r.title,r.selected,r.ignored,r.filename,r.source,r.folder,r.reason,r.published,r.failure,r.manual,
+ r.account_id,r.file_id,r.parent,r.pick,r.sha,r.size,r.duration,r.seen_at,
+ CASE WHEN v.id IS NOT NULL THEN '文件已关联到 '||v.title WHEN target.video_id IS NOT NULL THEN '该集已关联 '||target.file_name ELSE '' END,
+ COALESCE(ep.title,'')
+ FROM tv_batch_rows r JOIN tv_batch_groups g ON g.id=r.group_id
+ LEFT JOIN video_cloud_sources direct ON direct.account_id=r.account_id AND direct.file_id=r.file_id
+ LEFT JOIN video_cloud_sources same ON same.account_id=r.account_id AND same.sha1=r.sha AND same.sha1<>''
+ LEFT JOIN videos v ON v.id=coalesce(direct.video_id,same.video_id)
+ LEFT JOIN tv_episodes ep ON ep.series_id=g.series_id AND ep.season=r.season AND ep.number=r.number
+ LEFT JOIN video_cloud_sources target ON target.video_id=ep.video_id
+ WHERE r.batch_id=$1 ORDER BY r.ordinal`, id)
+		if e != nil {
+			return e
+		}
+		b.Rows, e = pgx.CollectRows(rows, func(row pgx.CollectableRow) (TVRow, error) {
+			var p TVRow
+			var title string
+			f := &p.File
+			err := row.Scan(&p.ID, &p.GroupID, &p.Season, &p.Number, &p.Title, &p.Selected, &p.Ignored, &p.Name, &p.Source, &p.Path, &p.Reason, &p.Published, &p.Failure, &p.Manual, &f.Account, &f.ID, &f.Parent, &f.Pick, &f.SHA, &f.Size, &f.Duration, &f.SeenAt, &p.Occupied, &title)
+			f.Name = p.Name
+			if p.Title == "" {
+				p.Title = title
+			}
+			return p, err
+		})
+		return e
+	})
+	if err == nil {
+		b.classify()
+	}
+	return
+}
+
+func (b *TVBatch) classify() {
+	groups := map[uuid.UUID]TVGroup{}
+	for _, g := range b.Groups {
+		groups[g.ID] = g
+	}
+	type target struct {
+		id   uuid.UUID
+		s, n int
+	}
+	first := map[target]*TVRow{}
+	for i := range b.Rows {
+		p := &b.Rows[i]
+		if p.Published || p.Ignored {
+			continue
+		}
+		g := groups[p.GroupID]
+		switch {
+		case !g.Complete:
+			p.Conflict = "扫描未完成"
+		case g.SeriesID == nil:
+			p.Conflict = "待指定电视剧"
+		case p.Season <= 0 || p.Number <= 0:
+			p.Conflict = "待指定季集"
+		case p.Occupied != "":
+			p.Conflict = p.Occupied
+		case p.Selected:
+			key := target{*g.SeriesID, p.Season, p.Number}
+			if prev := first[key]; prev != nil {
+				p.Conflict = "同集多个候选"
+				prev.Conflict = p.Conflict
+			} else {
+				first[key] = p
+			}
+		}
+	}
+}
+
+func (r *VideoRepository) EditTVBatch(ctx context.Context, u, id uuid.UUID, in TVEdits) error {
+	if in.Revision <= 0 {
+		return ErrSeriesConflict
+	}
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if e := lockTVBatch(ctx, tx, u, id, in.Revision); e != nil {
+			return e
+		}
+		for _, g := range in.Groups {
+			if g.Season < 0 || g.Season > 999 || g.Offset < -9999 || g.Offset > 9999 {
+				return ErrSeriesConflict
+			}
+			tag, e := tx.Exec(ctx, `UPDATE tv_batch_groups SET series_id=$3,season=$4,number_offset=$5,
+ confirmed=$3::uuid IS NOT NULL,watching=CASE WHEN series_id IS DISTINCT FROM $3 THEN false ELSE watching END,
+ lease=NULL,lease_end=NULL WHERE batch_id=$1 AND id=$2 AND NOT root AND (series_id IS NOT DISTINCT FROM $3 OR NOT EXISTS(SELECT FROM tv_batch_rows WHERE group_id=$2 AND published))`, id, g.ID, g.SeriesID, g.Season, g.Offset)
+			if e != nil {
+				return e
+			}
+			if tag.RowsAffected() != 1 {
+				return ErrSeriesConflict
+			}
+		}
+		for _, p := range in.Rows {
+			if p.Season < 0 || p.Season > 999 || p.Number < 0 || p.Number > 9999 || len([]rune(p.Title)) > 200 {
+				return ErrSeriesConflict
+			}
+			tag, e := tx.Exec(ctx, `UPDATE tv_batch_rows r SET group_id=$3,season=$4,number=$5,title=$6,selected=$7,ignored=$8,manual=true,failure=''
+ WHERE batch_id=$1 AND id=$2 AND NOT published AND EXISTS(SELECT FROM tv_batch_groups g WHERE g.batch_id=$1 AND g.id=$3 AND NOT root AND (r.group_id=$3 OR g.complete AND EXISTS(SELECT FROM tv_batch_groups old WHERE old.id=r.group_id AND old.complete)))`, id, p.ID, p.GroupID, p.Season, p.Number, strings.TrimSpace(p.Title), p.Selected, p.Ignored)
+			if e != nil {
+				return e
+			}
+			if tag.RowsAffected() != 1 {
+				return ErrSeriesConflict
+			}
+		}
+		return bumpTV(ctx, tx, id)
+	})
+}
+
+// PublishTVBatch 先在事务外复核文件，再锁版本。每行独立保存点，单项失败不影响其它已确认集。
+func (r *VideoRepository) PublishTVBatch(ctx context.Context, u, id uuid.UUID, rev int64, ids []uuid.UUID, inspect TVInspect) (int, error) {
+	return r.publishTV(ctx, u, id, rev, ids, inspect, nil)
+}
+func (r *VideoRepository) publishTV(ctx context.Context, u, id uuid.UUID, rev int64, ids []uuid.UUID, inspect TVInspect, guard func(pgx.Tx, TVRow) error) (int, error) {
+	b, err := r.TVBatch(ctx, u, id)
+	if err != nil {
+		return 0, err
+	}
+	if b.Revision != rev {
+		return 0, ErrSeriesConflict
+	}
+	targets := map[uuid.UUID]bool{}
+	for _, v := range ids {
+		targets[v] = true
+	}
+	series := map[uuid.UUID]uuid.UUID{}
+	for _, g := range b.Groups {
+		if g.SeriesID != nil {
+			series[g.ID] = *g.SeriesID
+		}
+	}
+	pending := []TVRow{}
+	for _, p := range b.Rows {
+		if p.Published || p.Ignored || !p.Selected || p.Conflict != "" || ids != nil && !targets[p.ID] {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		p.Failure = ""
+		if e := inspect(ctx, &p.File); e != nil {
+			p.Failure = "文件核验失败，请检查原件和 115 登录后重试"
+		}
+		pending = append(pending, p)
+	}
+	if len(pending) == 0 {
+		return 0, nil
+	}
+	count := 0
+	err = pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if e := lockTVBatch(ctx, tx, u, id, rev); e != nil {
+			return e
+		}
+		for _, p := range pending {
+			if p.Failure == "" {
+				e := pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
+					if guard != nil {
+						if e := guard(sp, p); e != nil {
+							return e
+						}
+					}
+					return saveEpisode(ctx, sp, u, series[p.GroupID], p.EpisodeInput, &p.File)
+				})
+				if e != nil {
+					p.Failure = "文件或目标已变化，请重新核对"
+				}
+			}
+			_, e := tx.Exec(ctx, "UPDATE tv_batch_rows SET failure=$2,published=$3 WHERE id=$1", p.ID, p.Failure, p.Failure == "")
+			if e != nil {
+				return e
+			}
+			if p.Failure == "" {
+				count++
+				if _, e = tx.Exec(ctx, "UPDATE tv_batch_groups SET confirmed=true WHERE id=$1", p.GroupID); e != nil {
+					return e
+				}
+			}
+		}
+		return bumpTV(ctx, tx, id)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return count, nil
+}
