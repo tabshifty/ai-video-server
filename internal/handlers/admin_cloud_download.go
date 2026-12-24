@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -315,12 +316,34 @@ func (a *API) AdminCloudDownloadLoginQR(c *gin.Context) {
 // AdminCloudDownloadIngestBatchCreate is the explicit 批量入库 action: one
 // batch preset, one task per confirmed link, auto-import after each download.
 func (a *API) AdminCloudDownloadIngestBatchCreate(c *gin.Context) {
+	a.createIngestBatch(c, false)
+}
+
+func (a *API) driveMagnetBatchCreate(c *gin.Context) {
+	if !a.requireDrive(c) {
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+	a.createIngestBatch(c, true)
+}
+
+func (a *API) createIngestBatch(c *gin.Context, magnet bool) {
 	if !a.requireCloudDownload(c) {
 		return
 	}
 	var req models.CloudIngestBatchInput
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Error(c, 400, "参数错误")
+		return
+	}
+	if magnet {
+		req.CloudOnly = true
+		req.TitleMode = models.CloudIngestTitleFilename
+		if req.MagnetMode == "" {
+			req.MagnetMode = "smart"
+		}
+	} else if req.MagnetMode != "" {
+		bad(c, "请从磁力链下载入口提交")
 		return
 	}
 	if len(req.Links) == 0 {

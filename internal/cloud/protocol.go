@@ -374,6 +374,8 @@ func buildTaskListExpression(stat int, page int, infoHash string) string {
 		if (!j || [false, 0, '0', 'false'].includes(j.state) || !Array.isArray(j.tasks)) {
 			throw new Error('115 云下载任务列表异常');
 		}
+		// 不将被浏览器舍入的数字标识用作自动扫描目录或文件。
+		const safeId = id => typeof id !== 'number' || Number.isSafeInteger(id)
 		return j.tasks.map(x => ({
 			info_hash: String(x.info_hash || '').toLowerCase(),
 			name: String(x.name || ''),
@@ -382,9 +384,9 @@ func buildTaskListExpression(stat int, page int, infoHash string) string {
 			status_text: String(x.status_text || ''),
 			percent: Number(x.display_percent) || 0,
 			pick_code: String(x.pick_code || ''),
-			file_id: x.file_id ? String(x.file_id) : '',
-			delete_file_id: x.delete_file_id ? String(x.delete_file_id) : '',
-			wp_path_id: x.wp_path_id ? String(x.wp_path_id) : '',
+			file_id: x.file_id && safeId(x.file_id) && safeId(x.delete_file_id) && safeId(x.wp_path_id) ? String(x.file_id) : '',
+			delete_file_id: x.delete_file_id && safeId(x.delete_file_id) && safeId(x.wp_path_id) ? String(x.delete_file_id) : '',
+			wp_path_id: x.wp_path_id != null && safeId(x.wp_path_id) ? String(x.wp_path_id) : '',
 			file_category: Number(x.file_category) || 0,
 			add_time: Number(x.add_time) || 0
 		}));

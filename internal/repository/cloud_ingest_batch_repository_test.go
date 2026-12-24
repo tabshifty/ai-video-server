@@ -34,10 +34,12 @@ func TestCloudIngestBatchRepositoryPersistsEmptyArrays(t *testing.T) {
 	}
 	defer pool.Close()
 
-	// 与 migrations/0052、0061 至 0063 的列定义和约束保持一致。
+	// 与 migrations/0052、0061 至 0063、0070 的列定义和约束保持一致。
 	if _, err := pool.Exec(ctx, `
 CREATE TEMP TABLE cloud_download_tasks (ingest_batch_id UUID);
 CREATE TEMP TABLE cloud_ingest_batches (
+    magnet_mode TEXT NOT NULL DEFAULT '',
+    skip_movie_scrape BOOLEAN NOT NULL DEFAULT FALSE,
     av_scrape BOOLEAN NOT NULL DEFAULT FALSE,
     pre_ingest BOOLEAN NOT NULL DEFAULT FALSE,
     cloud_only          BOOLEAN NOT NULL DEFAULT FALSE,

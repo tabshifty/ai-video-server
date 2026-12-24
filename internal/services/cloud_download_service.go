@@ -943,7 +943,7 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 		// A failed read is inconclusive. Let the queue retry the lookup.
 		return fmt.Errorf("查询 115 云下载进度失败: %w", err)
 	}
-	if task.DriveMagnet() {
+	if task.DriveMagnet() || task.MagnetState != "" {
 		if cloudTask == nil || !cloudTask.Finished() || state.UserID == "" || cloudTaskUnusable(cloudTask) {
 			return s.fail(ctx, id, "无法确认 115 账号或下载结果，请检查任务后重试")
 		}
@@ -955,7 +955,9 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 		if cloudTask.Size > 0 {
 			result.DeclaredSize = &cloudTask.Size
 		}
-		if cloudTask.FileCategory != 1 && result.CloudFileID == "" && cloudTask.FileID != cloudTask.WPPathID {
+		// file_id 也可能指向公共保存目录。自动扫描不得在无法识别父目录时使用此回退。
+		parentKnown := cloud.ValidFolderID(cloudTask.WPPathID) || task.Target.ID != ""
+		if cloudTask.FileCategory != 1 && result.CloudFileID == "" && cloudTask.FileID != cloudTask.WPPathID && (task.MagnetState == "" || parentKnown) {
 			result.CloudFileID = cloudTask.FileID
 		}
 		return s.repo.CompleteMagnet(ctx, id, result)

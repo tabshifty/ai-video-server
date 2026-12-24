@@ -14,17 +14,18 @@ import (
 )
 
 type CloudVideoInput struct {
-	AVScrape    bool        `json:"av_scrape"`
-	Type        string      `json:"type"`
-	Title       string      `json:"title"`
-	Description string      `json:"description"`
-	Site        string      `json:"site_category"`
-	Tags        []string    `json:"tags"`
-	Collections []uuid.UUID `json:"collection_ids"`
-	Albums      []uuid.UUID `json:"album_ids"`
-	Images      []uuid.UUID `json:"image_ids"`
-	Actors      []string    `json:"actor_names"`
-	ActorIDs    []uuid.UUID `json:"actor_ids"`
+	SkipMovieScrape bool        `json:"-"`
+	AVScrape        bool        `json:"av_scrape"`
+	Type            string      `json:"type"`
+	Title           string      `json:"title"`
+	Description     string      `json:"description"`
+	Site            string      `json:"site_category"`
+	Tags            []string    `json:"tags"`
+	Collections     []uuid.UUID `json:"collection_ids"`
+	Albums          []uuid.UUID `json:"album_ids"`
+	Images          []uuid.UUID `json:"image_ids"`
+	Actors          []string    `json:"actor_names"`
+	ActorIDs        []uuid.UUID `json:"actor_ids"`
 }
 
 // CloudVideoEntry 在网盘文件上附加已有媒体库记录，目录和未关联视频的 link 为空。
@@ -196,7 +197,7 @@ func (r *VideoRepository) publishCloudVideo(ctx context.Context, owner *uuid.UUI
 			return uuid.Nil, false, err
 		}
 	}
-	if !duplicate && (in.Type == "movie" || in.AVScrape && in.Type == "av") {
+	if !duplicate && (in.Type == "movie" && !in.SkipMovieScrape || in.AVScrape && in.Type == "av") {
 		// 保存点隔离任务写入失败，云端播放发布不依赖任务成功。
 		sub, e := tx.Begin(ctx)
 		if e != nil {

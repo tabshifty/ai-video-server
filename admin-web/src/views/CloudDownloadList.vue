@@ -1,4 +1,5 @@
 <script setup>
+import MagnetBatchDialog from '../components/MagnetBatchDialog.vue'
 import CloudPicker from '../components/CloudPicker.vue'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -61,6 +62,7 @@ import {
 } from './ed2kIngest.helpers'
 
 const cloudPicker = ref(null)
+const magnetBatch = ref(null)
 const POLL_INTERVAL_MS = 5000
 const BROWSER_POLL_INTERVAL_MS = 10000
 const ACTIVE_STATUSES = new Set(['pending', 'submitting', 'queued', 'ready', 'downloading'])
@@ -145,7 +147,8 @@ let loginPrompted = false
 
 const initialLoading = computed(() => loading.value && !loaded.value)
 const backgroundRefreshing = computed(() => loading.value && loaded.value)
-const hasActiveTasks = computed(() => list.value.some((task) => ACTIVE_STATUSES.has(task.status)))
+const hasActiveTasks = computed(() => list.value.some((task) => ACTIVE_STATUSES.has(task.status) ||
+  (task.status === 'completed' && ['scanning', 'pending'].includes(task.magnet_state))))
 const hasActiveImport = computed(() => hasActiveImportTasks(list.value))
 const hasActiveFileDeletion = computed(() => hasActiveCloudFileDeletions(list.value))
 const shouldPoll = computed(() => hasActiveTasks.value || hasActiveImport.value || hasActiveFileDeletion.value)
@@ -1024,6 +1027,7 @@ onUnmounted(() => {
 
 <template>
   <Layout>
+    <MagnetBatchDialog ref="magnetBatch" @changed="load()" />
     <CloudPicker ref="cloudPicker" @completed="load()" />
     <template #header-actions>
       <el-button class="cloud-refresh" :loading="loading" @click="refreshAll">立即刷新</el-button>
@@ -1275,10 +1279,11 @@ onUnmounted(() => {
               <el-table-column label="操作" width="210" fixed="right">
                 <template #default="{ row }">
                   <div class="cloud-actions">
+                    <el-button v-if="row.magnet_state" size="small" type="primary" plain @click="magnetBatch.open(row.ingest_batch_id)">批次与选片</el-button>
                     <el-tooltip v-if="row.cloud_playback_linked" content="视频仍需此文件播放，不能移入 115 回收站" placement="top">
                       <el-tag type="success" size="small">已关联云盘播放</el-tag>
                     </el-tooltip>
-                    <el-button v-else-if="row.cloud_only && row.protocol === 'magnet' && row.status === 'completed'"
+                    <el-button v-else-if="!row.magnet_state && row.cloud_only && row.protocol === 'magnet' && row.status === 'completed'"
                       size="small" link type="primary" @click="cloudPicker.openMagnet(row)">选择视频关联</el-button>
                     <el-tag v-else-if="row.cloud_only" type="success" size="small">115 云端</el-tag>
                     <el-button v-else-if="row.status === 'completed' && row.pick_code" size="small" link type="primary" @click="cloudPicker.open(row)">云端入库</el-button>

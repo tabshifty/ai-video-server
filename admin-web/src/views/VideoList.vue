@@ -7,6 +7,7 @@ import { storageMessage } from './compressionResult'
 import CompressionResult from '../components/CompressionResult.vue'
 import VideoPreviewCover from '../components/VideoPreviewCover.vue'
 import CloudPicker from '../components/CloudPicker.vue'
+import MagnetBatchDialog from '../components/MagnetBatchDialog.vue'
 import DriveMagnetDialog from '../components/DriveMagnetDialog.vue'
 import CloudPlayer from '../components/CloudPlayer.vue'
 import CloudActions from '../components/CloudActions.vue'
@@ -151,6 +152,7 @@ const batchEditForm = reactive({
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const cloudPicker = ref(null)
 const magnetDialog = ref(null)
+const magnetBatch = ref(null)
 const router = useRouter()
 
 const query = reactive({ page: 1, page_size: 20, q: '', type: '', status: '', collection_id: '', sort_by: '', sort_order: '' })
@@ -1722,7 +1724,8 @@ onBeforeUnmount(() => {
     </template>
 
     <CloudPicker ref="cloudPicker" @completed="load()" />
-    <DriveMagnetDialog ref="magnetDialog" @select="cloudPicker.openMagnet($event)" />
+    <DriveMagnetDialog ref="magnetDialog" @batch="magnetBatch.open($event)" />
+    <MagnetBatchDialog ref="magnetBatch" @changed="load()" />
     <div class="page-shell video-list-page" data-density="compact" ref="videoPageRef">
       <SavedViewTabs
         :items="availableViews"

@@ -334,6 +334,11 @@ export function resolveIngestStatusMeta(row) {
   }
   const status = String(row.status || '')
   const importStatus = String(row.import?.status || '')
+  if (row.magnet_state && status === 'completed') {
+    if (row.magnet_state === 'failed') return { label: '扫描或关联失败', tone: 'danger' }
+    if (row.magnet_state === 'ready') return { label: row.cloud_playback_linked ? '已关联 115' : '已扫描', tone: 'success' }
+    return { label: '等待选片结果', tone: 'info' }
+  }
   if (row.pre_video_id) {
     if (status === 'completed') return { label: '已关联 115', tone: 'success' }
     return { label: '待关联 115', tone: 'warning' }
@@ -393,7 +398,7 @@ export function ingestBatchLabel(batch) {
   const type = INGEST_VIDEO_TYPE_LABELS[batch?.video_type] || batch?.video_type || ''
   const members = batch?.counts?.members || 0
   const when = ingestBatchWhen(batch?.created_at)
-  return [batch?.pre_ingest ? '预入库批' : '入库批', type, `${members} 条`, when].filter(Boolean).join(' · ')
+  return [batch?.magnet_mode ? '磁力链批次' : batch?.pre_ingest ? '预入库批' : '入库批', type, `${members} 条`, when].filter(Boolean).join(' · ')
 }
 
 // 选中项显示文案：从批量入库跳转过来时，选项可能还没到、或该批不在最近若干条里。

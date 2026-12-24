@@ -54,6 +54,11 @@ async function lookup(ok, body) {
 		await require('node:assert').rejects(lookup(...args));
 	}
 	require('node:assert').deepStrictEqual(await lookup(true, {state:true,tasks:[]}), []);
+	const [bad, good] = await lookup(true, {state:true,tasks:[
+		{file_id:"11",delete_file_id:9007199254740993},
+		{file_id:"11",delete_file_id:"9007199254740993"}
+	]});
+	require('node:assert').deepStrictEqual([bad.file_id,bad.delete_file_id,good.delete_file_id],["","","9007199254740993"]);
 })().catch(e=>{console.error(e);process.exitCode=1});
 `
 	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {

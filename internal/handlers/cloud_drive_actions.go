@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 
 	"video-server/internal/cloud"
 	"video-server/internal/middleware"
@@ -176,4 +177,68 @@ func (a *API) driveRecycle(c *gin.Context) {
 		return
 	}
 	ok(c, gin.H{"deleted": true})
+}
+
+func (a *API) driveMagnetBatch(c *gin.Context) {
+	if !a.requireDrive(c) {
+		return
+	}
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		bad(c, "批次编号无效")
+		return
+	}
+	ctx := c.Request.Context()
+	b, err := a.repo.MagnetPreset(ctx, id)
+	if err != nil {
+		response.Error(c, 404, "未找到磁力链批次")
+		return
+	}
+	members, err := a.repo.MagnetMembers(ctx, id)
+	if err != nil {
+		response.Error(c, 500, "读取选片结果失败")
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	ok(c, gin.H{"batch": b, "members": members})
+}
+
+func (a *API) driveMagnetRescan(c *gin.Context) {
+	if !a.requireDrive(c) {
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		bad(c, "任务编号无效")
+		return
+	}
+	if err := a.repo.RetryMagnetScan(c.Request.Context(), id); err != nil {
+		response.Error(c, 409, "扫描已开始或任务尚未完成")
+		return
+	}
+	ok(c, gin.H{"queued": true})
+}
+
+func (a *API) driveMagnetImport(c *gin.Context) {
+	if !a.requireDrive(c) {
+		return
+	}
+	key, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		bad(c, "选片编号无效")
+		return
+	}
+	owner, _ := middleware.UserIDFromContext(c)
+	ctx := c.Request.Context()
+	file, b, err := a.repo.MagnetSelection(ctx, key)
+	if err != nil {
+		bad(c, "选片已失效，请刷新批次")
+		return
+	}
+	id, duplicate, err := services.ImportMagnetFile(ctx, a.repo, a.drive, &owner, &file, b)
+	if err != nil {
+		response.Error(c, 409, "关联失败，请检查文件、账号及入库资料")
+		return
+	}
+	ok(c, gin.H{"id": id, "duplicate": duplicate})
 }

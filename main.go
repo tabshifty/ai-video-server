@@ -467,6 +467,7 @@ func runWorker(cfg config.Config, repo *repository.VideoRepository, transSvc *se
 		processor.SetCloudDownloadService(cloudSvc)
 		drive := cloud.NewDrive(cloudClient)
 		scrapeSvc.SetAVDrive(drive)
+		go services.RunMagnetScans(workspaceCtx, repo, cloudRepo, drive, logger)
 		go services.RunCloudLocalizer(workspaceCtx, repo, drive, cfg.StorageRoot, logger)
 		processor.SetCloudDownloadImportService(cloudImportSvc)
 		// Recover rows left behind by a hard deploy kill or a lost enqueue.

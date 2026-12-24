@@ -25,6 +25,8 @@ const (
 // 批量入库 action. It holds no execution state: download progress and import
 // outcome stay on the member tasks and their cloud_download_imports rows.
 type CloudIngestBatch struct {
+	MagnetMode        string      `json:"magnet_mode,omitempty"`
+	SkipMovieScrape   bool        `json:"skip_movie_scrape,omitempty"`
 	PreIngest         bool        `json:"pre_ingest,omitempty"`
 	AVScrape          bool        `json:"av_scrape,omitempty"`
 	CloudOnly         bool        `json:"cloud_only,omitempty"`
@@ -56,6 +58,8 @@ type CloudIngestBatchLink struct {
 // CloudIngestBatchInput is the explicit 批量入库 request: batch-level ingest
 // preset plus the confirmed links in display order.
 type CloudIngestBatchInput struct {
+	MagnetMode        string                 `json:"magnet_mode,omitempty"`
+	SkipMovieScrape   bool                   `json:"skip_movie_scrape,omitempty"`
 	Target            CloudTarget            `json:"target"`
 	PreIngest         bool                   `json:"pre_ingest,omitempty"`
 	AVScrape          bool                   `json:"av_scrape,omitempty"`

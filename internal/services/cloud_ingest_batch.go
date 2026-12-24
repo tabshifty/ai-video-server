@@ -32,7 +32,14 @@ func ValidCloudTarget(target models.CloudTarget) bool {
 // normalizeCloudIngestBatchInput validates one explicit 批量入库 request and
 // produces the batch preset row plus the confirmed links in display order.
 func normalizeCloudIngestBatchInput(input models.CloudIngestBatchInput) (models.CloudIngestBatch, []models.CloudIngestBatchLink, error) {
+	if mode := input.MagnetMode; mode != "" {
+		if (mode != "only" && mode != "smart" && mode != "all") || !input.CloudOnly || input.PreIngest || input.PostID != nil || input.TitleMode != "filename" || (input.VideoType != "av" && input.VideoType != "movie") {
+			return models.CloudIngestBatch{}, nil, fmt.Errorf("%w: 磁力链仅支持 115 云端批量选片", models.ErrCloudIngestBatchInvalidInput)
+		}
+	}
 	batch := models.CloudIngestBatch{
+		MagnetMode:        input.MagnetMode,
+		SkipMovieScrape:   input.MagnetMode != "" && input.VideoType == "movie" && input.SkipMovieScrape,
 		PreIngest:         input.PreIngest,
 		CloudOnly:         input.CloudOnly,
 		AVScrape:          input.AVScrape && input.CloudOnly && input.VideoType == "av",
@@ -220,6 +227,14 @@ func (s *CloudDownloadService) SubmitIngestBatch(ctx context.Context, input mode
 				Status: models.CloudDownloadPending, CreatedBy: createdBy, CloudOnly: true,
 				IngestBatchID: &created.ID, IngestTitle: titles[i], IngestForced: forced[i],
 			}
+			if created.MagnetMode != "" {
+				if link.Kind != cloud.KindMagnet || len(link.Raw) > 8192 || strings.ContainsAny(link.Raw, "\r\n") {
+					item.Status, item.Message = models.CloudBatchInvalid, "仅支持有效磁力链"
+					continue
+				}
+				candidateTask.MagnetState = "pending"
+				candidateTask.Source = models.CloudDownloadSourceManual
+			}
 			var task models.CloudDownloadTask
 			var fresh bool
 			var e error
@@ -237,6 +252,10 @@ func (s *CloudDownloadService) SubmitIngestBatch(ctx context.Context, input mode
 			if !fresh {
 				item.Status = models.CloudBatchInvalid
 				item.Message = "已有任务，保留原处理方式，请在任务列表查看或手动云端入库"
+				if created.MagnetMode != "" {
+					item.Status = models.CloudBatchDuplicate
+					item.Message = "已有任务，沿用原目录及处理方式"
+				}
 				continue
 			}
 			attached++

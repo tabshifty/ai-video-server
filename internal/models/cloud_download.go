@@ -99,6 +99,8 @@ type CloudDownloadFilter struct {
 
 // CloudDownloadTask is one ed2k/magnet link tracked through 115 cloud download.
 type CloudDownloadTask struct {
+	MagnetState   string      `json:"magnet_state,omitempty"`
+	MagnetNote    string      `json:"magnet_note,omitempty"`
 	Target        CloudTarget `json:"target"`
 	PreVideoID    *uuid.UUID  `json:"pre_video_id,omitempty"`
 	CloudOnly     bool        `json:"cloud_only,omitempty"`

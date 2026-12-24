@@ -40,7 +40,7 @@ func NewCloudDownloadRepository(pool *pgxpool.Pool) *CloudDownloadRepository {
 const cloudDownloadSelect = `
 SELECT
     t.id,
-    t.cloud_only, t.target_folder,
+    t.cloud_only, t.target_folder,t.magnet_state,t.magnet_note,
     EXISTS (
         SELECT 1 FROM video_cloud_sources s
         WHERE s.account_id = t.cloud_user_id AND s.file_id = t.cloud_file_id AND NOT s.localized
@@ -86,7 +86,7 @@ func scanCloudDownload(row interface{ Scan(...any) error }) (models.CloudDownloa
 	var task models.CloudDownloadTask
 	err := row.Scan(
 		&task.ID,
-		&task.CloudOnly, &task.Target, &task.CloudPlaybackLinked, &task.PreVideoID, &task.PostID,
+		&task.CloudOnly, &task.Target, &task.MagnetState, &task.MagnetNote, &task.CloudPlaybackLinked, &task.PreVideoID, &task.PostID,
 		&task.PostTitle,
 		&task.Source,
 		&task.Protocol,
@@ -133,10 +133,10 @@ func (r *CloudDownloadRepository) CreateOrGet(ctx context.Context, task models.C
 		source = models.CloudDownloadSourceForumPost
 	}
 	tag, err := r.pool.Exec(ctx, `
-INSERT INTO cloud_download_tasks (post_id, source, protocol, info_hash, source_url, declared_name, declared_size, status, created_by,cloud_only,ingest_batch_id,ingest_title,ingest_forced,target_folder)
-VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, $8, $9, $10, $11, NULLIF($12, ''), $13, $14)
+INSERT INTO cloud_download_tasks (post_id, source, protocol, info_hash, source_url, declared_name, declared_size, status, created_by,cloud_only,ingest_batch_id,ingest_title,ingest_forced,target_folder,magnet_state)
+VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, $8, $9, $10, $11, NULLIF($12, ''), $13, $14, $15)
 ON CONFLICT (info_hash) DO NOTHING`,
-		task.PostID, source, task.Protocol, task.InfoHash, task.SourceURL, task.DeclaredName, task.DeclaredSize, task.Status, task.CreatedBy, task.CloudOnly, task.IngestBatchID, task.IngestTitle, task.IngestForced, task.Target)
+		task.PostID, source, task.Protocol, task.InfoHash, task.SourceURL, task.DeclaredName, task.DeclaredSize, task.Status, task.CreatedBy, task.CloudOnly, task.IngestBatchID, task.IngestTitle, task.IngestForced, task.Target, task.MagnetState)
 	if err != nil {
 		return models.CloudDownloadTask{}, false, fmt.Errorf("insert cloud download task: %w", err)
 	}
@@ -517,7 +517,7 @@ UPDATE cloud_download_tasks SET status='completed', progress_percent=100, progre
     finished_at=now(), updated_at=now(), blocked_reason=NULL, error_message=NULL,
     declared_name=$2, declared_size=$3, cloud_file_id=$4, cloud_parent_id=$5,
     cloud_user_id=$6, cloud_file_category=$7, pick_code=$8
-WHERE id=$1 AND cloud_only AND protocol='magnet' AND ingest_batch_id IS NULL
+WHERE id=$1 AND cloud_only AND protocol='magnet' AND (ingest_batch_id IS NULL OR magnet_state='pending')
   AND status IN ('pending','submitting','queued','ready')`, id, result.DeclaredName, result.DeclaredSize, result.CloudFileID, result.CloudParentID, result.CloudUserID, result.CloudFileCategory, result.PickCode)
 	return err
 }

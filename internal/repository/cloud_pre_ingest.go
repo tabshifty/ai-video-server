@@ -43,7 +43,7 @@ func (r *CloudIngestBatchRepository) CreatePreIngest(ctx context.Context, b mode
 
 func cloudBatchVideoInput(b models.CloudIngestBatch, t models.CloudDownloadTask) CloudVideoInput {
 	in := CloudVideoInput{
-		AVScrape: b.AVScrape, Type: b.VideoType, Title: t.IngestTitle, Description: b.Description,
+		SkipMovieScrape: b.SkipMovieScrape, AVScrape: b.AVScrape, Type: b.VideoType, Title: t.IngestTitle, Description: b.Description,
 		Tags: b.Tags, Collections: b.CollectionIDs, Actors: b.ActorNames, ActorIDs: b.ActorIDs, Site: b.SiteCategory,
 	}
 	if b.TitleMode == models.CloudIngestTitleUniform {
