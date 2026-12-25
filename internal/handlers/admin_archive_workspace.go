@@ -18,7 +18,7 @@ type archiveWorkspaceService interface {
 	SaveArchiveWorkspace(context.Context, uuid.UUID, services.ArchiveWorkspaceSave) (services.ArchiveWorkspaceResponse, error)
 	SubmitArchiveWorkspace(context.Context, uuid.UUID, services.ArchiveWorkspaceSubmit) (services.ArchiveWorkspaceResponse, error)
 	GenerateArchiveWorkspaceGroups(context.Context, uuid.UUID, int64) (services.ArchiveWorkspaceResponse, error)
-	PreviewArchiveOrganization(context.Context, uuid.UUID, int64) (services.ArchiveOrganization, error)
+	PreviewArchiveOrganization(context.Context, uuid.UUID, services.ArchiveOrganizationRequest) (services.ArchiveOrganization, error)
 }
 
 func (a *API) archiveWorkspace(c *gin.Context) (archiveWorkspaceService, uuid.UUID, bool) {
@@ -62,14 +62,12 @@ func (a *API) AdminPreviewArchiveOrganization(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var in struct {
-		Version int64 `json:"version"`
-	}
+	var in services.ArchiveOrganizationRequest
 	if c.ShouldBindJSON(&in) != nil || in.Version < 1 {
 		bad(c, "草稿版本无效")
 		return
 	}
-	result, err := svc.PreviewArchiveOrganization(c.Request.Context(), id, in.Version)
+	result, err := svc.PreviewArchiveOrganization(c.Request.Context(), id, in)
 	if errors.Is(err, services.ErrArchiveWorkspaceConflict) {
 		response.Error(c, 409, "草稿或任务进度已变化，请刷新后重新分析")
 		return

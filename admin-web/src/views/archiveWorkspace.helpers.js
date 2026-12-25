@@ -143,6 +143,10 @@ export function resolveWorkspaceValues(draft, fileID, kind, byID = new Map(draft
   while (id && byID.has(id) && !seen.has(id)) { seen.add(id); const group = byID.get(id); chain.unshift(group); id = group.parent_id }
   let values = { title_mode: 'uniform', title: '', description: '', tags: [], video_type: 'short', video_collection_ids: [], image_collection_ids: [] }
   for (const group of chain) Object.assign(values, group.config)
+  if (byID.get(file?.group_id)?.separate_collections) {
+    values.shared_videos = draft.template?.video_collection_ids || []
+    values.shared_images = draft.template?.image_collection_ids || []
+  }
   if (kind === 'image') values.title_mode = 'filename'
   const config = { ...file?.config }
   if (draft.layout_version >= 2) { delete config.video_collection_ids; delete config.image_collection_ids }
@@ -167,7 +171,12 @@ export function newWorkspaceID(cryptoProvider = globalThis.crypto) {
 
 
 export function workspaceRelationsApplied(have, want) {
-  return !!have?.group_relations && ['video_collection_ids', 'image_collection_ids'].every((key) => (want[key] || []).every((id) => (have[key] || []).includes(id)))
+  if (!have?.group_relations || !['video_collection_ids', 'image_collection_ids'].every((key) => (want[key] || []).every((id) => (have[key] || []).includes(id)))) return false
+  if ((have.shared_videos?.length || have.shared_images?.length) && !want.shared_videos?.length && !want.shared_images?.length) {
+    return (want.video_collection_ids || []).every(video => (want.image_collection_ids || []).every(image =>
+      (have.shared_videos || []).includes(video) === (have.shared_images || []).includes(image)))
+  }
+  return true
 }
 
 export function workspaceGroupStatuses(data) {

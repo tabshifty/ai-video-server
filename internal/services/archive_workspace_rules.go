@@ -33,11 +33,12 @@ type ArchiveWorkspaceDirectory struct {
 
 // ArchiveWorkspaceGroup describes one node in the independently maintained import group tree.
 type ArchiveWorkspaceGroup struct {
-	ID          string                 `json:"id"`
-	ParentID    string                 `json:"parent_id"`
-	Name        string                 `json:"name"`
-	DirectoryID string                 `json:"directory_id,omitempty"`
-	Config      ArchiveWorkspaceConfig `json:"config"`
+	SeparateCollections bool                   `json:"separate_collections,omitempty"`
+	ID                  string                 `json:"id"`
+	ParentID            string                 `json:"parent_id"`
+	Name                string                 `json:"name"`
+	DirectoryID         string                 `json:"directory_id,omitempty"`
+	Config              ArchiveWorkspaceConfig `json:"config"`
 }
 
 // ArchiveWorkspaceFile holds editable metadata for a stable source-file identifier.
@@ -60,6 +61,8 @@ type ArchiveWorkspaceDraft struct {
 
 // ArchiveWorkspaceValues is the resolved, immutable configuration of a submitted file.
 type ArchiveWorkspaceValues struct {
+	SharedVideos       []uuid.UUID `json:"shared_videos,omitempty"`
+	SharedImages       []uuid.UUID `json:"shared_images,omitempty"`
 	GroupID            string      `json:"group_id,omitempty"`
 	GroupRelations     bool        `json:"group_relations,omitempty"`
 	TitleMode          string      `json:"title_mode"`
@@ -147,6 +150,14 @@ func resolveWorkspaceFileWithGroups(d ArchiveWorkspaceDraft, groups map[string]A
 		v.Title = deriveArchiveFilenameTitle(f.Name)
 	}
 	v.Title = strings.TrimSpace(v.Title)
+	if groups[f.GroupID].SeparateCollections {
+		if d.Template.VideoCollectionIDs != nil {
+			v.SharedVideos = *d.Template.VideoCollectionIDs
+		}
+		if d.Template.ImageCollectionIDs != nil {
+			v.SharedImages = *d.Template.ImageCollectionIDs
+		}
+	}
 	v.GroupID = f.GroupID
 	v.GroupRelations = d.LayoutVersion >= 2
 	return v, nil

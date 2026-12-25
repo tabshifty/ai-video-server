@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 const model = defineModel<Record<string, any>>({ required: true })
-const props = defineProps<{ root?: boolean; contentOnly?: boolean; image?: boolean; disabled?: boolean; videoOptions: any[]; imageOptions: any[]; tagOptions: string[] }>()
+const props = defineProps<{ catalog?: {id: string, name: string}[]; root?: boolean; contentOnly?: boolean; image?: boolean; disabled?: boolean; videoOptions: any[]; imageOptions: any[]; tagOptions: string[] }>()
 const emit = defineEmits(['search-video', 'search-image', 'search-tags', 'create'])
 const fields = computed(() => [
   { key: 'title_mode', label: '标题模式', empty: 'uniform', kind: 'mode' },
@@ -19,7 +19,7 @@ function toggle(field: any, override: boolean) {
 function options(kind: string, key: string) {
   const list = kind === 'video' ? props.videoOptions : props.imageOptions
   const selected = model.value[key] || []
-  return [...list, ...selected.filter((id: string) => !list.some((o: any) => o.id === id)).map((id: string) => ({ id, name: id }))]
+  return [...list, ...selected.filter((id: string) => !list.some((o: any) => o.id === id)).map((id: string) => ({ id, name: props.catalog?.find(o => o.id === id)?.name || id }))]
 }
 </script>
 

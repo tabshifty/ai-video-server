@@ -3,6 +3,7 @@ package services
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -209,7 +210,20 @@ func workspaceContainsIDs(have, want []uuid.UUID) bool {
 }
 
 func workspaceRelationsApplied(have, want ArchiveWorkspaceValues) bool {
-	return have.GroupRelations && workspaceContainsIDs(have.VideoCollectionIDs, want.VideoCollectionIDs) && workspaceContainsIDs(have.ImageCollectionIDs, want.ImageCollectionIDs)
+	if !have.GroupRelations || !workspaceContainsIDs(have.VideoCollectionIDs, want.VideoCollectionIDs) || !workspaceContainsIDs(have.ImageCollectionIDs, want.ImageCollectionIDs) {
+		return false
+	}
+	// 上传模板不可变。从分开配对的组转入普通组时，可能还缺少跨类型配对。
+	if len(have.SharedVideos)+len(have.SharedImages) > 0 && len(want.SharedVideos)+len(want.SharedImages) == 0 {
+		for _, video := range want.VideoCollectionIDs {
+			for _, image := range want.ImageCollectionIDs {
+				if slices.Contains(have.SharedVideos, video) != slices.Contains(have.SharedImages, image) {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 func validateWorkspaceImportTarget(d ArchiveWorkspaceDraft, f models.ArchiveImportFileListItem, v ArchiveWorkspaceValues) error {

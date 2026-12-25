@@ -268,8 +268,8 @@ export const getAdminArchiveWorkspace = (id) => request.get(`/admin/archive-impo
 export const saveAdminArchiveWorkspace = (id, payload) => request.put(`/admin/archive-import/batches/${id}/workspace`, payload)
 export const submitAdminArchiveWorkspace = (id, payload) => request.post(`/admin/archive-import/batches/${id}/workspace/submit`, payload)
 export const generateAdminArchiveWorkspaceGroups = (id, payload) => request.post(`/admin/archive-import/batches/${id}/workspace/generate-groups`, payload)
-export const previewAdminArchiveOrganization = (id, version, signal) =>
-  request.post(`/admin/archive-import/batches/${id}/workspace/organize`, { version }, { signal, timeout: 55000 })
+export const previewAdminArchiveOrganization = (id, version, signal, options = {}) =>
+  request.post(`/admin/archive-import/batches/${id}/workspace/organize`, { ...options, version }, { signal, timeout: 55000 })
 
 export const getVideoRotation = (id) => request.get(`/admin/videos/${id}/rotation`)
 export const previewVideoRotation = (id, mode) => request.post(`/admin/videos/${id}/rotation/preview`, { mode }, { timeout: 45000 })

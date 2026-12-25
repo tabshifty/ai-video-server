@@ -15,6 +15,10 @@ import (
 
 var ErrCollectionsOnlyForShort = errors.New("collections only support short videos")
 
+type collectionWriter interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
 func normalizeCollectionName(raw string) string {
 	return strings.ToLower(strings.Join(strings.Fields(strings.TrimSpace(raw)), " "))
 }
@@ -91,12 +95,17 @@ func (r *VideoRepository) ListCollections(ctx context.Context, q string, active 
 }
 
 func (r *VideoRepository) CreateCollection(ctx context.Context, input models.AdminCollectionInput) (models.AdminCollection, error) {
+	return CreateCollectionWith(ctx, r.pool, input)
+}
+
+// CreateCollectionWith lets a workspace save use the same creation rules within its transaction.
+func CreateCollectionWith(ctx context.Context, db collectionWriter, input models.AdminCollectionInput) (models.AdminCollection, error) {
 	input, err := normalizeCollectionInput(input)
 	if err != nil {
 		return models.AdminCollection{}, err
 	}
 
-	row := r.pool.QueryRow(ctx, `
+	row := db.QueryRow(ctx, `
 INSERT INTO collections (
   id, name, normalized_name, description, cover_url, sort_order, active
 )

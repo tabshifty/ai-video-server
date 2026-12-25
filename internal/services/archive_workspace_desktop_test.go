@@ -100,6 +100,7 @@ func TestWorkspaceDesktopAppendTargets(t *testing.T) {
 		have, want ArchiveWorkspaceValues
 		applied    bool
 	}{
+		{"改为普通分组需补齐跨类型配对", ArchiveWorkspaceValues{GroupRelations: true, VideoCollectionIDs: []uuid.UUID{a}, ImageCollectionIDs: []uuid.UUID{b}, SharedVideos: []uuid.UUID{a}}, ArchiveWorkspaceValues{VideoCollectionIDs: []uuid.UUID{a}, ImageCollectionIDs: []uuid.UUID{b}}, false},
 		{"旧任务必须补配对", ArchiveWorkspaceValues{VideoCollectionIDs: []uuid.UUID{a}}, ArchiveWorkspaceValues{VideoCollectionIDs: []uuid.UUID{a}}, false},
 		{"新增合集需补关系", ArchiveWorkspaceValues{GroupRelations: true, VideoCollectionIDs: []uuid.UUID{a}}, ArchiveWorkspaceValues{VideoCollectionIDs: []uuid.UUID{a, b}}, false},
 		{"取消选择不撤销关系", ArchiveWorkspaceValues{GroupRelations: true, VideoCollectionIDs: []uuid.UUID{a, b}}, ArchiveWorkspaceValues{VideoCollectionIDs: []uuid.UUID{a}}, true},
