@@ -3,9 +3,9 @@
 ## Scope
 - 本文件适用于 `android-tv-app/` 整个独立 Android TV 工程。
 
-## Commands
-- 构建：`cd android-tv-app && ./gradlew :tv-app:assembleDebug`
-- 单测：`cd android-tv-app && ./gradlew :tv-app:testDebugUnitTest`
+## 验证与打包
+- TV 安装包由用户自行构建和发布。除非用户另有明确要求，日常开发、验证和推送部署均跳过 TV APK 构建、签名、上传及发布。
+- TV 单测可运行 `cd android-tv-app && ./gradlew :tv-app:testDebugUnitTest`。
 
 ## 版本管理
 - 版本文件：`tv-app/build.gradle.kts`。
