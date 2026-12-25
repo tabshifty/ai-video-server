@@ -1,3 +1,21 @@
+export function joinedAVCollectionIDs(options) {
+  return (options || []).filter(option => option.joined).map(option => option.id)
+}
+
+// 仅提交当前编辑改动的关系，保留打开抽屉后从合集管理页添加的其他关联。
+export function avCollectionChanges(options, selectedIDs) {
+  if (!Array.isArray(options) || !Array.isArray(selectedIDs)) return
+  const selected = new Set(selectedIDs)
+  const add = []
+  const remove = []
+  for (const { id, joined } of options) {
+    if (selected.has(id) === joined) continue
+    if (joined) remove.push(id)
+    else add.push(id)
+  }
+  if (add.length || remove.length) return { add, remove }
+}
+
 export function getVideoStatusMeta(status) {
   const normalized = String(status || '').trim().toLowerCase()
   const map = {

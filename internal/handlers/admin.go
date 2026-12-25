@@ -343,6 +343,8 @@ func (a *API) AdminUpdateVideo(c *gin.Context) {
 		ImageCollectionID *string        `json:"image_collection_id"`
 		Status            string         `json:"status"`
 		Metadata          map[string]any `json:"metadata"`
+
+		AVCollectionChanges *models.AVCollectionChanges `json:"av_collection_changes"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		bad(c, "invalid payload")
@@ -386,6 +388,10 @@ func (a *API) AdminUpdateVideo(c *gin.Context) {
 
 	updateActors := req.ActorIDs != nil || req.ActorNames != nil
 	updateCollections := req.CollectionIDs != nil
+	if req.AVCollectionChanges != nil && (video.Type != "av" || updateCollections) {
+		bad(c, "AV 合集仅支持单个 AV 视频编辑，不能与短视频合集同时修改")
+		return
+	}
 	updateImageCollection := req.ImageCollectionID != nil
 	var actorIDs []uuid.UUID
 	var actorNames []string
@@ -429,7 +435,7 @@ func (a *API) AdminUpdateVideo(c *gin.Context) {
 	if typeChanged && autoScrape {
 		statusForAdminUpdate = ""
 	}
-	if err := a.repo.AdminUpdateVideo(c.Request.Context(), videoID, req.Title, req.Description, req.Thumbnail, req.Tags, req.Metadata, targetType, actorIDs, actorNames, updateActors, collectionIDs, updateCollections, imageCollectionID, updateImageCollection, statusForAdminUpdate); err != nil {
+	if err := a.repo.AdminUpdateVideo(c.Request.Context(), videoID, req.Title, req.Description, req.Thumbnail, req.Tags, req.Metadata, targetType, actorIDs, actorNames, updateActors, collectionIDs, updateCollections, imageCollectionID, updateImageCollection, statusForAdminUpdate, req.AVCollectionChanges); err != nil {
 		if errors.Is(err, repository.ErrCollectionsOnlyForShort) {
 			bad(c, "仅短视频支持合集")
 			return

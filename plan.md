@@ -1,5 +1,18 @@
 # plan.md
 
+## 2026-12-25 09:29 +0800 完成单个 AV 视频的合集选择
+- `VideoList.vue` 与 `videoList.helpers.js` 支持回显、搜索、多选、清空和关闭提醒。单片编辑接口与仓储按变更更新合集，校验类型和冲突，维持封面规则。仅提交上述前后端实现、相关模型与测试、`CONTEXT.md` 和 `plan.md`，未纳入原有 `docs/examples/`。
+- 隔离 PostgreSQL 16 上 `go test -p 1 ./... -count=1` 各包通过，单片编辑和 TV 合集定向复验、`go vet ./...`、管理端 1093 项测试和生产构建通过。构建仍提示已有大分块。Chrome 使用模拟接口验证停用回显、检索多选、关闭提醒、保存重开及清空请求。未部署。
+
+## 2026-12-25 09:24 +0800 验证单片 AV 合集功能缺口
+- 新增 `internal/handlers/av_collection_test.go` 单片读写用例与 `admin-web/src/views/videoList.helpers.spec.js` 勾选差异用例。旧接口未返回可选及已加入合集，前端缺少回显与增删计算，两项均按预期失败。
+- 待实现详情选项、事务内更新和基本信息多选框，再复验。
+
+## 2026-12-25 09:23 +0800 支持管理端单个 AV 视频选择合集
+- 在视频管理的基本信息页加入可搜索的 AV 合集多选，回显已有关系和停用状态，支持清空并纳入未保存提醒。保持短视频合集、批量编辑和共享资料独立。
+- 修改 `admin-web/src/views/VideoList.vue` 及辅助函数、测试，扩展 `internal/handlers`、`internal/models`、`internal/repository` 的单片详情与保存。在同一事务按变更增删关联，移出指定封面时恢复自动封面，更新 `CONTEXT.md`。
+- 待用隔离 PostgreSQL 验证读写、回滚、并发变更保留及类型隔离，运行管理端测试、构建与 Go 验证。
+
 ## 2026-12-25 09:18 +0800 完成 TV 18+ 欧美列表及合集片名修复
 - `internal/repository/tv_av.go` 将欧美片名与编号分开，缺少共享片名时回退原视频标题，两者均不可用时显示「未知片名」。搜索兼容片名、原番号和平台编号。仅提交该文件、`internal/repository/tv_av_test.go`、`CONTEXT.md` 和 `plan.md`，保留原有未跟踪目录 `docs/examples/`。
 - 隔离 PostgreSQL 16 的 TV 片库和合集测试、`go test ./... -count=1` 与 `go vet ./...` 均通过。未修改客户端，未部署。

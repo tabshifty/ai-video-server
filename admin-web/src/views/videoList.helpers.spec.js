@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import {
+  avCollectionChanges,
+  joinedAVCollectionIDs,
   buildAVManualScrapeRoute,
   buildMovieManualScrapeRoute,
   buildStuckScrapeRoute,
@@ -23,6 +25,15 @@ import {
 } from './videoList.helpers'
 
 describe('videoList helpers', () => {
+  it('回显 AV 合集，只提交变更并允许全部移出', () => {
+    const options = [{ id: 'a', joined: true, active: false }, { id: 'b', joined: false }, { id: 'c', joined: true }]
+    expect(joinedAVCollectionIDs(options)).toEqual(['a', 'c'])
+    expect(avCollectionChanges(options, ['c', 'a'])).toBeUndefined()
+    expect(avCollectionChanges(options, ['c', 'b'])).toEqual({ add: ['b'], remove: ['a'] })
+    expect(avCollectionChanges(options, [])).toEqual({ add: [], remove: ['a', 'c'] })
+    expect(avCollectionChanges(undefined, [])).toBeUndefined()
+  })
+
   it('只创建 API 已支持的内置视频视图且不共享列引用', () => {
     const columns = ['title', 'thumbnail', 'status', 'operations']
     const views = createVideoBuiltInViews(columns)

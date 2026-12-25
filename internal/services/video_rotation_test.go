@@ -75,7 +75,7 @@ func TestVideoRotationIntegration(t *testing.T) {
 	}
 
 	// Ordinary detail saves must still work before any rotation has occurred.
-	if err = repo.AdminUpdateVideo(ctx, id, "普通视频", "", thumb, nil, map[string]any{"playback_path": src}, "", nil, nil, false, nil, false, nil, false, ""); err != nil {
+	if err = repo.AdminUpdateVideo(ctx, id, "普通视频", "", thumb, nil, map[string]any{"playback_path": src}, "", nil, nil, false, nil, false, nil, false, "", nil); err != nil {
 		t.Fatal("ordinary detail save", err)
 	}
 	plan, err := svc.Preview(ctx, id, "auto")
@@ -141,10 +141,10 @@ func TestVideoRotationIntegration(t *testing.T) {
 		t.Fatal("stale playback metadata")
 	}
 
-	if err = repo.AdminUpdateVideo(ctx, id, "过期详情", "", thumb, nil, map[string]any{}, "", nil, nil, false, nil, false, nil, false, ""); err == nil {
+	if err = repo.AdminUpdateVideo(ctx, id, "过期详情", "", thumb, nil, map[string]any{}, "", nil, nil, false, nil, false, nil, false, "", nil); err == nil {
 		t.Fatal("stale details overwrote rotated file")
 	}
-	if err = repo.AdminUpdateVideo(ctx, id, "新详情", "", v.ThumbnailPath, nil, metadata, "", nil, nil, false, nil, false, nil, false, ""); err != nil {
+	if err = repo.AdminUpdateVideo(ctx, id, "新详情", "", v.ThumbnailPath, nil, metadata, "", nil, nil, false, nil, false, nil, false, "", nil); err != nil {
 		t.Fatal("current detail save", err)
 	}
 	if err = svc.Process(ctx, job.ID); err != nil {

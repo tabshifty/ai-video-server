@@ -53,6 +53,8 @@ import {
   uploadAdminVideoSubtitle
 } from '../api/admin'
 import {
+  avCollectionChanges,
+  joinedAVCollectionIDs,
   buildAVManualScrapeRoute,
   buildMovieManualScrapeRoute,
   canPreviewVideoStatus,
@@ -426,6 +428,7 @@ function serializeDetailState() {
     tags: [...(detail.value.tags || [])].sort(),
     actor_tokens: [...(detail.value.actor_tokens || [])].sort(),
     collection_ids: [...(detail.value.collection_ids || [])].sort(),
+    av_collection_ids: [...(detail.value.av_collection_ids || [])].sort(),
     image_collection_id: detail.value.image_collection_id || '',
     status: detail.value.status || '',
     target_type: detail.value.target_type || '',
@@ -991,6 +994,7 @@ async function showDetail(row) {
   detailTab.value = 'basic'
   detail.value.actor_tokens = (detail.value.actors || []).map((actor) => actor.id)
   detail.value.collection_ids = (detail.value.collections || []).map((collection) => collection.id)
+  detail.value.av_collection_ids = joinedAVCollectionIDs(data.av_collection_options)
   detail.value.image_collection_id = detail.value.image_collection?.id || ''
   detail.value.target_type = ''
   detail.value.auto_scrape = true
@@ -1522,6 +1526,10 @@ async function saveDetail() {
     Object.assign(payload, { actor_ids: actorIDs, actor_names: actorNames })
   }
   let enqueueAutoScrape = false
+  if (video.type === 'av') {
+    const changes = avCollectionChanges(video.av_collection_options, video.av_collection_ids)
+    if (changes) payload.av_collection_changes = changes
+  }
   if (detail.value.type === 'short') {
     payload.collection_ids = normalizeCollectionSelection(detail.value.collection_ids)
     const targetType = normalizeVideoType(detail.value.target_type)
@@ -1539,6 +1547,9 @@ async function saveDetail() {
   savingDetail.value = true
   try {
     await updateAdminVideo(video.id, payload)
+  } catch (error) {
+    if (detail.value === video) ElMessage.error(error?.message || '保存视频信息失败')
+    return
   } finally {
     savingDetail.value = false
   }
@@ -2225,6 +2236,25 @@ onBeforeUnmount(() => {
             style="width: 100%"
           >
             <el-option v-for="actor in actorOptions" :key="actor.value" :label="actor.label" :value="actor.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="detail.type === 'av' && detail.av_collection_options" label="AV 合集">
+          <el-select
+            v-model="detail.av_collection_ids"
+            multiple
+            filterable
+            clearable
+            :disabled="savingDetail"
+            placeholder="搜索并选择合集，可多选"
+            no-data-text="暂无合集，请先在 AV 合集管理中创建"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="collection in detail.av_collection_options"
+              :key="collection.id"
+              :label="collection.active ? collection.title : collection.title + '（已停用）'"
+              :value="collection.id"
+            />
           </el-select>
         </el-form-item>
         <el-form-item label="图片图集">

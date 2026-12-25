@@ -276,6 +276,12 @@ WHERE id=$1
 		return models.AdminVideoDetail{}, fmt.Errorf("admin video collections: %w", err)
 	}
 	out.Collections = collections
+	if out.Type == "av" {
+		out.AVOptions, err = r.avCollectionOptions(ctx, videoID)
+		if err != nil {
+			return models.AdminVideoDetail{}, fmt.Errorf("读取 AV 合集失败: %w", err)
+		}
+	}
 	if out.ImageCollectionID != nil {
 		row := r.pool.QueryRow(ctx, `
 SELECT id, name, COALESCE(description,''), COALESCE(cover_url,''), COALESCE(cover_image_id::text,''), sort_order, active, created_at, updated_at
@@ -293,7 +299,7 @@ WHERE id=$1
 	return out, nil
 }
 
-func (r *VideoRepository) AdminUpdateVideo(ctx context.Context, videoID uuid.UUID, title, description, thumbnail string, tags []string, metadata map[string]any, targetType string, actorIDs []uuid.UUID, actorNames []string, updateActors bool, collectionIDs []uuid.UUID, updateCollections bool, imageCollectionID *uuid.UUID, updateImageCollection bool, requestedStatus string) error {
+func (r *VideoRepository) AdminUpdateVideo(ctx context.Context, videoID uuid.UUID, title, description, thumbnail string, tags []string, metadata map[string]any, targetType string, actorIDs []uuid.UUID, actorNames []string, updateActors bool, collectionIDs []uuid.UUID, updateCollections bool, imageCollectionID *uuid.UUID, updateImageCollection bool, requestedStatus string, avChanges *models.AVCollectionChanges) error {
 	if updateImageCollection {
 		rawIDs := make([]uuid.UUID, 0, 1)
 		if imageCollectionID != nil {
@@ -311,6 +317,11 @@ func (r *VideoRepository) AdminUpdateVideo(ctx context.Context, videoID uuid.UUI
 	}
 	defer tx.Rollback(ctx)
 
+	if avChanges != nil {
+		if err := lockAVCollectionChanges(ctx, tx, *avChanges); err != nil {
+			return err
+		}
+	}
 	video, err := lockVideoForAdminUpdate(ctx, tx, videoID)
 	if err != nil {
 		return err
@@ -347,6 +358,9 @@ func (r *VideoRepository) AdminUpdateVideo(ctx context.Context, videoID uuid.UUI
 	nextType := strings.ToLower(strings.TrimSpace(targetType))
 	if nextType == "" {
 		nextType = video.Type
+	}
+	if avChanges != nil && (video.Type != "av" || nextType != "av") {
+		return errors.New("仅 AV 视频可编辑 AV 合集")
 	}
 	if nextType != video.Type && nextType != "movie" && nextType != "av" {
 		var cloudOnly bool
@@ -408,6 +422,11 @@ func (r *VideoRepository) AdminUpdateVideo(ctx context.Context, videoID uuid.UUI
 	if requestedStatus != "" {
 		if _, err := tx.Exec(ctx, `UPDATE videos SET status=$2, pending_delete_at=NULL, updated_at=NOW() WHERE id=$1`, videoID, requestedStatus); err != nil {
 			return fmt.Errorf("admin update video status: %w", err)
+		}
+	}
+	if avChanges != nil {
+		if err := applyAVCollectionChanges(ctx, tx, videoID, *avChanges); err != nil {
+			return fmt.Errorf("更新 AV 合集失败: %w", err)
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {

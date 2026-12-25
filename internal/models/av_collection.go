@@ -2,6 +2,19 @@ package models
 
 import "github.com/google/uuid"
 
+// AVCollectionOption 仅供单片编辑使用，不加载海报和成员统计。
+type AVCollectionOption struct {
+	ID     uuid.UUID `json:"id"`
+	Title  string    `json:"title"`
+	Active bool      `json:"active"`
+	Joined bool      `json:"joined"`
+}
+
+type AVCollectionChanges struct {
+	Add    []uuid.UUID `json:"add"`
+	Remove []uuid.UUID `json:"remove"`
+}
+
 // AVCollectionInput 使用空封面操作保留当前封面。
 type AVCollectionInput struct {
 	Title        string     `json:"title"`

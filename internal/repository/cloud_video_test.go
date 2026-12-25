@@ -303,7 +303,7 @@ func TestCloudPreIngestLifecycle(t *testing.T) {
 	if e := videos.AdminUpdateVideoStatus(ctx, id, "ready"); e == nil {
 		t.Fatal("允许提前发布")
 	}
-	check(videos.AdminUpdateVideo(ctx, id, "修改后", "简介", "", []string{"编辑后"}, nil, "", nil, nil, false, nil, false, nil, false, ""))
+	check(videos.AdminUpdateVideo(ctx, id, "修改后", "简介", "", []string{"编辑后"}, nil, "", nil, nil, false, nil, false, nil, false, "", nil))
 	f := cloud.DriveFile{Account: "123", ID: "500", Pick: "pick", Name: "视频.mp4", Duration: 123}
 	if _, e := videos.BindPreIngest(ctx, uuid.New(), task.ID, f); e == nil {
 		t.Fatal("进行中允许手动抢占")

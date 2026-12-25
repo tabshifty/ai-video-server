@@ -75,6 +75,7 @@ type AdminVideoDetail struct {
 	Tags               []string               `json:"tags"`
 	Actors             []AdminVideoActor      `json:"actors"`
 	Collections        []AdminVideoCollection `json:"collections"`
+	AVOptions          []AVCollectionOption   `json:"av_collection_options"`
 	ImageCollection    *AdminImageCollection  `json:"image_collection,omitempty"`
 	CreatedAt          time.Time              `json:"created_at"`
 	UpdatedAt          time.Time              `json:"updated_at"`
