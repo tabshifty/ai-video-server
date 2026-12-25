@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyArchiveProgress, archiveExtractMetrics, descendantIDs, selectedWorkspaceFiles, importableWorkspaceFiles, resolveWorkspaceValues, summarizeWorkspaceImport, newWorkspaceID, directoryBreadcrumbs, workspaceTree, flattenWorkspaceTree, workspaceGroupStatuses } from './archiveWorkspace.helpers'
+import { organizationSelection, sameOrganizationSnapshot, applyArchiveProgress, archiveExtractMetrics, descendantIDs, selectedWorkspaceFiles, importableWorkspaceFiles, resolveWorkspaceValues, summarizeWorkspaceImport, newWorkspaceID, directoryBreadcrumbs, workspaceTree, flattenWorkspaceTree, workspaceGroupStatuses } from './archiveWorkspace.helpers'
 
 const draft = {
   directories: [{ id: 'a', parent_id: '', name: '甲' }, { id: 'b', parent_id: 'a', name: '乙' }],
@@ -135,5 +135,27 @@ describe('工作台增量进度', () => {
     expect(archiveExtractMetrics({ done_bytes: 1000 }, 1000).percent).toBeNull()
     const metrics = archiveExtractMetrics({ done_bytes: 10485760, total_bytes: 31457280, started_at: '2026-01-01T00:00:00Z' }, Date.parse('2026-01-01T00:00:10Z'))
     expect(metrics).toMatchObject({ percent: 33, speed: '1.0 MiB/s', remaining: '20 秒' })
+  })
+})
+
+describe('智能整理预览', () => {
+  const plan = {
+    version: 7, revision: 13, attempt: '本轮',
+    items: [
+      { id: 'a', action: 'merge', groups: ['a','b','c'], videos: 2, images: 1 },
+      { id: 'd', action: 'review', groups: ['d','e'], videos: 0, images: 3, advice: { action: '合并' } },
+      { id: 'f', action: 'keep', groups: ['f'], videos: 1, images: 0 }
+    ]
+  }
+  it('只提交明确勾选且规则允许的建议，模型不能放开保护', () => {
+    expect(organizationSelection(plan, ['a','a','d','f','不存在'])).toEqual({ ids: ['a'], reduction: 2, files: 3 })
+    expect(organizationSelection(plan, [])).toEqual({ ids: [], reduction: 0, files: 0 })
+  })
+  it('任何版本、进度和解压尝试变化都会阻止应用和撤销', () => {
+    expect(sameOrganizationSnapshot(plan, { ...plan })).toBe(true)
+    for (const change of [{version:8},{revision:14},{attempt:'其他'}]) {
+      expect(sameOrganizationSnapshot(plan, {...plan,...change})).toBe(false)
+    }
+    expect(sameOrganizationSnapshot(null, plan)).toBe(false)
   })
 })

@@ -37,8 +37,10 @@ type ArchiveWorkspaceJob struct {
 
 // ArchiveWorkspaceSave carries the draft version used for optimistic concurrency control.
 type ArchiveWorkspaceSave struct {
-	Version int64                 `json:"version"`
-	Draft   ArchiveWorkspaceDraft `json:"draft"`
+	Version  int64                 `json:"version"`
+	Draft    ArchiveWorkspaceDraft `json:"draft"`
+	Cursor   *ArchiveCursor        `json:"cursor,omitempty"`
+	MergeIDs []string              `json:"merge_ids,omitempty"`
 }
 
 // ArchiveWorkspaceSubmit captures an explicit selection from a saved draft.
@@ -260,13 +262,32 @@ func (s *ArchiveImportService) SaveArchiveWorkspace(ctx context.Context, id uuid
 	if err = lockWorkspaceFiles(ctx, tx, id); err != nil {
 		return ArchiveWorkspaceResponse{}, err
 	}
-	files, err := s.ListFiles(ctx, id)
+	store := ArchiveImportService{db: tx}
+	if in.MergeIDs != nil && in.Cursor == nil {
+		return ArchiveWorkspaceResponse{}, ErrArchiveWorkspaceConflict
+	}
+	if in.Cursor != nil {
+		cursor, e := store.archiveCursor(ctx, id)
+		if e != nil {
+			return ArchiveWorkspaceResponse{}, e
+		}
+		if *in.Cursor != cursor {
+			return ArchiveWorkspaceResponse{}, ErrArchiveWorkspaceConflict
+		}
+	}
+	files, err := store.ListFiles(ctx, id)
 	if err != nil {
 		return ArchiveWorkspaceResponse{}, err
 	}
 	active, err := workspaceActiveJobs(ctx, tx, id)
 	if err != nil {
 		return ArchiveWorkspaceResponse{}, err
+	}
+	if in.MergeIDs != nil {
+		in.Draft, err = mergeOrganizeItems(old, organizeItems(old, files, active), in.MergeIDs)
+		if err != nil {
+			return ArchiveWorkspaceResponse{}, err
+		}
 	}
 	normalizeWorkspaceNames(&in.Draft)
 	if err = validateWorkspace(in.Draft, old, files, active); err != nil {

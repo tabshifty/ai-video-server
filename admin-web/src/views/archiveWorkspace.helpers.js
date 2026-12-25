@@ -222,3 +222,20 @@ export function archiveExtractMetrics(progress, now = Date.now()) {
     remaining: !seconds ? '' : seconds < 60 ? seconds + ' 秒' : Math.ceil(seconds / 60) + ' 分钟'
   }
 }
+
+export function sameOrganizationSnapshot(a, b) {
+  return !!a && !!b && a.version === b.version && a.revision === b.revision && a.attempt === b.attempt
+}
+
+export function organizationSelection(plan, selected) {
+  const checked = new Set(selected)
+  const ids = []
+  let reduction = 0, files = 0
+  for (const item of plan?.items || []) {
+    if (item.action !== 'merge' || !checked.has(item.id)) continue
+    ids.push(item.id)
+    reduction += item.groups.length - 1
+    files += item.videos + item.images
+  }
+  return { ids, reduction, files }
+}

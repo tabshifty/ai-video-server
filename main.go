@@ -275,6 +275,7 @@ func runServer(cfg config.Config, pool *pgxpool.Pool, repo *repository.VideoRepo
 	imageSvc := services.NewImageService(repo, cfg.UploadTempDir, cfg.StorageRoot, logger)
 	subtitleSvc := services.NewSubtitleService(repo, cfg.StorageRoot, logger)
 	archiveImportSvc := services.NewArchiveImportService(pool, uploadSvc, imageSvc, repo, archiveImportQueueAdapter{enqueuer: enqueuer}, cfg.StorageRoot, cfg.UploadTempDir, logger)
+	archiveImportSvc.SetArchiveOllamaPort(cfg.ArchiveOllamaPort)
 	hermesForumRepo := repository.NewHermesForumRepository(repo)
 	hermesForumSvc := services.NewHermesForumService(hermesForumRepo)
 	telegramTasks := queue.NewTelegramTaskEnqueuer(cfg.RedisAddr, cfg.RedisPassword, cfg.TelegramRealtimeQueue, cfg.TelegramBackfillQueue, cfg.TelegramControlQueue)
