@@ -380,6 +380,7 @@ func (a *API) Register(r *gin.Engine) {
 			admin.PUT("/archive-import/batches/:id/workspace", a.AdminSaveArchiveWorkspace)
 			admin.POST("/archive-import/batches/:id/workspace/submit", a.AdminSubmitArchiveWorkspace)
 			admin.POST("/archive-import/batches/:id/workspace/generate-groups", a.AdminGenerateArchiveWorkspaceGroups)
+			admin.POST("/archive-import/batches/:id/workspace/organize", a.AdminPreviewArchiveOrganization)
 			admin.GET("/archive-import/batches", a.AdminArchiveImportBatches)
 			admin.POST("/archive-import/upload", a.AdminUploadArchiveImport)
 			admin.GET("/archive-import/batches/:id", a.AdminArchiveImportBatchDetail)

@@ -37,6 +37,10 @@ func (s *workspaceHandlerStub) GenerateArchiveWorkspaceGroups(_ context.Context,
 	s.version = v
 	return services.ArchiveWorkspaceResponse{Version: v + 1}, s.err
 }
+func (s *workspaceHandlerStub) PreviewArchiveOrganization(_ context.Context, _ uuid.UUID, v int64) (services.ArchiveOrganization, error) {
+	s.version = v
+	return services.ArchiveOrganization{Version: v}, s.err
+}
 func (s *workspaceHandlerStub) AcquireLegacyWorkspaceGuard(_ context.Context, kind string, _ uuid.UUID) (func(), error) {
 	s.guardKind = kind
 	return func() { s.released = true }, s.guardErr
@@ -49,6 +53,9 @@ func TestArchiveWorkspaceHandlerConflictAndVersion(t *testing.T) {
 		want                     int
 	}{
 		{name: "加载工作区", method: "GET", path: "/workspace", want: 0},
+		{name: "预览分组", method: "POST", path: "/workspace/organize", body: `{"version":7}`, want: 0},
+		{name: "预览缺少版本", method: "POST", path: "/workspace/organize", body: `{}`, want: 1},
+		{name: "过期预览", method: "POST", path: "/workspace/organize", body: `{"version":3}`, err: services.ErrArchiveWorkspaceConflict, want: 409},
 		{name: "保存版本", method: "PUT", path: "/workspace", body: `{"version":7,"draft":{"directories":[],"groups":[],"files":{}}}`, want: 0},
 		{name: "冲突保留版本", method: "PUT", path: "/workspace", body: `{"version":6}`, err: services.ErrArchiveWorkspaceConflict, want: 409},
 		{name: "后台提交失败", method: "POST", path: "/submit", body: `{"version":7,"file_ids":[]}`, err: errors.New("入库队列不可用"), want: 1071},
@@ -59,6 +66,7 @@ func TestArchiveWorkspaceHandlerConflictAndVersion(t *testing.T) {
 			r := gin.New()
 			r.GET("/:id/workspace", a.AdminArchiveWorkspace)
 			r.PUT("/:id/workspace", a.AdminSaveArchiveWorkspace)
+			r.POST("/:id/workspace/organize", a.AdminPreviewArchiveOrganization)
 			r.POST("/:id/submit", a.AdminSubmitArchiveWorkspace)
 			req := httptest.NewRequest(tc.method, "/"+uuid.NewString()+tc.path, strings.NewReader(tc.body))
 			req.Header.Set("Content-Type", "application/json")
@@ -73,7 +81,7 @@ func TestArchiveWorkspaceHandlerConflictAndVersion(t *testing.T) {
 			if got.Code != tc.want {
 				t.Fatalf("响应 %s", w.Body.String())
 			}
-			if tc.method == "PUT" && tc.want == 0 && stub.version != 7 {
+			if (tc.method == "PUT" || tc.path == "/workspace/organize") && tc.want == 0 && stub.version != 7 {
 				t.Fatal("未传递版本")
 			}
 		})

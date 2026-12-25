@@ -2,11 +2,12 @@
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, toRaw, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Back, Refresh, Folder, Document, Plus, Delete, UploadFilled, MoreFilled } from '@element-plus/icons-vue'
+import { Back, Refresh, Folder, Document, Plus, Delete, UploadFilled, MoreFilled, MagicStick } from '@element-plus/icons-vue'
 import ArchiveViewport from '../components/ArchiveViewport.vue'
+import ArchiveOrganization from '../components/ArchiveOrganization.vue'
 import ArchiveWorkspaceConfig from '../components/ArchiveWorkspaceConfig.vue'
-import { getAdminArchiveProgress, cancelAdminArchiveExtract, getAdminArchiveWorkspace, saveAdminArchiveWorkspace, submitAdminArchiveWorkspace, generateAdminArchiveWorkspaceGroups, retryAdminArchiveImportExtract, getAdminCollections, getAdminImageCollections, createAdminCollection, createAdminImageCollection, getAdminVideoTags, getAdminPopularVideoTags } from '../api/admin'
-import { applyArchiveProgress, archiveExtractMetrics, cloneWorkspace, descendantIDs, workspaceTree, directoryBreadcrumbs, selectedWorkspaceFiles, summarizeWorkspaceImport, resolveWorkspaceValues, fileTitle, newWorkspaceID, workspaceGroupStatuses, workspaceJobIndex, flattenWorkspaceTree } from './archiveWorkspace.helpers'
+import { getAdminArchiveProgress, cancelAdminArchiveExtract, getAdminArchiveWorkspace, saveAdminArchiveWorkspace, submitAdminArchiveWorkspace, generateAdminArchiveWorkspaceGroups, previewAdminArchiveOrganization, retryAdminArchiveImportExtract, getAdminCollections, getAdminImageCollections, createAdminCollection, createAdminImageCollection, getAdminVideoTags, getAdminPopularVideoTags } from '../api/admin'
+import { organizationSelection, sameOrganizationSnapshot, applyArchiveProgress, archiveExtractMetrics, cloneWorkspace, descendantIDs, workspaceTree, directoryBreadcrumbs, selectedWorkspaceFiles, summarizeWorkspaceImport, resolveWorkspaceValues, fileTitle, newWorkspaceID, workspaceGroupStatuses, workspaceJobIndex, flattenWorkspaceTree } from './archiveWorkspace.helpers'
 
 const route = useRoute(), router = useRouter(), batchID = String(route.params.id)
 const data = shallowRef<any>(null), draft = ref<any>(null), batch = shallowRef<any>(null)
@@ -16,6 +17,10 @@ const directoryTreeVisible = ref(false)
 const groupView = ref<'desktop' | 'members'>('desktop'), memberSelection = ref<string[]>([])
 const groupMenu = reactive({ open: false, id: '', x: 0, y: 0 })
 const operation = ref(''), busy = computed(() => !!operation.value)
+const organization = shallowRef<any>(null)
+const lastOrganization = shallowRef<any>(null)
+const canUndoOrganization = computed(() => !dirty.value && !conflict.value && sameOrganizationSnapshot(lastOrganization.value, data.value))
+let analysis: AbortController | undefined
 const bulkConfig = ref<Record<string, any>>({})
 const search = ref(''), cut = ref<{ ids: string[]; dirs: string[] } | null>(null), targetGroup = ref('')
 const newDirectory = reactive({ open: false, name: '' })
@@ -120,6 +125,7 @@ function applyResponse(result: any, replaceDraft = true) {
   if (replaceDraft) draft.value = result.draft
 }
 function clearWorkspace() {
+  lastOrganization.value = null
   draft.value = null
   collapsed.clear()
   data.value = null; selection.clear(); currentDirectory.value = ''; currentGroup.value = ''; editor.value = 'group'; fileID.value = ''
@@ -163,6 +169,7 @@ async function load(initial = false) {
   }
 }
 function markDirty() {
+  lastOrganization.value = null
   editSerial++; dirty.value = true
   clearTimeout(timer); timer = setTimeout(() => { void save() }, 600)
 }
@@ -320,6 +327,72 @@ async function deleteGroup(id = currentGroup.value) {
   if (targetGroup.value === id) targetGroup.value = ''
   if (currentGroup.value === id) { currentGroup.value = ''; groupView.value = 'desktop'; editor.value = 'group' }
 }
+function closeOrganization() {
+  analysis?.abort()
+  analysis = undefined
+  organization.value = null
+  ++requestEpoch
+  operation.value = ''
+}
+async function previewOrganization() {
+  if (busy.value || dirty.value || saving.value || conflict.value) return
+  contextMenu.open = false
+  groupMenu.open = false
+  operation.value = 'organize'
+  ++requestEpoch
+  const controller = new AbortController()
+  analysis = controller
+  try {
+    const plan = await previewAdminArchiveOrganization(batchID, data.value.version, controller.signal)
+    if (controller.signal.aborted) return
+    if (!sameOrganizationSnapshot(plan, data.value)) {
+      closeOrganization()
+      ElMessage.warning('任务进度已变化，请重新分析')
+      await load(true)
+      return
+    }
+    organization.value = plan
+  } catch (e: any) {
+    if (controller.signal.aborted) return
+    closeOrganization()
+    ElMessage.error(e.message || '分析失败，请重试')
+    if (e.code === 409) await load(true)
+  }
+}
+async function saveOrganization(ids?: string[]) {
+  const undo = !ids
+  const snapshot = undo ? lastOrganization.value : organization.value
+  if (undo ? busy.value : operation.value !== 'organize') return
+  if (dirty.value || saving.value || conflict.value || !sameOrganizationSnapshot(snapshot, data.value)) {
+    closeOrganization()
+    ElMessage.warning('草稿已变化，请重新分析')
+    return
+  }
+  const cursor = { attempt: snapshot.attempt, revision: snapshot.revision }
+  const before = toRaw(draft.value)
+  const change = undo ? { draft: snapshot.draft } : { merge_ids: organizationSelection(snapshot, ids).ids }
+  operation.value = undo ? 'undo' : 'merge'
+  ++requestEpoch
+  try {
+    const result = await saveAdminArchiveWorkspace(batchID, { version: snapshot.version, cursor, ...change })
+    lastOrganization.value = undo ? null : { ...cursor, version: result.version, draft: before }
+    applyResponse(result)
+    groupView.value = 'desktop'
+    editor.value = 'group'
+    currentGroup.value = targetGroup.value = fileID.value = ''
+    memberSelection.value = []
+    ElMessage.success(undo ? '已恢复整理前的分组' : '已保存分组草稿，尚未入库')
+  } catch (e: any) {
+    if (e.code === 409) {
+      lastOrganization.value = null
+      conflict.value = true
+      saveError.value = '草稿或任务进度已变化，请重新加载后再整理'
+    }
+    ElMessage.error(e.message || '分组保存失败')
+  } finally {
+    closeOrganization()
+  }
+}
 async function generateGroups() {
   if (busy.value || saving.value) return
   operation.value = 'generate'; contextMenu.open = false
@@ -403,7 +476,7 @@ const canRetryExtract = computed(() => batch.value && !['uploaded', 'extracting'
 function beforeUnload(e: BeforeUnloadEvent) { if (dirty.value || saving.value) { e.preventDefault(); e.returnValue = '' } }
 onBeforeRouteLeave(async () => { if (!dirty.value && !saving.value) return true; if (await save()) return true; try { await ElMessageBox.confirm('当前草稿尚未保存，离开会丢失本地编辑。可取消并下载草稿。', '离开工作台', { type: 'warning' }); return true } catch { return false } })
 onMounted(() => { void load(true); void searchVideo(); void searchImage(); void searchTags(); poll = setInterval(() => { if (!document.hidden) void load() }, 4000); window.addEventListener('beforeunload', beforeUnload) })
-onUnmounted(() => { clearTimeout(timer); clearInterval(poll); window.removeEventListener('beforeunload', beforeUnload) })
+onUnmounted(() => { analysis?.abort(); clearTimeout(timer); clearInterval(poll); window.removeEventListener('beforeunload', beforeUnload) })
 </script>
 
 <template>
@@ -484,7 +557,14 @@ onUnmounted(() => { clearTimeout(timer); clearInterval(poll); window.removeEvent
         <div class="selection-toolbar"><span>已选 {{ selectedIDs.length }} 个文件</span><el-select-v2 v-model="targetGroup" :empty-values="[null, undefined]" filterable aria-label="批量目标分组" :options="groupOptions" /><el-button :disabled="!selectedIDs.length" @click="assignToGroup()">加入分组</el-button><el-button :disabled="!selectedIDs.length" @click="editor = 'batch'; bulkConfig = {}">批量属性</el-button><el-button :disabled="!selectedIDs.length" @click="setExcluded(true)">排除</el-button><el-button :disabled="!selectedIDs.length" @click="setExcluded(false)">恢复</el-button><el-button type="primary" :disabled="!selectedIDs.length || conflict" @click="submit(selectedIDs)">入库所选</el-button></div>
       </section>
       <section class="groups-pane" aria-label="入库分组">
-        <div class="pane-heading"><div><h2>入库分组</h2><small>拖入文件或文件夹，按媒体类型进入所选合集</small></div><el-button :icon="Plus" @click="editGroup()">新建分组</el-button></div>
+        <div class="pane-heading organize-heading">
+          <div><h2>入库分组</h2><small>拖入文件或文件夹，按媒体类型进入所选合集</small></div>
+          <div class="organize-actions">
+            <el-button v-if="canUndoOrganization" text :disabled="busy || saving" @click="saveOrganization()">撤销整理</el-button>
+            <el-button type="primary" plain :icon="MagicStick" :disabled="dirty || saving || conflict || busy" @click="previewOrganization">智能整理</el-button>
+            <el-button :icon="Plus" @click="editGroup()">新建分组</el-button>
+          </div>
+        </div>
         <ArchiveViewport v-if="editor === 'group' && groupView === 'desktop'" class="group-desktop"
           :items="groupCards" :row-height="178" :min-column-width="160" v-slot="{ items }">
           <article v-for="g in items" :key="g.id" class="group-folder" :class="{ 'is-locked': groupLocked(g.id) }"
@@ -523,6 +603,8 @@ onUnmounted(() => { clearTimeout(timer); clearInterval(poll); window.removeEvent
         </div>
       </section>
     </div>
+    <ArchiveOrganization v-if="operation === 'organize' || operation === 'merge'" :plan="organization"
+      :groups="groups" :members="groupMembers" :applying="operation === 'merge'" @close="closeOrganization" @apply="saveOrganization" />
     <el-dialog v-model="groupDialog.open" :title="groupDialog.id ? '编辑分组' : '新建分组'" width="min(820px, 94vw)" append-to-body destroy-on-close :close-on-click-modal="false" :close-on-press-escape="!saving && !collection.open" :show-close="!saving && !collection.open" :before-close="(done: () => void) => { if (!saving && !collection.open) done() }">
       <div class="group-dialog-form" :inert="busy || saving || collection.open">
         <el-form label-position="top"><el-form-item label="分组名称" required><el-input v-model="groupDialog.name" maxlength="200" aria-label="分组名称" placeholder="请输入分组名称" :disabled="groupLocked(groupDialog.id)" /></el-form-item></el-form>
@@ -561,6 +643,9 @@ onUnmounted(() => { clearTimeout(timer); clearInterval(poll); window.removeEvent
 .files-pane,.groups-pane{background:var(--bg-surface);border:1px solid var(--line-soft);border-radius:8px;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;}
 .pane-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:17px;border-bottom:1px solid var(--line-soft);}
 .pane-heading h2{font-size:16px;margin:0 0 4px;}
+.organize-heading,.organize-actions{flex-wrap:wrap;}
+.organize-actions{display:flex;align-items:center;gap:6px;}
+.organize-actions .el-button{margin:0;}
 .pane-heading small,.muted{font-size:12px;color:var(--text-muted);line-height:1.6;}
 .file-toolbar,.inline-create,.selection-toolbar,.group-actions{display:flex;align-items:center;gap:8px;padding:10px 14px;flex-wrap:wrap;}
 .file-toolbar .el-input{flex:1;min-width:130px;}

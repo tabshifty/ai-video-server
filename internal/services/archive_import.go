@@ -44,6 +44,7 @@ type archiveExtractState struct {
 }
 
 type ArchiveImportService struct {
+	organizer   *archiveOrganizer
 	db          archiveImportDB
 	uploadSvc   archiveImportUploadService
 	imageSvc    *ImageService
