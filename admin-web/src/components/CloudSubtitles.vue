@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { subtitleOrigin } from './subtitleStatus'
 import request from '../api/request'
 import { cloudSubtitle, deleteAdminVideoSubtitle, getAdminVideoSubtitles, updateAdminVideoSubtitle, uploadAdminVideoSubtitle } from '../api/admin'
 import { subtitleUploadAccept } from '../views/videoList.helpers'
@@ -25,8 +26,8 @@ async function refresh() {
     const data = await getAdminVideoSubtitles(props.videoId)
     subtitles.value = data.items || []
     note.value = data.scan_note
-  }
-  emit('changed')
+    emit('changed', props.videoId, data.subtitles)
+  } else emit('changed')
 }
 
 async function run(action) {
@@ -53,7 +54,7 @@ function operate(action, options = {}) {
       if (action === 'attach') picking.value = false
       hint.value = action === 'scan' ? `匹配到 ${data.matched} 条，已关联或手动移除的字幕会跳过` : '已关联字幕'
     } finally {
-      if (action !== 'probe') await refresh()
+      await refresh()
     }
   })
 }
@@ -103,7 +104,7 @@ if (props.manage) run(refresh)
 <template>
   <section v-loading="busy" class="cloud-subs">
     <div class="tools">
-      <el-button type="primary" plain size="small" @click="operate('scan')">匹配同名字幕</el-button>
+      <el-button type="primary" plain size="small" @click="operate('scan')">{{ (note || scanNote)?.includes('失败') || (note || scanNote)?.includes('未完成') ? '重试匹配字幕' : '匹配同名字幕' }}</el-button>
       <el-button size="small" @click="browse()">从 115 选择字幕</el-button>
       <el-button size="small" @click="operate('probe')">查看内嵌轨道</el-button>
       <el-upload v-if="manage" :auto-upload="false" :accept="subtitleUploadAccept" :show-file-list="false" :on-change="upload">
@@ -126,6 +127,7 @@ if (props.manage) run(refresh)
     </template>
     <template v-if="manage">
       <div v-for="s in subtitles" :key="s.id" class="track">
+        <el-tag size="small" type="info">{{ subtitleOrigin(s) }}</el-tag>
         <span>{{ s.label || s.language_code || '未标注' }} · {{ s.format.toUpperCase() }}</span>
         <el-tag v-if="s.is_default" size="small">默认</el-tag>
         <template v-if="s.source_type === 'uploaded'">

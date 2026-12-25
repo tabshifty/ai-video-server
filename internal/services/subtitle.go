@@ -137,6 +137,9 @@ func (s *SubtitleService) saveReader(ctx context.Context, videoID uuid.UUID, nam
 	metadata := map[string]any{"original_filename": strings.TrimSpace(name), "original_format": plan.UploadedFormat}
 	if binding != nil {
 		metadata["sidecar_key"] = binding.key
+		if binding.embeddedIndex != nil {
+			metadata["embedded_index"] = *binding.embeddedIndex
+		}
 	}
 	meta, err := json.Marshal(metadata)
 	if err != nil {

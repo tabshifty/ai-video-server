@@ -3,6 +3,7 @@ export function matchesSeries(show, search, filter) {
   switch (filter) {
     case '连载中': return !show.completed
     case '已完结': return !!show.completed
+    case '缺字幕': return show.ready > show.subtitle_covered
     case '缺集': return show.missing > 0
     case '待处理': return show.pending > 0 || show.repair > 0 || !!show.warnings?.length
     default: return true

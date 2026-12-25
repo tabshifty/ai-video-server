@@ -373,14 +373,38 @@ func (r *VideoRepository) FinishSubtitleScan(ctx context.Context, id uuid.UUID, 
 	return err
 }
 
-func (r *VideoRepository) SubtitleScanNote(ctx context.Context, id uuid.UUID) (string, error) {
+func (r *VideoRepository) AdminSubtitleStatus(ctx context.Context, id uuid.UUID) (models.AdminSubtitleSummary, string, error) {
+	var summary models.AdminSubtitleSummary
 	var note string
-	err := r.pool.QueryRow(ctx, `SELECT COALESCE((SELECT CASE WHEN subtitle_due IS NOT NULL THEN '字幕自动匹配中，稍后刷新查看' ELSE subtitle_note END
- FROM video_cloud_sources WHERE video_id=$1 AND NOT localized),'')`, id).Scan(&note)
-	return note, err
+	err := r.pool.QueryRow(ctx, `SELECT `+adminSubtitleSummarySQL+`,CASE WHEN c.localized THEN '' WHEN c.subtitle_due IS NOT NULL THEN '字幕自动匹配中，稍后刷新查看' ELSE COALESCE(c.subtitle_note,'') END
+ FROM videos v LEFT JOIN video_cloud_sources c ON c.video_id=v.id WHERE v.id=$1`, id).Scan(&summary, &note)
+	return summary, note, err
 }
 
-func (r *VideoRepository) ClearSubtitleScanNote(ctx context.Context, id uuid.UUID, file cloud.DriveFile) error {
-	_, err := r.pool.Exec(ctx, "UPDATE video_cloud_sources SET subtitle_note='' WHERE video_id=$1 AND account_id=$2 AND file_id=$3 AND subtitle_note<>''", id, file.Account, file.ID)
+func (r *VideoRepository) SetSubtitleScanNote(ctx context.Context, id uuid.UUID, file cloud.DriveFile, note string) error {
+	_, err := r.pool.Exec(ctx, `UPDATE video_cloud_sources SET subtitle_note=$4 WHERE video_id=$1 AND account_id=$2 AND file_id=$3 AND subtitle_note<>$4`, id, file.Account, file.ID, note)
 	return err
+}
+
+// 电影分页和分集详情共用同一口径。候选文件及换绑后失效的缓存都不算已关联。
+const adminSubtitleSummarySQL = `(SELECT json_build_object(
+ 'local',count(*) FILTER (WHERE t.source_type='uploaded' AND NOT (t.metadata ? 'sidecar_key')),
+ 'cloud',count(*) FILTER (WHERE t.metadata ? 'sidecar_key' AND NOT (t.metadata ? 'embedded_index')),
+ 'embedded',count(*) FILTER (WHERE t.source_type='embedded' OR t.metadata ? 'embedded_index'),
+ 'sup',coalesce(bool_or(t.format='sup'),false),
+ 'probed',CASE WHEN NOT c.localized THEN c.subtitle_probe_count END,
+ 'scanning',coalesce(NOT c.localized AND c.subtitle_due IS NOT NULL,false),
+ 'failed',coalesce(NOT c.localized AND c.subtitle_due IS NULL AND c.subtitle_note<>'',false)
+ ) FROM video_subtitles t WHERE t.video_id=v.id AND t.status='ready' AND t.stored_path<>'')`
+
+func (r *VideoRepository) RecordSubtitleProbe(ctx context.Context, id uuid.UUID, file cloud.DriveFile, count int) error {
+	tag, err := r.pool.Exec(ctx, `UPDATE video_cloud_sources SET subtitle_probe_count=$5
+ WHERE video_id=$1 AND account_id=$2 AND file_id=$3 AND pick_code=$4 AND NOT localized`, id, file.Account, file.ID, file.Pick, count)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("原片已变化，请重新查看字幕")
+	}
+	return nil
 }

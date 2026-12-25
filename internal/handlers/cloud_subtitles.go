@@ -83,11 +83,15 @@ func (a *API) AdminCloudSubtitles(c *gin.Context) {
 	case "scan":
 		var matched int
 		matched, err = a.subtitleSvc.ScanSidecars(ctx, a.drive, id, file, &services.SubtitleDirectory{})
+		note := ""
+		if err != nil {
+			note = "字幕扫描失败，请检查目录和登录状态后重试"
+		}
+		if e := a.repo.SetSubtitleScanNote(ctx, id, file, note); e != nil {
+			response.Error(c, 1044, "更新字幕状态失败")
+			return
+		}
 		if err == nil {
-			if err = a.repo.ClearSubtitleScanNote(ctx, id, file); err != nil {
-				response.Error(c, 1044, "更新字幕状态失败")
-				return
-			}
 			ok(c, gin.H{"matched": matched})
 			return
 		}

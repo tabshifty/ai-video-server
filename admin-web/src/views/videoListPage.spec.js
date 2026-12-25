@@ -262,7 +262,7 @@ const detailTagSelect = template.match(/<el-form-item label="标签">[\s\S]*?<\/
 
 describe('视频资源集合页', () => {
   it('详情标签编辑加载远程候选并保留当前已选标签', () => {
-    const showDetailBlock = extractBalancedBraceBlock(script, /async function showDetail\(row\)\s*\{/)
+    const showDetailBlock = extractBalancedBraceBlock(script, /async function showDetail\(row, tab = 'basic'\)\s*\{/)
     const loadTagSuggestionsBlock = extractBalancedBraceBlock(script, /const loadTagSuggestions = createRemoteSuggestionLoader\(\{/)
 
     expect(script).toContain('getAdminPopularVideoTags')
@@ -685,7 +685,10 @@ async function load() {
     }
     expect(tabs).not.toMatch(/<el-tab-pane[^>]*\blazy\b/)
     expect(script).toContain("const detailTab = ref('basic')")
-    expect(script.match(/detailTab\.value = 'basic'/g)).toHaveLength(2)
+    expect(script).toContain("async function showDetail(row, tab = 'basic')")
+    expect(script).toContain('detailTab.value = tab')
+    expect(script).toContain("detailTab.value = 'basic'")
+    expect(template.match(/<SubtitleBadges\b[^>]*showDetail\(row, 'subtitles'\)/g)).toHaveLength(2)
     expect(template).toContain('class="detail-hero"')
     expect(template).toContain('<StatusIndicator :label="statusLabel(detail.status)" :tone="videoStatusTone(detail.status)" />')
   })

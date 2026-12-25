@@ -196,7 +196,7 @@ describe('videoList helpers', () => {
   it('does not invalidate the active detail request while opening the drawer', () => {
     const source = readFileSync(new URL('./VideoList.vue', import.meta.url), 'utf8')
     const showDetailBlock = source
-      .split('async function showDetail(row)')[1]
+      .split('async function showDetail(')[1]
       .split('async function refreshPlayURL')[0]
     const refreshPlayURLBlock = source
       .split('async function refreshPlayURL')[1]

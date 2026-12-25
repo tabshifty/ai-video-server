@@ -23,12 +23,12 @@ func (a *API) AdminVideoSubtitles(c *gin.Context) {
 		response.Error(c, 1040, err.Error())
 		return
 	}
-	note, err := a.repo.SubtitleScanNote(c.Request.Context(), videoID)
+	summary, note, err := a.repo.AdminSubtitleStatus(c.Request.Context(), videoID)
 	if err != nil {
 		response.Error(c, 1040, "读取扫描状态失败")
 		return
 	}
-	ok(c, gin.H{"items": items, "scan_note": note})
+	ok(c, gin.H{"items": items, "scan_note": note, "subtitles": summary})
 }
 
 func (a *API) AdminUploadVideoSubtitle(c *gin.Context) {

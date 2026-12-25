@@ -6,6 +6,8 @@ import { useRouter } from 'vue-router'
 import { storageMessage } from './compressionResult'
 import CompressionResult from '../components/CompressionResult.vue'
 import VideoPreviewCover from '../components/VideoPreviewCover.vue'
+import { subtitleOrigin } from '../components/subtitleStatus'
+import SubtitleBadges from '../components/SubtitleBadges.vue'
 import CloudSubtitles from '../components/CloudSubtitles.vue'
 import CloudPicker from '../components/CloudPicker.vue'
 import MagnetBatchDialog from '../components/MagnetBatchDialog.vue'
@@ -434,7 +436,6 @@ function serializeDetailState() {
     image_collection_id: detail.value.image_collection_id || '',
     status: detail.value.status || '',
     target_type: detail.value.target_type || '',
-    subtitles: subtitleItems.value.map((item) => `${item.id || ''}:${item.language_code || ''}:${item.label || ''}:${item.is_default ? '1' : '0'}`).sort()
   })
 }
 
@@ -976,7 +977,7 @@ const loadTagSuggestions = createRemoteSuggestionLoader({
   mergeOptions: mergeRemoteStringOptions
 })
 
-async function showDetail(row) {
+async function showDetail(row, tab = 'basic') {
   const requestToken = nextDetailRequestToken(detailRequestToken.value)
   detailRequestToken.value = requestToken
   handleDetailClose({ invalidateToken: false })
@@ -993,7 +994,7 @@ async function showDetail(row) {
   }
   detail.value = data
   detail.value.coverRevision = row.coverRevision
-  detailTab.value = 'basic'
+  detailTab.value = tab
   detail.value.actor_tokens = (detail.value.actors || []).map((actor) => actor.id)
   detail.value.collection_ids = (detail.value.collections || []).map((collection) => collection.id)
   detail.value.av_collection_ids = joinedAVCollectionIDs(data.av_collection_options)
@@ -1576,6 +1577,8 @@ async function loadSubtitles(videoID = detail.value?.id, expectedToken = detailR
     }
     subtitleItems.value = data.items || []
     subtitleScanNote.value = data.scan_note || ''
+    const row = list.value.find(item => item.id === videoID)
+    if (row && data.subtitles) row.subtitles = data.subtitles
   } finally {
     if (!isStaleDetailRequest(detailRequestToken.value, expectedToken)) {
       subtitleLoading.value = false
@@ -1636,10 +1639,6 @@ async function rescanSubtitles() {
   } finally {
     subtitleLoading.value = false
   }
-}
-
-function subtitleSourceLabel(sourceType) {
-  return sourceType === 'embedded' ? '内嵌' : '外挂'
 }
 
 function subtitleDefaultLabel(item) {
@@ -1839,6 +1838,7 @@ onBeforeUnmount(() => {
             <div class="grid-copy">
               <button class="video-media-title" :disabled="!canPreviewVideoStatus(row.status)" :title="row.title"
                 @click="openPreview(row)">{{ row.title || '未命名视频' }}</button>
+              <SubtitleBadges v-if="row.status === 'ready' && supportsSubtitleManage(row.type)" :summary="row.subtitles" :cloud="row.cloud_only" @click.stop="showDetail(row, 'subtitles')" />
               <div class="grid-meta">
                   <CloudActions v-if="row.cloud_only" :row="row" @changed="load" />
                 <StatusIndicator :label="statusLabel(row.status)" :tone="videoStatusTone(row.status)" />
@@ -1880,6 +1880,7 @@ onBeforeUnmount(() => {
                     <span v-if="mediaMeta.get(row.id)" class="video-media-meta" :title="mediaMeta.get(row.id)">
                       {{ mediaMeta.get(row.id) }}
                     </span>
+                    <SubtitleBadges v-if="row.status === 'ready' && supportsSubtitleManage(row.type)" :summary="row.subtitles" :cloud="row.cloud_only" @click.stop="showDetail(row, 'subtitles')" />
                   </div>
                 </div>
               </template>
@@ -2450,9 +2451,9 @@ onBeforeUnmount(() => {
 
             <div class="drawer-table-wrap">
             <el-table :data="subtitleItems" border size="small" v-loading="subtitleLoading">
-              <el-table-column label="来源" width="84">
+              <el-table-column label="来源" width="100">
                 <template #default="{ row }">
-                  {{ subtitleSourceLabel(row.source_type) }}
+                  {{ subtitleOrigin(row) }}
                 </template>
               </el-table-column>
               <el-table-column prop="language_code" label="语言" width="120" />

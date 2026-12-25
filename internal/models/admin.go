@@ -36,18 +36,29 @@ type AVScraperSiteConfig struct {
 	PosterCropConfigured bool                `json:"-"`
 }
 
+type AdminSubtitleSummary struct {
+	Local    int  `json:"local"`
+	Cloud    int  `json:"cloud"`
+	Embedded int  `json:"embedded"`
+	SUP      bool `json:"sup"`
+	Probed   *int `json:"probed"`
+	Scanning bool `json:"scanning"`
+	Failed   bool `json:"failed"`
+}
+
 type AdminVideoListItem struct {
-	Localizing      bool       `json:"localizing,omitempty"`
-	LocalizeFailed  bool       `json:"localize_failed,omitempty"`
-	CloudOnly       bool       `json:"cloud_only,omitempty"`
-	ID              uuid.UUID  `json:"id"`
-	Title           string     `json:"title"`
-	Type            string     `json:"type"`
-	Status          string     `json:"status"`
-	Thumbnail       string     `json:"thumbnail"`
-	UploadUserID    *uuid.UUID `json:"upload_user_id"`
-	UploadUser      string     `json:"upload_user"`
-	DurationSeconds int        `json:"duration_seconds"`
+	Subtitles       *AdminSubtitleSummary `json:"subtitles,omitempty"`
+	Localizing      bool                  `json:"localizing,omitempty"`
+	LocalizeFailed  bool                  `json:"localize_failed,omitempty"`
+	CloudOnly       bool                  `json:"cloud_only,omitempty"`
+	ID              uuid.UUID             `json:"id"`
+	Title           string                `json:"title"`
+	Type            string                `json:"type"`
+	Status          string                `json:"status"`
+	Thumbnail       string                `json:"thumbnail"`
+	UploadUserID    *uuid.UUID            `json:"upload_user_id"`
+	UploadUser      string                `json:"upload_user"`
+	DurationSeconds int                   `json:"duration_seconds"`
 	// FileSize 是列表展示口径：优先 transcoded_file_size（转码后大小），
 	// 缺失时回落到 file_hashes.file_size（上传原始大小），两者都无则为 0。
 	FileSize  int64     `json:"file_size"`

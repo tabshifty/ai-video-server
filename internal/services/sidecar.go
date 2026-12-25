@@ -138,14 +138,15 @@ func (s *SubtitleService) AttachSidecar(ctx context.Context, d *cloud.Drive, id 
 	if SidecarMatch(video.Name, sub.Name) {
 		suffix = strings.TrimPrefix(strings.ToLower(suffix), strings.ToLower(stem(video.Name)))
 	}
-	_, err = s.saveReader(ctx, id, sub.Name, sub.Size, src, subtitleLanguage(suffix), stem(sub.Name), false, &sidecarBinding{video, key, manual})
+	_, err = s.saveReader(ctx, id, sub.Name, sub.Size, src, subtitleLanguage(suffix), stem(sub.Name), false, &sidecarBinding{video: video, key: key, manual: manual})
 	return err
 }
 
 type sidecarBinding struct {
-	video  cloud.DriveFile
-	key    string
-	manual bool
+	video         cloud.DriveFile
+	key           string
+	manual        bool
+	embeddedIndex *int
 }
 
 func subtitleFolder(name string) bool {

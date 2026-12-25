@@ -103,6 +103,11 @@ func (s *SubtitleService) CloudEmbedded(ctx context.Context, d *cloud.Drive, id 
 	}
 	tracks, err := probeTracks(ctx, head, src.Size)
 	head.Close()
+	if err == nil {
+		if e := s.repo.RecordSubtitleProbe(ctx, id, file, len(tracks)); e != nil {
+			return nil, errors.New("保存探测结果失败，请刷新后重试")
+		}
+	}
 	if err != nil || action == "probe" {
 		return tracks, err
 	}
@@ -128,7 +133,7 @@ func (s *SubtitleService) CloudEmbedded(ctx context.Context, d *cloud.Drive, id 
 			return nil, err
 		}
 		label := fmt.Sprintf("内嵌 %d · %s %s", t.Index, t.Tags.Language, t.Tags.Title)
-		_, err = s.saveReader(ctx, id, "track."+t.Output, int64(len(data)), bytes.NewReader(data), t.Tags.Language, label, false, &sidecarBinding{file, key, true})
+		_, err = s.saveReader(ctx, id, "track."+t.Output, int64(len(data)), bytes.NewReader(data), t.Tags.Language, label, false, &sidecarBinding{video: file, key: key, manual: true, embeddedIndex: &t.Index})
 		if err != nil {
 			return nil, errors.New("保存字幕失败，请检查轨道格式")
 		}

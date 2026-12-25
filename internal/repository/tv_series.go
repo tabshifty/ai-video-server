@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"video-server/internal/cloud"
+	"video-server/internal/models"
 )
 
 // SeriesInfo 表示独立于云盘文件的整剧资料。
@@ -33,6 +34,7 @@ type SeriesInfo struct {
 
 // SeriesSummary 按整剧聚合，空位不计作已关联。
 type SeriesSummary struct {
+	Covered int `json:"subtitle_covered"`
 	SeriesInfo
 	Seasons int       `json:"seasons"`
 	Total   int       `json:"total"`
@@ -54,6 +56,7 @@ type EpisodeInput struct {
 
 // SeriesEpisode 标识稳定分集和当前绑定的播放入口。
 type SeriesEpisode struct {
+	Subtitles models.AdminSubtitleSummary `json:"subtitles"`
 	EpisodeInput
 	ID          uuid.UUID  `json:"id"`
 	Revision    int        `json:"revision"`
@@ -118,6 +121,8 @@ func (r *VideoRepository) SeriesList(ctx context.Context, admin bool) ([]SeriesS
  (SELECT count(*) FROM tv_seasons WHERE series_id=s.id),count(e.id),
  count(c.video_id) FILTER (WHERE v.status='ready' AND NOT e.invalid),
  count(c.video_id),count(e.id) FILTER (WHERE `+seriesMissing+`),count(e.id) FILTER (WHERE e.invalid),
+ count(c.video_id) FILTER (WHERE $1 AND v.status='ready' AND NOT e.invalid AND
+ (c.subtitle_probe_count>0 OR EXISTS(SELECT FROM video_subtitles t WHERE t.video_id=v.id AND t.status='ready' AND t.stored_path<>''))),
  COALESCE(todo.n,0),s.created_at,s.updated_at FROM tv_series s
  LEFT JOIN (
     SELECT g.series_id,count(*) AS n FROM tv_batch_groups g
@@ -134,7 +139,7 @@ func (r *VideoRepository) SeriesList(ctx context.Context, admin bool) ([]SeriesS
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (SeriesSummary, error) {
 		var s SeriesSummary
-		err := row.Scan(append(s.fields(), &s.Seasons, &s.Total, &s.Ready, &s.Bound, &s.Missing, &s.Repair, &s.Pending, &s.Created, &s.Updated)...)
+		err := row.Scan(append(s.fields(), &s.Seasons, &s.Total, &s.Ready, &s.Bound, &s.Missing, &s.Repair, &s.Covered, &s.Pending, &s.Created, &s.Updated)...)
 		if !admin {
 			s.Warnings = nil
 		}
@@ -157,7 +162,7 @@ func (r *VideoRepository) SeriesDetail(ctx context.Context, id uuid.UUID) (Serie
 		return s, err
 	}
 	rows, err = r.pool.Query(ctx, `SELECT e.id,e.season,e.number,e.title,e.revision,e.video_id,COALESCE(c.file_name,''),COALESCE(v.status='ready' AND v.type='episode' AND NOT c.localized AND NOT e.invalid,false),
- e.invalid,e.still,e.air_date,e.description,`+seriesMissing+`
+ e.invalid,e.still,e.air_date,e.description,`+seriesMissing+`,`+adminSubtitleSummarySQL+`
  FROM tv_episodes e LEFT JOIN videos v ON v.id=e.video_id LEFT JOIN video_cloud_sources c ON c.video_id=v.id
  WHERE e.series_id=$1 ORDER BY e.season,e.number`, id)
 	if err != nil {
@@ -165,7 +170,7 @@ func (r *VideoRepository) SeriesDetail(ctx context.Context, id uuid.UUID) (Serie
 	}
 	s.Episodes, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (SeriesEpisode, error) {
 		var e SeriesEpisode
-		err := row.Scan(&e.ID, &e.Season, &e.Number, &e.Title, &e.Revision, &e.VideoID, &e.File, &e.Playable, &e.Invalid, &e.Still, &e.AirDate, &e.Description, &e.Missing)
+		err := row.Scan(&e.ID, &e.Season, &e.Number, &e.Title, &e.Revision, &e.VideoID, &e.File, &e.Playable, &e.Invalid, &e.Still, &e.AirDate, &e.Description, &e.Missing, &e.Subtitles)
 		return e, err
 	})
 	return s, err
