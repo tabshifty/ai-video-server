@@ -107,13 +107,18 @@ func (r *VideoRepository) ListImageCollections(ctx context.Context, q string, ac
 }
 
 func (r *VideoRepository) CreateImageCollection(ctx context.Context, input models.AdminImageCollectionInput) (models.AdminImageCollection, error) {
+	return CreateImageCollectionWith(ctx, r.pool, input)
+}
+
+// CreateImageCollectionWith lets a workspace save use the same creation rules within its transaction.
+func CreateImageCollectionWith(ctx context.Context, db collectionWriter, input models.AdminImageCollectionInput) (models.AdminImageCollection, error) {
 	input, err := normalizeImageCollectionInput(input)
 	if err != nil {
 		return models.AdminImageCollection{}, err
 	}
 	input.CoverImageID = nil
 
-	row := r.pool.QueryRow(ctx, `
+	row := db.QueryRow(ctx, `
 INSERT INTO collections_images (
   id, name, normalized_name, description, cover_url, cover_image_id, sort_order, active
 )

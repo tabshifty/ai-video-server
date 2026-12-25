@@ -37,9 +37,9 @@ func (s *workspaceHandlerStub) GenerateArchiveWorkspaceGroups(_ context.Context,
 	s.version = v
 	return services.ArchiveWorkspaceResponse{Version: v + 1}, s.err
 }
-func (s *workspaceHandlerStub) PreviewArchiveOrganization(_ context.Context, _ uuid.UUID, v int64) (services.ArchiveOrganization, error) {
-	s.version = v
-	return services.ArchiveOrganization{Version: v}, s.err
+func (s *workspaceHandlerStub) PreviewArchiveOrganization(_ context.Context, _ uuid.UUID, in services.ArchiveOrganizationRequest) (services.ArchiveOrganization, error) {
+	s.version = in.Version
+	return services.ArchiveOrganization{Version: in.Version}, s.err
 }
 func (s *workspaceHandlerStub) AcquireLegacyWorkspaceGuard(_ context.Context, kind string, _ uuid.UUID) (func(), error) {
 	s.guardKind = kind

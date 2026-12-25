@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { Loading, MagicStick } from '@element-plus/icons-vue'
+import ArchiveCollectionSuggestions from './ArchiveCollectionSuggestions.vue'
 import { organizationSelection } from '../views/archiveWorkspace.helpers'
 
 type Action = 'merge' | 'review' | 'keep'
@@ -17,12 +18,15 @@ type Suggestion = {
 }
 type Group = { name: string, config: { video_collection_ids?: string[], image_collection_ids?: string[] } }
 const props = defineProps<{
+  batchId: string
+  defaults: any
   plan: { items: Suggestion[], model_status: string } | null
   groups: Map<string, Group>
   members: Map<string, string[]>
   applying: boolean
 }>()
-const emit = defineEmits<{ close: [], apply: [ids: string[]] }>()
+const emit = defineEmits<{ close: [], stale: [], apply: [ids: string[], changes?: any[]] }>()
+const configuring = ref(false)
 const checked = ref<string[]>([])
 const filter = ref<'all' | Action>('all')
 const page = ref(1)
@@ -64,9 +68,11 @@ function close() {
 </script>
 
 <template>
-  <el-dialog :model-value="true" title="智能整理" width="min(780px, 95vw)" align-center
+  <el-dialog :model-value="true" :title="configuring ? '智能整理 · 合集与标签' : '智能整理 · 分组建议'" width="min(820px, 95vw)" align-center
     append-to-body :close-on-click-modal="false" :show-close="!applying" :before-close="close">
-    <div v-if="!plan" class="loading" role="status">
+    <ArchiveCollectionSuggestions v-if="configuring && plan" :batch-id="batchId" :plan="plan" :defaults="defaults" :merge-ids="selection.ids"
+      :groups="groups" :applying="applying" @back="configuring = false" @stale="emit('stale')" @apply="changes => emit('apply', selection.ids, changes)" />
+    <div v-else-if="!plan" class="loading" role="status">
       <el-icon class="is-loading" :size="26"><Loading /></el-icon>
       <strong>正在核对目录和分组</strong>
       <span>仅分析目录摘要，关闭窗口可取消。</span>
@@ -74,7 +80,7 @@ function close() {
     <div v-else-if="!items.length" class="loading">没有可整理的视频或图片。</div>
     <div v-else class="preview" :inert="applying">
       <div class="intro">
-        <span>只合并勾选的分组，保留文件属性和原有合集配置。</span>
+        <span>勾选需要合并的组，也可直接为现有分组配置合集。</span>
         <span v-if="plan.model_status === 'used'" class="local"><el-icon><MagicStick /></el-icon>本地千问 3.5 · 4B</span>
       </div>
       <p v-if="modelMessage[plan.model_status]" class="notice">{{ modelMessage[plan.model_status] }}</p>
@@ -106,13 +112,14 @@ function close() {
       </div>
       <el-pagination v-if="filtered.length > pageSize" v-model:current-page="page" layout="prev, pager, next" :pager-count="5" :total="filtered.length" :page-size="pageSize" />
     </div>
-    <template #footer>
+    <template v-if="!configuring" #footer>
       <div class="actions">
         <span v-if="selection.ids.length" aria-live="polite">已选 {{ selection.ids.length }} 项，涉及 {{ selection.files }} 个文件，分组从 {{ groups.size }} 个减至 {{ groups.size - selection.reduction }} 个</span>
-        <span v-else>应用仅保存草稿，不执行入库</span>
+        <span v-else>下一步由本机千问参考目录与文件名，不执行入库</span>
         <div>
           <el-button :disabled="applying" @click="close">{{ plan ? '关闭' : '取消分析' }}</el-button>
-          <el-button v-if="plan" type="primary" :disabled="!selection.ids.length" :loading="applying" @click="emit('apply', selection.ids)">应用到草稿</el-button>
+          <el-button v-if="plan && selection.ids.length" :loading="applying" @click="emit('apply', selection.ids)">仅合并到草稿</el-button>
+          <el-button v-if="plan && items.length" type="primary" :disabled="applying" @click="configuring = true">下一步，配置合集</el-button>
         </div>
       </div>
     </template>
@@ -140,5 +147,7 @@ summary{width:fit-content;cursor:pointer;color:var(--el-color-primary);font-size
 ul{padding-left:20px;margin:4px 0;}
 .loading{display:grid;justify-items:center;gap:12px;padding:26px 0;color:var(--text-muted);}
 .actions>span{text-align:left;}
+.actions>div{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;margin-left:auto;}
+.actions .el-button{margin:0;}
 @media(max-width:540px){.preview{max-height:55dvh;gap:8px;}.actions>div{margin-left:auto;}.tabs button{font-size:12px;padding:7px 5px;}}
 </style>

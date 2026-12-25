@@ -17,6 +17,7 @@ var ErrArchiveWorkspaceConflict = errors.New("工作区已在其他窗口更新�
 
 // ArchiveWorkspaceResponse combines saved editing state with current processing progress.
 type ArchiveWorkspaceResponse struct {
+	Catalog []ArchiveCollectionOption `json:"catalog,omitempty"`
 	ArchiveCursor
 	Batch     models.ArchiveImportBatch          `json:"batch"`
 	Version   int64                              `json:"version"`
@@ -37,10 +38,11 @@ type ArchiveWorkspaceJob struct {
 
 // ArchiveWorkspaceSave carries the draft version used for optimistic concurrency control.
 type ArchiveWorkspaceSave struct {
-	Version  int64                 `json:"version"`
-	Draft    ArchiveWorkspaceDraft `json:"draft"`
-	Cursor   *ArchiveCursor        `json:"cursor,omitempty"`
-	MergeIDs []string              `json:"merge_ids,omitempty"`
+	GroupAdditions []ArchiveGroupAddition `json:"group_additions,omitempty"`
+	Version        int64                  `json:"version"`
+	Draft          ArchiveWorkspaceDraft  `json:"draft"`
+	Cursor         *ArchiveCursor         `json:"cursor,omitempty"`
+	MergeIDs       []string               `json:"merge_ids,omitempty"`
 }
 
 // ArchiveWorkspaceSubmit captures an explicit selection from a saved draft.
@@ -203,6 +205,12 @@ func (s *ArchiveImportService) workspaceResponseFromFiles(ctx context.Context, c
 	if err = rows.Err(); err != nil {
 		return r, err
 	}
+	if s.repo != nil {
+		r.Catalog, err = s.workspaceCatalog(ctx, draft, nil)
+		if err != nil {
+			return r, err
+		}
+	}
 	groupIndex := workspaceGroupsByID(draft)
 	for _, f := range r.Files {
 		if f.EntryType == "directory" {
@@ -263,7 +271,7 @@ func (s *ArchiveImportService) SaveArchiveWorkspace(ctx context.Context, id uuid
 		return ArchiveWorkspaceResponse{}, err
 	}
 	store := ArchiveImportService{db: tx}
-	if in.MergeIDs != nil && in.Cursor == nil {
+	if (in.MergeIDs != nil || in.GroupAdditions != nil) && in.Cursor == nil {
 		return ArchiveWorkspaceResponse{}, ErrArchiveWorkspaceConflict
 	}
 	if in.Cursor != nil {
@@ -283,18 +291,34 @@ func (s *ArchiveImportService) SaveArchiveWorkspace(ctx context.Context, id uuid
 	if err != nil {
 		return ArchiveWorkspaceResponse{}, err
 	}
-	if in.MergeIDs != nil {
+	if in.GroupAdditions != nil && len(in.GroupAdditions) == 0 {
+		return ArchiveWorkspaceResponse{}, fmt.Errorf("请选择要配置的分组")
+	}
+	switch {
+	case len(in.MergeIDs) > 0:
 		in.Draft, err = mergeOrganizeItems(old, organizeItems(old, files, active), in.MergeIDs)
 		if err != nil {
 			return ArchiveWorkspaceResponse{}, err
 		}
+	case len(in.GroupAdditions) > 0:
+		// 只允许在持锁的已保存草稿上追加，忽略客户端可能携带的完整草稿。
+		in.Draft = old
+		in.Draft.Groups = append([]ArchiveWorkspaceGroup(nil), old.Groups...)
+	case in.MergeIDs != nil:
+		return ArchiveWorkspaceResponse{}, fmt.Errorf("请选择要合并的分组")
 	}
 	normalizeWorkspaceNames(&in.Draft)
 	if err = validateWorkspace(in.Draft, old, files, active); err != nil {
 		return ArchiveWorkspaceResponse{}, err
 	}
-	if err = s.validateWorkspaceCollections(ctx, in.Draft); err != nil {
+	// 已有配置沿用原校验。后续新增的目标由同一事务逐一校验或创建。
+	if err = s.validateWorkspaceCollections(ctx, in.Draft, len(in.GroupAdditions) > 0); err != nil {
 		return ArchiveWorkspaceResponse{}, err
+	}
+	if len(in.GroupAdditions) > 0 {
+		if err = applyArchiveCollections(ctx, tx, &in.Draft, files, active, in.GroupAdditions); err != nil {
+			return ArchiveWorkspaceResponse{}, err
+		}
 	}
 	raw, err := json.Marshal(in.Draft)
 	if err != nil {
@@ -309,7 +333,7 @@ func (s *ArchiveImportService) SaveArchiveWorkspace(ctx context.Context, id uuid
 	return s.workspaceResponse(ctx, id, in.Draft, version+1)
 }
 
-func (s *ArchiveImportService) validateWorkspaceCollections(ctx context.Context, d ArchiveWorkspaceDraft) error {
+func (s *ArchiveImportService) validateWorkspaceCollections(ctx context.Context, d ArchiveWorkspaceDraft, includeTemplate bool) error {
 	if s.repo == nil {
 		return nil
 	}
@@ -321,6 +345,10 @@ func (s *ArchiveImportService) validateWorkspaceCollections(ctx context.Context,
 		if c.ImageCollectionIDs != nil {
 			image = append(image, (*c.ImageCollectionIDs)...)
 		}
+	}
+	if includeTemplate {
+		// 曾移除的默认合集可能已删除，重新带入前也需要检查。
+		add(d.Template)
 	}
 	for _, g := range d.Groups {
 		add(g.Config)
@@ -383,7 +411,7 @@ func (s *ArchiveImportService) SubmitArchiveWorkspace(ctx context.Context, id uu
 	if len(ids) == 0 {
 		return ArchiveWorkspaceResponse{}, fmt.Errorf("请先选择待入库文件")
 	}
-	if err = s.validateWorkspaceCollections(ctx, draft); err != nil {
+	if err = s.validateWorkspaceCollections(ctx, draft, false); err != nil {
 		return ArchiveWorkspaceResponse{}, err
 	}
 	groupIndex := workspaceGroupsByID(draft)
@@ -563,7 +591,7 @@ func (s *ArchiveImportService) ProcessArchiveWorkspace(ctx context.Context, id u
 					}
 				}
 				if workErr == nil {
-					workErr = s.repo.ApplyArchiveGroupRelations(ctx, videoID, file.LinkedImageID, job.Snapshot.VideoCollectionIDs, job.Snapshot.ImageCollectionIDs)
+					workErr = s.repo.ApplyArchiveGroupRelations(ctx, videoID, file.LinkedImageID, job.Snapshot.VideoCollectionIDs, job.Snapshot.ImageCollectionIDs, job.Snapshot.SharedVideos, job.Snapshot.SharedImages)
 				}
 				if workErr == nil && file.Status == "failed" {
 					_, workErr = s.db.Exec(ctx, `UPDATE archive_import_files SET status='existing',reason='',updated_at=NOW() WHERE id=$1`, job.FileID)

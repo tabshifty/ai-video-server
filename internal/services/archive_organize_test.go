@@ -149,7 +149,7 @@ func TestArchiveOrganizePostgres(t *testing.T) {
 	for _, f := range files {
 		exec("INSERT INTO archive_import_files(id,batch_id,relative_path,file_path,entry_type,media_kind,file_size) VALUES($1,$2,$3,$3,'file',$4,$5)", f.ID, id, f.RelativePath, f.MediaKind, f.FileSize)
 	}
-	if _, err := svc.PreviewArchiveOrganization(ctx, id, 1); err == nil {
+	if _, err := svc.PreviewArchiveOrganization(ctx, id, ArchiveOrganizationRequest{Version: 1}); err == nil {
 		t.Fatal("预览不得初始化草稿")
 	}
 	if progress, err := svc.ArchiveProgress(ctx, id, -1); err != nil || progress.Version != 0 {
@@ -159,7 +159,7 @@ func TestArchiveOrganizePostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := svc.PreviewArchiveOrganization(ctx, id, r.Version)
+	plan, err := svc.PreviewArchiveOrganization(ctx, id, ArchiveOrganizationRequest{Version: r.Version})
 	if err != nil || plan.Version != 1 || len(plan.Items) != 4 {
 		t.Fatal(plan, err)
 	}
@@ -203,7 +203,7 @@ func TestArchiveOrganizePostgres(t *testing.T) {
 	}))
 	defer srv.Close()
 	svc.SetArchiveOllamaPort(srv.Listener.Addr().(*net.TCPAddr).Port)
-	if _, err = svc.PreviewArchiveOrganization(ctx, id, restored.Version); !errors.Is(err, ErrArchiveWorkspaceConflict) {
+	if _, err = svc.PreviewArchiveOrganization(ctx, id, ArchiveOrganizationRequest{Version: restored.Version}); !errors.Is(err, ErrArchiveWorkspaceConflict) {
 		t.Fatal("必须拒绝分析中途发生变化的预览", err)
 	}
 	if _, err = svc.SaveArchiveWorkspace(ctx, id, req); !errors.Is(err, ErrArchiveWorkspaceConflict) {

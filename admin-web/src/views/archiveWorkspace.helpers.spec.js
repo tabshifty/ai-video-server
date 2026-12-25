@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { organizationSelection, sameOrganizationSnapshot, applyArchiveProgress, archiveExtractMetrics, descendantIDs, selectedWorkspaceFiles, importableWorkspaceFiles, resolveWorkspaceValues, summarizeWorkspaceImport, newWorkspaceID, directoryBreadcrumbs, workspaceTree, flattenWorkspaceTree, workspaceGroupStatuses } from './archiveWorkspace.helpers'
+import { workspaceRelationsApplied, organizationSelection, sameOrganizationSnapshot, applyArchiveProgress, archiveExtractMetrics, descendantIDs, selectedWorkspaceFiles, importableWorkspaceFiles, resolveWorkspaceValues, summarizeWorkspaceImport, newWorkspaceID, directoryBreadcrumbs, workspaceTree, flattenWorkspaceTree, workspaceGroupStatuses } from './archiveWorkspace.helpers'
 
 const draft = {
   directories: [{ id: 'a', parent_id: '', name: '甲' }, { id: 'b', parent_id: 'a', name: '乙' }],
@@ -8,6 +8,18 @@ const draft = {
 }
 const files = [{ id: 'v', media_kind: 'video', status: 'pending' }, { id: 'i', media_kind: 'image', status: 'pending' }]
 describe('压缩包全屏工作台规则', () => {
+  it('从分开配对的组移入普通分组时需要补齐关系', () => {
+    const d = structuredClone(draft)
+    d.template = { video_collection_ids: ['整包'] }
+    d.groups[1].config.video_collection_ids = ['整包']
+    d.groups[1].separate_collections = true
+    const have = { ...resolveWorkspaceValues(d, 'v', 'video'), group_relations: true }
+    expect(workspaceRelationsApplied(have, have)).toBe(true)
+    d.groups[1].separate_collections = false
+    const want = resolveWorkspaceValues(d, 'v', 'video')
+    expect(workspaceRelationsApplied(have, want)).toBe(false)
+    expect(workspaceRelationsApplied({ ...want, group_relations: true }, have)).toBe(true)
+  })
   it('递归选择并去重文件夹与单文件重叠选择', () => {
     expect([...descendantIDs(draft.directories, 'a')]).toEqual(['a', 'b'])
     expect(selectedWorkspaceFiles(draft, files, ['v'], ['a'])).toEqual(['v', 'i'])

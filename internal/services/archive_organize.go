@@ -12,8 +12,19 @@ import (
 	"video-server/internal/models"
 )
 
+// ArchiveOrganizationRequest uses the same snapshot for grouping and collection previews.
+type ArchiveOrganizationRequest struct {
+	Version     int64          `json:"version"`
+	Cursor      *ArchiveCursor `json:"cursor,omitempty"`
+	Collections bool           `json:"collections,omitempty"`
+	MergeIDs    []string       `json:"merge_ids,omitempty"`
+	SuggestIDs  []string       `json:"suggest_ids,omitempty"`
+}
+
 // ArchiveOrganization is a read-only proposal against one saved workspace.
 type ArchiveOrganization struct {
+	Targets []ArchiveCollectionTarget `json:"targets,omitempty"`
+	Catalog []ArchiveCollectionOption `json:"catalog,omitempty"`
 	ArchiveCursor
 	Version     int64                     `json:"version"`
 	Items       []ArchiveOrganizationItem `json:"items"`
@@ -36,7 +47,7 @@ type ArchiveOrganizationItem struct {
 }
 
 // PreviewArchiveOrganization reads a snapshot without initializing, repairing or saving a draft.
-func (s *ArchiveImportService) PreviewArchiveOrganization(ctx context.Context, id uuid.UUID, version int64) (ArchiveOrganization, error) {
+func (s *ArchiveImportService) PreviewArchiveOrganization(ctx context.Context, id uuid.UUID, in ArchiveOrganizationRequest) (ArchiveOrganization, error) {
 	var out ArchiveOrganization
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -50,7 +61,7 @@ func (s *ArchiveImportService) PreviewArchiveOrganization(ctx context.Context, i
 	if err != nil {
 		return out, err
 	}
-	if v != version || d.LayoutVersion < 2 {
+	if v != in.Version || d.LayoutVersion < 2 {
 		return out, ErrArchiveWorkspaceConflict
 	}
 	store := ArchiveImportService{db: tx}
@@ -72,8 +83,23 @@ func (s *ArchiveImportService) PreviewArchiveOrganization(ctx context.Context, i
 
 	out.ArchiveCursor = cursor
 	out.Version = v
-	out.Items = organizeItems(d, files, active)
-	out.ModelStatus = s.organizer.advise(ctx, out.Items)
+	if in.Collections {
+		if in.Cursor == nil || *in.Cursor != cursor {
+			return out, ErrArchiveWorkspaceConflict
+		}
+		if len(in.MergeIDs) > 0 {
+			d, err = mergeOrganizeItems(d, organizeItems(d, files, active), in.MergeIDs)
+			if err != nil {
+				return out, err
+			}
+		}
+		if err = s.previewArchiveCollections(ctx, d, files, active, in.SuggestIDs, &out); err != nil {
+			return out, err
+		}
+	} else {
+		out.Items = organizeItems(d, files, active)
+		out.ModelStatus = s.organizer.advise(ctx, out.Items)
+	}
 	if err = ctx.Err(); err != nil {
 		return out, err
 	}

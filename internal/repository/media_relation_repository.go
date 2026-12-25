@@ -172,12 +172,20 @@ func (r *VideoRepository) AddVideoImageCollections(ctx context.Context, videoID 
 }
 
 // ApplyArchiveGroupRelations appends group targets without replacing any existing media or relations.
-func (r *VideoRepository) ApplyArchiveGroupRelations(ctx context.Context, videoID, imageID *uuid.UUID, videoCollections, imageCollections []uuid.UUID) error {
+func (r *VideoRepository) ApplyArchiveGroupRelations(ctx context.Context, videoID, imageID *uuid.UUID, videoCollections, imageCollections, sharedVideos, sharedImages []uuid.UUID) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin archive group relations: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	// 旧快照两侧共用集合为空，仍保留原来的全配对语义。
+	sharedV, sharedI := map[uuid.UUID]bool{}, map[uuid.UUID]bool{}
+	for _, id := range sharedVideos {
+		sharedV[id] = true
+	}
+	for _, id := range sharedImages {
+		sharedI[id] = true
+	}
 	for _, vc := range dedupeMediaUUIDs(videoCollections) {
 		if videoID != nil {
 			if _, err = tx.Exec(ctx, `INSERT INTO video_collections(video_id,collection_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, *videoID, vc); err != nil {
@@ -185,6 +193,9 @@ func (r *VideoRepository) ApplyArchiveGroupRelations(ctx context.Context, videoI
 			}
 		}
 		for _, ic := range dedupeMediaUUIDs(imageCollections) {
+			if sharedV[vc] != sharedI[ic] {
+				continue
+			}
 			if _, err = tx.Exec(ctx, `INSERT INTO video_collection_image_collections(video_collection_id,image_collection_id) VALUES($1,$2) ON CONFLICT DO NOTHING`, vc, ic); err != nil {
 				return fmt.Errorf("append collection pair: %w", err)
 			}

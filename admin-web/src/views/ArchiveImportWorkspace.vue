@@ -359,7 +359,12 @@ async function previewOrganization() {
     if (e.code === 409) await load(true)
   }
 }
-async function saveOrganization(ids?: string[]) {
+async function staleOrganization() {
+  closeOrganization()
+  ElMessage.warning('草稿或任务进度已变化，请重新分析')
+  await load(true)
+}
+async function saveOrganization(ids?: string[], additions?: any[]) {
   const undo = !ids
   const snapshot = undo ? lastOrganization.value : organization.value
   if (undo ? busy.value : operation.value !== 'organize') return
@@ -370,7 +375,7 @@ async function saveOrganization(ids?: string[]) {
   }
   const cursor = { attempt: snapshot.attempt, revision: snapshot.revision }
   const before = toRaw(draft.value)
-  const change = undo ? { draft: snapshot.draft } : { merge_ids: organizationSelection(snapshot, ids).ids }
+  const change = undo ? { draft: snapshot.draft } : { merge_ids: organizationSelection(snapshot, ids).ids, group_additions: additions }
   operation.value = undo ? 'undo' : 'merge'
   ++requestEpoch
   try {
@@ -381,7 +386,7 @@ async function saveOrganization(ids?: string[]) {
     editor.value = 'group'
     currentGroup.value = targetGroup.value = fileID.value = ''
     memberSelection.value = []
-    ElMessage.success(undo ? '已恢复整理前的分组' : '已保存分组草稿，尚未入库')
+    ElMessage.success(undo ? '已恢复整理前的分组配置，已创建的合集仍保留' : '已保存分组草稿，尚未入库')
   } catch (e: any) {
     if (e.code === 409) {
       lastOrganization.value = null
@@ -389,8 +394,12 @@ async function saveOrganization(ids?: string[]) {
       saveError.value = '草稿或任务进度已变化，请重新加载后再整理'
     }
     ElMessage.error(e.message || '分组保存失败')
+    if (additions && !conflict.value) {
+      operation.value = 'organize'
+      return
+    }
   } finally {
-    closeOrganization()
+    if (operation.value !== 'organize') closeOrganization()
   }
 }
 async function generateGroups() {
@@ -438,8 +447,11 @@ async function submit(ids: string[]) {
     if (summary.emptyTitles.length) { ElMessage.warning(`以下文件标题为空：${summary.emptyTitles.join('、')}`); return }
     const groupIDs = new Set(summary.ids.map((id: string) => draft.value.files[id].group_id))
     const selectedGroups = draft.value.groups.filter((g: any) => groupIDs.has(g.id))
-    const pairs = selectedGroups.map((g: any) => `${g.name}：${(g.config.video_collection_ids || []).length} 个视频合集 × ${(g.config.image_collection_ids || []).length} 个图片合集`)
-    const warnings = [`未分组 ${ungroupedCount.value} 个文件不参与入库`, ...pairs, '以上合集将两两追加关联，对合集及原有成员生效；已入库媒体只补关系，不覆盖内容']
+    const pairs = selectedGroups.map((g: any) => {
+      const v = g.config.video_collection_ids?.length || 0, i = g.config.image_collection_ids?.length || 0
+      return g.separate_collections ? `${g.name}（${v} 个视频合集、${i} 个图片合集，共用和专属分开配对）` : `${g.name}（${v} 个视频合集 × ${i} 个图片合集）`
+    })
+    const warnings = [`未分组 ${ungroupedCount.value} 个文件不参与入库`, ...pairs, '合集配对对原有成员生效。已入库媒体只补关系，不覆盖内容']
     try { await ElMessageBox.confirm(`将入库 ${summary.videos} 个视频、${summary.images} 张图片。${warnings.join('；')}。确认后后台持续处理，离开页面不中断。`, '入库预览', { confirmButtonText: '确认入库', cancelButtonText: '取消' }) } catch { return }
     if (confirmedSerial !== editSerial || confirmedVersion !== data.value.version || dirty.value || saving.value) { ElMessage.warning('配置已变化，请重新预览并提交'); return }
     ++requestEpoch
@@ -604,13 +616,14 @@ onUnmounted(() => { analysis?.abort(); clearTimeout(timer); clearInterval(poll);
       </section>
     </div>
     <ArchiveOrganization v-if="operation === 'organize' || operation === 'merge'" :plan="organization"
-      :groups="groups" :members="groupMembers" :applying="operation === 'merge'" @close="closeOrganization" @apply="saveOrganization" />
+      :batch-id="batchID" :defaults="draft.template" @stale="staleOrganization" :groups="groups" :members="groupMembers" :applying="operation === 'merge'" @close="closeOrganization" @apply="saveOrganization" />
     <el-dialog v-model="groupDialog.open" :title="groupDialog.id ? '编辑分组' : '新建分组'" width="min(820px, 94vw)" append-to-body destroy-on-close :close-on-click-modal="false" :close-on-press-escape="!saving && !collection.open" :show-close="!saving && !collection.open" :before-close="(done: () => void) => { if (!saving && !collection.open) done() }">
       <div class="group-dialog-form" :inert="busy || saving || collection.open">
         <el-form label-position="top"><el-form-item label="分组名称" required><el-input v-model="groupDialog.name" maxlength="200" aria-label="分组名称" placeholder="请输入分组名称" :disabled="groupLocked(groupDialog.id)" /></el-form-item></el-form>
-        <p class="muted">本组配置独立保存。视频与图片分别加入对应合集，入库时两类合集会两两追加关联。</p>
+        <p v-if="groups.get(groupDialog.id)?.separate_collections" class="muted">视频与图片分别加入所选合集。ZIP 共用合集只与共用合集配对，专属合集只在本组内配对。</p>
+        <p v-else class="muted">本组配置独立保存。视频与图片分别加入对应合集，入库时两类合集会两两追加关联。</p>
         <el-alert v-if="groupLocked(groupDialog.id)" title="分组正在入库，暂不能修改" type="info" :closable="false" />
-        <ArchiveWorkspaceConfig v-model="groupDialog.config" root :disabled="groupLocked(groupDialog.id)" :video-options="videoOptions" :image-options="imageOptions" :tag-options="tagOptions" @search-video="searchVideo" @search-image="searchImage" @search-tags="searchTags" @create="openCollection" />
+        <ArchiveWorkspaceConfig v-model="groupDialog.config" :catalog="data.catalog" root :disabled="groupLocked(groupDialog.id)" :video-options="videoOptions" :image-options="imageOptions" :tag-options="tagOptions" @search-video="searchVideo" @search-image="searchImage" @search-tags="searchTags" @create="openCollection" />
         <el-alert v-if="saveError || conflict" :title="saveError || '保存冲突，请关闭弹窗并重新加载草稿'" type="error" :closable="false" />
       </div>
       <template #footer><el-button :disabled="saving || busy || collection.open" @click="groupDialog.open = false">取消</el-button><el-button type="primary" :loading="saving" :disabled="busy || conflict || collection.open || groupLocked(groupDialog.id)" @click="saveGroup">保存分组</el-button></template>
