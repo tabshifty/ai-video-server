@@ -283,7 +283,7 @@ private fun TvPosterWallInlineError(
                 color = AppChrome.SurfaceStrong,
                 shape = AppChrome.PillShape,
                 modifier = Modifier
-                    .tvFocusableScaleOnly(focusedScale = 1.04f)
+                    .tvFocusableScaleOnly(focusedScale = 1.04f, ownsFocus = false)
                     .clickable(onClick = onAction),
             ) {
                 Row(
@@ -367,7 +367,7 @@ private fun TvPosterWallTopBar(
             shape = AppChrome.PillShape,
             modifier = Modifier
                 .focusRequester(refreshFocusRequester)
-                .tvFocusableScaleOnly(focusedScale = 1.04f)
+                .tvFocusableScaleOnly(focusedScale = 1.04f, ownsFocus = false)
                 .clickable(onClick = onRefresh),
         ) {
             Row(
@@ -423,10 +423,11 @@ private fun TvPosterWallCard(
     Surface(
         color = Color.Transparent,
         shape = TvPosterWallCardShape,
+        border = if (isCardFocused) androidx.compose.foundation.BorderStroke(2.dp, AppChrome.Accent) else null,
         modifier = modifier
             .padding(tvPosterWallFocusSafeSpace)
             .onFocusChanged { state -> isCardFocused = state.isFocused || state.hasFocus }
-            .tvFocusableScaleOnly(focusedScale = TvPosterWallFocusLayoutSpec.posterWallFocusedScale)
+            .tvFocusableScaleOnly(focusedScale = TvPosterWallFocusLayoutSpec.posterWallFocusedScale, ownsFocus = false)
             .shadow(
                 elevation = shadowElevation,
                 shape = TvPosterWallCardShape,

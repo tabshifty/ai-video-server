@@ -60,8 +60,8 @@ internal fun TvCollectionDrawer(
     LaunchedTvInitialFocus(current) { requester.tryRequestFocus() }
     val accent = AppChrome.AccentStrong
     Column(
-        modifier.fillMaxHeight().fillMaxWidth(.32f).background(Color.Black.copy(alpha = .68f))
-            .padding(16.dp).onPreviewKeyEvent { event ->
+        modifier.fillMaxHeight().fillMaxWidth(.36f).background(AppChrome.Canvas.copy(alpha = .94f))
+            .padding(horizontal = 22.dp, vertical = 28.dp).onPreviewKeyEvent { event ->
                 when (event.key) {
                     Key.DirectionLeft, Key.DirectionRight -> {
                         if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
@@ -73,7 +73,8 @@ internal fun TvCollectionDrawer(
                 }
             },
     ) {
-        Text(catalog.title, color = Color.White, fontSize = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text("正在播放  ·  18+ 合集", color = accent, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp))
+        Text(catalog.title, color = AppChrome.TextPrimary, fontSize = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text("←  ${if (shuffle) "随机播放" else "顺序播放"}  →     ${current + 1} / ${state.total}",
             color = accent, fontSize = 15.sp, modifier = Modifier.padding(vertical = 10.dp))
         LazyColumn(Modifier.weight(1f), state = list) {

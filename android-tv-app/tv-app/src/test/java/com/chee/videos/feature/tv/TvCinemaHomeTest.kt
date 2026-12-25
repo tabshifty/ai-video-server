@@ -1,6 +1,7 @@
 package com.chee.videos.feature.tv
 
 import com.chee.videos.core.model.HistoryItemDto
+import com.chee.videos.core.model.TvSeries
 import com.chee.videos.core.model.VideoDetailDto
 import org.junit.Assert.*
 import org.junit.Test
@@ -32,6 +33,17 @@ class TvCinemaHomeTest {
         assertEquals(16, results.first().progressPercent)
     }
 
+    @Test fun resumeRailKeepsEachPlaybackRouteAndSkipsUnavailableOrPrivateItems() {
+        val shows = listOf(TvSeries(id = "s", resumeVideo = "episode", resumeSeason = 2, resumeNumber = 4, resumeSeconds = 12),
+            TvSeries(id = "empty"), TvSeries(id = "next", resumeVideo = "episode-2"))
+        val cards = mergeTvResumeCards(listOf(film("1"), film("2"), film("3", "av")), shows)
+        assertEquals(listOf("play-1", "episode", "play-2", "episode-2"), cards.map { it.playbackId })
+        assertEquals("s", cards[1].id)
+        assertEquals("第 2 季 · 第 4 集", cards[1].episodeLabel)
+        assertFalse(cards[1].startFromBeginning)
+        assertTrue(cards.last().startFromBeginning)
+    }
+
     @Test fun legacyHomeUsesSingleResumeAndNeverTreatsTitleAsId() {
         val old = TvContinueWatchingUiModel("movie", "片名", "id", progressPercent = 42)
         val home = TvCatalogUiState(continueWatching = old)
@@ -45,11 +57,13 @@ class TvCinemaHomeTest {
     @Test fun onlyMatchingDetailsMayEnrichTheCurrentRecommendation() {
         val movie = film("3")
         val info = VideoDetailDto("play-3", "影片3", description = "影片的故事", duration = 7200,
-            metadata = mapOf("tmdb" to mapOf("vote_average" to 8.23, "release_date" to "2024-03-01")))
+            metadata = mapOf("tmdb" to mapOf("original_title" to "Example", "vote_average" to 8.23, "release_date" to "2024-03-01")))
         assertEquals(movie, movie.withMovieDetail(info.copy(id = "old")))
         val actual = movie.withMovieDetail(info)
         assertEquals("影片的故事", actual.description)
         assertEquals("8.2", actual.rating)
+        assertEquals("Example", actual.originalTitle)
+        assertEquals(false, actual.inWatchlist)
         assertTrue(actual.metaLine.contains("2024"))
         assertTrue(actual.metaLine.contains("2小时"))
         assertNull(movie.withMovieDetail(info.copy(metadata = null)).rating)

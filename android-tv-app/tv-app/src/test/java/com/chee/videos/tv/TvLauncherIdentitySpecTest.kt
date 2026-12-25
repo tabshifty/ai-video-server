@@ -38,8 +38,8 @@ class TvLauncherIdentitySpecTest {
 
     @Test
     fun launcherArtUsesOnlyAppChromeFamilyColors() {
-        // 图标与 banner 的色值必须来自 AppChrome 家族（暖金 + 暗玻璃），禁止引入新色
-        val allowed = listOf("040508", "080A0D", "10161F", "E8B85B", "EFC463", "D6A64F", "00000000")
+        // 图标与 banner 的色值必须来自 AppChrome 家族（薄荷青 + 暗玻璃），禁止引入新色
+        val allowed = listOf("080E19", "0D1625", "101C2D", "60F4D0", "74FFCE", "47E4EC", "3EB5FF", "947DFF", "00000000")
         listOf(
             "src/main/res/drawable/ic_launcher_glyph.xml",
             "src/main/res/drawable/ic_launcher_background.xml",
@@ -64,13 +64,13 @@ class TvLauncherIdentitySpecTest {
         )
         val colors = Path.of("src/main/res/values/colors.xml").readText()
         assertTrue(
-            "tv_window_background 必须等于 AppChrome.Canvas（#FF040508），两处值必须同步",
-            colors.contains("<color name=\"tv_window_background\">#FF040508</color>"),
+            "tv_window_background 必须等于 AppChrome.Canvas（#FF080E19），两处值必须同步",
+            colors.contains("<color name=\"tv_window_background\">#FF080E19</color>"),
         )
         val chrome = Path.of("src/main/java/com/chee/videos/core/ui/AppChrome.kt").readText()
         assertTrue(
-            "AppChrome.Canvas 与 XML 侧 tv_window_background 必须保持 0xFF040508",
-            chrome.contains("val Canvas = Color(0xFF040508)"),
+            "AppChrome.Canvas 与 XML 侧 tv_window_background 必须保持 0xFF080E19",
+            chrome.contains("val Canvas = Color(0xFF080E19)"),
         )
     }
 }

@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
@@ -17,14 +18,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -42,6 +46,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.chee.videos.core.model.TvDramaDetail
+import com.chee.videos.core.ui.AppChrome
 import com.chee.videos.core.ui.KeepScreenOnEffect
 import com.chee.videos.core.ui.LaunchedTvInitialFocus
 import com.chee.videos.core.ui.tryRequestFocus
@@ -61,6 +66,8 @@ fun TvDramaPlayerScreen(
     val player = remember { ExoPlayer.Builder(context).build().apply { repeatMode = Player.REPEAT_MODE_OFF } }
     val focus = remember { FocusRequester() }
     var panel by remember { mutableStateOf(false) }
+    var speed by remember { mutableStateOf(1f) }
+    LaunchedEffect(speed) { player.setPlaybackSpeed(speed) }
     var paused by remember { mutableStateOf(false) }
     var ended by remember { mutableStateOf(false) }
     var rendered by remember { mutableStateOf(false) }
@@ -180,7 +187,12 @@ fun TvDramaPlayerScreen(
         }
     }
     val currentSave by rememberUpdatedState({ saveSnapshot() })
-    val currentlyPaused by rememberUpdatedState(paused)
+    LaunchedEffect(panel) {
+        if (panel) player.pause()
+        else if (!paused && !ended && playerError == null && episode != null &&
+            lifecycle.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) player.play()
+    }
+    val currentlyPaused by rememberUpdatedState(paused || panel)
     DisposableEffect(player, lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -264,16 +276,26 @@ fun TvDramaPlayerScreen(
             modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = .8f)).padding(24.dp))
         if (showChrome || paused || ended || panel) {
             Column(Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                .background(Color.Black.copy(alpha = .65f)).padding(24.dp)) {
-                Text("${state.detail?.title.orEmpty()}  第${episode?.episodeNo ?: "—"}集", color = Color.White,
-                    style = MaterialTheme.typography.headlineSmall)
-                Text(if (ended) "已看完" else hint, color = Color.White)
-                Text("↑ 上一集  ↓ 下一集  ←/→ 快退/快进 5 秒  确定 暂停/继续  菜单 选集  返回 列表", color = Color.LightGray)
-                Text("${positionMs / 1_000} / ${durationMs / 1_000} 秒", color = Color.LightGray)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, AppChrome.Canvas.copy(.96f))))
+                .padding(horizontal = 44.dp, vertical = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("短剧   /   第 ${episode?.episodeNo ?: "—"} 集   ·   共 ${state.detail?.episodes?.size ?: 0} 集",
+                    color = AppChrome.Accent, style = MaterialTheme.typography.titleSmall)
+                Text(state.detail?.title.orEmpty(), color = AppChrome.TextPrimary, maxLines = 1,
+                    style = MaterialTheme.typography.headlineMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (ended) "已看完" else hint, color = AppChrome.TextPrimary)
+                    Spacer(Modifier.weight(1f))
+                    Text("${formatTvLongFormTime(positionMs)}  /  ${formatTvLongFormTime(durationMs)}", color = AppChrome.TextPrimary)
+                }
+                Box(Modifier.fillMaxWidth().height(4.dp).background(AppChrome.Divider, AppChrome.PillShape)) {
+                    Spacer(Modifier.fillMaxWidth((positionMs.toFloat() / durationMs.coerceAtLeast(1)).coerceIn(0f, 1f))
+                        .fillMaxHeight().background(AppChrome.ActionGradient, AppChrome.PillShape))
+                }
+                Text("↑ ↓ 切换集数      ← → 快退或快进 5 秒      确定 暂停或继续      菜单 选集和倍速", color = AppChrome.TextSecondary)
             }
         }
         if (panel && state.detail != null) {
-            DramaEpisodePanel(state.detail!!, state.index, onDismiss = { panel = false }, onSelect = {
+            DramaEpisodePanel(state.detail!!, state.index, speed = speed, onSpeed = { speed = it }, onDismiss = { panel = false }, onSelect = {
                 saveSnapshot()
                 viewModel.select(it)
                 panel = false
@@ -283,20 +305,49 @@ fun TvDramaPlayerScreen(
 }
 
 @Composable
-private fun DramaEpisodePanel(detail: TvDramaDetail, selected: Int, onDismiss: () -> Unit, onSelect: (Int) -> Unit) {
+internal fun DramaEpisodePanel(
+    detail: TvDramaDetail,
+    selected: Int,
+    speed: Float? = null,
+    onSpeed: (Float) -> Unit = {},
+    onDismiss: () -> Unit,
+    onSelect: (Int) -> Unit,
+) {
     val focus = remember { FocusRequester() }
     val grid = rememberLazyGridState(initialFirstVisibleItemIndex = (selected / 6) * 6)
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.width(700.dp).heightIn(max = 450.dp), color = Color(0xFF202026)) {
+        Surface(Modifier.width(700.dp).heightIn(max = 450.dp), shape = AppChrome.SurfaceShape, color = AppChrome.CanvasRaised) {
             Column(Modifier.padding(24.dp)) {
                 Text("选集 · ${detail.title}", color = Color.White, style = MaterialTheme.typography.titleLarge)
+                if (speed != null) {
+                    Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("倍速", color = AppChrome.TextSecondary, fontSize = 14.sp)
+                        tvPlaybackSpeeds.forEach { rate ->
+                            var focused by remember { mutableStateOf(false) }
+                            Button({ onSpeed(rate) }, Modifier.onFocusChanged { focused = it.hasFocus },
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                border = if (focused) BorderStroke(2.dp, AppChrome.TextPrimary) else null,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (speed == rate) AppChrome.Accent else AppChrome.SurfaceStrong,
+                                    contentColor = if (speed == rate) AppChrome.Canvas else AppChrome.TextPrimary)) {
+                                Text(speedLabel(rate), fontSize = 13.sp)
+                            }
+                        }
+                    }
+                }
                 Spacer(Modifier.height(16.dp))
                 LazyVerticalGrid(columns = GridCells.Fixed(6), state = grid,
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     itemsIndexed(detail.episodes, key = { _, episode -> episode.videoId }) { index, episode ->
+                        var focused by remember { mutableStateOf(false) }
                         Button(onClick = { onSelect(index) },
-                            modifier = if (index == selected) Modifier.focusRequester(focus) else Modifier,
-                            colors = ButtonDefaults.buttonColors(containerColor = if (index == selected) Color(0xFF9C6B20) else Color(0xFF44444C))) {
+                            modifier = Modifier.then(if (index == selected) Modifier.focusRequester(focus) else Modifier)
+                                .onFocusChanged { focused = it.hasFocus },
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                            border = if (focused) BorderStroke(2.dp, AppChrome.TextPrimary) else null,
+                            colors = ButtonDefaults.buttonColors(containerColor = if (index == selected) AppChrome.Accent else AppChrome.SurfaceStrong,
+                                contentColor = if (index == selected) AppChrome.Canvas else AppChrome.TextPrimary)) {
                             Text("第${episode.episodeNo}集")
                         }
                     }

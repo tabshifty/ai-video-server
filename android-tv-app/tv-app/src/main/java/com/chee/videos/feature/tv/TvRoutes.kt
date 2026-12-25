@@ -13,9 +13,12 @@ const val TvCatalogWallKindArg = "kind"
 const val TvCatalogWallTitleArg = "title"
 const val TvShortFeedRoute = "tv/shorts"
 const val TvDramaIdArg = "dramaId"
-const val TvDramaPlayerRoutePattern = "tv/drama/{$TvDramaIdArg}"
+const val TvDramaEpisodeArg = "episode"
+const val TvDramaPlayerRoutePattern = "tv/drama/{$TvDramaIdArg}?$TvDramaEpisodeArg={$TvDramaEpisodeArg}"
 
-fun buildTvDramaPlayerRoute(dramaId: String): String = "tv/drama/${encodeTvRouteSegment(dramaId)}"
+fun buildTvDramaPlayerRoute(dramaId: String, videoId: String? = null): String =
+    "tv/drama/${encodeTvRouteSegment(dramaId)}" +
+        if (videoId.isNullOrBlank()) "" else "?$TvDramaEpisodeArg=${encodeTvRouteSegment(videoId)}"
 
 const val TvLongFormDetailRoutePattern = "tv/detail/{$TvLongFormVideoIdArg}?$TvLongFormVideoTypeArg={$TvLongFormVideoTypeArg}"
 const val TvLongFormPlayerRoutePattern = "tv/long-form-player/{$TvLongFormVideoIdArg}?$TvLongFormVideoTypeArg={$TvLongFormVideoTypeArg}&$TvLongFormStartFromBeginningArg={$TvLongFormStartFromBeginningArg}"

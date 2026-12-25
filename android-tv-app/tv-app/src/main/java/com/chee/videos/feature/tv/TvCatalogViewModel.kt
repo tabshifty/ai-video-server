@@ -47,6 +47,8 @@ class TvCatalogViewModel @Inject constructor(
         loadHome()
     }
 
+    internal suspend fun toggleMovieFavorite(id: String) = repository.toggleVideoFavorite(id)
+
     internal suspend fun resumeMovies() = repository.fetchHomeHistory()?.let(::movieResumeCards)
 
     internal suspend fun enrichMovie(movie: TvHomeShelfItemUiModel) =

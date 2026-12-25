@@ -56,7 +56,7 @@ class TvContentReferenceStyleSpecTest {
     }
 
     @Test
-    fun `content page gold controls use dark foreground instead of white`() {
+    fun `content page mint controls use dark foreground instead of white`() {
         contentPageSources.forEach { (label, path) ->
             assertTrue("$label 源文件必须存在", path.exists())
             val source = path.readText()
@@ -64,20 +64,20 @@ class TvContentReferenceStyleSpecTest {
         }
 
         val catalog = Path.of("src/main/java/com/chee/videos/feature/tv/TvCatalogScreen.kt").readText()
-        val menu = catalog.substringAfter("private fun TvHomeSideMenuButton(").substringBefore("@Composable")
-        assertTrue("侧栏选中项的图标和文字应使用金底深色前景",
-            menu.contains("selected -> CinemaGold") && menu.contains("if (selected) AppChrome.Canvas") &&
+        val menu = catalog.substringAfter("private fun TvHomeTopBarButton(").substringBefore("@Composable")
+        assertTrue("顶栏当前页保留薄荷色指示条并单独显示遥控焦点",
+            menu.contains("if (selected)") && menu.contains("AppChrome.Accent") &&
                 menu.contains("tint = contentColor") && menu.contains("color = contentColor"))
         val hero = catalog.substringAfter("private fun TvFeaturedHero(").substringBefore("private fun TvFeaturedPoster(")
-        assertTrue("首页金色播放和次操作应使用共享按钮", hero.split("TvActionButton(").size == 3 &&
-            hero.contains("tone = TvActionButtonTone.Secondary"))
+        assertTrue("播放与片单复用主次按钮，详情独立可达", hero.split("TvActionButton(").size == 3 &&
+            hero.contains("tone = TvActionButtonTone.Secondary") && hero.contains("加入片单") && hero.contains("查看详情"))
 
         val detail = Path.of("src/main/java/com/chee/videos/feature/tv/TvLongFormDetailScreen.kt").readText()
         assertTrue("长视频详情页主/次操作必须委托共享 TvActionButton", detail.contains("TvActionButton("))
 
         val actionButton = Path.of("src/main/java/com/chee/videos/core/ui/TvActionButton.kt").readText()
         assertTrue(
-            "共享 TvActionButton 金色主操作前景必须使用深色画布",
+            "共享 TvActionButton 主操作前景必须使用深色画布",
             actionButton.contains("tone == TvActionButtonTone.Primary -> AppChrome.Canvas"),
         )
         assertTrue(

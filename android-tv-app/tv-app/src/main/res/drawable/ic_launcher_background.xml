@@ -8,24 +8,24 @@
     <path android:pathData="M0,0h108v108h-108z">
         <aapt:attr name="android:fillColor">
             <gradient android:startX="26" android:startY="20" android:endX="70" android:endY="88"
-                android:startColor="#FF10161F" android:endColor="#FF040508" />
+                android:startColor="#FF101C2D" android:endColor="#FF080E19" />
         </aapt:attr>
     </path>
     <path android:pathData="M0,0h108v108h-108z">
         <aapt:attr name="android:fillColor">
             <gradient android:type="radial" android:centerX="68" android:centerY="34"
                 android:gradientRadius="32">
-                <item android:offset="0" android:color="#65E8B85B" />
-                <item android:offset="0.16" android:color="#59E8B85B" />
-                <item android:offset="0.45" android:color="#2DD6A64F" />
-                <item android:offset="1" android:color="#00D6A64F" />
+                <item android:offset="0" android:color="#6560F4D0" />
+                <item android:offset="0.16" android:color="#5960F4D0" />
+                <item android:offset="0.45" android:color="#2D47E4EC" />
+                <item android:offset="1" android:color="#0047E4EC" />
             </gradient>
         </aapt:attr>
     </path>
     <path android:pathData="M0,0h108v108h-108z">
         <aapt:attr name="android:fillColor">
             <gradient android:type="radial" android:centerX="32" android:centerY="82"
-                android:gradientRadius="28" android:startColor="#36D6A64F" android:endColor="#00D6A64F" />
+                android:gradientRadius="28" android:startColor="#3647E4EC" android:endColor="#0047E4EC" />
         </aapt:attr>
     </path>
 </vector>

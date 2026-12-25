@@ -24,11 +24,11 @@ class TvColorContrastTest {
     }
 
     @Test
-    fun `reference gold accents stay warm and readable with dark foreground`() {
-        assertTrue("AppChrome.Accent 必须切到参考图暖金色", AppChrome.Accent == Color(0xFFE8B85B))
-        assertTrue("AppChrome.AccentStrong 必须保持暖金高亮", AppChrome.AccentStrong == Color(0xFFEFC463))
+    fun `reference mint accents stay bright and readable with dark foreground`() {
+        assertTrue("AppChrome.Accent 必须切到全景影院薄荷色", AppChrome.Accent == Color(0xFF60F4D0))
+        assertTrue("AppChrome.AccentStrong 必须保持薄荷色高亮", AppChrome.AccentStrong == Color(0xFF74FFCE))
         assertTrue(
-            "暖金主按钮上的深色文字必须满足 7.0:1，对比度 ${wcagContrastRatio(AppChrome.Canvas, AppChrome.Accent)}",
+            "薄荷色主按钮上的深色文字必须满足 7.0:1，对比度 ${wcagContrastRatio(AppChrome.Canvas, AppChrome.Accent)}",
             wcagContrastRatio(AppChrome.Canvas, AppChrome.Accent) >= 7.0,
         )
     }

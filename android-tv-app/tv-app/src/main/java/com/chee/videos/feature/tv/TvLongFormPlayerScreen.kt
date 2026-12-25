@@ -1,7 +1,6 @@
 package com.chee.videos.feature.tv
 
 import android.app.Activity
-import com.chee.videos.core.model.SubtitleTrackDto
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -15,25 +14,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.input.key.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.chee.videos.core.model.SubtitleTrackDto
 import com.chee.videos.core.model.TvSubtitlePreferenceMode
 import com.chee.videos.core.model.TvTrackPreference
 import com.chee.videos.core.ui.KeepScreenOnEffect
-import com.chee.videos.core.ui.rememberCloudPlayback
 import com.chee.videos.core.ui.LongFormAudioTrack
 import com.chee.videos.core.ui.TvErrorState
 import com.chee.videos.core.ui.buildAudioTrackPreference
 import com.chee.videos.core.ui.buildTvSubtitlePreference
+import com.chee.videos.core.ui.rememberCloudPlayback
 import com.chee.videos.core.ui.resolveAudioSelectionOnTrackLoad
 import com.chee.videos.core.ui.resolveTvSubtitleSelection
 import com.chee.videos.feature.detail.DetailViewModel
@@ -179,6 +178,16 @@ private fun LongFormContent(
     var playerErrorMessage by remember(detail.id, uiState.accessToken) { mutableStateOf<String?>(null) }
     var hasRenderedFirstFrame by rememberSaveable(detail.id) { mutableStateOf(false) }
     var playbackStatus by remember(detail.id) { mutableStateOf(TvLongFormPlaybackStatus.Idle) }
+    val dialogue = remember(detail.id, selectedSubtitleTrackId, subtitlePreferenceMode) { TvDialogueHistory() }
+    var chapters by remember(detail.id) { mutableStateOf(emptyList<TvTimedText>()) }
+    var playbackSpeed by rememberSaveable { mutableStateOf(1f) }
+    val markKey = remember(uiState.baseUrl, uiState.accessToken, detail.id) {
+        com.chee.videos.core.model.tvDramaAccountKey(uiState.baseUrl, uiState.accessToken)?.plus(detail.id)
+    }
+    val storage = remember(context) { context.getSharedPreferences("tv_playback_marks", android.content.Context.MODE_PRIVATE) }
+    var savedSeconds by remember(markKey) {
+        mutableStateOf(markKey?.let { storage.getStringSet(it, emptySet()) }.orEmpty())
+    }
     var interactionMode by remember(detail.id) { mutableStateOf(TvLongFormInteractionMode.Hidden) }
     var loadingFeedback by remember(detail.id) { mutableStateOf(TvLongFormLoadingFeedback.Hidden) }
     var completedAutomaticRetries by remember(detail.id) { mutableStateOf(0) }
@@ -446,6 +455,9 @@ private fun LongFormContent(
             TvLongFormStartupLoadingCanvas()
         } else if (isMedia3Route && playableUrl != null) {
             TvLongFormMedia3Player(
+                onDialogue = dialogue::record,
+                onChapters = { chapters = it },
+                playbackSpeed = playbackSpeed,
                 sourceUrl = playableUrl,
                 mediaId = detail.id,
                 title = mediaTitle,
@@ -565,6 +577,15 @@ private fun LongFormContent(
                 },
             )
             TvLongFormPlaybackChrome(
+                dialogue = dialogue,
+                chapters = chapters,
+                playbackSpeed = playbackSpeed,
+                onSpeed = { playbackSpeed = it },
+                marks = remember(savedSeconds, screenDurationMs) { tvPlaybackMarks(savedSeconds, screenDurationMs) },
+                onMarksChanged = { marks ->
+                    savedSeconds = marks.map { (it / 1000).toString() }.toSet()
+                    if (markKey != null) storage.edit().putStringSet(markKey, savedSeconds).apply()
+                },
                 cloud = cloud,
                 onSelectQuality = { id ->
                     if (cloud.selectedId != id) {
@@ -573,7 +594,7 @@ private fun LongFormContent(
                     }
                 },
                 title = mediaTitle,
-                secondaryTitle = if (series != null) "↑ 选集 · ${if (series.autoplay) "自动连播" else "单集播放"}" else if (current >= 0) "↑ 合集列表 · ${if (shuffle) "随机播放" else "顺序播放"}" else null,
+                secondaryTitle = if (series != null) "↑ 选集 · ${if (series.autoplay) "自动连播" else "单集播放"}" else if (current >= 0) "↑ 合集列表 · ${if (shuffle) "随机播放" else "顺序播放"}" else "↑ 播放定位 · 左右预览进度",
                 isPlaying = playbackSession.hasStartedPlayback && !playbackSession.isPausedByUser && isPlayerActuallyPlaying,
                 positionMs = screenPositionMs,
                 durationMs = screenDurationMs,

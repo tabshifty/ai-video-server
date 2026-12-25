@@ -13,6 +13,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 interface TvRepository {
+    suspend fun toggleVideoLike(videoId: String): Result<Boolean>
+    suspend fun toggleVideoFavorite(videoId: String): Result<Boolean>
     suspend fun fetchHomeHistory(): List<HistoryItemDto>?
     suspend fun fetchHomeDetail(videoId: String): VideoDetailDto?
     suspend fun fetchHome(kind: String = "tv", query: String = "", page: Int = 1, pageSize: Int = 20): Result<TvHomePayload>
@@ -48,6 +50,11 @@ interface TvRepository {
 class NetworkTvRepository @Inject constructor(
     private val videoRepository: VideoRepository,
 ) : TvRepository {
+    override suspend fun toggleVideoLike(videoId: String) = videoRepository.toggleLike(videoId).map { it.enabled }
+
+    override suspend fun toggleVideoFavorite(videoId: String) =
+        videoRepository.toggleFavorite(videoId).map { it.enabled }
+
     override suspend fun fetchHomeHistory(): List<HistoryItemDto>? =
         videoRepository.fetchContinueHistory(limit = 60).getOrNull()?.items
 

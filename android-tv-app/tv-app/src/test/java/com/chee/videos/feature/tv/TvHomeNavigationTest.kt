@@ -1,21 +1,19 @@
 package com.chee.videos.feature.tv
 
-import com.chee.videos.core.model.TvContinueWatchingDto
 import com.chee.videos.core.model.TvHomePayload
-import com.chee.videos.core.model.TvHomeVideoDto
 import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TvHomeNavigationTest {
@@ -23,14 +21,14 @@ class TvHomeNavigationTest {
     val mainDispatcherRule = MainDispatcherRule()
 
     @Test
-    fun menuDefaultsToMovieWithFixedOrderAndAvLabel() {
+    fun menuDefaultsToHomeWithFixedOrderAndAvLabel() {
         assertEquals(
-            listOf("电影", "电视剧", "18+", "AV 合集", "短剧", "短视频", "搜索", "设置"),
+            listOf("首页", "电影", "电视剧", "短剧", "短视频", "18+", "合集", "搜索", "设置"),
             TvHomeMenuItem.defaults().map { it.label },
         )
-        assertEquals(TvHomeMenuItem.Movie, TvHomeMenuItem.defaultSelected())
-        assertEquals("movie", TvHomeMenuItem.Movie.homeKind)
-        assertEquals("movie", TvHomeMenuItem.Movie.homeKind)
+        assertEquals("首页", TvHomeMenuItem.defaultSelected().label)
+        assertEquals("movie", TvHomeMenuItem.defaultSelected().homeKind)
+        assertFalse(TvHomeMenuItem.Movie.isContentKind)
         assertEquals("av", TvHomeMenuItem.Adult.homeKind)
         assertFalse(TvHomeMenuItem.Shorts.isContentKind)
     }
@@ -46,7 +44,7 @@ class TvHomeNavigationTest {
         val viewModel = TvCatalogViewModel(repository = repository)
 
         viewModel.awaitIdle()
-        viewModel.selectMenu(TvHomeMenuItem.Movie)
+        viewModel.selectMenu(TvHomeMenuItem.defaultSelected())
         viewModel.awaitIdle()
         viewModel.selectMenu(TvHomeMenuItem.Adult)
         viewModel.awaitIdle()
@@ -91,6 +89,17 @@ class TvHomeNavigationTest {
     }
 
     @Test
+    fun adultSearchResultsRequireExplicitSelection() {
+        val state = TvCatalogUiState(searchResults = listOf(
+            TvSearchResultUiModel("regular", "movie", "电影", ""),
+            TvSearchResultUiModel("private", "av", "成人片库", ""),
+            TvSearchResultUiModel("unknown", "unknown", "未知类型", ""),
+        ))
+        assertEquals(listOf("regular"), state.visibleSearchResults(false).map { it.id })
+        assertEquals(listOf("regular", "private"), state.visibleSearchResults(true).map { it.id })
+    }
+
+    @Test
     fun settingsPanelUsesExistingAccountActions() {
         assertEquals(
             listOf("重新配对", "退出登录", "切换服务器"),
@@ -109,50 +118,52 @@ class TvHomeNavigationTest {
     }
 
     @Test
-    fun focusPolicyMovesPredictablyBetweenSideMenuAndContent() {
+    fun focusPolicyMovesPredictablyBetweenTopBarAndContent() {
         assertEquals(
             TvHomeFocusArea.Content,
-            resolveTvHomeFocusMove(TvHomeFocusArea.Menu, TvHomeFocusDirection.Right),
+            resolveTvHomeFocusMove(TvHomeFocusArea.Menu, TvHomeFocusDirection.Down),
         )
         assertEquals(
             TvHomeFocusArea.Menu,
-            resolveTvHomeFocusMove(TvHomeFocusArea.Content, TvHomeFocusDirection.Left),
+            resolveTvHomeFocusMove(TvHomeFocusArea.Content, TvHomeFocusDirection.Up),
         )
         assertEquals(
             TvHomeFocusArea.Menu,
             resolveTvHomeFocusMove(TvHomeFocusArea.Menu, TvHomeFocusDirection.Left),
         )
-        assertFalse(shouldShowTvHomeSideMenu("tv/player/7/1/1"))
-        assertFalse(shouldShowTvHomeSideMenu("tv/detail/movie-1?type=movie"))
-        assertTrue(shouldShowTvHomeSideMenu("tv-home"))
+        assertFalse(shouldShowTvHomeTopBar("tv/player/7/1/1"))
+        assertFalse(shouldShowTvHomeTopBar("tv/detail/movie-1?type=movie"))
+        assertTrue(shouldShowTvHomeTopBar("tv-home"))
+        assertTrue(shouldShowTvHomeTopBar(TvCatalogWallRoutePattern))
+        assertTrue(shouldShowTvHomeTopBar(buildTvCatalogWallRoute(AvDirectoryKind, "合集")))
     }
 
     @Test
-    fun sideMenuButtonsUseSingleFocusableTargetSoConfirmWorksOnce() {
+    fun topBarButtonsUseSingleFocusableTargetSoConfirmWorksOnce() {
         val screenPath = Path.of("src/main/java/com/chee/videos/feature/tv/TvCatalogScreen.kt")
 
         assertTrue("TV 首页必须存在", screenPath.exists())
 
         val source = screenPath.readText()
-        val sideMenuSource = source.substringAfter("private fun TvHomeSideMenu(")
-            .substringBefore("@Composable\nprivate fun TvHomeSideMenuButton(")
-        val buttonSource = source.substringAfter("private fun TvHomeSideMenuButton(")
+        val topBarSource = source.substringAfter("internal fun TvHomeTopBar(")
+            .substringBefore("@Composable\nprivate fun TvHomeTopBarButton(")
+        val buttonSource = source.substringAfter("private fun TvHomeTopBarButton(")
             .substringBefore("@Composable\ninternal fun TvHomeSettingsPanel(")
 
         assertTrue(
             "短视频菜单点击前也必须先通知 ViewModel 离开目录状态域，并在其后再导航到独立短视频页",
-            sideMenuSource.contains("if (item == TvHomeMenuItem.Shorts)") &&
-                sideMenuSource.contains("onOpenShorts()") &&
-                sideMenuSource.indexOf("if (item == TvHomeMenuItem.Shorts)") <
-                sideMenuSource.indexOf("onOpenShorts()"),
+            topBarSource.contains("if (item == TvHomeMenuItem.Shorts)") &&
+                topBarSource.contains("onOpenShorts()") &&
+                topBarSource.indexOf("if (item == TvHomeMenuItem.Shorts)") <
+                topBarSource.indexOf("onOpenShorts()"),
         )
         assertFalse(
-            "TV 首页侧边菜单按钮聚焦改用静态高亮，不再用 tvFocusableScaleOnly 表达聚焦（见 CONTEXT.md「TV 侧边菜单聚焦高亮」）",
+            "TV 首页顶栏按钮聚焦改用静态高亮，不再用 tvFocusableScaleOnly 表达聚焦（见 CONTEXT.md「TV 顶栏聚焦高亮」）",
             buttonSource.contains(".tvFocusableScaleOnly("),
         )
         assertTrue(
-            "TV 首页侧边菜单按钮必须用裸 .focusable() 提供唯一焦点目标，且不与 tvFocusableScaleOnly 叠加，否则遥控确认键会先落到重复焦点层，表现为必须按两次才触发",
-            buttonSource.contains(".focusable()"),
+            "TV 首页顶栏按钮必须用单一 clickable 提供唯一焦点目标，且不与 tvFocusableScaleOnly 叠加，否则遥控确认键会先落到重复焦点层，表现为必须按两次才触发",
+            buttonSource.contains(".clickable(onClick = onClick)") && !buttonSource.contains(".focusable()"),
         )
 
         val settingsSource = source.substringAfter("@Composable\ninternal fun TvHomeSettingsPanel(")

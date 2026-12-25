@@ -1,5 +1,6 @@
 package com.chee.videos.feature.tv
 
+import com.chee.videos.core.model.TvSeries
 import com.chee.videos.core.model.HistoryItemDto
 import com.chee.videos.core.model.VideoDetailDto
 import com.chee.videos.core.model.TvCatalogWallItemDto
@@ -32,6 +33,9 @@ internal data class TvCatalogWallSpec(
     val title: String,
     val subtitle: String,
 )
+
+internal fun TvCatalogUiState.visibleSearchResults(includeAdult: Boolean) =
+    searchResults.filter { it.type == "movie" || (includeAdult && it.type == "av") }
 
 internal fun TvCatalogUiState.updatedMovies() = recentUpdates.ifEmpty { movies }
     .filter { it.type == "movie" && it.playbackId.isNotBlank() }
@@ -72,6 +76,27 @@ internal fun movieResumeCards(history: List<HistoryItemDto>): List<TvHomeShelfIt
             )
         }.toList()
 
+// 两种接口的时间口径不同。各自保持最近观看顺序，交替展示，跳转仍使用原来的剧集和视频标识。
+internal fun mergeTvResumeCards(movies: List<TvHomeShelfItemUiModel>, shows: List<TvSeries>): List<TvHomeShelfItemUiModel> {
+    val films = movies.filter { it.type == "movie" && it.playbackId.isNotEmpty() }
+    val episodes = shows.filter { it.id.isNotBlank() && !it.resumeVideo.isNullOrBlank() }
+        .sortedByDescending { it.watchedOrder }.distinctBy { it.id }.map { series ->
+            val episode = series.episodes.firstOrNull { it.videoId == series.resumeVideo }
+            TvHomeShelfItemUiModel(
+                id = series.id, videoId = series.resumeVideo, type = "series", title = series.title, description = "",
+                posterUrl = series.poster, backdropUrl = series.backdrop, progressPercent = episode?.progress ?: 0,
+                episodeLabel = "第 ${series.resumeSeason} 季 · 第 ${series.resumeNumber} 集",
+                startFromBeginning = series.resumeSeconds == 0,
+            )
+        }
+    return buildList {
+        repeat(maxOf(films.size, episodes.size)) { i ->
+            films.getOrNull(i)?.let(::add)
+            episodes.getOrNull(i)?.let(::add)
+        }
+    }.distinctBy { it.playbackId }
+}
+
 internal fun TvHomeShelfItemUiModel.withMovieDetail(detail: VideoDetailDto): TvHomeShelfItemUiModel {
     if (detail.id != playbackId) return this
     val tmdb = detail.metadata?.get("tmdb") as? Map<*, *>
@@ -84,6 +109,8 @@ internal fun TvHomeShelfItemUiModel.withMovieDetail(detail: VideoDetailDto): TvH
             "/api/v1/videos/$playbackId/thumbnail?variant=backdrop"
         } else backdropUrl,
         description = detail.description?.trim()?.takeIf { it.isNotEmpty() } ?: description,
+        originalTitle = anyString(tmdb?.get("original_title"))?.takeIf { !it.equals(title, ignoreCase = true) },
+        inWatchlist = detail.userState.isFavorited,
         rating = score?.takeIf { it > 0 && it <= 10 }?.let { String.format(Locale.ROOT, "%.1f", it) },
         metaLine = buildList {
             year?.let(::add)

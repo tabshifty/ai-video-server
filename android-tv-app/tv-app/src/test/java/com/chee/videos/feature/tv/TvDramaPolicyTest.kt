@@ -24,7 +24,7 @@ class TvDramaPolicyTest {
     }
     @Test fun routesKeepDramaSeparateFromLongFormAndEncodeIdentifiers() {
         assertEquals("tv/drama/a%2Fb", buildTvDramaPlayerRoute("a/b"))
-        assertEquals(TvHomeMenuItem.Movie, TvHomeMenuItem.defaultSelected())
+        assertEquals("首页", TvHomeMenuItem.defaultSelected().label)
         assertFalse(TvHomeMenuItem.Drama.isContentKind)
     }
 }

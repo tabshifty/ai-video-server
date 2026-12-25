@@ -6,10 +6,11 @@ enum class TvHomeMenuItem(
     val label: String,
     val homeKind: String,
 ) {
-    Movie("电影", "movie"),
+    Home("首页", "movie"),
+    Movie("电影", ""),
     Series("电视剧", ""),
     Adult("18+", "av"),
-    AVCollections("AV 合集", ""),
+    AVCollections("合集", ""),
     Drama("短剧", ""),
     Shorts("短视频", ""),
     Search("搜索", ""),
@@ -17,11 +18,11 @@ enum class TvHomeMenuItem(
     ;
 
     val isContentKind: Boolean
-        get() = this == Movie || this == Adult
+        get() = this == Home || this == Adult
 
     companion object {
-        fun defaults(): List<TvHomeMenuItem> = listOf(Movie, Series, Adult, AVCollections, Drama, Shorts, Search, Settings)
-        fun defaultSelected(): TvHomeMenuItem = Movie
+        fun defaults(): List<TvHomeMenuItem> = listOf(Home, Movie, Series, Drama, Shorts, Adult, AVCollections, Search, Settings)
+        fun defaultSelected(): TvHomeMenuItem = Home
     }
 }
 
@@ -50,8 +51,8 @@ data class TvHomeFocusMove(
 
 fun resolveTvHomeFocusMove(area: TvHomeFocusArea, direction: TvHomeFocusDirection): TvHomeFocusArea {
     return when {
-        area == TvHomeFocusArea.Menu && direction == TvHomeFocusDirection.Right -> TvHomeFocusArea.Content
-        area == TvHomeFocusArea.Content && direction == TvHomeFocusDirection.Left -> TvHomeFocusArea.Menu
+        area == TvHomeFocusArea.Menu && direction == TvHomeFocusDirection.Down -> TvHomeFocusArea.Content
+        area == TvHomeFocusArea.Content && direction == TvHomeFocusDirection.Up -> TvHomeFocusArea.Menu
         else -> area
     }
 }
@@ -72,7 +73,8 @@ object TvPlaybackSeekStepSetting {
     fun labelFor(seconds: Int): String = "${normalize(seconds)}秒"
 }
 
-fun shouldShowTvHomeSideMenu(route: String?): Boolean = route == "tv-home"
+fun shouldShowTvHomeTopBar(route: String?): Boolean =
+    route == "tv-home" || route == TvCatalogWallRoutePattern || route?.startsWith("tv/wall/") == true
 
 fun buildTvTypedHomeSections(
     kind: String,

@@ -41,6 +41,8 @@ class FakeTvRepository(
     private var shortFeedRequestIndex = 0
 
     override suspend fun fetchHomeHistory() = null
+    override suspend fun toggleVideoLike(videoId: String) = Result.success(true)
+    override suspend fun toggleVideoFavorite(videoId: String) = Result.success(true)
     override suspend fun fetchHomeDetail(videoId: String) = null
 
     override suspend fun fetchHome(kind: String, query: String, page: Int, pageSize: Int): Result<TvHomePayload> {
@@ -181,6 +183,8 @@ class DelayedSourceTvRepository(
     private val pendingSourceUrls = linkedMapOf<String, CompletableDeferred<String>>()
 
     override suspend fun fetchHomeHistory() = null
+    override suspend fun toggleVideoLike(videoId: String) = Result.success(true)
+    override suspend fun toggleVideoFavorite(videoId: String) = Result.success(true)
     override suspend fun fetchHomeDetail(videoId: String) = null
 
     override suspend fun fetchHome(kind: String, query: String, page: Int, pageSize: Int): Result<TvHomePayload> =
@@ -261,6 +265,8 @@ class DelayedCatalogTvRepository(
     val posterWallRequests = mutableListOf<TvPosterWallRequest>()
 
     override suspend fun fetchHomeHistory() = null
+    override suspend fun toggleVideoLike(videoId: String) = Result.success(true)
+    override suspend fun toggleVideoFavorite(videoId: String) = Result.success(true)
     override suspend fun fetchHomeDetail(videoId: String) = null
 
     override suspend fun fetchHome(kind: String, query: String, page: Int, pageSize: Int): Result<TvHomePayload> {

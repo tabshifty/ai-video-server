@@ -15,6 +15,15 @@ class TvDramaViewModelTest {
     private fun detail() = TvDramaDetail("drama", "测试短剧", listOf(
         TvDramaEpisode("v1", 1), TvDramaEpisode("v3", 3), TvDramaEpisode("v5", 5)), "v3", 12)
 
+    @Test fun explicitEpisodeUsesVideoIdAndNeverInheritsAnotherEpisodesProgress() = runTest {
+        val store = FakeDramaStore(detail())
+        val vm = TvDramaPlayerViewModel(SavedStateHandle(mapOf(TvDramaIdArg to "drama", TvDramaEpisodeArg to "v5")), store)
+        advanceUntilIdle()
+        assertEquals("v5", vm.uiState.value.episode?.videoId)
+        assertEquals(0L, vm.uiState.value.startMs)
+        assertEquals("tv/drama/a%2Fb?episode=v%2F5", buildTvDramaPlayerRoute("a/b", "v/5"))
+    }
+
     @Test fun resumeAndManualSelectionHaveDifferentStartPositionsAndDoNotWrap() = runTest {
         val store = FakeDramaStore(detail())
         val vm = TvDramaPlayerViewModel(SavedStateHandle(mapOf(TvDramaIdArg to "drama")), store)

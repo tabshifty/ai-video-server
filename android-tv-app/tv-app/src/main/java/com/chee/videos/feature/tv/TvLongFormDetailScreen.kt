@@ -179,7 +179,7 @@ fun TvLongFormDetailScreen(
                     ) {
                         Text(
                             text = hero.eyebrow,
-                            color = AppChrome.AccentWarm,
+                            color = AppChrome.AccentCyan,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                         )

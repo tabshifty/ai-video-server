@@ -31,8 +31,7 @@ import com.chee.videos.core.ui.*
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
-private val Ink = Color(0xFF101319)
-private val Gold = Color(0xFFFFCF79)
+private val Ink = AppChrome.Canvas
 private val PosterShape = AppChrome.SurfaceShape
 
 private data class Shelf(val title: String, val shows: List<TvSeries>, val wall: Boolean = false)
@@ -73,7 +72,7 @@ private fun Art(base: String, path: String, label: String, modifier: Modifier, p
         Text(label, color = AppChrome.TextMuted, maxLines = 2, modifier = Modifier.padding(12.dp))
         AsyncImage(dramaImageUrl(base, path), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         if (progress > 0) {
-            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(progress / 100f).height(4.dp).background(Gold))
+            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(progress / 100f).height(4.dp).background(AppChrome.Accent))
         }
     }
 }
@@ -87,9 +86,9 @@ private fun Poster(
         .clickable(onClick = onClick)) {
         Art(base, if (resume) show.backdrop.ifBlank { show.poster } else show.poster, show.title,
             Modifier.fillMaxWidth().aspectRatio(if (resume) 1.78f else .69f)
-                .then(if (focused) Modifier.border(2.dp, Gold, PosterShape) else Modifier))
+                .then(if (focused) Modifier.border(2.dp, AppChrome.Accent, PosterShape) else Modifier))
         Spacer(Modifier.height(6.dp))
-        Text(show.title, color = if (focused) Gold else Color.White, maxLines = 1,
+        Text(show.title, color = if (focused) AppChrome.Accent else Color.White, maxLines = 1,
             fontWeight = FontWeight.SemiBold, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
         val hint = if (resume) {
             "第 ${show.resumeSeason} 季 · 第 ${show.resumeNumber} 集" +
@@ -136,7 +135,7 @@ internal fun TvSeriesCatalogScreen(
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 Text(if (error) "电视剧加载失败" else "暂无可播放的电视剧", color = AppChrome.TextSecondary)
-                TvActionButton("刷新", { refresh++ }, Modifier.focusRequester(content).focusProperties { left = menu })
+                TvActionButton("刷新", { refresh++ }, Modifier.focusRequester(content).focusProperties { up = menu })
             }
         }
         LaunchedTvInitialFocus(refresh) { content.tryRequestFocus() }
@@ -173,9 +172,9 @@ internal fun TvSeriesCatalogScreen(
             item {
                 Box(Modifier.fillMaxWidth().height(292.dp)) {
                     Banner(base, featured) {
-                        Column(Modifier.align(Alignment.BottomStart).padding(start = 24.dp, bottom = 24.dp)
+                        Column(Modifier.align(Alignment.BottomStart).padding(start = 44.dp, bottom = 24.dp)
                             .fillMaxWidth(.88f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                            Text("电视剧    /    为你推荐", color = Gold, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text("电视剧    /    为你推荐", color = AppChrome.Accent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                             Text(featured.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 32.sp,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(featured.byline(), color = AppChrome.TextSecondary, maxLines = 1, fontSize = 13.sp)
@@ -184,7 +183,7 @@ internal fun TvSeriesCatalogScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 TvActionButton("查看详情", { onDetail(featured.id) },
                                     Modifier.then(if (hero) Modifier.focusRequester(content) else Modifier)
-                                        .focusProperties { left = menu }.onFocusChanged { if (it.hasFocus) savedShelf = "" })
+                                        .focusProperties { up = menu }.onFocusChanged { if (it.hasFocus) savedShelf = "" })
                                 TvActionButton(if (searching) "结束搜索" else "搜索剧名", {
                                     searching = !searching
                                     query = ""
@@ -206,7 +205,7 @@ internal fun TvSeriesCatalogScreen(
             itemsIndexed(rows) { i, shelf ->
                 val resume = shelf.title == "继续追剧"
                 if (shelf.title.isNotBlank()) {
-                    Text(shelf.title, Modifier.padding(start = 24.dp, top = 12.dp), color = Color.White,
+                    Text(shelf.title, Modifier.padding(start = 44.dp, top = 12.dp), color = Color.White,
                         fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 }
                 val horizontal = rememberLazyListState()
@@ -216,13 +215,12 @@ internal fun TvSeriesCatalogScreen(
                         horizontal.scrollToItem(target)
                     }
                 }
-                LazyRow(state = horizontal, contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+                LazyRow(state = horizontal, contentPadding = PaddingValues(horizontal = 44.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     itemsIndexed(shelf.shows, key = { _, show -> show.id }) { index, show ->
-                        val width = if (resume) 210.dp else (this@BoxWithConstraints.maxWidth - 48.dp - 14.dp * (columns - 1)) / columns
+                        val width = if (resume) 210.dp else (this@BoxWithConstraints.maxWidth - 88.dp - 14.dp * (columns - 1)) / columns
                         Poster(base, show, resume,
-                            Modifier.width(width).then(if (i == targetRow && index == target) Modifier.focusRequester(content) else Modifier)
-                                .focusProperties { if (index == 0) left = menu },
+                            Modifier.width(width).then(if (i == targetRow && index == target) Modifier.focusRequester(content) else Modifier),
                             onFocused = { savedShelf = if (shelf.wall) "全部" else shelf.title; savedId = show.id },
                             onClick = {
                                 if (resume && show.resumeVideo != null) onResume(show.id, show.resumeVideo, show.resumeSeconds == 0)
@@ -303,7 +301,7 @@ internal fun TvSeriesDetailScreen(
     Banner(base, series) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 40.dp, vertical = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(series.byline(), color = Gold, fontSize = 15.sp)
+            Text(series.byline(), color = AppChrome.Accent, fontSize = 15.sp)
             Text(series.title, color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold, maxLines = 2)
             if (series.description.isNotBlank()) Text(series.description, color = AppChrome.TextSecondary,
                 maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(.72f))
@@ -345,9 +343,9 @@ internal fun TvSeriesDetailScreen(
                         .clickable(enabled = ep.playable) { play(ep, false, true) }) {
                         Art(base, ep.still.ifBlank { series.backdrop.ifBlank { series.poster } }, "第 ${ep.number} 集",
                             Modifier.fillMaxWidth().aspectRatio(1.78f)
-                                .then(if (focused) Modifier.border(2.dp, Gold, PosterShape) else Modifier), ep.progress)
+                                .then(if (focused) Modifier.border(2.dp, AppChrome.Accent, PosterShape) else Modifier), ep.progress)
                         Text("第 ${ep.number} 集  ${ep.title}", maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            color = if (ep.id == target.id) Gold else if (ep.playable) Color.White else AppChrome.TextMuted)
+                            color = if (ep.id == target.id) AppChrome.Accent else if (ep.playable) Color.White else AppChrome.TextMuted)
                         Text(when {
                             !ep.playable -> "缺集"
                             ep.completed -> "已看完"

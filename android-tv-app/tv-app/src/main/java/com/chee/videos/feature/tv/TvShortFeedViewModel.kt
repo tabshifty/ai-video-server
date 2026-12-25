@@ -160,6 +160,28 @@ class TvShortFeedViewModel @Inject constructor(
         return moved
     }
 
+    internal fun openSaved(video: com.chee.videos.core.model.VideoListItemDto) {
+        if (video.type != "short" || video.id.isBlank()) return
+        _uiState.update { state ->
+            val existing = state.items.indexOfFirst { it.id == video.id }
+            val index = if (existing >= 0) existing else (state.currentIndex + 1).coerceAtMost(state.items.size)
+            val items = if (existing >= 0) state.items else state.items.toMutableList().apply {
+                add(index, FeedVideoDto(video.id, video.title, video.type, thumbnailPath = video.thumbnailPath,
+                    durationSeconds = video.duration))
+            }
+            state.copy(items = items, currentIndex = index, pausedByUserVideoIds = state.pausedByUserVideoIds - video.id)
+        }
+    }
+
+    internal suspend fun reactions(id: String) = repository.fetchHomeDetail(id)?.takeIf { it.id == id }?.userState
+
+    internal suspend fun react(id: String, favorite: Boolean): Result<Boolean> {
+        if (id.isBlank() || id != uiState.value.items.getOrNull(uiState.value.currentIndex)?.id) {
+            return Result.failure(IllegalArgumentException("短视频已切换"))
+        }
+        return if (favorite) repository.toggleVideoFavorite(id) else repository.toggleVideoLike(id)
+    }
+
     fun togglePauseCurrent(videoId: String): Boolean {
         if (videoId.isBlank()) {
             return false

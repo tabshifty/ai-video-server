@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,17 +34,19 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Subtitles
-import androidx.compose.material.icons.filled.HighQuality
-import com.chee.videos.core.ui.CloudPlayback
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -68,20 +72,23 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.chee.videos.core.model.SubtitleTrackDto
 import com.chee.videos.core.model.TvSubtitlePreferenceMode
 import com.chee.videos.core.ui.AppChrome
+import com.chee.videos.core.ui.CloudPlayback
 import com.chee.videos.core.ui.LongFormAudioTrack
+import com.chee.videos.core.ui.TvIconActionButton
 import com.chee.videos.core.ui.subtitleTrackDisplayLabel
-import com.chee.videos.core.ui.tvFocusableScaleOnly
 import com.chee.videos.core.ui.tryRequestFocus
+import com.chee.videos.core.ui.tvFocusableScaleOnly
+import kotlin.math.abs
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 
-private val TvLongFormSafeHorizontal = 64.dp
-private val TvLongFormSafeVertical = 40.dp
+private val TvLongFormSafeHorizontal = 44.dp
+private val TvLongFormSafeVertical = 28.dp
 private val TvLongFormPanelWidth = 440.dp
 private const val TvLongFormSeekCommitDelayMillis: Long = 300L
 private const val TvLongFormSubtitleAutoOptionId = "__tv_subtitle_auto__"
@@ -131,8 +138,12 @@ internal fun TvLongFormStartupLoadingCanvas(
 
 @Composable
 internal fun TvLongFormPlaybackChrome(
+    dialogue: TvDialogueHistory,
+    chapters: List<TvTimedText>,
     title: String,
     secondaryTitle: String?,
+    playbackSpeed: Float,
+    marks: List<Long>,
     isPlaying: Boolean,
     positionMs: Long,
     durationMs: Long,
@@ -145,6 +156,8 @@ internal fun TvLongFormPlaybackChrome(
     selectedAudioTrackId: String?,
     seasons: List<TvLongFormSeasonOption>,
     currentEpisodeId: String?,
+    onSpeed: (Float) -> Unit,
+    onMarksChanged: (List<Long>) -> Unit,
     onTogglePlayPause: () -> Unit,
     onSetPlaybackIntent: (Boolean) -> Unit,
     onSeekTo: (Long) -> Unit,
@@ -198,6 +211,12 @@ internal fun TvLongFormPlaybackChrome(
         visibleActions.associateWith { FocusRequester() }
     }
     val safeDurationMs = durationMs.coerceAtLeast(0L)
+    LaunchedEffect(visibleActions) {
+        if (focusedAction !in visibleActions) {
+            focusedAction = TvLongFormControlAction.PlayPause
+            if (mode == TvLongFormInteractionMode.Controls) actionFocusRequesters[focusedAction]?.tryRequestFocus()
+        }
+    }
     val effectivePositionMs = when (mode) {
         TvLongFormInteractionMode.PrecisionSeek -> precisionSeekTargetMs
         else -> pendingStepSeek?.targetMs ?: positionMs.coerceAtLeast(0L)
@@ -264,6 +283,7 @@ internal fun TvLongFormPlaybackChrome(
     }
 
     fun revealControls() {
+        focusedAction = TvLongFormControlAction.PlayPause
         updateMode(TvLongFormInteractionMode.Controls)
     }
 
@@ -272,9 +292,12 @@ internal fun TvLongFormPlaybackChrome(
         rootFocusRequester.tryRequestFocus()
     }
 
-    fun beginPrecisionSeek() {
-        precisionSeekStartMs = positionMs.coerceAtLeast(0L)
-        precisionSeekTargetMs = positionMs.coerceAtLeast(0L)
+    fun beginPrecisionSeek(delta: Long = 0L) {
+        if (mode == TvLongFormInteractionMode.PrecisionSeek) return
+        seekCommitJob?.cancel()
+        pendingStepSeek = null
+        precisionSeekStartMs = effectivePositionMs
+        precisionSeekTargetMs = clampPosition(effectivePositionMs + delta)
         updateMode(TvLongFormInteractionMode.PrecisionSeek)
     }
 
@@ -312,7 +335,7 @@ internal fun TvLongFormPlaybackChrome(
             TvLongFormInteractionMode.Hidden -> rootFocusRequester.tryRequestFocus()
             TvLongFormInteractionMode.Controls -> {
                 delay(16L)
-                actionFocusRequesters[TvLongFormControlAction.PlayPause]?.tryRequestFocus()
+                (actionFocusRequesters[focusedAction] ?: actionFocusRequesters[TvLongFormControlAction.PlayPause])?.tryRequestFocus()
             }
             TvLongFormInteractionMode.PrecisionSeek -> {
                 delay(16L)
@@ -344,7 +367,6 @@ internal fun TvLongFormPlaybackChrome(
         modifier = modifier
             .fillMaxSize()
             .focusRequester(rootFocusRequester)
-            .focusable(enabled = !blockingUiVisible)
             .onPreviewKeyEvent { event ->
                 if (blockingUiVisible) return@onPreviewKeyEvent false
                 val nativeEvent = event.nativeKeyEvent
@@ -367,6 +389,13 @@ internal fun TvLongFormPlaybackChrome(
                     }
                     null -> Unit
                 }
+                if (mode == TvLongFormInteractionMode.PrecisionSeek &&
+                    (keyCode == AndroidKeyEvent.KEYCODE_MEDIA_REWIND || keyCode == AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD)) {
+                    val direction = if (keyCode == AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD) 1 else -1
+                    precisionSeekTargetMs = clampPosition(precisionSeekTargetMs +
+                        direction * tvPreviewSeekStepMs(tvSeekStepSeconds, nativeEvent.repeatCount))
+                    return@onPreviewKeyEvent true
+                }
                 if (keyCode == AndroidKeyEvent.KEYCODE_MEDIA_REWIND) {
                     performStepSeek(-tvSeekStepSeconds.coerceAtLeast(1) * 1_000L)
                     return@onPreviewKeyEvent true
@@ -374,6 +403,13 @@ internal fun TvLongFormPlaybackChrome(
                 if (keyCode == AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD) {
                     performStepSeek(tvSeekStepSeconds.coerceAtLeast(1) * 1_000L)
                     return@onPreviewKeyEvent true
+                }
+                if (resolveTvLongFormBackAction(mode) == TvLongFormBackAction.ClosePanel) {
+                    if (keyCode == AndroidKeyEvent.KEYCODE_DPAD_LEFT && mode != TvLongFormInteractionMode.EpisodePanel) {
+                        closePanel()
+                        return@onPreviewKeyEvent true
+                    }
+                    return@onPreviewKeyEvent false
                 }
                 if (mode != TvLongFormInteractionMode.Hidden) {
                     return@onPreviewKeyEvent false
@@ -387,21 +423,24 @@ internal fun TvLongFormPlaybackChrome(
                         revealControls()
                         true
                     }
+                    AndroidKeyEvent.KEYCODE_DPAD_UP -> {
+                        // 剧集、合集由外层优先接管上键，普通影片可直接打开播放定位。
+                        focusedAction = TvLongFormControlAction.Bookmarks
+                        updateMode(TvLongFormInteractionMode.BookmarkPanel)
+                        true
+                    }
                     AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
                         revealControls()
                         true
                     }
-                    AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
-                        performStepSeek(-tvSeekStepSeconds.coerceAtLeast(1) * 1_000L)
-                        true
-                    }
-                    AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        performStepSeek(tvSeekStepSeconds.coerceAtLeast(1) * 1_000L)
+                    AndroidKeyEvent.KEYCODE_DPAD_LEFT, AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        val direction = if (keyCode == AndroidKeyEvent.KEYCODE_DPAD_RIGHT) 1 else -1
+                        beginPrecisionSeek(direction * tvSeekStepSeconds.coerceAtLeast(1) * 1_000L)
                         true
                     }
                     else -> false
                 }
-            },
+            }.focusable(enabled = !blockingUiVisible),
     ) {
         AnimatedVisibility(
             visible = mode != TvLongFormInteractionMode.Hidden && !blockingUiVisible,
@@ -410,8 +449,14 @@ internal fun TvLongFormPlaybackChrome(
             modifier = Modifier.fillMaxSize(),
         ) {
             TvLongFormControlsLayer(
+                chapters = chapters,
                 title = title,
                 secondaryTitle = secondaryTitle,
+                playbackSpeed = playbackSpeed,
+                marks = marks,
+                onBack = onExitPlayback,
+                quality = cloud?.choices?.firstOrNull { it.id == cloud.selectedId }?.label,
+                seekStep = tvSeekStepSeconds,
                 isPlaying = isPlaying,
                 positionMs = effectivePositionMs,
                 durationMs = safeDurationMs,
@@ -420,18 +465,19 @@ internal fun TvLongFormPlaybackChrome(
                 focusedAction = focusedAction,
                 actionFocusRequesters = actionFocusRequesters,
                 timelineFocusRequester = timelineFocusRequester,
-                onTimelineFocused = ::beginPrecisionSeek,
-                onTimelineKey = { keyCode ->
+                onTimelineFocused = { beginPrecisionSeek() },
+                onTimelineKey = { keyCode, repeats ->
+                    val seekStep = tvPreviewSeekStepMs(tvSeekStepSeconds, repeats)
                     when (keyCode) {
                         AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
                             precisionSeekTargetMs = clampPosition(
-                                precisionSeekTargetMs - tvSeekStepSeconds.coerceAtLeast(1) * 1_000L,
+                                precisionSeekTargetMs - seekStep,
                             )
                             true
                         }
                         AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
                             precisionSeekTargetMs = clampPosition(
-                                precisionSeekTargetMs + tvSeekStepSeconds.coerceAtLeast(1) * 1_000L,
+                                precisionSeekTargetMs + seekStep,
                             )
                             true
                         }
@@ -444,6 +490,7 @@ internal fun TvLongFormPlaybackChrome(
                             actionFocusRequesters[TvLongFormControlAction.PlayPause]?.tryRequestFocus()
                             true
                         }
+                        AndroidKeyEvent.KEYCODE_DPAD_UP -> true
                         AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
                             precisionSeekTargetMs = precisionSeekStartMs
                             updateMode(TvLongFormInteractionMode.Controls)
@@ -463,6 +510,8 @@ internal fun TvLongFormPlaybackChrome(
                         TvLongFormControlAction.Rewind -> performStepSeek(-tvSeekStepSeconds.coerceAtLeast(1) * 1_000L)
                         TvLongFormControlAction.PlayPause -> togglePlayback()
                         TvLongFormControlAction.Forward -> performStepSeek(tvSeekStepSeconds.coerceAtLeast(1) * 1_000L)
+                        TvLongFormControlAction.Speed -> updateMode(TvLongFormInteractionMode.SpeedPanel)
+                        TvLongFormControlAction.Bookmarks -> updateMode(TvLongFormInteractionMode.BookmarkPanel)
                         TvLongFormControlAction.NextEpisode -> onPlayNextEpisode?.invoke()
                         TvLongFormControlAction.Subtitles -> updateMode(TvLongFormInteractionMode.SubtitlePanel)
                         TvLongFormControlAction.Quality -> updateMode(TvLongFormInteractionMode.QualityPanel)
@@ -509,6 +558,23 @@ internal fun TvLongFormPlaybackChrome(
         }
 
         TvLongFormRightPanel(
+            chapters = chapters,
+            dialogue = dialogue,
+            playbackSpeed = playbackSpeed,
+            onSpeed = { onSpeed(it); closePanel() },
+            marks = marks,
+            onBookmark = { id ->
+                when (id) {
+                    "save" -> {
+                        val at = positionMs.coerceAtLeast(0L) / 1000 * 1000
+                        onMarksChanged((marks + at).distinct().sorted())
+                        showCenterFeedback(Icons.Filled.BookmarkBorder, "已收藏 ${formatTvLongFormTime(at)}")
+                    }
+                    "clear" -> onMarksChanged(emptyList())
+                    else -> id.substringAfterLast(':').toLongOrNull()?.let { onSeekTo(clampPosition(it)) }
+                }
+                closePanel()
+            },
             cloud = cloud,
             onSelectQuality = { id ->
                 onSelectQuality(id)
@@ -541,8 +607,11 @@ internal fun TvLongFormPlaybackChrome(
 
 @Composable
 private fun TvLongFormControlsLayer(
+    chapters: List<TvTimedText>,
     title: String,
     secondaryTitle: String?,
+    playbackSpeed: Float,
+    marks: List<Long>,
     isPlaying: Boolean,
     positionMs: Long,
     durationMs: Long,
@@ -552,7 +621,10 @@ private fun TvLongFormControlsLayer(
     actionFocusRequesters: Map<TvLongFormControlAction, FocusRequester>,
     timelineFocusRequester: FocusRequester,
     onTimelineFocused: () -> Unit,
-    onTimelineKey: (Int) -> Boolean,
+    onBack: () -> Unit,
+    quality: String?,
+    seekStep: Int,
+    onTimelineKey: (Int, Int) -> Boolean,
     onActionFocused: (TvLongFormControlAction) -> Unit,
     onActionClick: (TvLongFormControlAction) -> Unit,
 ) {
@@ -568,30 +640,18 @@ private fun TvLongFormControlsLayer(
                 ),
             ),
     ) {
-        Column(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(horizontal = TvLongFormSafeHorizontal, vertical = TvLongFormSafeVertical)
-                .fillMaxWidth(0.72f),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = TvLongFormSafeHorizontal, vertical = TvLongFormSafeVertical),
+            horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = title,
-                color = Color.White,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (!secondaryTitle.isNullOrBlank()) {
-                Text(
-                    text = secondaryTitle,
-                    color = Color.White.copy(alpha = 0.74f),
-                    style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            TvIconActionButton(Icons.AutoMirrored.Filled.ArrowBack, "退出播放", onBack, size = 38.dp, iconSize = 19.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, color = AppChrome.TextPrimary, fontSize = 21.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!secondaryTitle.isNullOrBlank()) Text(secondaryTitle, color = AppChrome.TextSecondary,
+                    fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            PlaybackClock(tvRemainingPlaybackMs(durationMs, positionMs, playbackSpeed))
         }
 
         Column(
@@ -602,6 +662,8 @@ private fun TvLongFormControlsLayer(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             TvLongFormTimeline(
+                chapters = chapters,
+                marks = marks,
                 positionMs = positionMs,
                 durationMs = durationMs,
                 seeking = mode == TvLongFormInteractionMode.PrecisionSeek,
@@ -611,14 +673,24 @@ private fun TvLongFormControlsLayer(
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val tools = visibleActions.dropWhile { it != TvLongFormControlAction.Bookmarks }.drop(1)
                 visibleActions.forEach { action ->
+                    if (action == tools.firstOrNull()) Spacer(Modifier.weight(1f))
                     TvLongFormIconButton(
                         action = action,
+                        label = when (action) {
+                            TvLongFormControlAction.Speed -> speedLabel(playbackSpeed)
+                            TvLongFormControlAction.Quality -> quality ?: "画质"
+                            TvLongFormControlAction.Rewind, TvLongFormControlAction.Forward -> "${seekStep}秒"
+                            TvLongFormControlAction.PlayPause -> null
+                            TvLongFormControlAction.Bookmarks -> "定位"
+                            else -> action.displayLabel(isPlaying)
+                        },
                         isPlaying = isPlaying,
-                        focused = focusedAction == action,
+                        focused = focusedAction == action && mode == TvLongFormInteractionMode.Controls,
                         focusRequester = actionFocusRequesters.getValue(action),
                         onFocused = { onActionFocused(action) },
                         onMoveFocus = { move ->
@@ -629,26 +701,39 @@ private fun TvLongFormControlsLayer(
                         onClick = { onActionClick(action) },
                     )
                 }
-                Spacer(modifier = Modifier.weight(1f))
-                Text(
-                    text = focusedAction.displayLabel(isPlaying),
-                    color = Color.White.copy(alpha = 0.76f),
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                )
             }
         }
     }
 }
 
+internal fun speedLabel(speed: Float) = speed.toString().removeSuffix(".0") + "×"
+
+@Composable
+private fun PlaybackClock(remaining: Long) {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(1_000)
+            now = System.currentTimeMillis()
+        }
+    }
+    val clock = remember { java.text.SimpleDateFormat("HH:mm", java.util.Locale.ROOT) }
+    if (remaining > 0L) Text("预计 ${clock.format(java.util.Date(now + remaining))} 结束", fontSize = 13.sp,
+        color = AppChrome.TextSecondary)
+    Spacer(Modifier.size(1.dp, 16.dp).background(AppChrome.Divider))
+    Text(clock.format(java.util.Date(now)), color = AppChrome.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+}
+
 @Composable
 private fun TvLongFormTimeline(
+    chapters: List<TvTimedText>,
+    marks: List<Long>,
     positionMs: Long,
     durationMs: Long,
     seeking: Boolean,
     focusRequester: FocusRequester,
     onFocused: () -> Unit,
-    onKey: (Int) -> Boolean,
+    onKey: (Int, Int) -> Boolean,
 ) {
     var focused by remember { mutableStateOf(false) }
     val progress = if (durationMs > 0L) {
@@ -667,51 +752,37 @@ private fun TvLongFormTimeline(
             }
             .onPreviewKeyEvent { event ->
                 if (event.nativeKeyEvent.action != AndroidKeyEvent.ACTION_DOWN) false
-                else onKey(event.nativeKeyEvent.keyCode)
+                else onKey(event.nativeKeyEvent.keyCode, event.nativeKeyEvent.repeatCount)
             }
             .focusable(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(if (focused || seeking) 8.dp else 5.dp)
-                .background(Color.White.copy(alpha = 0.28f), AppChrome.PillShape),
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(progress)
-                    .fillMaxHeight()
-                    .background(AppChrome.Accent, AppChrome.PillShape),
-            )
-            if (focused || seeking) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .fillMaxWidth(progress.coerceAtLeast(0.001f))
-                        .height(20.dp),
-                    contentAlignment = Alignment.CenterEnd,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(18.dp)
-                            .background(AppChrome.Accent, CircleShape),
-                    )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (seeking) Text("左右调整位置   ·   确定跳转   ·   返回取消", color = AppChrome.Accent, fontSize = 14.sp)
+            else chapters.lastOrNull { it.atMs <= positionMs }?.let { chapter ->
+                Text(chapter.text, color = AppChrome.TextPrimary, fontSize = 14.sp, maxLines = 1,
+                    modifier = Modifier.fillMaxWidth(.6f), overflow = TextOverflow.Ellipsis)
+            }
+            Spacer(Modifier.weight(1f))
+            Text(formatTvLongFormTime(positionMs), fontWeight = FontWeight.Bold, color = AppChrome.TextPrimary)
+            Text("   /   " + formatTvLongFormTime(durationMs), color = AppChrome.TextSecondary)
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth().height(18.dp), contentAlignment = Alignment.CenterStart) {
+            val thickness = if (focused || seeking) 6.dp else 4.dp
+            Spacer(Modifier.fillMaxWidth().height(thickness).background(AppChrome.TextPrimary.copy(.3f), AppChrome.PillShape))
+            Spacer(Modifier.fillMaxWidth(progress).height(thickness).background(AppChrome.ActionGradient, AppChrome.PillShape))
+            if (durationMs > 0L) chapters.forEach { chapter ->
+                if (chapter.atMs in 1 until durationMs) {
+                    Spacer(Modifier.offset(x = (maxWidth - 2.dp) * (chapter.atMs.toFloat() / durationMs))
+                        .size(2.dp, thickness).background(AppChrome.Canvas))
                 }
             }
-        }
-        Row(modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = formatTvLongFormTime(positionMs),
-                color = Color.White,
-                style = MaterialTheme.typography.labelLarge,
-            )
-            Spacer(modifier = Modifier.weight(1f))
-            Text(
-                text = formatTvLongFormTime(durationMs),
-                color = Color.White.copy(alpha = 0.72f),
-                style = MaterialTheme.typography.labelLarge,
-            )
+            if (durationMs > 0L) marks.forEach { at ->
+                Spacer(Modifier.offset(x = (maxWidth - 2.dp) * (at.toFloat() / durationMs))
+                    .size(2.dp, 10.dp).background(AppChrome.TextPrimary))
+            }
+            val knob = if (focused || seeking) 16.dp else 10.dp
+            Spacer(Modifier.offset(x = (maxWidth - knob) * progress).size(knob).background(AppChrome.Accent, CircleShape))
         }
     }
 }
@@ -719,6 +790,7 @@ private fun TvLongFormTimeline(
 @Composable
 private fun TvLongFormIconButton(
     action: TvLongFormControlAction,
+    label: String?,
     isPlaying: Boolean,
     focused: Boolean,
     focusRequester: FocusRequester,
@@ -728,12 +800,16 @@ private fun TvLongFormIconButton(
     onClick: () -> Unit,
 ) {
     val icon = action.icon(isPlaying)
+    val primary = action == TvLongFormControlAction.PlayPause
+    val ink = if (focused || primary) AppChrome.Canvas else AppChrome.TextPrimary
+    val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 880
+    val showLabel = label != null && (!compact || action == TvLongFormControlAction.Speed)
     Surface(
-        color = if (focused) AppChrome.Accent else Color.Transparent,
-        contentColor = if (focused) AppChrome.Canvas else Color.White,
-        shape = CircleShape,
+        color = if (focused) AppChrome.Accent else if (primary) AppChrome.TextPrimary else Color.Transparent,
+        contentColor = ink,
+        shape = AppChrome.PillShape,
         modifier = Modifier
-            .size(56.dp)
+            .then(if (primary) Modifier.size(48.dp) else Modifier.height(40.dp).widthIn(min = 40.dp, max = 92.dp))
             .focusRequester(focusRequester)
             .onFocusChanged { state -> if (state.isFocused || state.hasFocus) onFocused() }
             .onPreviewKeyEvent { event ->
@@ -757,16 +833,14 @@ private fun TvLongFormIconButton(
                     else -> false
                 }
             }
-            .tvFocusableScaleOnly(focusedScale = 1.08f)
+            .tvFocusableScaleOnly(focusedScale = 1.08f, ownsFocus = false)
             .clickable(onClick = onClick),
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = action.displayLabel(isPlaying),
-                tint = if (focused) AppChrome.Canvas else Color.White,
-                modifier = Modifier.size(28.dp),
-            )
+        Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)) {
+            Icon(icon, action.displayLabel(isPlaying), tint = ink, modifier = Modifier.size(if (primary) 29.dp else 20.dp))
+            if (showLabel) Text(label.orEmpty(), color = ink, fontWeight = FontWeight.SemiBold, fontSize = 13.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -805,6 +879,12 @@ private fun TvLongFormCenterFeedback(
 
 @Composable
 private fun TvLongFormRightPanel(
+    dialogue: TvDialogueHistory,
+    chapters: List<TvTimedText>,
+    playbackSpeed: Float,
+    onSpeed: (Float) -> Unit,
+    marks: List<Long>,
+    onBookmark: (String) -> Unit,
     cloud: CloudPlayback?,
     onSelectQuality: (String) -> Unit,
     mode: TvLongFormInteractionMode,
@@ -823,6 +903,8 @@ private fun TvLongFormRightPanel(
     onSelectEpisode: (TvLongFormEpisodeOption) -> Unit,
 ) {
     val visible = mode in setOf(
+        TvLongFormInteractionMode.SpeedPanel,
+        TvLongFormInteractionMode.BookmarkPanel,
         TvLongFormInteractionMode.SubtitlePanel,
         TvLongFormInteractionMode.AudioPanel,
         TvLongFormInteractionMode.QualityPanel,
@@ -849,6 +931,31 @@ private fun TvLongFormRightPanel(
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 when (mode) {
+                    TvLongFormInteractionMode.SpeedPanel -> {
+                        Text("播放速度", color = AppChrome.TextPrimary, style = MaterialTheme.typography.headlineSmall)
+                        TvLongFormOptionList(tvPlaybackSpeeds.map {
+                            TvChromePanelOption(it.toString(), speedLabel(it), if (it == 1f) "正常速度" else "", playbackSpeed == it)
+                        }) { it.id?.toFloatOrNull()?.let(onSpeed) }
+                    }
+                    TvLongFormInteractionMode.BookmarkPanel -> {
+                        val recent = remember(dialogue) { dialogue.latest() }
+                        Text("播放定位", color = AppChrome.TextPrimary, style = MaterialTheme.typography.headlineSmall)
+                        TvLongFormOptionList(buildList {
+                            add(TvChromePanelOption("save", "收藏此刻", "记录当前播放位置", false))
+                            marks.forEachIndexed { index, time ->
+                                add(TvChromePanelOption(time.toString(), formatTvLongFormTime(time), "跳至第 ${index + 1} 个时刻", false))
+                            }
+                            chapters.forEach { chapter ->
+                                add(TvChromePanelOption("chapter:${chapter.atMs}", chapter.text,
+                                    "章节  ·  ${formatTvLongFormTime(chapter.atMs)}", false))
+                            }
+                            recent.forEachIndexed { index, line ->
+                                add(TvChromePanelOption("line:$index:${(line.atMs - 800L).coerceAtLeast(0)}", line.text,
+                                    "回看对白  ·  ${formatTvLongFormTime(line.atMs)}", false))
+                            }
+                            if (marks.isNotEmpty()) add(TvChromePanelOption("clear", "清空本片时刻", "", false))
+                        }) { it.id?.let(onBookmark) }
+                    }
                     TvLongFormInteractionMode.SubtitlePanel -> TvLongFormSubtitlePanel(
                         settings = subtitleSettings,
                         offerOriginal = cloud != null && cloud.selectedId != "original" && cloud.choices.any { it.id == "original" },
@@ -1172,6 +1279,8 @@ private data class TvChromePanelOption(
 )
 
 private fun TvLongFormControlAction.icon(isPlaying: Boolean): ImageVector = when (this) {
+    TvLongFormControlAction.Speed -> Icons.Filled.Speed
+    TvLongFormControlAction.Bookmarks -> Icons.Filled.BookmarkBorder
     TvLongFormControlAction.Rewind -> Icons.Filled.FastRewind
     TvLongFormControlAction.PlayPause -> if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow
     TvLongFormControlAction.Forward -> Icons.Filled.FastForward
@@ -1183,6 +1292,8 @@ private fun TvLongFormControlAction.icon(isPlaying: Boolean): ImageVector = when
 }
 
 private fun TvLongFormControlAction.displayLabel(isPlaying: Boolean): String = when (this) {
+    TvLongFormControlAction.Speed -> "播放速度"
+    TvLongFormControlAction.Bookmarks -> "播放定位"
     TvLongFormControlAction.Rewind -> "快退"
     TvLongFormControlAction.PlayPause -> if (isPlaying) "暂停" else "播放"
     TvLongFormControlAction.Forward -> "快进"

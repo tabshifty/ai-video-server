@@ -3,9 +3,6 @@
 package com.chee.videos.feature.tv
 
 import android.content.Context
-import androidx.media3.common.MimeTypes
-import com.chee.videos.core.model.SubtitleTrackDto
-import java.util.concurrent.atomic.AtomicLong
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.view.accessibility.CaptioningManager
@@ -29,22 +26,29 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.Tracks
+import androidx.media3.common.text.CueGroup
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
-import com.chee.videos.core.player.longFormMediaSourceFactory
+import androidx.media3.extractor.metadata.id3.ChapterFrame
+import androidx.media3.extractor.metadata.id3.TextInformationFrame
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
+import com.chee.videos.core.model.SubtitleTrackDto
 import com.chee.videos.core.model.TvSubtitlePreferenceMode
-import com.chee.videos.core.ui.LongFormAudioTrack
 import com.chee.videos.core.player.friendlyLongFormPlaybackErrorMessage
+import com.chee.videos.core.player.longFormMediaSourceFactory
+import com.chee.videos.core.ui.LongFormAudioTrack
 import com.chee.videos.tv.R
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.delay
 
 internal const val TvLongFormMedia3StartupTimeoutMillis = TvLongFormLoadingTimeoutMillis
@@ -93,6 +97,26 @@ private fun AnalyticsListener.EventTime.eventIdentity(): TvLongFormMedia3EventId
     return null
 }
 
+// Media3 会把部分片源的 ID3 CHAP 放入多个轨道，按起点去重。
+internal fun tvMediaChapters(tracks: Tracks): List<TvTimedText> = buildList {
+    for (group in tracks.groups) {
+        for (index in 0 until group.length) {
+            val metadata = group.getTrackFormat(index).metadata ?: continue
+            for (i in 0 until metadata.length()) {
+                val frame = metadata[i] as? ChapterFrame ?: continue
+                if (frame.startTimeMs < 0) continue
+                val title = (0 until frame.subFrameCount).firstNotNullOfOrNull { subIndex ->
+                    (frame.getSubFrame(subIndex) as? TextInformationFrame)
+                        ?.takeIf { it.id == "TIT2" }?.values?.firstOrNull()?.trim()
+                }.orEmpty()
+                add(TvTimedText(frame.startTimeMs.toLong(), title))
+            }
+        }
+    }
+}.distinctBy { it.atMs }.sortedBy { it.atMs }.mapIndexed { index, mark ->
+    if (mark.text.isBlank()) mark.copy(text = "第 ${index + 1} 章") else mark
+}
+
 internal data class TvMedia3PlaybackSnapshot(
     val positionMs: Long,
     val durationMs: Long,
@@ -128,6 +152,9 @@ internal fun TvLongFormMedia3Player(
     retryCount: Int,
     shouldPlay: Boolean,
     initialPositionMs: Long,
+    playbackSpeed: Float = 1f,
+    onDialogue: (Long, String) -> Unit = { _, _ -> },
+    onChapters: (List<TvTimedText>) -> Unit = {},
     tvSeekStepSeconds: Int,
     episodeStartMs: Long? = null,
     seekPositionMs: Long? = null,
@@ -154,6 +181,8 @@ internal fun TvLongFormMedia3Player(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val dialogue by rememberUpdatedState(onDialogue)
+    val chapters by rememberUpdatedState(onChapters)
     val latestOnPlayingChanged by rememberUpdatedState(onPlayingChanged)
     val latestOnRenderedFirstFrame by rememberUpdatedState(onRenderedFirstFrame)
     val latestOnError by rememberUpdatedState(onError)
@@ -213,7 +242,15 @@ internal fun TvLongFormMedia3Player(
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
+            override fun onCues(cueGroup: CueGroup) {
+                val identity = preparedIdentity ?: return
+                if (player.currentMediaItem?.mediaId != buildTvLongFormMedia3ItemId(identity.mediaId, identity.retryKey)) return
+                val text = cueGroup.cues.mapNotNull { it.text?.toString() }.joinToString("  ")
+                if (text.isNotBlank()) dialogue(player.currentPosition, text)
+            }
+
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                chapters(tvMediaChapters(tracks))
                 trackSelectionRevision += 1
                 embeddedChanged(buildTvEmbeddedTracks(tracks, externalTracks))
                 latestOnAudioTracksChanged(buildTvMedia3AudioTracks(tracks))
@@ -380,6 +417,10 @@ internal fun TvLongFormMedia3Player(
             trackSelectionRevision += 1
             latestOnAudioTracksChanged(emptyList())
         }
+    }
+
+    LaunchedEffect(player, playbackSpeed) {
+        player.setPlaybackSpeed(playbackSpeed)
     }
 
     LaunchedEffect(player, preparedSourceKey, initialPositionMs) {
@@ -601,6 +642,8 @@ private fun PlayerView.applyTvLongFormSubtitlePresentation(
             interactionMode == TvLongFormInteractionMode.SubtitlePanel ||
             interactionMode == TvLongFormInteractionMode.AudioPanel ||
             interactionMode == TvLongFormInteractionMode.QualityPanel ||
+            interactionMode == TvLongFormInteractionMode.SpeedPanel ||
+            interactionMode == TvLongFormInteractionMode.BookmarkPanel ||
             interactionMode == TvLongFormInteractionMode.EpisodePanel
         ) {
             (440 * context.resources.displayMetrics.density).toInt()

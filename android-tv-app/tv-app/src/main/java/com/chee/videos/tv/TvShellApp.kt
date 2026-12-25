@@ -6,21 +6,23 @@ import android.content.ContextWrapper
 import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,20 +31,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -50,6 +55,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.chee.videos.core.model.AppRootState
+import com.chee.videos.core.model.tvDramaAccountKey
 import com.chee.videos.core.ui.AppChrome
 import com.chee.videos.core.ui.AppDarkColors
 import com.chee.videos.core.ui.LocalTvAnimatedContentScope
@@ -59,45 +65,47 @@ import com.chee.videos.core.ui.TvPageLoadingState
 import com.chee.videos.core.ui.TvTypography
 import com.chee.videos.core.viewmodel.AppRootViewModel
 import com.chee.videos.feature.connection.ConnectionScreen
-import com.chee.videos.feature.tv.TvLongFormDetailRoutePattern
-import com.chee.videos.feature.tv.TvLongFormPlayerRoutePattern
-import com.chee.videos.feature.tv.TvLongFormStartFromBeginningArg
-import com.chee.videos.feature.tv.TvLongFormVideoIdArg
-import com.chee.videos.feature.tv.TvLongFormVideoTypeArg
-import com.chee.videos.feature.tv.TvLongFormDetailScreen
-import com.chee.videos.feature.tv.TvLongFormPlayerScreen
 import com.chee.videos.feature.tv.AvDirectoryKind
 import com.chee.videos.feature.tv.AvMemberPrefix
+import com.chee.videos.feature.tv.LocalPlaybackErrors
+import com.chee.videos.feature.tv.LocalTvScreensaverController
+import com.chee.videos.feature.tv.TvCatalogViewModel
 import com.chee.videos.feature.tv.TvCatalogWallKindArg
 import com.chee.videos.feature.tv.TvCatalogWallRoutePattern
 import com.chee.videos.feature.tv.TvCatalogWallTitleArg
-import com.chee.videos.feature.tv.TvRemotePlaybackRoutePattern
-import com.chee.videos.feature.tv.TvRemotePlaybackScreen
-import com.chee.videos.feature.tv.TvRemotePlaybackSessionIdArg
-import com.chee.videos.feature.tv.TvSeriesDetailRoute
-import com.chee.videos.feature.tv.TvSeriesDetailScreen
-import com.chee.videos.feature.tv.TvSeriesPlayerScreen
-import com.chee.videos.feature.tv.TvPlayerRoutePattern
-import com.chee.videos.feature.tv.TvSeriesIdArg
-import com.chee.videos.feature.tv.buildTvSeriesDetailRoute
-import com.chee.videos.feature.tv.buildTvSeriesPlayerRoute
-import com.chee.videos.core.model.tvDramaAccountKey
+import com.chee.videos.feature.tv.TvDramaEpisodeArg
 import com.chee.videos.feature.tv.TvDramaIdArg
 import com.chee.videos.feature.tv.TvDramaPlayerRoutePattern
 import com.chee.videos.feature.tv.TvDramaPlayerScreen
-import com.chee.videos.feature.tv.buildTvDramaPlayerRoute
-import com.chee.videos.feature.tv.TvShortFeedRoute
 import com.chee.videos.feature.tv.TvHomeMenuItem
-import com.chee.videos.feature.tv.LocalPlaybackErrors
+import com.chee.videos.feature.tv.TvHomeTopBar
+import com.chee.videos.feature.tv.TvLongFormDetailRoutePattern
+import com.chee.videos.feature.tv.TvLongFormDetailScreen
+import com.chee.videos.feature.tv.TvLongFormPlayerRoutePattern
+import com.chee.videos.feature.tv.TvLongFormPlayerScreen
+import com.chee.videos.feature.tv.TvLongFormStartFromBeginningArg
+import com.chee.videos.feature.tv.TvLongFormVideoIdArg
+import com.chee.videos.feature.tv.TvLongFormVideoTypeArg
 import com.chee.videos.feature.tv.TvPlaybackErrors
-import com.chee.videos.feature.tv.TvShortFeedScreen
+import com.chee.videos.feature.tv.TvPlayerRoutePattern
+import com.chee.videos.feature.tv.TvRemotePlaybackRoutePattern
+import com.chee.videos.feature.tv.TvRemotePlaybackScreen
+import com.chee.videos.feature.tv.TvRemotePlaybackSessionIdArg
 import com.chee.videos.feature.tv.TvScreensaverHost
-import com.chee.videos.feature.tv.LocalTvScreensaverController
-import com.chee.videos.feature.tv.buildTvCatalogWallRoute
+import com.chee.videos.feature.tv.TvSeriesDetailRoute
+import com.chee.videos.feature.tv.TvSeriesDetailScreen
+import com.chee.videos.feature.tv.TvSeriesIdArg
+import com.chee.videos.feature.tv.TvSeriesPlayerScreen
+import com.chee.videos.feature.tv.TvShortFeedRoute
+import com.chee.videos.feature.tv.TvShortFeedScreen
 import com.chee.videos.feature.tv.buildTvCatalogItemRoute
+import com.chee.videos.feature.tv.buildTvCatalogWallRoute
+import com.chee.videos.feature.tv.buildTvDramaPlayerRoute
 import com.chee.videos.feature.tv.buildTvLongFormDetailRoute
 import com.chee.videos.feature.tv.buildTvLongFormPlayerRoute
 import com.chee.videos.feature.tv.buildTvRemotePlaybackRoute
+import com.chee.videos.feature.tv.buildTvSeriesDetailRoute
+import com.chee.videos.feature.tv.buildTvSeriesPlayerRoute
 import kotlinx.coroutines.delay
 
 @Composable
@@ -128,6 +136,18 @@ fun TvShellApp(
                 )
             }
             }
+        }
+    }
+}
+
+// 以 960 × 540 为目录设计尺寸。不同电视的系统密度并不总与输出分辨率成比例。
+// 只归一化浏览区，播放器和系统字幕仍由设备原生密度控制。
+@Composable
+private fun TvCatalogViewport(content: @Composable () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val scale = minOf(constraints.maxWidth / 960f, constraints.maxHeight / 540f)
+        if (scale > 0f) {
+            CompositionLocalProvider(LocalDensity provides Density(scale, LocalDensity.current.fontScale), content = content)
         }
     }
 }
@@ -270,31 +290,33 @@ private fun TvAuthenticatedNav(
                         .background(AppChrome.PageGradient),
                 ) {
                     composable("tv-home") {
-                        com.chee.videos.feature.tv.TvCatalogScreen(
-                            baseUrl = baseUrl,
-                            seriesAccount = seriesAccount,
-                            onSeries = { navController.navigate(buildTvSeriesDetailRoute(it)) },
-                            onResumeSeries = playSeries,
-                            onPlayDrama = { navController.navigate(buildTvDramaPlayerRoute(it)) },
-                            onOpenLongForm = { videoId, videoType ->
-                                navController.navigate(buildTvCatalogItemRoute(videoId, videoType))
-                            },
-                            onPlayLongForm = { videoId, videoType ->
-                                navController.navigate(buildTvLongFormPlayerRoute(videoId, videoType))
-                            },
-                            onOpenCatalogWall = { kind, title ->
-                                navController.navigate(buildTvCatalogWallRoute(kind, title))
-                            },
-                            onOpenShorts = {
-                                navController.navigate(TvShortFeedRoute)
-                            },
-                            homeContentFocusRequester = homeContentFocusRequester,
-                            requestedMenuFocusItem = homeMenuFocusTarget,
-                            onRequestedMenuFocusConsumed = { homeMenuFocusTarget = null },
-                            onRepair = onRepair,
-                            onLogout = onLogout,
-                            onSwitchServer = onSwitchServer,
-                        )
+                        TvCatalogViewport {
+                            com.chee.videos.feature.tv.TvCatalogScreen(
+                                baseUrl = baseUrl,
+                                seriesAccount = seriesAccount,
+                                onSeries = { navController.navigate(buildTvSeriesDetailRoute(it)) },
+                                onResumeSeries = playSeries,
+                                onPlayDrama = { drama, episode -> navController.navigate(buildTvDramaPlayerRoute(drama, episode)) },
+                                onOpenLongForm = { videoId, videoType ->
+                                    navController.navigate(buildTvCatalogItemRoute(videoId, videoType))
+                                },
+                                onPlayLongForm = { videoId, videoType ->
+                                    navController.navigate(buildTvLongFormPlayerRoute(videoId, videoType))
+                                },
+                                onOpenCatalogWall = { kind, title ->
+                                    navController.navigate(buildTvCatalogWallRoute(kind, title))
+                                },
+                                onOpenShorts = {
+                                    navController.navigate(TvShortFeedRoute)
+                                },
+                                homeContentFocusRequester = homeContentFocusRequester,
+                                requestedMenuFocusItem = homeMenuFocusTarget,
+                                onRequestedMenuFocusConsumed = { homeMenuFocusTarget = null },
+                                onRepair = onRepair,
+                                onLogout = onLogout,
+                                onSwitchServer = onSwitchServer,
+                            )
+                        }
                     }
                     composable(
                         route = TvCatalogWallRoutePattern,
@@ -307,31 +329,71 @@ private fun TvAuthenticatedNav(
                         ),
                     ) {
                         val kind = it.arguments?.getString(TvCatalogWallKindArg).orEmpty()
-                        if (kind == "av" || kind == AvDirectoryKind || kind.startsWith(AvMemberPrefix)) {
-                            val leave = {
-                                if (kind == "av") homeMenuFocusTarget = TvHomeMenuItem.Adult
-                                if (kind == AvDirectoryKind) homeMenuFocusTarget = TvHomeMenuItem.AVCollections
-                                navController.popBackStack()
-                                Unit
-                            }
-                            BackHandler(onBack = leave)
-                            com.chee.videos.feature.tv.TvAvCatalog(
-                                baseUrl = baseUrl, accessToken = accessToken, onBack = leave,
-                                onCollection = { id, title ->
-                                    navController.navigate(buildTvCatalogWallRoute(AvMemberPrefix + id, title))
-                                },
-                                onPlay = { id -> navController.navigate(buildTvLongFormPlayerRoute(id, "av")) },
-                            )
-                            return@composable
+                        val member = kind.startsWith(AvMemberPrefix)
+                        val tab = when {
+                            member || kind == AvDirectoryKind -> TvHomeMenuItem.AVCollections
+                            kind == "av" -> TvHomeMenuItem.Adult
+                            else -> TvHomeMenuItem.Movie
                         }
-                        CompositionLocalProvider(LocalTvAnimatedContentScope provides this@composable) {
-                            com.chee.videos.feature.tv.TvPosterWallScreen(
-                                baseUrl = baseUrl,
-                                onBack = { navController.popBackStack() },
-                                onOpenLongForm = { videoId, videoType ->
-                                    navController.navigate(buildTvLongFormDetailRoute(videoId, videoType))
-                                },
-                            )
+                        val homeEntry = remember(it) { navController.getBackStackEntry("tv-home") }
+                        val homeModel = hiltViewModel<TvCatalogViewModel>(homeEntry)
+                        val focus = LocalFocusManager.current
+                        val leave = {
+                            if (!member) homeMenuFocusTarget = tab
+                            navController.popBackStack()
+                            Unit
+                        }
+                        BackHandler(onBack = leave)
+                        TvCatalogViewport {
+                            Column(Modifier.fillMaxSize().background(AppChrome.Canvas)) {
+                                TvHomeTopBar(
+                                    selectedMenu = tab,
+                                    baseUrl = baseUrl,
+                                    onOpenMovie = { id -> navController.navigate(buildTvLongFormDetailRoute(id, "movie")) },
+                                    menuFocusRequesters = remember { TvHomeMenuItem.defaults().associateWith { FocusRequester() } },
+                                    onSelect = { item ->
+                                        when {
+                                            item == tab && !member -> focus.moveFocus(FocusDirection.Down)
+                                            item == TvHomeMenuItem.Shorts -> homeModel.selectMenu(item)
+                                            else -> {
+                                                val wall = when (item) {
+                                                    TvHomeMenuItem.Movie -> buildTvCatalogWallRoute("movie", "全部电影")
+                                                    TvHomeMenuItem.Adult -> buildTvCatalogWallRoute("av", "18+ 片库")
+                                                    TvHomeMenuItem.AVCollections -> buildTvCatalogWallRoute(AvDirectoryKind, "18+ 合集")
+                                                    else -> null
+                                                }
+                                                if (wall != null) {
+                                                    navController.navigate(wall) { popUpTo("tv-home") }
+                                                } else {
+                                                    homeModel.selectMenu(item)
+                                                    homeMenuFocusTarget = item
+                                                    navController.popBackStack("tv-home", false)
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onOpenShorts = { navController.navigate(TvShortFeedRoute) { popUpTo("tv-home") } },
+                                )
+                                if (tab != TvHomeMenuItem.Movie) {
+                                    com.chee.videos.feature.tv.TvAvCatalog(
+                                        baseUrl = baseUrl, accessToken = accessToken, onBack = leave,
+                                        onCollection = { id, title ->
+                                            navController.navigate(buildTvCatalogWallRoute(AvMemberPrefix + id, title))
+                                        },
+                                        onPlay = { id -> navController.navigate(buildTvLongFormPlayerRoute(id, "av")) },
+                                    )
+                                } else {
+                                    CompositionLocalProvider(LocalTvAnimatedContentScope provides this@composable) {
+                                        com.chee.videos.feature.tv.TvPosterWallScreen(
+                                            baseUrl = baseUrl,
+                                            onBack = leave,
+                                            onOpenLongForm = { videoId, videoType ->
+                                                navController.navigate(buildTvLongFormDetailRoute(videoId, videoType))
+                                            },
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                     composable(
@@ -425,7 +487,10 @@ private fun TvAuthenticatedNav(
                     }
                     composable(
                         route = TvDramaPlayerRoutePattern,
-                        arguments = listOf(navArgument(TvDramaIdArg) { type = NavType.StringType }),
+                        arguments = listOf(
+                            navArgument(TvDramaIdArg) { type = NavType.StringType },
+                            navArgument(TvDramaEpisodeArg) { type = NavType.StringType; nullable = true; defaultValue = null },
+                        ),
                         enterTransition = { EnterTransition.None },
                         exitTransition = { ExitTransition.None },
                         popEnterTransition = { EnterTransition.None },

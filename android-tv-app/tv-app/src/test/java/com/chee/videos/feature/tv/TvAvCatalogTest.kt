@@ -48,6 +48,8 @@ class TvAvCatalogTest {
     }
 
     @Test fun posterRowsKeepColumnAndClampShortLastRow() {
+        assertEquals(5, tvAvMoveRow(2, 1, 8, 3))
+        assertEquals(7, tvAvMoveRow(5, 1, 8, 3))
         assertEquals(30, tvAvMoveRow(26, 1, 57, 4))
         assertEquals(56, tvAvMoveRow(55, 1, 57, 4))
         assertEquals(52, tvAvMoveRow(56, -1, 57, 4))

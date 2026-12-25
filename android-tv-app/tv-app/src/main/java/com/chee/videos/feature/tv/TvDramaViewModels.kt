@@ -24,6 +24,8 @@ class TvDramaCatalogViewModel @Inject constructor(private val repository: TvDram
     private var page = 1
     private var retryRefresh = false
     init { loadMore() }
+    internal suspend fun preview(id: String) = repository.detail(id).getOrNull()?.takeIf { it.id == id }
+
     fun refresh() {
         if (!state.value.loading) requestPage(reset = true)
     }
@@ -71,6 +73,7 @@ class TvDramaPlayerViewModel @Inject constructor(
     savedState: SavedStateHandle,
     private val repository: TvDramaStore,
 ) : ViewModel() {
+    private val requestedEpisode = savedState.get<String>(TvDramaEpisodeArg)?.takeIf { it.isNotBlank() }
     private val dramaId: String = checkNotNull(savedState[TvDramaIdArg])
     private val state = MutableStateFlow(TvDramaPlaybackState())
     val uiState = state.asStateFlow()
@@ -86,13 +89,15 @@ class TvDramaPlayerViewModel @Inject constructor(
             if (account == null) account = repository.accountKey()
             repository.detail(dramaId).onSuccess { detail ->
                 if (generation != request) return@onSuccess
-                val selectedId = if (retryPositionMs != null) previous else detail.resumeVideoId
+                val selectedId = if (retryPositionMs != null) previous else requestedEpisode ?: detail.resumeVideoId
                 val selected = detail.episodes.indexOfFirst { it.videoId == selectedId }
-                if (detail.episodes.isEmpty() || (retryPositionMs != null && selected < 0)) {
+                if (detail.episodes.isEmpty() || ((retryPositionMs != null || requestedEpisode != null) && selected < 0)) {
                     state.value = state.value.copy(loading = false, removed = true)
                 } else {
                     state.value = state.value.copy(detail = detail, index = selected.coerceAtLeast(0),
-                        startMs = retryPositionMs ?: (detail.resumeSeconds.coerceAtLeast(0) * 1_000L),
+                        startMs = retryPositionMs ?: if (requestedEpisode == null && selected >= 0) {
+                            detail.resumeSeconds.coerceAtLeast(0) * 1_000L
+                        } else 0L,
                         retries = if (retryPositionMs == null) 0 else state.value.retries + 1,
                         attempt = state.value.attempt + 1, loading = false, error = null)
                 }

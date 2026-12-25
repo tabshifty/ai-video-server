@@ -88,6 +88,8 @@ internal fun performTvPressHapticFeedback(view: View) {
 fun Modifier.tvFocusableScaleOnly(
     enabled: Boolean = true,
     focusedScale: Float = 1.04f,
+    // clickable 等交互节点已提供焦点时，仅应用动效，避免方向键在同一按钮停留两次。
+    ownsFocus: Boolean = true,
 ): Modifier = composed {
     var isFocused by remember { mutableStateOf(false) }
     var isPressed by remember { mutableStateOf(false) }
@@ -127,5 +129,5 @@ fun Modifier.tvFocusableScaleOnly(
             scaleX = scale
             scaleY = scale
         }
-        .focusable(enabled = enabled)
+        .then(if (ownsFocus) Modifier.focusable(enabled = enabled) else Modifier)
 }

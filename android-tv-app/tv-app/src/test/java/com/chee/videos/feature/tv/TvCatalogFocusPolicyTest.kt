@@ -69,39 +69,39 @@ class TvCatalogFocusPolicyTest {
 
         val source = screenPath.readText()
         assertTrue(
-            "TV 首页空内容启动时必须回退到已组合的左侧菜单焦点，避免请求未绑定搜索框导致启动崩溃；" +
+            "TV 首页空内容启动时必须回退到已组合的顶栏焦点，避免请求未绑定搜索框导致启动崩溃；" +
                 "并且必须走 tryRequestFocus 这一兜底入口，防止 Compose 1.7 FocusRequester 未挂载时 ISE 透出主 Looper",
             source.contains("TvCatalogInitialFocusTarget.MENU -> menuFocusRequester.tryRequestFocus()"),
         )
     }
 
     @Test
-    fun `side menu button uses static highlight focus instead of scale`() {
+    fun `top bar button uses static highlight focus instead of scale`() {
         val screenPath = Path.of("src/main/java/com/chee/videos/feature/tv/TvCatalogScreen.kt")
         assertTrue("TV 首页必须存在", screenPath.exists())
 
         val source = screenPath.readText()
-        val buttonSource = source.substringAfter("private fun TvHomeSideMenuButton(")
+        val buttonSource = source.substringAfter("private fun TvHomeTopBarButton(")
             .substringBefore("\n@Composable")
 
         assertTrue(
-            "TvHomeSideMenuButton 不应再用 tvFocusableScaleOnly 表达聚焦，应改用静态高亮（见 CONTEXT.md「TV 侧边菜单聚焦高亮」）",
+            "TvHomeTopBarButton 不应再用 tvFocusableScaleOnly 表达聚焦，应改用静态高亮（见 CONTEXT.md「TV 顶栏聚焦高亮」）",
             !buttonSource.contains("tvFocusableScaleOnly"),
         )
         assertTrue(
-            "TvHomeSideMenuButton 聚焦应通过裸 .focusable() 接收遥控焦点，不与 tvFocusableScaleOnly 叠加触发双焦点",
-            buttonSource.contains(".focusable()"),
+            "TvHomeTopBarButton 聚焦应通过单一 clickable 接收遥控焦点，不与 tvFocusableScaleOnly 叠加触发双焦点",
+            buttonSource.contains(".clickable(onClick = onClick)") && !buttonSource.contains(".focusable()"),
         )
         assertTrue(
-            "TvHomeSideMenuButton 必须用 onFocusChanged 读取焦点态以驱动静态高亮",
+            "TvHomeTopBarButton 必须用 onFocusChanged 读取焦点态以驱动静态高亮",
             buttonSource.contains(".onFocusChanged"),
         )
         assertTrue(
-            "TvHomeSideMenuButton 聚焦态必须有暖金描边（BorderStroke + AccentStrong）作为静态高亮信号",
+            "TvHomeTopBarButton 聚焦态必须有薄荷色描边（BorderStroke + AccentStrong）作为静态高亮信号",
             buttonSource.contains("BorderStroke") && buttonSource.contains("AppChrome.AccentStrong"),
         )
         assertTrue(
-            "TvHomeSideMenuButton 聚焦态必须把背景提亮到 SurfaceElevated，与未聚焦态拉开对比",
+            "TvHomeTopBarButton 聚焦态必须把背景提亮到 SurfaceElevated，与未聚焦态拉开对比",
             buttonSource.contains("AppChrome.SurfaceElevated"),
         )
     }
@@ -128,7 +128,7 @@ class TvCatalogFocusPolicyTest {
                 searchSource.contains("title = \"搜索失败\"") &&
                 searchSource.contains("onAction = viewModel::retry") &&
                 searchSource.indexOf("!uiState.errorMessage.isNullOrBlank()") <
-                searchSource.indexOf("uiState.query.isNotBlank() && uiState.searchResults.isEmpty()"),
+                searchSource.indexOf("uiState.query.isNotBlank() && results.isEmpty()"),
         )
     }
 }

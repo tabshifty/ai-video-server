@@ -23,7 +23,7 @@ class TvActionButtonSpecTest {
         assertTrue("必须暴露 fun TvActionButton(", source.contains("fun TvActionButton("))
         assertTrue("焦点反馈必须走共享 scale-only 修饰器", source.contains(".tvFocusableScaleOnly("))
         assertTrue("形状必须是胶囊 PillShape", source.contains("AppChrome.PillShape"))
-        assertTrue("主操作底色必须是暖金 Accent", source.contains("tone == TvActionButtonTone.Primary -> AppChrome.Accent"))
+        assertTrue("主操作底色必须是薄荷色 Accent", source.contains("tone == TvActionButtonTone.Primary -> AppChrome.Accent"))
         assertTrue("主操作前景必须是深色画布", source.contains("tone == TvActionButtonTone.Primary -> AppChrome.Canvas"))
         assertTrue(
             "内边距必须是 canonical 的 18/12（保证 10-foot 焦点目标高度）",

@@ -12,7 +12,7 @@ class TvClientCapabilityRemovalSpecTest {
     @Test
     fun `tv app removes iptv menu route client api and dedicated implementation`() {
         assertEquals(
-            listOf("电影", "电视剧", "18+", "AV 合集", "短剧", "短视频", "搜索", "设置"),
+            listOf("首页", "电影", "电视剧", "短剧", "短视频", "18+", "合集", "搜索", "设置"),
             TvHomeMenuItem.defaults().map { it.label },
         )
 

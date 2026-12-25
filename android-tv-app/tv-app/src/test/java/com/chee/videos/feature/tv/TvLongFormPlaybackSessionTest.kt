@@ -9,6 +9,37 @@ import org.junit.Test
 
 class TvLongFormPlaybackSessionTest {
     @Test
+    fun dialogueHistoryKeepsOnlyRecentRealTextAndDeduplicatesRepeatedRenderEvents() {
+        val history = TvDialogueHistory()
+        history.record(0, "  ")
+        history.record(350, "  开始  ")
+        history.record(500, "开始")
+        assertEquals(listOf(TvTimedText(350, "开始")), history.latest())
+        repeat(50) { history.record(2000L * it + 1000L, "对白 $it") }
+        assertEquals(30, history.latest().size)
+        assertEquals("对白 49", history.latest().first().text)
+        assertEquals("对白 20", history.latest().last().text)
+    }
+
+    @Test
+    fun heldArrowsAccelerateOnlyAfterTheFirstFewPreviewSteps() {
+        assertEquals(10_000L, tvPreviewSeekStepMs(10, 0))
+        assertEquals(20_000L, tvPreviewSeekStepMs(20, 4))
+        assertEquals(60_000L, tvPreviewSeekStepMs(20, 5))
+    }
+
+    @Test
+    fun speedAndBookmarksRespectPlaybackBoundaries() {
+        assertEquals(60_000L, tvRemainingPlaybackMs(120_000, 30_000, 1.5f))
+        assertEquals(0L, tvRemainingPlaybackMs(0, 30_000, 0f))
+        assertEquals(0L, tvRemainingPlaybackMs(120_000, 121_000, 2f))
+        assertEquals(120_000L, tvRemainingPlaybackMs(120_000, 0, 0f))
+        assertEquals(listOf(3_000L, 12_000L), tvPlaybackMarks(listOf("12", "3", "3", "40", "-1", "x"), 40_000))
+        assertEquals(TvLongFormBackAction.ClosePanel, resolveTvLongFormBackAction(TvLongFormInteractionMode.SpeedPanel))
+        assertEquals(TvLongFormBackAction.ClosePanel, resolveTvLongFormBackAction(TvLongFormInteractionMode.BookmarkPanel))
+    }
+
+    @Test
     fun dedicatedMediaKeysResolveToExplicitPlaybackCommands() {
         assertEquals(
             TvLongFormMediaPlaybackCommand.Play,
@@ -51,9 +82,11 @@ class TvLongFormPlaybackSessionTest {
 
         assertEquals(
             listOf(
-                TvLongFormControlAction.Rewind,
                 TvLongFormControlAction.PlayPause,
+                TvLongFormControlAction.Rewind,
                 TvLongFormControlAction.Forward,
+                TvLongFormControlAction.Bookmarks,
+                TvLongFormControlAction.Speed,
             ),
             actions,
         )
@@ -72,13 +105,15 @@ class TvLongFormPlaybackSessionTest {
 
         assertEquals(
             listOf(
-                TvLongFormControlAction.Rewind,
                 TvLongFormControlAction.PlayPause,
+                TvLongFormControlAction.Rewind,
                 TvLongFormControlAction.Forward,
+                TvLongFormControlAction.Bookmarks,
                 TvLongFormControlAction.NextEpisode,
+                TvLongFormControlAction.Episodes,
                 TvLongFormControlAction.Subtitles,
                 TvLongFormControlAction.AudioTracks,
-                TvLongFormControlAction.Episodes,
+                TvLongFormControlAction.Speed,
             ),
             actions,
         )

@@ -17,16 +17,16 @@ class TvHomeInteractionSpecTest {
     }
 
     @Test
-    fun `loading keeps the same side navigation composed`() {
+    fun `loading keeps the same top navigation composed`() {
         val screen = source.substringBefore("private fun TvCatalogSearchBar(")
-        assertTrue(Regex("TvHomeSideMenu\\(").findAll(screen).count() == 1)
-        assertTrue(screen.indexOf("TvHomeSideMenu(") < screen.indexOf("TvPageLoadingState("))
+        assertTrue(Regex("TvHomeTopBar\\(").findAll(screen).count() == 1)
+        assertTrue(screen.indexOf("TvHomeTopBar(") < screen.indexOf("TvPageLoadingState("))
         assertTrue(screen.contains("uiState.loading || isSearching || menuHasFocus"))
     }
 
     @Test
     fun `navigation names and selected state are exposed`() {
-        val button = source.substringAfter("private fun TvHomeSideMenuButton(")
+        val button = source.substringAfter("private fun TvHomeTopBarButton(")
             .substringBefore("internal fun TvHomeSettingsPanel(")
         assertTrue(button.contains("text = item.label"))
         assertTrue(button.contains(".semantics { this.selected = selected }"))
@@ -38,15 +38,15 @@ class TvHomeInteractionSpecTest {
             .substringBefore("item(key = \"search-header\")")
         assertFalse(searchItem.contains("tvFocusableScaleOnly"))
         val search = source.substringAfter("private fun TvCatalogSearchBar(")
-            .substringBefore("private fun TvHomeSideMenu(")
+            .substringBefore("internal fun TvHomeTopBar(")
         assertTrue(search.contains("imeAction = ImeAction.Search"))
         assertTrue(search.contains("keyboardController?.hide()"))
     }
 
     @Test
-    fun `right enters content and a section requester has only one owner`() {
-        assertTrue(source.contains("event.key == Key.DirectionRight"))
+    fun `down enters content and a section requester has only one owner`() {
+        assertTrue(source.contains("event.key == Key.DirectionDown"))
         assertTrue(source.contains("onEnterContent = ::enterContent"))
-        assertTrue(source.contains("if (!uiState.loading && !enterContent()) focusManager.moveFocus(FocusDirection.Right)"))
+        assertTrue(source.contains("if (!uiState.loading && !enterContent()) focusManager.moveFocus(FocusDirection.Down)"))
     }
 }

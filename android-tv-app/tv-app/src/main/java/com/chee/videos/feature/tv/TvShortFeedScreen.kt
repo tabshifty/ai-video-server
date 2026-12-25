@@ -4,6 +4,7 @@ import android.app.Activity
 import android.graphics.Color as AndroidColor
 import android.os.SystemClock
 import android.view.KeyEvent as AndroidKeyEvent
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,9 +28,17 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -49,8 +59,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -60,11 +72,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import coil.compose.AsyncImage
-import coil.imageLoader
-import coil.memory.MemoryCache
-import coil.request.ImageRequest
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -80,12 +89,16 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.memory.MemoryCache
+import coil.request.ImageRequest
 import com.chee.videos.core.ui.AppChrome
-import com.chee.videos.core.ui.TvMotionTokens
-import com.chee.videos.core.ui.tvFocusableScaleOnly
 import com.chee.videos.core.ui.KeepScreenOnEffect
 import com.chee.videos.core.ui.LaunchedTvInitialFocus
+import com.chee.videos.core.ui.TvMotionTokens
 import com.chee.videos.core.ui.tryRequestFocus
+import com.chee.videos.core.ui.tvFocusableScaleOnly
 import com.chee.videos.core.util.UrlBuilder
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -143,6 +156,32 @@ fun TvShortFeedScreen(
 
     val currentItem = uiState.items.getOrNull(uiState.currentIndex)
     val currentVideoId = currentItem?.id.orEmpty()
+    var savedOpen by remember { mutableStateOf(false) }
+    var actionIndex by remember { mutableIntStateOf(-1) }
+    var pressedVideo by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(playbackErrorMessage) {
+        if (playbackErrorMessage != null) {
+            pressedVideo = null
+            actionIndex = -1
+        }
+    }
+    var autoNext by rememberSaveable { mutableStateOf(true) }
+    var liked by remember(currentVideoId) { mutableStateOf(false) }
+    var saved by remember(currentVideoId) { mutableStateOf(false) }
+    var submitting by remember(currentVideoId) { mutableStateOf(false) }
+    var revision by remember(currentVideoId) { mutableIntStateOf(0) }
+    LaunchedEffect(autoNext) {
+        sharedPlayer.repeatMode = if (autoNext) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
+    }
+    LaunchedEffect(currentVideoId) {
+        if (currentVideoId.isEmpty()) return@LaunchedEffect
+        delay(350)
+        val state = viewModel.reactions(currentVideoId) ?: return@LaunchedEffect
+        if (revision == 0) {
+            liked = state.isLiked
+            saved = state.isFavorited
+        }
+    }
     val currentPausedByUser = currentVideoId.isNotBlank() && currentVideoId in uiState.pausedByUserVideoIds
     val latestCurrentVideoId by rememberUpdatedState(currentVideoId)
     TvScreensaverPlaybackEffect(
@@ -165,10 +204,32 @@ fun TvShortFeedScreen(
         viewModel.load()
     }
 
-    // 顶层 BackHandler 与根 Box onPreviewKeyEvent 的 BACK/ESCAPE 分支共用同一套双按状态机，
-    // 避免单条路径仍单按即退（根 Box 有焦点时 preview 先消费 BACK，顶层 BackHandler 收不到；
-    // 失败/空态可聚焦按钮获焦时则走顶层 BackHandler）。两条路径都指向 handlePlaybackBack。
+    fun chooseAction(index: Int) {
+        showChromeTemporarily()
+        when (index) {
+            0, 1 -> if (!submitting) {
+                submitting = true
+                revision++
+                coroutineScope.launch {
+                    viewModel.react(currentVideoId, favorite = index == 1)
+                        .onSuccess { if (index == 0) liked = it else saved = it }
+                        .onFailure { Toast.makeText(context, "操作失败，请重试", Toast.LENGTH_SHORT).show() }
+                    submitting = false
+                }
+            }
+            2 -> autoNext = !autoNext
+            3 -> viewModel.movePrevious()
+            4 -> viewModel.moveNext()
+            5 -> savedOpen = true
+        }
+    }
+
     fun handlePlaybackBack() {
+        if (actionIndex >= 0) {
+            actionIndex = -1
+            showChromeTemporarily()
+            return
+        }
         val now = SystemClock.uptimeMillis()
         when (resolveTvPlayerBackAction(backPromptAtMillis, now)) {
             TvPlayerBackAction.ShowPrompt -> {
@@ -382,8 +443,8 @@ fun TvShortFeedScreen(
         }
     }
 
-    LaunchedEffect(currentVideoId, currentPausedByUser, playbackErrorMessage) {
-        val shouldPlay = currentVideoId.isNotBlank() && !currentPausedByUser && playbackErrorMessage == null
+    LaunchedEffect(currentVideoId, currentPausedByUser, playbackErrorMessage, savedOpen) {
+        val shouldPlay = !savedOpen && currentVideoId.isNotBlank() && !currentPausedByUser && playbackErrorMessage == null
         sharedPlayer.playWhenReady = shouldPlay
         if (shouldPlay) {
             sharedPlayer.play()
@@ -392,12 +453,12 @@ fun TvShortFeedScreen(
         }
     }
 
-    DisposableEffect(lifecycleOwner, sharedPlayer, currentVideoId, currentPausedByUser, playbackErrorMessage) {
+    DisposableEffect(lifecycleOwner, sharedPlayer, currentVideoId, currentPausedByUser, playbackErrorMessage, savedOpen) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> sharedPlayer.pause()
                 Lifecycle.Event.ON_RESUME -> {
-                    if (currentVideoId.isNotBlank() && !currentPausedByUser && playbackErrorMessage == null) {
+                    if (!savedOpen && currentVideoId.isNotBlank() && !currentPausedByUser && playbackErrorMessage == null) {
                         sharedPlayer.play()
                     }
                 }
@@ -432,6 +493,15 @@ fun TvShortFeedScreen(
         }
     }
 
+    if (savedOpen) TvSavedVideos(baseUrl, "short",
+        onDismiss = { savedOpen = false; rootFocusRequester.tryRequestFocus() },
+        onSelect = { video ->
+            savedOpen = false
+            actionIndex = -1
+            viewModel.openSaved(video)
+            rootFocusRequester.tryRequestFocus()
+            showChromeTemporarily()
+        })
     when {
         showInitialLoading -> {
             TvShortFeedLoadingState()
@@ -477,12 +547,48 @@ fun TvShortFeedScreen(
                     .fillMaxSize()
                     .background(Color.Black)
                     .focusRequester(rootFocusRequester)
-                    .focusable()
                     .onPreviewKeyEvent { event ->
-                        if (event.nativeKeyEvent.action != AndroidKeyEvent.ACTION_DOWN) {
+                        val native = event.nativeKeyEvent
+                        val keyCode = native.keyCode
+                        val confirm = keyCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER ||
+                            keyCode == AndroidKeyEvent.KEYCODE_ENTER || keyCode == AndroidKeyEvent.KEYCODE_NUMPAD_ENTER
+                        // 确认键在松开时区分暂停与长按，避免打开操作栏时先切换一次播放状态。
+                        if (confirm && actionIndex < 0) {
+                            if (native.action == AndroidKeyEvent.ACTION_DOWN) {
+                                if (native.repeatCount == 0) pressedVideo = currentVideoId
+                                return@onPreviewKeyEvent true
+                            }
+                            val sameVideo = pressedVideo == currentVideoId
+                            pressedVideo = null
+                            if (!sameVideo || native.isCanceled || native.action != AndroidKeyEvent.ACTION_UP) {
+                                return@onPreviewKeyEvent true
+                            }
+                            if (playbackErrorMessage == null &&
+                                native.eventTime - native.downTime >= android.view.ViewConfiguration.getLongPressTimeout()) {
+                                actionIndex = 0
+                                showChromeTemporarily()
+                                return@onPreviewKeyEvent true
+                            }
+                        } else if (native.action != AndroidKeyEvent.ACTION_DOWN) {
                             return@onPreviewKeyEvent false
                         }
-                        when (event.nativeKeyEvent.keyCode) {
+                        if (keyCode == AndroidKeyEvent.KEYCODE_MENU && playbackErrorMessage == null) {
+                            if (event.nativeKeyEvent.repeatCount == 0) actionIndex = if (actionIndex >= 0) -1 else 0
+                            showChromeTemporarily()
+                            return@onPreviewKeyEvent true
+                        }
+                        if (actionIndex >= 0) {
+                            when (keyCode) {
+                                AndroidKeyEvent.KEYCODE_DPAD_UP -> actionIndex = (actionIndex - 1).coerceAtLeast(0)
+                                AndroidKeyEvent.KEYCODE_DPAD_DOWN -> actionIndex = (actionIndex + 1).coerceAtMost(5)
+                                AndroidKeyEvent.KEYCODE_DPAD_LEFT, AndroidKeyEvent.KEYCODE_BACK,
+                                AndroidKeyEvent.KEYCODE_ESCAPE -> { actionIndex = -1; showChromeTemporarily() }
+                                AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_ENTER,
+                                AndroidKeyEvent.KEYCODE_NUMPAD_ENTER -> if (event.nativeKeyEvent.repeatCount == 0) chooseAction(actionIndex)
+                            }
+                            return@onPreviewKeyEvent true
+                        }
+                        when (keyCode) {
                             AndroidKeyEvent.KEYCODE_DPAD_UP -> {
                                 if (event.nativeKeyEvent.repeatCount > 0) {
                                     // repeat 阶段仍刷新 chrome 计时，长按期间标题浮层不中途隐去（对齐投放页手感）。
@@ -591,13 +697,25 @@ fun TvShortFeedScreen(
                             else -> return@onPreviewKeyEvent false
                         }
                         true
-                    },
+                    }.focusable(),
             ) {
+                if (coverUrl != null) {
+                    if (android.os.Build.VERSION.SDK_INT >= 31) {
+                        AsyncImage(model = coverUrl, contentDescription = null, contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize().blur(48.dp))
+                    } else {
+                        Box(Modifier.matchParentSize().background(AppChrome.HeroGradient))
+                    }
+                    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(
+                        AppChrome.Canvas.copy(.64f), AppChrome.Canvas.copy(.52f), AppChrome.Canvas.copy(.92f)))))
+                }
                 AndroidView(
                     factory = {
                         PlayerView(it).apply {
                             useController = false
-                            setShutterBackgroundColor(AndroidColor.BLACK)
+                            isFocusable = false
+                            descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                            setShutterBackgroundColor(AndroidColor.TRANSPARENT)
                             setKeepContentOnPlayerReset(false)
                             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                             player = sharedPlayer
@@ -629,16 +747,14 @@ fun TvShortFeedScreen(
                     )
                 }
 
-                // 标题浮层：样式与显隐手感对齐远程投放页信息层；本地页无投放语境，
-                // 只保留标题一行，标题为空时整个浮层不显示，不使用占位文案。
-                val overlayTitle = currentItem?.title?.trim().orEmpty()
                 AnimatedVisibility(
-                    visible = showChrome && overlayTitle.isNotBlank(),
+                    visible = (showChrome || currentPausedByUser || actionIndex >= 0) && playbackErrorMessage == null,
                     enter = fadeIn(tween(TvMotionTokens.DurationStandardMs, easing = TvMotionTokens.EasingStandard)),
                     exit = fadeOut(tween(TvMotionTokens.DurationStandardMs, easing = TvMotionTokens.EasingStandard)),
-                    modifier = Modifier.align(Alignment.TopStart),
+                    modifier = Modifier.fillMaxSize(),
                 ) {
-                    TvShortFeedTitleOverlay(title = overlayTitle)
+                    TvShortFeedOverlay(currentItem?.title.orEmpty(), sharedPlayer, currentVideoId,
+                        actionIndex, liked, saved, autoNext, ::chooseAction)
                 }
 
                 if (uiState.loadingMore) {
@@ -738,29 +854,61 @@ fun TvShortFeedScreen(
 }
 
 @Composable
-private fun TvShortFeedTitleOverlay(title: String) {
-    // 局部顶部渐变代替投放页的全屏常驻压暗层：只随浮层显隐，保证亮画面上标题可读，
-    // 不让本地观影画面永久变暗。
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xB3000000), Color.Transparent),
-                ),
+private fun TvShortFeedOverlay(
+    title: String, player: ExoPlayer, videoId: String, selected: Int, liked: Boolean, saved: Boolean,
+    autoNext: Boolean, onAction: (Int) -> Unit,
+) {
+    var at by remember(videoId) { mutableLongStateOf(0L) }
+    var duration by remember(videoId) { mutableLongStateOf(0L) }
+    LaunchedEffect(videoId) {
+        while (true) {
+            if (player.currentMediaItem?.mediaId == videoId) {
+                at = player.currentPosition.coerceAtLeast(0L)
+                duration = player.duration.coerceAtLeast(0L)
+            }
+            delay(400)
+        }
+    }
+    Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(
+        0f to AppChrome.Canvas.copy(.68f), .38f to Color.Transparent, .65f to Color.Transparent, 1f to AppChrome.Canvas.copy(.5f)))) {
+        Text("短视频", color = AppChrome.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.statusBarsPadding().padding(start = 44.dp, top = 32.dp))
+        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(.34f).padding(start = 44.dp, bottom = 52.dp, end = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(if (selected < 0) "长按确定  ·  视频操作" else "↑ ↓ 选择   ·   确定执行   ·   返回收起", color = AppChrome.Accent, fontSize = 13.sp)
+            if (title.isNotBlank()) Text(title, color = AppChrome.TextPrimary, fontSize = 25.sp, fontWeight = FontWeight.Bold,
+                maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(if (player.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, null,
+                    Modifier.size(28.dp).background(AppChrome.TextPrimary, CircleShape).padding(5.dp), tint = AppChrome.Canvas)
+                Text("${formatTvShortPlaybackTime(at)}   /   ${formatTvShortPlaybackTime(duration)}", fontSize = 13.sp, color = AppChrome.TextPrimary)
+            }
+        }
+        Column(Modifier.align(Alignment.CenterEnd).padding(end = 52.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val actions = listOf(
+                (if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder) to if (liked) "已喜欢" else "喜欢",
+                (if (saved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder) to if (saved) "已收藏" else "收藏",
+                (if (autoNext) Icons.Filled.SkipNext else Icons.Filled.RepeatOne) to if (autoNext) "自动连播" else "单条循环",
+                Icons.Filled.KeyboardArrowUp to "上一条", Icons.Filled.KeyboardArrowDown to "下一条",
+                Icons.Filled.Tv to "我的收藏",
             )
-            .statusBarsPadding()
-            .padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 32.dp),
-    ) {
-        Text(
-            text = title,
-            color = Color.White,
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 720.dp),
-        )
+            actions.forEachIndexed { i, (icon, label) ->
+                val active = selected == i
+                Column(Modifier.focusProperties { canFocus = false }.clickable { onAction(i) },
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Icon(icon, label, Modifier.size(38.dp).background(if (active) AppChrome.Accent else AppChrome.TextPrimary.copy(.14f),
+                        CircleShape).padding(9.dp), tint = when {
+                            active -> AppChrome.Canvas
+                            (i == 0 && liked) || (i == 1 && saved) -> AppChrome.Accent
+                            else -> AppChrome.TextPrimary
+                        })
+                    Text(label, color = if (active) AppChrome.Accent else AppChrome.TextPrimary, fontSize = 12.sp)
+                }
+            }
+        }
+        Spacer(Modifier.align(Alignment.BottomStart).fillMaxWidth((at.toFloat() / duration.coerceAtLeast(1L)).coerceIn(0f, 1f))
+            .height(3.dp).background(AppChrome.ActionGradient))
     }
 }
 

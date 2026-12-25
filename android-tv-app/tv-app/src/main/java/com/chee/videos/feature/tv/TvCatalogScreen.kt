@@ -1,6 +1,7 @@
 package com.chee.videos.feature.tv
 
 import android.widget.TextClock
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -8,11 +9,12 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +35,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -49,26 +52,21 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Dns
-import androidx.compose.material.icons.filled.Explicit
 import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.LocalMovies
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.StayCurrentPortrait
 import androidx.compose.material.icons.filled.Tv
-import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -94,16 +92,18 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -119,9 +119,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.chee.videos.core.model.TvSeries
 import com.chee.videos.core.ui.AppChrome
 import com.chee.videos.core.ui.LaunchedTvInitialFocus
 import com.chee.videos.core.ui.TvActionButton
@@ -141,20 +143,17 @@ import com.chee.videos.core.ui.tryRequestFocus
 import com.chee.videos.core.ui.tvFocusableScaleOnly
 import com.chee.videos.core.util.UrlBuilder
 import com.chee.videos.tv.TvAccountMenuAction
-import com.chee.videos.tv.buildTvDeviceName
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val CinemaCanvas = Color(0xFF0B0D12)
-private val CinemaRail = Color(0xFF111319)
-private val CinemaGold = Color(0xFFFFCF79)
+internal val TvHeaderHeight = 64.dp
 private val HeroScrim = Brush.horizontalGradient(
-    0f to CinemaCanvas, 0.28f to CinemaCanvas,
-    0.49f to CinemaCanvas.copy(alpha = .56f), 0.77f to Color.Transparent,
+    0f to AppChrome.Canvas.copy(.97f), .26f to AppChrome.Canvas.copy(.8f),
+    .52f to AppChrome.Canvas.copy(.4f), .83f to Color.Transparent,
 )
 private val HeroFade = Brush.verticalGradient(
-    0f to CinemaCanvas.copy(alpha = .25f), .28f to Color.Transparent,
-    .62f to Color.Transparent, 1f to CinemaCanvas,
+    0f to AppChrome.Canvas.copy(.62f), .28f to Color.Transparent,
+    .65f to Color.Transparent, 1f to AppChrome.Canvas,
 )
 
 internal object TvCatalogFocusLayoutSpec {
@@ -171,7 +170,7 @@ fun TvCatalogScreen(
     onPlayLongForm: (String, String) -> Unit,
     onOpenCatalogWall: (String, String) -> Unit = { _, _ -> },
     onOpenShorts: () -> Unit = {},
-    onPlayDrama: (String) -> Unit = {},
+    onPlayDrama: (String, String?) -> Unit = { _, _ -> },
     seriesAccount: String = "",
     onSeries: (String) -> Unit = {},
     onResumeSeries: (String, String, Boolean) -> Unit = { _, _, _ -> },
@@ -197,7 +196,7 @@ fun TvCatalogScreen(
     val featuredFocusRequester = remember { FocusRequester() }
     val continueFocusRequester = remember { FocusRequester() }
     val movieFocusRequester = remember { FocusRequester() }
-    val avFocusRequester = remember { FocusRequester() }
+    val homeList = rememberLazyListState()
     val settingsFocusRequester = remember { FocusRequester() }
     val dramaFocusRequester = remember { FocusRequester() }
     val updates = remember(uiState.movies, uiState.recentUpdates) { uiState.updatedMovies() }
@@ -206,7 +205,7 @@ fun TvCatalogScreen(
         mutableStateOf<List<TvHomeShelfItemUiModel>?>(null)
     }
     // 导航返回会重新进入组合，按当前账号重新读进度，避免阻塞推荐和导航首焦。
-    if (!uiState.loading && uiState.selectedMenu == TvHomeMenuItem.Movie && uiState.errorMessage == null) {
+    if (!uiState.loading && uiState.selectedMenu == TvHomeMenuItem.Home && uiState.errorMessage == null) {
         LaunchedEffect(uiState.baseUrl) {
             viewModel.resumeMovies()?.let { history = it }
         }
@@ -218,7 +217,7 @@ fun TvCatalogScreen(
         hasFeaturedContent = recommendations.isNotEmpty(),
         hasContinueWatching = watching.isNotEmpty(),
         movieCount = updates.size,
-        avCount = uiState.av.size,
+        avCount = 0,
     )
 
     BackHandler(enabled = !menuHasFocus) {
@@ -235,7 +234,7 @@ fun TvCatalogScreen(
                 TvCatalogInitialFocusTarget.FEATURED -> featuredFocusRequester
                 TvCatalogInitialFocusTarget.CONTINUE_WATCHING -> continueFocusRequester
                 TvCatalogInitialFocusTarget.MOVIE_ITEM -> movieFocusRequester
-                TvCatalogInitialFocusTarget.AV_ITEM -> avFocusRequester
+                TvCatalogInitialFocusTarget.AV_ITEM -> menuFocusRequester
                 else -> return false
             }
         }
@@ -259,23 +258,37 @@ fun TvCatalogScreen(
             TvCatalogInitialFocusTarget.FEATURED -> featuredFocusRequester.tryRequestFocus()
             TvCatalogInitialFocusTarget.CONTINUE_WATCHING -> continueFocusRequester.tryRequestFocus()
             TvCatalogInitialFocusTarget.MOVIE_ITEM -> movieFocusRequester.tryRequestFocus()
-            TvCatalogInitialFocusTarget.AV_ITEM -> avFocusRequester.tryRequestFocus()
+            TvCatalogInitialFocusTarget.AV_ITEM -> menuFocusRequester.tryRequestFocus()
             TvCatalogInitialFocusTarget.SEARCH -> searchFocusRequester.tryRequestFocus()
             TvCatalogInitialFocusTarget.MENU -> menuFocusRequester.tryRequestFocus()
         }
     }
 
-    Row(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-        TvHomeSideMenu(
+    val home = uiState.selectedMenu == TvHomeMenuItem.Home
+    LaunchedEffect(menuHasFocus, home) {
+        if (home && menuHasFocus && homeList.canScrollBackward) homeList.scrollToItem(0)
+    }
+    Box(modifier = Modifier.fillMaxSize().background(AppChrome.Canvas).statusBarsPadding()) {
+        TvHomeTopBar(
+            modifier = Modifier.zIndex(2f).graphicsLayer {
+                if (home && !menuHasFocus) {
+                    translationY = if (homeList.firstVisibleItemIndex > 0) -size.height
+                        else -homeList.firstVisibleItemScrollOffset.toFloat().coerceAtMost(size.height)
+                }
+            },
+            baseUrl = baseUrl,
+            onOpenMovie = { onOpenLongForm(it, "movie") },
             selectedMenu = uiState.selectedMenu,
             menuFocusRequesters = menuFocusRequesters,
             onSelect = { item ->
-                if (item == TvHomeMenuItem.AVCollections) {
-                    onOpenCatalogWall(AvDirectoryKind, item.label)
+                if (item == TvHomeMenuItem.Movie) {
+                    onOpenCatalogWall("movie", "全部电影")
+                } else if (item == TvHomeMenuItem.AVCollections) {
+                    onOpenCatalogWall(AvDirectoryKind, "18+ 合集")
                 } else if (item == TvHomeMenuItem.Adult) {
-                    onOpenCatalogWall("av", "AV 片库")
+                    onOpenCatalogWall("av", "18+ 片库")
                 } else if (item == uiState.selectedMenu) {
-                    if (!uiState.loading && !enterContent()) focusManager.moveFocus(FocusDirection.Right)
+                    if (!uiState.loading && !enterContent()) focusManager.moveFocus(FocusDirection.Down)
                 } else {
                     viewModel.selectMenu(item)
                 }
@@ -284,115 +297,130 @@ fun TvCatalogScreen(
             onFocusChanged = { menuHasFocus = it },
             onEnterContent = ::enterContent,
         )
-        if (uiState.loading) {
-            TvPageLoadingState(message = "正在加载${uiState.selectedMenu.label}")
-            return
-        }
-        if (uiState.selectedMenu == TvHomeMenuItem.Series) {
-            androidx.compose.runtime.key(seriesAccount) {
-                TvSeriesCatalogScreen(baseUrl, seriesAccount, dramaFocusRequester, menuFocusRequester, onSeries, onResumeSeries)
+        val immersive = home || uiState.selectedMenu == TvHomeMenuItem.Drama
+        Box(Modifier.fillMaxSize().padding(top = if (immersive) 0.dp else TvHeaderHeight)) {
+            if (uiState.loading) {
+                TvPageLoadingState(message = "正在加载${uiState.selectedMenu.label}")
+                return
             }
-            return
-        }
-        if (uiState.selectedMenu == TvHomeMenuItem.Drama) {
-            TvDramaCatalog(baseUrl = baseUrl, contentFocusRequester = dramaFocusRequester,
-                menuFocusRequester = menuFocusRequester, onPlay = onPlayDrama)
-            return
-        }
-        if (uiState.selectedMenu == TvHomeMenuItem.Settings) {
-            TvHomeSettingsPanel(
-                tvSeekStepSeconds = uiState.tvSeekStepSeconds,
-                onSelectTvSeekStepSeconds = viewModel::selectTvSeekStepSeconds,
-                smartShortFeed = uiState.smartShortFeed,
-                onSelectSmartShortFeed = viewModel::selectSmartShortFeed,
-                shortFeedSettingError = uiState.shortFeedSettingError,
-                onRepair = onRepair,
-                onLogout = onLogout,
-                onSwitchServer = onSwitchServer,
-                firstActionFocusRequester = settingsFocusRequester,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(start = 22.dp, end = 22.dp, top = 18.dp),
-            )
-            return
-        }
-        if (uiState.selectedMenu == TvHomeMenuItem.Search) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = 14.dp,
-                    end = 14.dp,
-                    top = 18.dp,
-                    bottom = TvCatalogFocusLayoutSpec.contentBottomPaddingDp.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                item(key = "search") {
-                    TvCatalogSearchBar(
-                        query = uiState.query,
-                        onQueryChanged = viewModel::updateQuery,
-                        modifier = Modifier
-                            .focusRequester(searchFocusRequester),
-                    )
+            if (uiState.selectedMenu == TvHomeMenuItem.Series) {
+                androidx.compose.runtime.key(seriesAccount) {
+                    TvSeriesCatalogScreen(baseUrl, seriesAccount, dramaFocusRequester, menuFocusRequester, onSeries, onResumeSeries)
                 }
-                item(key = "search-header") {
-                    TvSearchResultHeader(resultCount = uiState.searchResults.size, searching = uiState.searchLoading)
-                }
-                if (uiState.query.isNotBlank() && uiState.searchLoading) {
-                    item(key = "search-loading") {
-                        TvInlineLoadingState(
-                            message = "正在搜索",
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                } else if (uiState.query.isNotBlank() && !uiState.errorMessage.isNullOrBlank()) {
-                    item(key = "search-error") {
-                        TvErrorState(
-                            title = "搜索失败",
-                            message = uiState.errorMessage.orEmpty(),
-                            onAction = viewModel::retry,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                } else if (uiState.query.isNotBlank() && uiState.searchResults.isEmpty()) {
-                    item(key = "search-empty") {
-                        TvEmptyState(
-                            title = "没有找到相关内容",
-                            message = "试试输入更完整的关键词",
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                } else {
-                    items(uiState.searchResults, key = { item -> item.id }) { item ->
-                        TvSearchResultCard(
-                            baseUrl = uiState.baseUrl,
-                            item = item,
-                            onClick = { onOpenLongForm(item.id, item.type) },
-                        )
-                    }
-                }
+                return
             }
-            return
-        }
+            if (uiState.selectedMenu == TvHomeMenuItem.Drama) {
+                TvDramaCatalog(baseUrl = baseUrl, contentFocusRequester = dramaFocusRequester,
+                    menuFocusRequester = menuFocusRequester, onPlay = onPlayDrama)
+                return
+            }
+            if (uiState.selectedMenu == TvHomeMenuItem.Settings) {
+                TvHomeSettingsPanel(
+                    tvSeekStepSeconds = uiState.tvSeekStepSeconds,
+                    onSelectTvSeekStepSeconds = viewModel::selectTvSeekStepSeconds,
+                    smartShortFeed = uiState.smartShortFeed,
+                    onSelectSmartShortFeed = viewModel::selectSmartShortFeed,
+                    shortFeedSettingError = uiState.shortFeedSettingError,
+                    onRepair = onRepair,
+                    onLogout = onLogout,
+                    onSwitchServer = onSwitchServer,
+                    firstActionFocusRequester = settingsFocusRequester,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = 22.dp, end = 22.dp, top = 18.dp),
+                )
+                return
+            }
+            if (uiState.selectedMenu == TvHomeMenuItem.Search) {
+                var includeAdult by remember { mutableStateOf(false) }
+                val results = remember(uiState.searchResults, includeAdult) {
+                    uiState.visibleSearchResults(includeAdult)
+                }
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 14.dp,
+                        end = 14.dp,
+                        top = 18.dp,
+                        bottom = TvCatalogFocusLayoutSpec.contentBottomPaddingDp.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    item(key = "search") {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            TvCatalogSearchBar(
+                                query = uiState.query,
+                                onQueryChanged = viewModel::updateQuery,
+                                modifier = Modifier.weight(1f).focusRequester(searchFocusRequester),
+                            )
+                            TvActionButton("包含 18+", { includeAdult = !includeAdult },
+                                tone = if (includeAdult) TvActionButtonTone.Primary else TvActionButtonTone.Secondary,
+                                icon = if (includeAdult) Icons.Filled.Check else Icons.Filled.Add)
+                        }
+                    }
+                    item(key = "search-header") {
+                        TvSearchResultHeader(resultCount = results.size, searching = uiState.searchLoading)
+                    }
+                    if (uiState.query.isNotBlank() && uiState.searchLoading) {
+                        item(key = "search-loading") {
+                            TvInlineLoadingState(
+                                message = "正在搜索",
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    } else if (uiState.query.isNotBlank() && !uiState.errorMessage.isNullOrBlank()) {
+                        item(key = "search-error") {
+                            TvErrorState(
+                                title = "搜索失败",
+                                message = uiState.errorMessage.orEmpty(),
+                                onAction = viewModel::retry,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    } else if (uiState.query.isNotBlank() && results.isEmpty()) {
+                        item(key = "search-empty") {
+                            TvEmptyState(
+                                title = "没有找到相关内容",
+                                message = "试试输入更完整的关键词",
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    } else {
+                        items(results, key = { item -> item.id }) { item ->
+                            TvSearchResultCard(
+                                baseUrl = uiState.baseUrl,
+                                item = item,
+                                onClick = { onOpenLongForm(item.id, item.type) },
+                            )
+                        }
+                    }
+                }
+                return
+            }
 
-        TvCinemaHome(
-            baseUrl = uiState.baseUrl,
-            recommendations = recommendations,
-            watching = watching,
-            updates = updates,
-            legacyAv = uiState.av,
-            errorMessage = uiState.errorMessage,
-            retry = viewModel::retry,
-            enrichMovie = viewModel::enrichMovie,
-            menuFocus = menuFocusRequester,
-            primaryFocus = featuredFocusRequester,
-            continueFocus = continueFocusRequester,
-            movieFocus = movieFocusRequester,
-            avFocus = avFocusRequester,
-            onPlay = onPlayLongForm,
-            onDetails = onOpenLongForm,
-            onWall = onOpenCatalogWall,
-        )
+            TvCinemaHome(
+                baseUrl = uiState.baseUrl,
+                recommendations = recommendations,
+                watching = watching,
+                updates = updates,
+                list = homeList,
+                seriesAccount = seriesAccount,
+                onResumeSeries = onResumeSeries,
+                onPlayDrama = onPlayDrama,
+                onBrowseDrama = { viewModel.selectMenu(TvHomeMenuItem.Drama) },
+                onToggleWatchlist = viewModel::toggleMovieFavorite,
+                errorMessage = uiState.errorMessage,
+                retry = viewModel::retry,
+                enrichMovie = viewModel::enrichMovie,
+                menuFocus = menuFocusRequester,
+                primaryFocus = featuredFocusRequester,
+                continueFocus = continueFocusRequester,
+                movieFocus = movieFocusRequester,
+                onPlay = onPlayLongForm,
+                onDetails = onOpenLongForm,
+                onWall = onOpenCatalogWall,
+            )
+        }
     }
 }
 
@@ -402,7 +430,12 @@ internal fun TvCinemaHome(
     recommendations: List<TvHomeShelfItemUiModel>,
     watching: List<TvHomeShelfItemUiModel>,
     updates: List<TvHomeShelfItemUiModel>,
-    legacyAv: List<TvHomeShelfItemUiModel>,
+    list: LazyListState,
+    seriesAccount: String,
+    onResumeSeries: (String, String, Boolean) -> Unit,
+    onPlayDrama: (String, String?) -> Unit,
+    onBrowseDrama: () -> Unit,
+    onToggleWatchlist: suspend (String) -> Result<Boolean>,
     errorMessage: String?,
     retry: () -> Unit,
     enrichMovie: suspend (TvHomeShelfItemUiModel) -> TvHomeShelfItemUiModel,
@@ -410,7 +443,6 @@ internal fun TvCinemaHome(
     primaryFocus: FocusRequester,
     continueFocus: FocusRequester,
     movieFocus: FocusRequester,
-    avFocus: FocusRequester,
     onPlay: (String, String) -> Unit,
     onDetails: (String, String) -> Unit,
     onWall: (String, String) -> Unit,
@@ -425,22 +457,31 @@ internal fun TvCinemaHome(
             featured = enrichMovie(current)
         }
     }
-    val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    BoxWithConstraints(Modifier.fillMaxSize().background(CinemaCanvas)) {
-        val heroHeight = (maxHeight * .55f).coerceAtLeast(262.dp)
-        val inset = (maxWidth * .034f).coerceAtLeast(18.dp)
+    val context = LocalContext.current
+    val dramaModel = hiltViewModel<TvDramaCatalogViewModel>()
+    val dramas by dramaModel.uiState.collectAsStateWithLifecycle()
+    val seriesModel = hiltViewModel<TvSeriesViewModel>()
+    var series by remember(seriesAccount) { mutableStateOf(emptyList<TvSeries>()) }
+    LaunchedEffect(seriesAccount) {
+        if (seriesAccount.isNotBlank()) series = seriesModel.store.catalog(seriesAccount).getOrDefault(emptyList())
+    }
+    val resumeItems = remember(watching, series) { mergeTvResumeCards(watching, series) }
+    var saving by remember { mutableStateOf(false) }
+    BoxWithConstraints(Modifier.fillMaxSize().background(AppChrome.Canvas)) {
+        val heroHeight = (maxHeight * .61f).coerceAtLeast(303.dp)
+        val inset = (maxWidth * .05f).coerceAtLeast(18.dp)
         LazyColumn(
             state = list,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = TvCatalogFocusLayoutSpec.contentBottomPaddingDp.dp),
+            contentPadding = PaddingValues(top = if (current == null) TvHeaderHeight else 0.dp, bottom = TvCatalogFocusLayoutSpec.contentBottomPaddingDp.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             featured?.let { movie ->
                 item(key = "featured", contentType = "hero") {
                     TvFeaturedHero(
                         baseUrl = baseUrl, data = movie, height = heroHeight, inset = inset,
-                        primaryModifier = Modifier.focusRequester(primaryFocus).focusProperties { left = menuFocus },
+                        primaryModifier = Modifier.focusRequester(primaryFocus).focusProperties { up = menuFocus },
                         resume = watching.any { it.playbackId == movie.playbackId },
                         index = index, count = recommendations.size,
                         onChange = { offset ->
@@ -452,6 +493,25 @@ internal fun TvCinemaHome(
                         },
                         onPrimaryAction = { onPlay(movie.playbackId, movie.type) },
                         onSecondaryAction = { onDetails(movie.playbackId, movie.type) },
+                        saving = saving,
+                        onToggleWatchlist = {
+                            if (!saving && movie.inWatchlist != null) {
+                                saving = true
+                                scope.launch {
+                                    try {
+                                        onToggleWatchlist(movie.playbackId).onSuccess { enabled ->
+                                            if (featured?.playbackId == movie.playbackId) {
+                                                featured = movie.copy(inWatchlist = enabled)
+                                            }
+                                        }.onFailure {
+                                            Toast.makeText(context, "片单更新失败，请重试", Toast.LENGTH_SHORT).show()
+                                        }
+                                    } finally {
+                                        saving = false
+                                    }
+                                }
+                            }
+                        },
                     )
                 }
             }
@@ -460,23 +520,26 @@ internal fun TvCinemaHome(
                     TvErrorState(message = message, onAction = retry, modifier = Modifier.fillMaxWidth())
                 }
             }
-            if (watching.isNotEmpty()) {
+            if (resumeItems.isNotEmpty()) {
                 item(key = "continue-watching", contentType = "continue") {
-                    TvHomeShelf("继续观看", baseUrl, watching, inset, continueFocus, wide = true,
-                        onClick = { onPlay(it.playbackId, it.type) })
+                    TvHomeShelf("继续观看", baseUrl, resumeItems, inset, continueFocus, wide = true) {
+                        if (it.type == "series") onResumeSeries(it.id, it.playbackId, it.startFromBeginning)
+                        else onPlay(it.playbackId, it.type)
+                    }
+                }
+            }
+            if (dramas.items.isNotEmpty()) {
+                item(key = "dramas", contentType = "shelf") {
+                    val cards = remember(dramas.items) {
+                        dramas.items.take(12).map { TvHomeShelfItemUiModel(it.id, "drama", it.title, "", it.coverUrl) }
+                    }
+                    TvHomeShelf("短剧精选", baseUrl, cards, inset, onMore = onBrowseDrama, onClick = { onPlayDrama(it.id, null) })
                 }
             }
             if (updates.isNotEmpty()) {
                 item(key = "movies-shelf", contentType = "shelf") {
                     TvHomeShelf("最近更新", baseUrl, updates, inset, movieFocus,
                         onMore = { onWall("movie", "全部电影") },
-                        onClick = { onDetails(it.playbackId, it.type) })
-                }
-            }
-            if (legacyAv.isNotEmpty()) {
-                item(key = "av-shelf", contentType = "shelf") {
-                    TvHomeShelf("18+", baseUrl, legacyAv, inset, avFocus,
-                        onMore = { onWall("av", "AV 片库") },
                         onClick = { onDetails(it.playbackId, it.type) })
                 }
             }
@@ -510,7 +573,7 @@ private fun TvCatalogSearchBar(
             focusManager.moveFocus(FocusDirection.Down)
         }),
         placeholder = {
-            Text("搜索电影或18+", color = AppChrome.TextMuted)
+            Text("搜索片名", color = AppChrome.TextMuted)
         },
         leadingIcon = {
             Icon(Icons.Filled.Search, contentDescription = null, tint = AppChrome.TextMuted)
@@ -544,45 +607,45 @@ private fun TvCatalogSearchBar(
 
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
-internal fun TvHomeSideMenu(
+internal fun TvHomeTopBar(
+    baseUrl: String,
+    onOpenMovie: (String) -> Unit,
     selectedMenu: TvHomeMenuItem,
     menuFocusRequesters: Map<TvHomeMenuItem, FocusRequester>,
     onSelect: (TvHomeMenuItem) -> Unit,
     onOpenShorts: () -> Unit,
-    onFocusChanged: (Boolean) -> Unit,
-    onEnterContent: () -> Boolean,
+    modifier: Modifier = Modifier,
+    onFocusChanged: (Boolean) -> Unit = {},
+    onEnterContent: () -> Boolean = { false },
 ) {
-    Column(
-        modifier = Modifier
-            .width(148.dp)
-            .fillMaxHeight()
-            .background(CinemaRail)
-            .padding(horizontal = 13.dp, vertical = 19.dp)
-            .onFocusChanged { onFocusChanged(it.hasFocus) }
-            .onPreviewKeyEvent { event ->
-                event.key == Key.DirectionRight && event.type == KeyEventType.KeyDown && onEnterContent()
-            }
-            .focusGroup(),
-    ) {
+    var watchlist by remember { mutableStateOf(false) }
+    val profileFocus = remember { FocusRequester() }
+    if (watchlist) TvSavedVideos(baseUrl, "movie",
+        onDismiss = { watchlist = false; profileFocus.tryRequestFocus() },
+        onSelect = { watchlist = false; onOpenMovie(it.id) })
+    BoxWithConstraints(modifier.fillMaxWidth().height(TvHeaderHeight)) {
+        val compact = maxWidth < 860.dp
+        val inset = maxWidth * .05f
         Row(
-            Modifier.padding(start = 5.dp, bottom = 24.dp),
+            Modifier.fillMaxSize().padding(horizontal = inset)
+                .onFocusChanged { onFocusChanged(it.hasFocus) }
+                .onPreviewKeyEvent { event ->
+                    event.key == Key.DirectionDown && event.type == KeyEventType.KeyDown && onEnterContent()
+                }.focusGroup(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            Icon(Icons.Filled.SmartDisplay, null, Modifier.size(26.dp), tint = CinemaGold)
-            Text("家用视频", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = AppChrome.TextPrimary,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            LumaMark()
+            if (!compact) Text("Luma", fontSize = 23.sp, fontWeight = FontWeight.Black, color = AppChrome.TextPrimary)
+            Spacer(Modifier.width(if (compact) 10.dp else 32.dp))
             TvHomeMenuItem.defaults().forEach { item ->
-                if (item == TvHomeMenuItem.Search) {
-                    Spacer(Modifier.padding(horizontal = 8.dp, vertical = 7.dp).fillMaxWidth()
-                        .height(1.dp).background(AppChrome.TextPrimary.copy(alpha = .10f)))
+                if (item == TvHomeMenuItem.Search) Spacer(Modifier.weight(1f))
+                if (item == TvHomeMenuItem.Adult) {
+                    Spacer(Modifier.padding(horizontal = 5.dp).width(1.dp).height(16.dp).background(AppChrome.Divider))
                 }
-                TvHomeSideMenuButton(
+                TvHomeTopBarButton(
                     item = item,
                     selected = item == selectedMenu,
-                    icon = tvHomeMenuIcon(item),
+                    compact = compact,
                     modifier = Modifier.focusRequester(menuFocusRequesters.getValue(item)),
                     onClick = {
                         if (item == TvHomeMenuItem.Shorts) {
@@ -594,71 +657,78 @@ internal fun TvHomeSideMenu(
                     },
                 )
             }
-        }
-        Row(Modifier.fillMaxWidth().padding(start = 7.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            Icon(Icons.Filled.Tv, null, Modifier.size(22.dp), tint = CinemaGold)
-            Column {
-                Text("客厅电视", color = AppChrome.TextPrimary, fontSize = 13.sp, maxLines = 1)
-                Text(buildTvDeviceName(), color = AppChrome.TextMuted, fontSize = 11.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!compact) {
+                Spacer(Modifier.padding(horizontal = 14.dp).width(1.dp).height(16.dp).background(AppChrome.Divider))
+                val clockSize = with(LocalDensity.current) { 15.sp.toPx() }
+                AndroidView(factory = { context ->
+                    TextClock(context).apply {
+                        format12Hour = "HH:mm"
+                        format24Hour = "HH:mm"
+                        setTextColor(android.graphics.Color.WHITE)
+                        setShadowLayer(5f, 0f, 1f, android.graphics.Color.BLACK)
+                    }
+                }, update = { it.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, clockSize) })
+            }
+            var focused by remember { mutableStateOf(false) }
+            Box(Modifier.padding(start = if (compact) 5.dp else 14.dp).size(34.dp)
+                .focusRequester(profileFocus).onFocusChanged { focused = it.hasFocus }
+                .border(if (focused) 2.dp else 1.dp, if (focused) AppChrome.Accent else AppChrome.Divider, AppChrome.PillShape)
+                .clickable(onClickLabel = "我的片单") { watchlist = true }.padding(3.dp)) {
+                Canvas(Modifier.fillMaxSize()) {
+                    val d = size.width
+                    drawCircle(Brush.linearGradient(listOf(AppChrome.AccentCyan, Color(0xFF947DFF))))
+                    drawCircle(AppChrome.TextPrimary, d * .39f)
+                    drawCircle(AppChrome.CanvasRaised, d * .30f, center.copy(y = d * .47f))
+                    for (x in listOf(.4f, .6f)) drawCircle(AppChrome.Accent, d * .047f, Offset(x * d, .45f * d))
+                }
             }
         }
     }
 }
 
 @Composable
-private fun TvHomeSideMenuButton(
+private fun LumaMark() {
+    Canvas(Modifier.padding(end = 6.dp).size(27.dp)) {
+        val a = Offset(size.width * .14f, size.height * .89f)
+        val b = Offset(size.width * .43f, size.height * .13f)
+        val c = Offset(size.width * .89f, size.height * .46f)
+        val stroke = size.width * .21f
+        drawLine(Brush.linearGradient(listOf(AppChrome.AccentStrong, AppChrome.AccentCyan), b, a), b, a, stroke, StrokeCap.Round)
+        drawLine(Brush.linearGradient(listOf(AppChrome.AccentStrong, Color(0xFF3EB5FF)), b, c), b, c, stroke, StrokeCap.Round)
+        drawLine(Brush.linearGradient(listOf(Color(0xFF3EB5FF), Color(0xFF947DFF), AppChrome.AccentCyan), c, a), c, a, stroke, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun TvHomeTopBarButton(
     item: TvHomeMenuItem,
     selected: Boolean,
-    icon: ImageVector,
+    compact: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    // 聚焦态：背景提亮 + 暖金描边（静态高亮，无 scale）；与选集轨双态高亮同口径。
-    // 见 CONTEXT.md「TV 侧边菜单聚焦高亮」（「只缩放」全局规则的例外）。
-    val background = when {
-        selected -> CinemaGold
-        focused -> AppChrome.SurfaceElevated
-        else -> Color.Transparent
+    val contentColor = if (focused || selected) AppChrome.TextPrimary else AppChrome.TextSecondary
+    val icon = when (item) {
+        TvHomeMenuItem.Search -> Icons.Filled.Search
+        TvHomeMenuItem.Settings -> Icons.Filled.Settings
+        else -> null
     }
-    val contentColor = if (selected) AppChrome.Canvas else AppChrome.TextPrimary
-    // 选中项金底上叠更亮的金边需要更粗的描边才在 10-foot 视距可辨；未选中态深底 1dp 即足够。
-    val focusBorder = if (focused) {
-        BorderStroke(if (selected) 2.dp else 1.dp, AppChrome.AccentStrong)
-    } else null
     Surface(
-        color = background,
-        border = focusBorder,
-        shape = AppChrome.ChipShape,
-        modifier = modifier
-            .fillMaxWidth()
-            .height(43.dp)
+        color = if (focused) AppChrome.SurfaceElevated else Color.Transparent,
+        border = if (focused) BorderStroke(1.5.dp, AppChrome.AccentStrong) else null,
+        shape = AppChrome.PillShape,
+        modifier = modifier.height(40.dp)
             .semantics { this.selected = selected }
-            .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .focusable()
+            .onFocusChanged { focused = it.hasFocus }
             .clickable(onClick = onClick),
     ) {
-        Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = contentColor,
-                modifier = Modifier.size(22.dp),
-            )
-            Text(
-                text = item.label,
-                color = contentColor,
-                fontSize = 14.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        Box(Modifier.padding(horizontal = if (compact) 7.dp else 12.dp), contentAlignment = Alignment.Center) {
+            if (icon != null) Icon(icon, item.label, Modifier.size(19.dp), tint = contentColor)
+            else Text(text = item.label, color = contentColor, fontSize = if (compact) 13.sp else 14.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+            if (selected) Spacer(Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp).size(16.dp, 2.dp)
+                .background(AppChrome.Accent, AppChrome.PillShape))
         }
     }
 }
@@ -790,7 +860,7 @@ private fun TvSeekStepSettingRow(
             )
             Text(
                 text = TvPlaybackSeekStepSetting.labelFor(selectedSeconds),
-                color = AppChrome.AccentWarm,
+                color = AppChrome.AccentCyan,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -852,7 +922,7 @@ private fun TvSettingsActionRow(
                     TvAccountMenuAction.SwitchServer -> Icons.Filled.Dns
                 },
                 contentDescription = null,
-                tint = AppChrome.AccentWarm,
+                tint = AppChrome.AccentCyan,
                 modifier = Modifier.size(22.dp),
             )
             Text(
@@ -878,7 +948,7 @@ private fun TvHomeAllEntry(
         modifier = Modifier
             .fillMaxWidth()
             .height(78.dp)
-            .tvFocusableScaleOnly(focusedScale = 1.02f)
+            .tvFocusableScaleOnly(focusedScale = 1.02f, ownsFocus = false)
             .clickable(onClick = { onOpenCatalogWall(wallKind, title) }),
     ) {
         Row(
@@ -889,7 +959,7 @@ private fun TvHomeAllEntry(
             Icon(
                 imageVector = Icons.Filled.GridView,
                 contentDescription = null,
-                tint = AppChrome.AccentWarm,
+                tint = AppChrome.AccentCyan,
                 modifier = Modifier.size(28.dp),
             )
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -906,19 +976,6 @@ private fun TvHomeAllEntry(
                 )
             }
         }
-    }
-}
-
-private fun tvHomeMenuIcon(item: TvHomeMenuItem): ImageVector {
-    return when (item) {
-        TvHomeMenuItem.Movie -> Icons.Filled.Movie
-        TvHomeMenuItem.Series -> Icons.Filled.Tv
-        TvHomeMenuItem.Adult -> Icons.Filled.Explicit
-        TvHomeMenuItem.AVCollections -> Icons.Filled.VideoLibrary
-        TvHomeMenuItem.Drama -> Icons.Filled.LocalMovies
-        TvHomeMenuItem.Shorts -> Icons.Filled.StayCurrentPortrait
-        TvHomeMenuItem.Search -> Icons.Filled.Search
-        TvHomeMenuItem.Settings -> Icons.Filled.Settings
     }
 }
 
@@ -955,7 +1012,7 @@ private fun TvSearchResultCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(AppChrome.SurfaceShape)
-            .tvFocusableScaleOnly(focusedScale = 1.02f)
+            .tvFocusableScaleOnly(focusedScale = 1.02f, ownsFocus = false)
             .clickable(onClick = onClick),
     ) {
         Row(
@@ -1018,6 +1075,8 @@ private fun TvFeaturedHero(
     primaryModifier: Modifier = Modifier,
     onPrimaryAction: () -> Unit,
     onSecondaryAction: () -> Unit,
+    saving: Boolean,
+    onToggleWatchlist: () -> Unit,
 ) {
     val backdropUrl = movieBackdrop(baseUrl, data)
     var failed by remember(backdropUrl) { mutableStateOf(false) }
@@ -1046,7 +1105,7 @@ private fun TvFeaturedHero(
 
     Box(
         Modifier.fillMaxWidth().heightIn(min = height).clipToBounds()
-            .background(CinemaCanvas)
+            .background(AppChrome.Canvas)
             .onFocusChanged { if (it.hasFocus) onFocus() }
             .focusGroup(),
     ) {
@@ -1056,7 +1115,7 @@ private fun TvFeaturedHero(
                     model = backdropUrl,
                     contentDescription = null,
                     onError = { failed = true },
-                    modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(.75f)
+                    modifier = Modifier.align(Alignment.CenterEnd).fillMaxSize()
                         .graphicsLayer {
                             val progress = progressState.value
                             val scale = if (reduceMotion) heroStaticScale else lerp(heroScaleStart, heroScaleEnd, progress)
@@ -1072,55 +1131,47 @@ private fun TvFeaturedHero(
             }
             Box(Modifier.fillMaxSize().background(HeroScrim).background(HeroFade))
         }
-        AndroidView(
-            modifier = Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = inset),
-            factory = { context ->
-                TextClock(context).apply {
-                    format12Hour = "HH:mm"
-                    format24Hour = "HH:mm"
-                    textSize = 16f
-                    setTextColor(android.graphics.Color.WHITE)
-                    setShadowLayer(5f, 0f, 1f, android.graphics.Color.BLACK)
-                }
-            },
-        )
         Column(
-            Modifier.align(Alignment.CenterStart).padding(start = inset, top = 30.dp, bottom = 20.dp)
-                .fillMaxWidth(.56f),
-            verticalArrangement = Arrangement.spacedBy(9.dp),
+            Modifier.align(Alignment.BottomStart).padding(start = inset, top = TvHeaderHeight + 10.dp, bottom = 20.dp)
+                .fillMaxWidth(.59f),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Filled.AutoAwesome, null, tint = CinemaGold, modifier = Modifier.size(16.dp))
-                Text("今日推荐", color = CinemaGold, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            }
             val titleSize = when {
                 data.title.length > 10 -> 28.sp
                 data.title.length > 6 -> 34.sp
-                else -> 44.sp
+                else -> 49.sp
             }
             Text(data.title, color = AppChrome.TextPrimary, fontSize = titleSize, lineHeight = titleSize * 1.15f,
-                fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            data.originalTitle?.let {
+                Text(it.uppercase(java.util.Locale.ROOT), fontSize = 11.sp, letterSpacing = 4.sp,
+                    color = AppChrome.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 data.rating?.let {
-                    Icon(Icons.Filled.Star, null, tint = CinemaGold, modifier = Modifier.size(16.dp))
-                    Text(it, color = CinemaGold, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Icon(Icons.Filled.Star, null, tint = AppChrome.Accent, modifier = Modifier.size(16.dp))
+                    Text(it, color = AppChrome.Accent, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 }
                 Text(data.metaLine.ifBlank { "电影" }, color = AppChrome.TextSecondary, fontSize = 13.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Text(data.description, color = AppChrome.TextSecondary, fontSize = 14.sp, lineHeight = 21.sp,
-                modifier = Modifier.fillMaxWidth(.86f), maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
-            Row(Modifier.padding(top = 7.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                modifier = Modifier.fillMaxWidth(.8f), maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.padding(top = 7.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TvActionButton(
                     text = if (resume) "继续播放" else "立即播放",
                     icon = Icons.Filled.PlayArrow,
                     modifier = primaryModifier,
                     onClick = onPrimaryAction,
                 )
-                TvActionButton(
-                    text = "查看详情", icon = Icons.Filled.Info,
-                    tone = TvActionButtonTone.Secondary, onClick = onSecondaryAction,
-                )
+                if (data.inWatchlist != null) {
+                    TvActionButton(
+                        text = if (saving) "保存中" else if (data.inWatchlist) "已在片单" else "加入片单",
+                        icon = if (data.inWatchlist) Icons.Filled.Check else Icons.Filled.Add,
+                        tone = TvActionButtonTone.Secondary, onClick = onToggleWatchlist,
+                    )
+                }
+                TvIconActionButton(Icons.Filled.Info, "查看详情", onSecondaryAction, size = 44.dp)
             }
         }
         if (count > 1) {
@@ -1129,14 +1180,14 @@ private fun TvFeaturedHero(
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 TvIconActionButton(Icons.Filled.ChevronLeft, "上一部推荐", { onChange(-1) },
-                    size = 36.dp, containerColor = CinemaRail.copy(alpha = .76f))
+                    size = 36.dp, containerColor = AppChrome.CanvasRaised.copy(alpha = .76f))
                 repeat(count) { position ->
                     val selected = index == position
                     Spacer(Modifier.size(if (selected) 18.dp else 6.dp, 6.dp)
-                        .background(if (selected) CinemaGold else AppChrome.TextMuted.copy(alpha = .6f), AppChrome.PillShape))
+                        .background(if (selected) AppChrome.Accent else AppChrome.TextMuted.copy(alpha = .6f), AppChrome.PillShape))
                 }
                 TvIconActionButton(Icons.Filled.ChevronRight, "下一部推荐", { onChange(1) },
-                    size = 36.dp, containerColor = CinemaRail.copy(alpha = .76f))
+                    size = 36.dp, containerColor = AppChrome.CanvasRaised.copy(alpha = .76f))
             }
         }
     }
@@ -1150,7 +1201,7 @@ private fun TvFeaturedPoster(title: String, posterUrl: String?) {
                 modifier = Modifier.fillMaxWidth(.54f).fillMaxHeight(.95f))
         } else {
             Icon(Icons.Filled.Movie, null, Modifier.fillMaxWidth(.5f).size(96.dp),
-                tint = CinemaGold.copy(alpha = .25f))
+                tint = AppChrome.Accent.copy(alpha = .25f))
         }
     }
 }
@@ -1169,7 +1220,7 @@ private fun TvHomeShelf(
     baseUrl: String,
     items: List<TvHomeShelfItemUiModel>,
     inset: Dp,
-    firstItemFocusRequester: FocusRequester,
+    firstItemFocusRequester: FocusRequester? = null,
     wide: Boolean = false,
     onMore: (() -> Unit)? = null,
     onClick: (TvHomeShelfItemUiModel) -> Unit,
@@ -1181,17 +1232,16 @@ private fun TvHomeShelf(
             Modifier.fillMaxWidth().padding(horizontal = inset),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(if (wide) Icons.Filled.History else Icons.Filled.Movie, null, Modifier.size(20.dp), tint = CinemaGold)
             Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = AppChrome.TextPrimary,
                 modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (onMore != null) {
-                TvPosterMoreCard(if (title == "18+") "全部18+" else "全部电影", onMore)
-            } else if (items.size > 4) {
+                TvPosterMoreCard("查看全部", onMore)
+            } else if (items.size > 5) {
                 TvPosterMoreCard("查看全部") { expanded = true }
             }
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val columns = if (wide) 4 else 6
+            val columns = if (wide) 5 else 6
             val width = (maxWidth - inset * 2 - spacing * (columns - 1)) / columns
             LazyRow(
                 modifier = Modifier.padding(horizontal = inset - TvCatalogFocusLayoutSpec.shelfHorizontalPaddingDp.dp),
@@ -1202,7 +1252,7 @@ private fun TvHomeShelf(
                 ),
             ) {
                 itemsIndexed(items, key = { _, item -> item.playbackId }) { index, item ->
-                    val focus = if (index == 0) Modifier.focusRequester(firstItemFocusRequester) else Modifier
+                    val focus = if (index == 0 && firstItemFocusRequester != null) Modifier.focusRequester(firstItemFocusRequester) else Modifier
                     TvHomeShelfCard(baseUrl, item, wide, focus.width(width)) { onClick(item) }
                 }
             }
@@ -1212,7 +1262,7 @@ private fun TvHomeShelf(
         Dialog(onDismissRequest = { expanded = false }) {
             val focus = remember { FocusRequester() }
             LaunchedTvInitialFocus(Unit) { focus.tryRequestFocus() }
-            Column(Modifier.background(CinemaRail, AppChrome.SurfaceShape).padding(18.dp)) {
+            Column(Modifier.background(AppChrome.CanvasRaised, AppChrome.SurfaceShape).padding(18.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(title, color = AppChrome.TextPrimary, fontSize = 18.sp, modifier = Modifier.weight(1f))
                     TvIconActionButton(Icons.Filled.Close, "关闭", { expanded = false })
@@ -1236,7 +1286,7 @@ private fun TvHomeShelf(
 @Composable
 private fun TvPosterMoreCard(label: String, onClick: () -> Unit) {
     Row(
-        Modifier.tvFocusableScaleOnly(focusedScale = 1.08f).clickable(onClick = onClick).padding(vertical = 5.dp),
+        Modifier.tvFocusableScaleOnly(focusedScale = 1.08f, ownsFocus = false).clickable(onClick = onClick).padding(vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, color = AppChrome.TextSecondary, fontSize = 13.sp)
@@ -1253,9 +1303,12 @@ private fun TvHomeShelfCard(
     onClick: () -> Unit,
 ) {
     val image = if (wide) movieBackdrop(baseUrl, item) else resolveTvArtworkUrl(baseUrl, item.posterUrl)
-    Column(modifier.tvFocusableScaleOnly(focusedScale = TvFocusSafeSpec.posterFocusedScale).clickable(onClick = onClick)) {
+    var focused by remember { mutableStateOf(false) }
+    Column(modifier.onFocusChanged { focused = it.hasFocus }
+        .tvFocusableScaleOnly(focusedScale = TvFocusSafeSpec.posterFocusedScale, ownsFocus = false).clickable(onClick = onClick)) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(if (wide) 16f / 9f else 2f / 3f)
+                .then(if (focused) Modifier.border(2.dp, AppChrome.Accent, AppChrome.SurfaceShape) else Modifier)
                 .clip(AppChrome.SurfaceShape).background(tvPosterBrush(item.title.hashCode())),
         ) {
             Icon(Icons.Filled.Tv, null, Modifier.align(Alignment.Center).size(28.dp), tint = AppChrome.TextMuted)
@@ -1263,22 +1316,22 @@ private fun TvHomeShelfCard(
                 AsyncImage(model = image, contentDescription = null, modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop)
             }
-            if (wide) {
-                Text(item.progressLabel, color = AppChrome.TextPrimary, fontSize = 11.sp, maxLines = 1,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
-                        .background(AppChrome.Canvas.copy(alpha = .8f), AppChrome.ChipShape)
-                        .padding(horizontal = 6.dp, vertical = 2.dp))
-            }
-            if (wide || item.progressPercent > 0) {
-                Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp)
-                    .background(AppChrome.TextPrimary.copy(alpha = .36f))) {
+            if (item.progressPercent > 0) {
+                Box(Modifier.align(Alignment.BottomStart).padding(8.dp).fillMaxWidth().height(3.dp)
+                    .background(AppChrome.TextPrimary.copy(alpha = .36f), AppChrome.PillShape)) {
                     Spacer(Modifier.fillMaxHeight().fillMaxWidth(item.progressPercent.coerceIn(0, 100) / 100f)
-                        .background(CinemaGold))
+                        .background(AppChrome.ActionGradient, AppChrome.PillShape))
                 }
             }
         }
-        Text(item.title, color = AppChrome.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium,
-            maxLines = if (wide) 1 else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+        Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(item.title, color = if (focused) AppChrome.Accent else AppChrome.TextPrimary,
+                fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f))
+            if (wide) Text(item.episodeLabel ?: item.progressLabel, fontSize = 10.sp,
+                color = AppChrome.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -1323,11 +1376,11 @@ private fun TvPosterArtwork(
 
 private fun tvPosterBrush(seed: Int): Brush {
     return when (seed % 5) {
-        0 -> Brush.verticalGradient(listOf(Color(0xFF3A2D1A), AppChrome.CanvasRaised))
-        1 -> Brush.verticalGradient(listOf(Color(0xFF352411), AppChrome.Canvas))
-        2 -> Brush.verticalGradient(listOf(Color(0xFF30291E), AppChrome.CanvasRaised))
-        3 -> Brush.verticalGradient(listOf(Color(0xFF3D3420), AppChrome.Canvas))
-        else -> Brush.verticalGradient(listOf(Color(0xFF2B241A), AppChrome.CanvasRaised))
+        0 -> Brush.verticalGradient(listOf(Color(0xFF194557), AppChrome.CanvasRaised))
+        1 -> Brush.verticalGradient(listOf(Color(0xFF21324C), AppChrome.Canvas))
+        2 -> Brush.verticalGradient(listOf(Color(0xFF253953), AppChrome.CanvasRaised))
+        3 -> Brush.verticalGradient(listOf(Color(0xFF243E44), AppChrome.Canvas))
+        else -> Brush.verticalGradient(listOf(Color(0xFF21314D), AppChrome.CanvasRaised))
     }
 }
 

@@ -16,6 +16,36 @@ class TvShortFeedViewModelTest {
     val mainDispatcherRule = MainDispatcherRule()
 
     @Test
+    fun savedVideoSelectionCannotCrossTheAdultBoundaryOrDuplicateTheCurrentShort() = runTest {
+        fun video(id: String, kind: String) = com.chee.videos.core.model.VideoListItemDto(id, "标题", kind)
+        val page = listOf(video("1", "av"), video("2", "movie"), video("3", "short"), video("3", "short"))
+        assertEquals(listOf("2"), tvSavedItems(page, "movie").map { it.id })
+        assertEquals(listOf("3"), tvSavedItems(page, "short").map { it.id })
+        assertTrue(tvSavedItems(page, "av").isEmpty())
+        val vm = TvShortFeedViewModel(FakeTvRepository(shortFeedItems = listOf(shortFeedItem("first"))))
+        vm.load()
+        advanceUntilIdle()
+        vm.openSaved(page.first())
+        assertEquals(1, vm.uiState.value.items.size)
+        vm.openSaved(page.last())
+        vm.openSaved(page.last())
+        val state = vm.uiState.value
+        assertEquals(2, state.items.size)
+        assertEquals("3", state.items[state.currentIndex].id)
+    }
+
+    @Test
+    fun actionsOnlyTargetTheCurrentlyPlayingShort() = runTest {
+        val vm = TvShortFeedViewModel(FakeTvRepository(shortFeedItems = listOf(shortFeedItem("a"), shortFeedItem("b"))))
+        vm.load()
+        advanceUntilIdle()
+        assertTrue(vm.react("a", favorite = true).getOrThrow())
+        assertTrue(vm.moveNext())
+        assertTrue(vm.react("a", favorite = false).isFailure)
+        assertTrue(vm.react("b", favorite = false).getOrThrow())
+    }
+
+    @Test
     fun load_readsSeekStepAndStartsFromFirstItem() = runTest {
         val repository = FakeTvRepository(
             tvSeekStepSeconds = 20,

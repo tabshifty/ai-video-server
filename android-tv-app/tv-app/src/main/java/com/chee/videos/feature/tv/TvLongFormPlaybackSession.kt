@@ -7,6 +7,40 @@ internal const val TvLongFormStartupFeedbackDelayMillis: Long = 300L
 internal const val TvLongFormBufferingFeedbackDelayMillis: Long = 500L
 internal const val TvLongFormLoadingTimeoutMillis: Long = 15_000L
 
+internal data class TvTimedText(val atMs: Long, val text: String)
+
+// 只保留本次播放已显示的文字。面板打开时再取快照，避免每句新字幕改变遥控焦点。
+internal class TvDialogueHistory {
+    private val lines = ArrayDeque<TvTimedText>()
+
+    fun record(positionMs: Long, text: String) {
+        val value = text.trim()
+        if (positionMs < 0L || value.isEmpty()) return
+        val last = lines.lastOrNull()
+        if (last != null && last.text == value && kotlin.math.abs(last.atMs - positionMs) < 1000L) return
+        lines.addLast(TvTimedText(positionMs, value))
+        if (lines.size > 30) lines.removeFirst()
+    }
+
+    fun latest(): List<TvTimedText> = lines.reversed()
+}
+
+internal val tvPlaybackSpeeds = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
+
+internal fun tvPreviewSeekStepMs(seconds: Int, repeats: Int): Long =
+    seconds.coerceAtLeast(1) * 1_000L * if (repeats >= 5) 3 else 1
+
+internal fun tvRemainingPlaybackMs(duration: Long, position: Long, speed: Float): Long =
+    ((duration.coerceAtLeast(0L) - position.coerceAtLeast(0L)).coerceAtLeast(0L) /
+        (speed.takeIf { it in tvPlaybackSpeeds } ?: 1f).toDouble()).toLong()
+
+internal fun tvPlaybackMarks(seconds: Collection<String>, durationMs: Long): List<Long> =
+    seconds.mapNotNull { it.toLongOrNull() }
+        .filter { it in 0..(Long.MAX_VALUE / 1000) }
+        .map { it * 1000 }
+        .filter { durationMs <= 0 || it < durationMs }
+        .distinct().sorted()
+
 internal data class TvLongFormPlaybackCapabilities(
     val subtitleTrackCount: Int = 0,
     val audioTrackCount: Int = 0,
@@ -20,6 +54,8 @@ internal enum class TvLongFormControlAction {
     Rewind,
     PlayPause,
     Forward,
+    Bookmarks,
+    Speed,
     NextEpisode,
     Subtitles,
     AudioTracks,
@@ -44,14 +80,16 @@ internal fun resolveTvLongFormMediaPlaybackCommand(keyCode: Int): TvLongFormMedi
 internal fun buildTvLongFormVisibleActions(
     capabilities: TvLongFormPlaybackCapabilities,
 ): List<TvLongFormControlAction> = buildList {
-    add(TvLongFormControlAction.Rewind)
     add(TvLongFormControlAction.PlayPause)
+    add(TvLongFormControlAction.Rewind)
     add(TvLongFormControlAction.Forward)
+    add(TvLongFormControlAction.Bookmarks)
     if (capabilities.hasNextEpisode) add(TvLongFormControlAction.NextEpisode)
-    if (capabilities.subtitleTrackCount > 0 || capabilities.hasOriginal) add(TvLongFormControlAction.Subtitles)
-    if (capabilities.hasQualities) add(TvLongFormControlAction.Quality)
-    if (capabilities.audioTrackCount > 1) add(TvLongFormControlAction.AudioTracks)
     if (capabilities.hasEpisodePicker) add(TvLongFormControlAction.Episodes)
+    if (capabilities.subtitleTrackCount > 0 || capabilities.hasOriginal) add(TvLongFormControlAction.Subtitles)
+    if (capabilities.audioTrackCount > 1) add(TvLongFormControlAction.AudioTracks)
+    if (capabilities.hasQualities) add(TvLongFormControlAction.Quality)
+    add(TvLongFormControlAction.Speed)
 }
 
 internal enum class TvLongFormInteractionMode {
@@ -62,6 +100,8 @@ internal enum class TvLongFormInteractionMode {
     AudioPanel,
     QualityPanel,
     EpisodePanel,
+    SpeedPanel,
+    BookmarkPanel,
     Completed,
     Error,
 }
@@ -80,6 +120,8 @@ internal fun resolveTvLongFormBackAction(
     TvLongFormInteractionMode.AudioPanel,
     TvLongFormInteractionMode.QualityPanel,
     TvLongFormInteractionMode.EpisodePanel,
+    TvLongFormInteractionMode.SpeedPanel,
+    TvLongFormInteractionMode.BookmarkPanel,
     -> TvLongFormBackAction.ClosePanel
 
     TvLongFormInteractionMode.PrecisionSeek -> TvLongFormBackAction.CancelPrecisionSeek

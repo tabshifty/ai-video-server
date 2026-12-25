@@ -9,14 +9,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.foundation.lazy.grid.*
-import androidx.compose.ui.draw.scale
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -25,10 +24,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.*
@@ -39,7 +40,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -52,7 +52,7 @@ import com.chee.videos.core.ui.LaunchedTvInitialFocus
 import com.chee.videos.core.ui.TvPageLoadingState
 import com.chee.videos.core.ui.tryRequestFocus
 
-private val gold = AppChrome.AccentStrong
+private val accent = AppChrome.AccentStrong
 private val filters = linkedMapOf("" to "不限", "4K" to "4K", "1080P" to "1080P", "720P" to "720P",
     "no_poster" to "暂无海报", "no_summary" to "暂无简介")
 private enum class Panel(val label: String) { Search("搜索影片"), Sort("排序方式"), Filter("筛选影片") }
@@ -66,13 +66,7 @@ internal fun TvAvCatalog(
     onCollection: (String, String) -> Unit,
     viewModel: TvAvCatalogViewModel = hiltViewModel(),
 ) {
-    // 不同电视可能以不同的逻辑密度输出相同分辨率，按可用的 16:9 区域统一双列字号和间距。
-    BoxWithConstraints(Modifier.fillMaxSize().background(AppChrome.CanvasRaised).systemBarsPadding()) {
-        val scale = minOf(constraints.maxWidth / 960f, constraints.maxHeight / 540f)
-        CompositionLocalProvider(LocalDensity provides Density(scale, LocalDensity.current.fontScale)) {
-            AvLibrary(baseUrl, accessToken, onBack, onPlay, onCollection, viewModel)
-        }
-    }
+    AvLibrary(baseUrl, accessToken, onBack, onPlay, onCollection, viewModel)
 }
 
 @Composable
@@ -90,7 +84,7 @@ private fun AvLibrary(
     val directory = viewModel.directory
     val member = viewModel.collectionId != null
     var compact by remember { mutableStateOf(directory || member || prefs.getBoolean("compact", false)) }
-    val columns = if (compact) 4 else 2
+    val columns = if (directory) 3 else if (compact) 4 else 2
     val grid = rememberLazyGridState()
     val target = remember { FocusRequester() }
     var pending by remember { mutableStateOf<Int?>(null) }
@@ -134,7 +128,7 @@ private fun AvLibrary(
         if (nearEnd) viewModel.more()
     }
     val q = state.query
-    Column(Modifier.fillMaxSize().background(AppChrome.CanvasRaised).padding(horizontal = 24.dp, vertical = 10.dp)) {
+    Column(Modifier.fillMaxSize().background(AppChrome.Canvas).padding(horizontal = 38.dp, vertical = 4.dp)) {
         Row(Modifier.fillMaxWidth().height(54.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             AvControl("返回", Icons.AutoMirrored.Filled.ArrowBack, iconOnly = true, action = onBack)
@@ -157,7 +151,7 @@ private fun AvLibrary(
                 if (!state.legacy) AvControl(filters[q.filter].takeIf { q.filter.isNotEmpty() } ?: "筛选", Icons.Default.Tune,
                     selected = q.filter.isNotEmpty()) { panel = Panel.Filter }
             }
-            Text(if (directory) "${state.total} 个合集" else "${state.total} 部", color = gold, fontSize = 14.sp)
+            Text(if (directory) "${state.total} 个合集" else "${state.total} 部", color = accent, fontSize = 14.sp)
         }
         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
             when {
@@ -216,7 +210,7 @@ private fun AvLibrary(
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().height(42.dp), verticalAlignment = Alignment.CenterVertically,
+        Row(Modifier.fillMaxWidth().height(34.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             val hint = when {
                 directory -> "方向键选择合集     确认查看影片"
@@ -225,14 +219,14 @@ private fun AvLibrary(
                 else -> "确认播放     长按确认查看简介与收藏"
             }
             Text(hint, fontSize = 13.sp, color = AppChrome.TextMuted)
-            if (q.keyword.isNotBlank()) Text("搜索「${q.keyword}」", Modifier.widthIn(max = 160.dp), color = gold,
+            if (q.keyword.isNotBlank()) Text("搜索「${q.keyword}」", Modifier.widthIn(max = 160.dp), color = accent,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
             Text(if (compact && !directory) state.items.getOrNull(state.focus)?.summary.orEmpty() else "",
                 Modifier.weight(1f), color = AppChrome.TextSecondary, fontSize = 13.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (state.items.isNotEmpty()) {
                 if (state.error != null) AvControl("加载失败，重试", action = viewModel::retry)
-                else if (state.fetching) CircularProgressIndicator(Modifier.size(18.dp), color = gold)
+                else if (state.fetching) CircularProgressIndicator(Modifier.size(18.dp), color = accent)
                 Text("${state.focus + 1} / ${state.total}", color = AppChrome.TextSecondary, fontSize = 13.sp)
             }
         }
@@ -286,11 +280,11 @@ private fun AvControl(
     val color = when {
         !enabled -> AppChrome.TextSubtle.copy(alpha = .45f)
         focused -> AppChrome.Canvas
-        selected -> gold
+        selected -> accent
         else -> AppChrome.TextSecondary
     }
     val background = when {
-        focused -> gold
+        focused -> accent
         tab -> Color.Transparent
         selected -> AppChrome.SurfaceStrong
         else -> AppChrome.SurfaceMuted
@@ -302,7 +296,7 @@ private fun AvControl(
         if (icon != null) Icon(icon, if (iconOnly) label else null, Modifier.size(17.dp), tint = color)
         if (!iconOnly) Box(contentAlignment = Alignment.BottomCenter) {
             Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1)
-            if (tab && selected && !focused) Spacer(Modifier.offset(y = 6.dp).size(22.dp, 2.dp).background(gold))
+            if (tab && selected && !focused) Spacer(Modifier.offset(y = 6.dp).size(22.dp, 2.dp).background(accent))
         }
     }
 }
@@ -324,13 +318,43 @@ internal fun AvTile(
     val trigger = remember(item.id) { FocusRequester() }
     var pressing by remember { mutableStateOf(false) }
     var longPress by remember { mutableStateOf(false) }
+    val wash = remember(item.id) {
+        val tones = listOf(0xFF283846, 0xFF2C3846, 0xFF362A36, 0xFF243831, 0xFF30314B)
+        Brush.horizontalGradient(listOf(Color(tones[Math.floorMod(item.id.hashCode(), tones.size)]), AppChrome.SurfaceMuted.copy(1f)))
+    }
+    if (directory) {
+        Column(modifier.focusRequester(trigger).onFocusChanged { focused = it.hasFocus }
+            .scale(if (focused) 1.035f else 1f).clickable(onClick = play)) {
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.TopCenter) {
+                Spacer(Modifier.fillMaxWidth(.84f).height(28.dp).background(AppChrome.Divider, shape))
+                Spacer(Modifier.padding(top = 4.dp).fillMaxWidth(.92f).height(28.dp).background(AppChrome.SurfaceStrong, shape))
+                Box(Modifier.padding(top = 9.dp).fillMaxSize().clip(shape).background(wash)
+                    .then(if (focused) Modifier.border(2.dp, accent, shape) else Modifier)) {
+                    AvPoster(item, baseUrl, token, compact = true, album = true)
+                    Box(Modifier.matchParentSize().background(Brush.verticalGradient(.25f to Color.Transparent, 1f to AppChrome.Canvas.copy(.93f))))
+                    Text("${item.count} 部", Modifier.align(Alignment.TopEnd).padding(10.dp)
+                        .background(AppChrome.SurfaceElevated, AppChrome.PillShape).padding(horizontal = 9.dp, vertical = 4.dp),
+                        color = AppChrome.TextPrimary, fontSize = 12.sp)
+                    Text(item.code, Modifier.align(Alignment.BottomStart).padding(14.dp),
+                        color = AppChrome.TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (item.progress > 0) "已看 ${item.progress}%" else "查看合集", color = if (focused) accent else AppChrome.TextMuted,
+                    fontSize = 13.sp, modifier = Modifier.weight(1f))
+                Icon(Icons.Default.ChevronRight, null, Modifier.size(18.dp), tint = AppChrome.TextSecondary)
+            }
+        }
+        return
+    }
     Row(modifier.focusRequester(trigger).onFocusChanged {
             focused = it.isFocused
             if (!focused) pressing = false
         }
         .scale(if (compact && focused) 1.04f else 1f)
-        .clip(shape).background(if (focused) AppChrome.SurfaceStrong else AppChrome.SurfaceMuted.copy(alpha = 1f))
-        .border(2.dp, if (focused) gold else Color.Transparent, shape)
+        .clip(shape).background(wash)
+        .border(if (focused) 2.dp else 1.dp, if (focused) accent else AppChrome.TextPrimary.copy(.07f), shape)
         .onPreviewKeyEvent { event ->
             if (event.key != Key.DirectionCenter && event.key != Key.Enter && event.key != Key.NumPadEnter) {
                 return@onPreviewKeyEvent false
@@ -347,48 +371,48 @@ internal fun AvTile(
                 pressing = false
                 if (!native.isCanceled) {
                     val held = longPress || native.eventTime - native.downTime >= ViewConfiguration.getLongPressTimeout()
-                    if (!directory && held) showInfo = true else play()
+                    if (held) showInfo = true else play()
                 }
             }
             true
         }
         .combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
             onClick = play, onLongClickLabel = "查看作品信息",
-            onLongClick = if (directory) null else ({ showInfo = true }))) {
+            onLongClick = { showInfo = true })) {
         if (compact) {
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxWidth().weight(1f)) {
                     AvPoster(item, baseUrl, token, compact = true)
-                    val badge = if (directory) "${item.count} 部" else item.quality
+                    val badge = item.quality
                     if (badge.isNotBlank()) Text(badge,
-                        Modifier.align(if (directory) Alignment.BottomEnd else Alignment.TopEnd).padding(7.dp)
+                        Modifier.align(Alignment.TopEnd).padding(7.dp)
                             .background(Color.Black.copy(alpha = .8f), AppChrome.ChipShape).padding(horizontal = 6.dp, vertical = 2.dp),
                         fontSize = 12.sp, color = Color.White)
                     if (item.saved == true) Icon(Icons.Default.Favorite, "已收藏",
-                        Modifier.align(Alignment.TopStart).padding(8.dp).size(18.dp), tint = gold)
+                        Modifier.align(Alignment.TopStart).padding(8.dp).size(18.dp), tint = accent)
                 }
                 Column(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 6.dp)) {
                     Text(item.code, color = AppChrome.TextPrimary, fontSize = 15.sp,
                         fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (!directory) Text(item.actors, color = AppChrome.TextSecondary, fontSize = 12.sp,
+                    Text(item.actors, color = AppChrome.TextSecondary, fontSize = 12.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             return@Row
         }
-        AvPoster(item, baseUrl, token, modifier = Modifier.fillMaxWidth(if (wide) .5f else .33f),
+        AvPoster(item, baseUrl, token, modifier = Modifier.padding(8.dp).fillMaxWidth(if (wide) .5f else .3f).clip(AppChrome.ChipShape),
             showFooter = wide, onAspect = { wide = it })
-        Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 16.dp, vertical = 12.dp),
+        Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 12.dp, vertical = 11.dp),
             verticalArrangement = Arrangement.SpaceBetween) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(item.code, Modifier.weight(1f, fill = false), color = AppChrome.TextPrimary,
-                        fontSize = 21.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (item.quality.isNotBlank()) Text(item.quality, color = gold, fontSize = 11.sp,
+                        fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (item.quality.isNotBlank()) Text(item.quality, color = accent, fontSize = 11.sp,
                         modifier = Modifier.border(1.dp, AppChrome.Divider, AppChrome.ChipShape).padding(horizontal = 6.dp))
                 }
-                if (item.saved == true) Icon(Icons.Default.Favorite, "已收藏", Modifier.size(20.dp), tint = gold)
+                if (item.saved == true) Icon(Icons.Default.Favorite, "已收藏", Modifier.size(20.dp), tint = accent)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Icon(Icons.Default.PersonOutline, null, Modifier.size(16.dp), tint = AppChrome.TextMuted)
@@ -400,7 +424,7 @@ internal fun AvTile(
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val ink = if (focused) AppChrome.Canvas else AppChrome.TextPrimary
-                Row(Modifier.background(if (focused) gold else AppChrome.TextSubtle.copy(alpha = .18f), AppChrome.PillShape)
+                Row(Modifier.background(if (focused) accent else AppChrome.TextSubtle.copy(alpha = .18f), AppChrome.PillShape)
                     .padding(horizontal = 13.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.PlayArrow, null, Modifier.size(19.dp), tint = ink)
                     Text(if (item.progress > 0) "继续播放" else "立即播放", color = ink, fontSize = 14.sp,
@@ -510,14 +534,14 @@ private fun AvInfoDialog(
 @Composable
 private fun AvInfoHeader(item: TvAvCard, dismiss: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("作品信息", Modifier.weight(1f), color = gold, fontSize = 12.sp,
+        Text("作品信息", Modifier.weight(1f), color = accent, fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
         AvInfoIcon(Icons.Default.Close, "关闭简介", action = dismiss)
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(item.code, Modifier.weight(1f, fill = false), color = AppChrome.TextPrimary,
             fontSize = 25.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (item.quality.isNotBlank()) Text(item.quality, color = gold, fontSize = 11.sp,
+        if (item.quality.isNotBlank()) Text(item.quality, color = accent, fontSize = 11.sp,
             modifier = Modifier.border(1.dp, AppChrome.Divider, AppChrome.ChipShape).padding(horizontal = 6.dp))
     }
     Text(listOf(item.actors, item.date).filter { it.isNotBlank() }.joinToString("    ·    "),
@@ -537,7 +561,7 @@ private fun AvInfoIcon(icon: ImageVector, label: String, enabled: Boolean = true
 private fun AvPoster(
     item: TvAvCard, baseUrl: String, token: String, compact: Boolean = false,
     modifier: Modifier = Modifier.fillMaxWidth(),
-    showFooter: Boolean = false, onAspect: (Boolean) -> Unit = {},
+    album: Boolean = false, showFooter: Boolean = false, onAspect: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val preferred = item.coverFor(compact)
@@ -560,7 +584,7 @@ private fun AvPoster(
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 if (request == null) EmptyPoster()
                 else SubcomposeAsyncImage(model = request, contentDescription = null, modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Fit,
+                    contentScale = if (album) ContentScale.Crop else ContentScale.Fit,
                     onSuccess = {
                         val image = it.result.drawable
                         if (image.intrinsicWidth > 0 && image.intrinsicHeight > 0) {
@@ -583,7 +607,7 @@ private fun AvPoster(
                 .background(Color.Black.copy(alpha = .72f), AppChrome.ChipShape).padding(horizontal = 6.dp),
             fontSize = 12.sp, color = Color.White)
         if (item.progress > 0) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(item.progress / 100f)
-            .height(4.dp).background(gold))
+            .height(4.dp).background(accent))
     }
 }
 

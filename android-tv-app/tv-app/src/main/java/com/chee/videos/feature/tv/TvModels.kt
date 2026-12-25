@@ -23,6 +23,10 @@ data class TvHomeShelfItemUiModel(
     val remainingSeconds: Int = 0,
     val metaLine: String = "",
     val rating: String? = null,
+    val originalTitle: String? = null,
+    val inWatchlist: Boolean? = null,
+    val episodeLabel: String? = null,
+    val startFromBeginning: Boolean = false,
 ) {
     val playbackId get() = videoId?.trim()?.ifEmpty { null } ?: id.trim()
     val progressLabel get() = if (remainingSeconds > 0) {

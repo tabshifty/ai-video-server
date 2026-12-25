@@ -56,8 +56,8 @@ class TvPlayerFunctionReferenceStyleSpecTest {
     }
 
     @Test
-    fun `gold controls in connection and pairing pages use canvas foreground`() {
-        // 连接/配对页按钮已收敛到共享 TvActionButton，金底深色前景在共享组件内统一保证
+    fun `mint controls in connection and pairing pages use canvas foreground`() {
+        // 连接/配对页按钮已收敛到共享 TvActionButton，薄荷底深色前景在共享组件内统一保证
         val connection = Path.of("src/main/java/com/chee/videos/feature/connection/ConnectionScreen.kt").readText()
         assertTrue("连接页主操作必须委托共享 TvActionButton", connection.contains("TvActionButton("))
 
@@ -66,7 +66,7 @@ class TvPlayerFunctionReferenceStyleSpecTest {
 
         val actionButton = Path.of("src/main/java/com/chee/videos/core/ui/TvActionButton.kt").readText()
         assertTrue(
-            "共享 TvActionButton 的金色主操作前景必须使用深色画布（Primary -> AppChrome.Canvas）",
+            "共享 TvActionButton 的主操作前景必须使用深色画布（Primary -> AppChrome.Canvas）",
             actionButton.contains("tone == TvActionButtonTone.Primary -> AppChrome.Canvas"),
         )
     }
