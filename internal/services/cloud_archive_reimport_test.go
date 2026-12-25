@@ -58,7 +58,11 @@ func TestCloudArchiveReimportAfterDeletion(t *testing.T) {
 		if err != nil || batch.Status != "extracting" {
 			t.Fatalf("未进入解压 %v %v", batch, err)
 		}
-		if err := archive.ProcessExtractTask(ctx, batch.ID, ""); err != nil {
+		var attempt uuid.UUID
+		if e := pool.QueryRow(ctx, `SELECT extract_attempt FROM archive_import_batches WHERE id=$1`, batch.ID).Scan(&attempt); e != nil {
+			t.Fatal(e)
+		}
+		if err := archive.ProcessExtractTask(ctx, batch.ID, "", attempt); err != nil {
 			t.Fatal(err)
 		}
 		if body, err := os.ReadFile(filepath.Join(batch.ExtractedDir, "demo.mp4")); err != nil || string(body) != "zip-body" {

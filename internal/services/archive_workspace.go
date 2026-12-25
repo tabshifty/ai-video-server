@@ -17,6 +17,7 @@ var ErrArchiveWorkspaceConflict = errors.New("工作区已在其他窗口更新�
 
 // ArchiveWorkspaceResponse combines saved editing state with current processing progress.
 type ArchiveWorkspaceResponse struct {
+	ArchiveCursor
 	Batch     models.ArchiveImportBatch          `json:"batch"`
 	Version   int64                              `json:"version"`
 	Draft     ArchiveWorkspaceDraft              `json:"draft"`
@@ -96,17 +97,24 @@ func (s *ArchiveImportService) GetArchiveWorkspace(ctx context.Context, id uuid.
 	if err = s.lockWorkspaceBatch(ctx, tx, id); err != nil {
 		return ArchiveWorkspaceResponse{}, err
 	}
+	// 在同一把批次锁下读取文件和草稿，避免补解提交后仍携带旧版本。
+	manifest := &ArchiveImportService{db: tx}
+	cursor, err := manifest.archiveCursor(ctx, id)
+	if err != nil {
+		return ArchiveWorkspaceResponse{}, err
+	}
+	batch, err := manifest.GetBatch(ctx, id)
+	if err != nil {
+		return ArchiveWorkspaceResponse{}, err
+	}
+	files, err := manifest.ListFiles(ctx, id)
+	if err != nil {
+		return ArchiveWorkspaceResponse{}, err
+	}
 	draft, version, err := readWorkspace(ctx, tx, id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		batch, e := s.GetBatch(ctx, id)
-		if e != nil {
-			return ArchiveWorkspaceResponse{}, e
-		}
-		files, e := s.ListFiles(ctx, id)
-		if e != nil {
-			return ArchiveWorkspaceResponse{}, e
-		}
-		groups, e := s.ListGroups(ctx, id)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		groups, e := manifest.ListGroups(ctx, id)
 		if e != nil {
 			return ArchiveWorkspaceResponse{}, e
 		}
@@ -123,26 +131,24 @@ func (s *ArchiveImportService) GetArchiveWorkspace(ctx context.Context, id uuid.
 			return ArchiveWorkspaceResponse{}, e
 		}
 		version = 1
-	} else if err != nil {
+	case err != nil:
 		return ArchiveWorkspaceResponse{}, err
-	}
-	if draft.LayoutVersion < 2 {
-		active, e := workspaceActiveJobs(ctx, tx, id)
-		if e != nil {
-			return ArchiveWorkspaceResponse{}, e
+	default:
+		// 兼容旧版补解后只写文件清单、未更新草稿的批次。
+		changed := mergeArchiveWorkspaceFiles(&draft, files)
+		if draft.LayoutVersion < 2 {
+			active, e := workspaceActiveJobs(ctx, tx, id)
+			if e != nil {
+				return ArchiveWorkspaceResponse{}, e
+			}
+			if len(active) == 0 {
+				draft = flattenWorkspace(draft, files)
+				changed = true
+			}
 		}
-		if len(active) == 0 {
-			files, e := s.ListFiles(ctx, id)
-			if e != nil {
-				return ArchiveWorkspaceResponse{}, e
-			}
-			draft = flattenWorkspace(draft, files)
-			raw, e := json.Marshal(draft)
-			if e != nil {
-				return ArchiveWorkspaceResponse{}, e
-			}
-			if _, e = tx.Exec(ctx, `UPDATE archive_import_workspaces SET draft=$2,version=version+1,updated_at=NOW() WHERE batch_id=$1`, id, raw); e != nil {
-				return ArchiveWorkspaceResponse{}, e
+		if changed {
+			if err = writeRepairedWorkspace(ctx, tx, id, draft); err != nil {
+				return ArchiveWorkspaceResponse{}, err
 			}
 			version++
 		}
@@ -150,20 +156,28 @@ func (s *ArchiveImportService) GetArchiveWorkspace(ctx context.Context, id uuid.
 	if err = tx.Commit(ctx); err != nil {
 		return ArchiveWorkspaceResponse{}, err
 	}
-	return s.workspaceResponse(ctx, id, draft, version)
+	return s.workspaceResponseFromFiles(ctx, cursor, batch, files, draft, version)
 }
 
 func (s *ArchiveImportService) workspaceResponse(ctx context.Context, id uuid.UUID, draft ArchiveWorkspaceDraft, version int64) (ArchiveWorkspaceResponse, error) {
-	r := ArchiveWorkspaceResponse{Draft: draft, Version: version, Effective: map[string]ArchiveWorkspaceValues{}, Jobs: []ArchiveWorkspaceJob{}}
-	var err error
-	r.Batch, err = s.GetBatch(ctx, id)
+	cursor, err := s.archiveCursor(ctx, id)
 	if err != nil {
-		return r, err
+		return ArchiveWorkspaceResponse{}, err
 	}
-	r.Files, err = s.ListFiles(ctx, id)
+	batch, err := s.GetBatch(ctx, id)
 	if err != nil {
-		return r, err
+		return ArchiveWorkspaceResponse{}, err
 	}
+	files, err := s.ListFiles(ctx, id)
+	if err != nil {
+		return ArchiveWorkspaceResponse{}, err
+	}
+	return s.workspaceResponseFromFiles(ctx, cursor, batch, files, draft, version)
+}
+
+func (s *ArchiveImportService) workspaceResponseFromFiles(ctx context.Context, cursor ArchiveCursor, batch models.ArchiveImportBatch, files []models.ArchiveImportFileListItem, draft ArchiveWorkspaceDraft, version int64) (ArchiveWorkspaceResponse, error) {
+	id := batch.ID
+	r := ArchiveWorkspaceResponse{ArchiveCursor: cursor, Batch: batch, Files: files, Draft: draft, Version: version, Effective: map[string]ArchiveWorkspaceValues{}, Jobs: []ArchiveWorkspaceJob{}}
 	rows, err := s.db.Query(ctx, `SELECT DISTINCT ON (file_id) id,file_id,snapshot,state,last_error FROM archive_import_workspace_jobs WHERE batch_id=$1 ORDER BY file_id,created_at DESC,id DESC`, id)
 	if err != nil {
 		return r, err
@@ -370,6 +384,7 @@ func (s *ArchiveImportService) SubmitArchiveWorkspace(ctx context.Context, id uu
 			return ArchiveWorkspaceResponse{}, e
 		}
 	}
+	var pending [][]any
 	for _, fileID := range ids {
 		f, ok := byID[fileID]
 		if !ok {
@@ -416,7 +431,14 @@ func (s *ArchiveImportService) SubmitArchiveWorkspace(ctx context.Context, id uu
 		if e != nil {
 			return ArchiveWorkspaceResponse{}, e
 		}
-		if _, err = tx.Exec(ctx, `INSERT INTO archive_import_workspace_jobs(batch_id,file_id,snapshot) VALUES($1,$2,$3)`, id, fileID, raw); err != nil {
+		pending = append(pending, []any{id, fileID, raw})
+	}
+	if len(pending) > 0 {
+		var revision int64
+		if err = tx.QueryRow(ctx, `UPDATE archive_import_batches SET progress_revision=progress_revision+1 WHERE id=$1 RETURNING progress_revision`, id).Scan(&revision); err != nil {
+			return ArchiveWorkspaceResponse{}, err
+		}
+		if _, err = tx.CopyFrom(ctx, pgx.Identifier{"archive_import_workspace_jobs"}, []string{"batch_id", "file_id", "snapshot", "progress_revision"}, pgx.CopyFromSlice(len(pending), func(i int) ([]any, error) { return append(pending[i], revision), nil })); err != nil {
 			return ArchiveWorkspaceResponse{}, err
 		}
 	}
@@ -445,6 +467,7 @@ func (s *ArchiveImportService) GenerateArchiveWorkspaceGroups(ctx context.Contex
 
 // ProcessArchiveWorkspace drains persisted jobs, using an advisory lock to prevent concurrent execution.
 func (s *ArchiveImportService) ProcessArchiveWorkspace(ctx context.Context, id uuid.UUID) error {
+	var lastStats time.Time
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -488,7 +511,8 @@ func (s *ArchiveImportService) ProcessArchiveWorkspace(ctx context.Context, id u
 			_ = tx.Rollback(ctx)
 			continue
 		}
-		_, err = s.db.Exec(ctx, `UPDATE archive_import_workspace_jobs SET state='running',updated_at=NOW() WHERE id=$1`, job.ID)
+		_, err = s.db.Exec(ctx, `WITH next AS (UPDATE archive_import_batches SET progress_revision=progress_revision+1 WHERE id=$2 RETURNING progress_revision)
+ UPDATE archive_import_workspace_jobs SET state='running',updated_at=clock_timestamp(),progress_revision=(SELECT progress_revision FROM next) WHERE id=$1`, job.ID, id)
 		if err != nil {
 			_ = tx.Rollback(ctx)
 			return err
@@ -528,9 +552,7 @@ func (s *ArchiveImportService) ProcessArchiveWorkspace(ctx context.Context, id u
 		if workErr == nil {
 			workErr = s.finishWorkspaceVideo(ctx, job.FileID)
 		}
-		if workErr == nil {
-			workErr = s.refreshArchiveBatchStats(ctx, id)
-		}
+		manifest := &ArchiveImportService{db: tx}
 		state, message := "completed", ""
 		if workErr != nil {
 			if ctx.Err() != nil {
@@ -544,17 +566,34 @@ func (s *ArchiveImportService) ProcessArchiveWorkspace(ctx context.Context, id u
 				return e
 			}
 			if file.LinkedVideoID == nil && file.LinkedImageID == nil {
-				if e := s.updateArchiveFileFailure(ctx, job.FileID, workErr.Error()); e != nil {
+				if e := manifest.markArchiveFileFailed(ctx, job.FileID, workErr.Error()); e != nil {
 					_ = tx.Rollback(ctx)
 					return e
 				}
 			}
 			message = sanitizeArchiveText(workErr.Error())
 		}
-		_, err = tx.Exec(ctx, `UPDATE archive_import_workspace_jobs SET state=$2,last_error=$3,updated_at=NOW() WHERE id=$1`, job.ID, state, message)
+		// 逐文件进度由作业记录提供。快速连续处理时最多每两秒汇总一次，
+		// 首条和末条立即刷新，确保重启恢复以及最后一次提交后的统计准确。
+		var finished bool
+		err = tx.QueryRow(ctx, `
+WITH next AS (UPDATE archive_import_batches SET progress_revision=progress_revision+1 WHERE id=$4 RETURNING progress_revision)
+UPDATE archive_import_workspace_jobs
+SET state=$2,last_error=$3,updated_at=clock_timestamp(),progress_revision=(SELECT progress_revision FROM next)
+WHERE id=$1 RETURNING NOT EXISTS (
+ SELECT 1 FROM archive_import_workspace_jobs
+ WHERE batch_id=$4 AND state IN ('queued','running') AND id<>$1
+)`, job.ID, state, message, id).Scan(&finished)
 		if err != nil {
 			_ = tx.Rollback(ctx)
 			return err
+		}
+		if finished || time.Since(lastStats) >= 2*time.Second {
+			if err = manifest.refreshArchiveBatchStats(ctx, id); err != nil {
+				_ = tx.Rollback(ctx)
+				return err
+			}
+			lastStats = time.Now()
 		}
 		if err = tx.Commit(ctx); err != nil {
 			return err
@@ -565,6 +604,9 @@ func (s *ArchiveImportService) ProcessArchiveWorkspace(ctx context.Context, id u
 // RunWorkspaceReconciler restores pending work after a lost queue message or a hard worker restart.
 func (s *ArchiveImportService) RunWorkspaceReconciler(ctx context.Context) {
 	reconcile := func() {
+		if err := s.reconcileArchiveAttempts(ctx); err != nil && ctx.Err() == nil {
+			s.logger.Error("恢复压缩包解压任务失败", "error", err)
+		}
 		enq, ok := s.enqueuer.(archiveWorkspaceEnqueuer)
 		if !ok {
 			return

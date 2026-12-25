@@ -165,7 +165,16 @@ func TestCopyArchiveVideoSourceFileUsesStablePathOutsideWorkDir(t *testing.T) {
 		FilePath:     workPath,
 	}
 
-	got, err := svc.copyArchiveVideoSourceFile(file.ID, file, workPath)
+	src, err := os.Open(workPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	info, err := src.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.copyArchiveVideoSourceFile(context.Background(), file.ID, file, src, info)
 	if err != nil {
 		t.Fatalf("copyArchiveVideoSourceFile() error = %v", err)
 	}
@@ -987,7 +996,6 @@ func TestExtractZipArchiveRejectsDecodedPathConflicts(t *testing.T) {
 
 func TestExtractZipArchiveWithPasswordUsesDecodedGBKPaths(t *testing.T) {
 	root := t.TempDir()
-	archivePath := filepath.Join(root, "password.zip")
 	extractedDir := filepath.Join(root, "out")
 	fakeBinDir := filepath.Join(root, "bin")
 	logPath := filepath.Join(root, "unzip.log")
@@ -995,36 +1003,28 @@ func TestExtractZipArchiveWithPasswordUsesDecodedGBKPaths(t *testing.T) {
 	if err := os.MkdirAll(fakeBinDir, 0o755); err != nil {
 		t.Fatalf("MkdirAll() error = %v", err)
 	}
-	if err := writeTestZipArchive(archivePath, []testZipArchiveEntry{
-		{
-			Name:    mustEncodeGBKString(t, decodedName),
-			Body:    "encrypted-body",
-			NonUTF8: true,
-		},
-	}); err != nil {
-		t.Fatalf("writeTestZipArchive() error = %v", err)
-	}
-	if err := writeFakeUnzipScript(fakeBinDir, logPath, "encrypted-body"); err != nil {
+	archivePath := makeEncryptedZipFixture(t, []string{decodedName}, true, true)
+	if err := writeFakeUnzipScript(fakeBinDir, logPath, "entry-0"); err != nil {
 		t.Fatalf("writeFakeUnzipScript() error = %v", err)
 	}
 	t.Setenv("PATH", fakeBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FAKE_UNZIP_LOG", logPath)
 
 	svc := &ArchiveImportService{}
-	mode, err := svc.extractZipArchiveWithPassword(context.Background(), archivePath, extractedDir, "secret", archiveEncodingAuto)
+	mode, err := svc.extractArchive(context.Background(), "zip", archivePath, extractedDir, "secret", archiveEncodingAuto)
 	if err != nil {
-		t.Fatalf("extractZipArchiveWithPassword() error = %v", err)
+		t.Fatalf("extractArchive() error = %v", err)
 	}
 	if mode != archiveEncodingGBK {
-		t.Fatalf("extractZipArchiveWithPassword() mode = %q, want %q", mode, archiveEncodingGBK)
+		t.Fatalf("extractArchive() mode = %q, want %q", mode, archiveEncodingGBK)
 	}
 
 	data, err := os.ReadFile(filepath.Join(extractedDir, "第一组", "测试视频.txt"))
 	if err != nil {
 		t.Fatalf("ReadFile() error = %v", err)
 	}
-	if string(data) != "encrypted-body" {
-		t.Fatalf("extracted file body = %q, want %q", string(data), "encrypted-body")
+	if string(data) != "entry-0" {
+		t.Fatalf("extracted file body = %q, want %q", string(data), "entry-0")
 	}
 
 	rawHex, err := os.ReadFile(logPath)
@@ -1570,5 +1570,17 @@ func TestRemoveArchiveBatchFilesKeepsLegacyStorageRoot(t *testing.T) {
 	}
 	if _, err := os.Stat(storageRoot); err != nil {
 		t.Fatalf("storage root must remain: %v", err)
+	}
+}
+
+func TestArchiveBatchCleanupPathsIgnoresMissingAndRoot(t *testing.T) {
+	t.Parallel()
+	for _, batch := range []models.ArchiveImportBatch{
+		{}, {OriginalPath: "demo.zip", ExtractedDir: "."},
+		{OriginalPath: "/demo.zip", ExtractedDir: "/"},
+	} {
+		if paths := archiveBatchCleanupPaths(batch); len(paths) > 0 {
+			t.Fatalf("无效路径进入清理列表 %v", paths)
+		}
 	}
 }

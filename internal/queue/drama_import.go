@@ -18,11 +18,11 @@ type DramaImportPayload struct {
 	Password string `json:"password,omitempty"`
 }
 
-func buildDramaImportTaskOptions(batchID uuid.UUID) []asynq.Option {
+func buildDramaImportTaskOptions(batchID uuid.UUID, archiveQueue string) []asynq.Option {
 	return []asynq.Option{
 		asynq.MaxRetry(0),
 		asynq.ProcessIn(1 * time.Second),
-		asynq.Queue(archiveExtractQueue),
+		asynq.Queue(archiveQueue),
 		asynq.Timeout(12 * time.Hour),
 		// 同一批次重复投递保留一条任务，重试不会并发导入。
 		asynq.TaskID("drama:import:" + batchID.String()),
@@ -34,7 +34,7 @@ func (e *Enqueuer) EnqueueDramaImport(batchID uuid.UUID, password string) error 
 	if err != nil {
 		return fmt.Errorf("marshal drama import payload: %w", err)
 	}
-	if _, err := e.client.Enqueue(asynq.NewTask(TypeDramaImport, payload), buildDramaImportTaskOptions(batchID)...); err != nil {
+	if _, err := e.client.Enqueue(asynq.NewTask(TypeDramaImport, payload), buildDramaImportTaskOptions(batchID, e.archiveQueue)...); err != nil {
 		return fmt.Errorf("enqueue drama import task: %w", err)
 	}
 	return nil

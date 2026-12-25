@@ -89,7 +89,7 @@ func (f *fakeArchiveEnqueuer) EnqueueTranscode(string, string, string, string, b
 func (f *fakeArchiveEnqueuer) EnqueueScrapeMovie(string, string, string) error { return nil }
 func (f *fakeArchiveEnqueuer) EnqueueScrapeTV(string, string, string) error    { return nil }
 func (f *fakeArchiveEnqueuer) EnqueueScrapeAV(string, string, string) error    { return nil }
-func (f *fakeArchiveEnqueuer) EnqueueArchiveExtract(batchID uuid.UUID, password string) error {
+func (f *fakeArchiveEnqueuer) EnqueueArchiveExtract(batchID uuid.UUID, password string, attempt uuid.UUID) error {
 	f.extractCalls++
 	f.batchID = batchID
 	f.password = password
@@ -115,7 +115,7 @@ func TestEnqueueArchiveExtractPersistsRequestedEncodingMode(t *testing.T) {
 		t.Fatalf("exec calls = %d, want 1", len(db.execArgs))
 	}
 	args := db.execArgs[0]
-	if len(args) != 4 || args[1] != "extracting" || args[3] != archiveEncodingGBK {
+	if len(args) != 4 || args[1] == uuid.Nil || args[3] != archiveEncodingGBK {
 		t.Fatalf("exec args = %#v, want requested mode %q persisted", args, archiveEncodingGBK)
 	}
 }
@@ -184,7 +184,7 @@ func TestImportLocalArchiveCopiesIntoStorageAndEnqueues(t *testing.T) {
 		t.Fatalf("source should remain: %v", err)
 	}
 	updateArgs := db.execArgs[1]
-	if len(updateArgs) != 4 || updateArgs[1] != "extracting" {
+	if len(updateArgs) != 4 || updateArgs[1] == uuid.Nil {
 		t.Fatalf("extracting update args = %#v", updateArgs)
 	}
 }

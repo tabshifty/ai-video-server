@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { descendantIDs, selectedWorkspaceFiles, importableWorkspaceFiles, resolveWorkspaceValues, summarizeWorkspaceImport, newWorkspaceID, directoryBreadcrumbs, workspaceTree, flattenWorkspaceTree, workspaceGroupStatuses } from './archiveWorkspace.helpers'
+import { applyArchiveProgress, archiveExtractMetrics, descendantIDs, selectedWorkspaceFiles, importableWorkspaceFiles, resolveWorkspaceValues, summarizeWorkspaceImport, newWorkspaceID, directoryBreadcrumbs, workspaceTree, flattenWorkspaceTree, workspaceGroupStatuses } from './archiveWorkspace.helpers'
 
 const draft = {
   directories: [{ id: 'a', parent_id: '', name: '甲' }, { id: 'b', parent_id: 'a', name: '乙' }],
@@ -111,5 +111,29 @@ describe('大批次工作台', () => {
     expect(workspaceGroupStatuses(data).get('b')).toBe('空分组')
     data.jobs = [{ file_id: 'v', state: 'running', snapshot: { group_id: 'b' } }]
     expect(workspaceGroupStatuses(data).get('b')).toBe('处理中')
+  })
+})
+
+describe('工作台增量进度', () => {
+  const data = { version: 5, attempt: 'a', revision: 6, draft: { layout_version: 2 }, batch: { status: 'ready' }, files, jobs: [{ id: 'j', file_id: 'v', state: 'running', snapshot: { group_id: 'g' } }] }
+  const progress = { version: 5, attempt: 'a', revision: 7, status: 'completed', changes: [{ id: 'j', file_id: 'v', state: 'completed', status: 'ready', linked_video_id: 'new' }] }
+  it('只替换变化的行并保留任务快照和草稿', () => {
+    const next = applyArchiveProgress(data, progress)
+    expect(next.files[0]).toMatchObject({ id: 'v', status: 'ready', linked_video_id: 'new' })
+    expect(next.files[1]).toBe(files[1])
+    expect(next.jobs[0].snapshot).toBe(data.jobs[0].snapshot)
+    expect(next.draft).toBe(data.draft)
+    expect(next.batch.status).toBe('completed')
+    expect(applyArchiveProgress(next, { ...progress, changes: [] })).toBe(next)
+  })
+  it('版本、解压编号或作业快照发生变化时重新拉取', () => {
+    for (const patch of [{ version: 6 }, { attempt: 'b' }, { changes: [{ ...progress.changes[0], id: 'new' }] }]) {
+      expect(applyArchiveProgress(data, { ...progress, ...patch })).toBeNull()
+    }
+  })
+  it('只有总量可测才计算百分比和剩余时间', () => {
+    expect(archiveExtractMetrics({ done_bytes: 1000 }, 1000).percent).toBeNull()
+    const metrics = archiveExtractMetrics({ done_bytes: 10485760, total_bytes: 31457280, started_at: '2026-01-01T00:00:00Z' }, Date.parse('2026-01-01T00:00:10Z'))
+    expect(metrics).toMatchObject({ percent: 33, speed: '1.0 MiB/s', remaining: '20 秒' })
   })
 })

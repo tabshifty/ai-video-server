@@ -40,13 +40,22 @@ func TestArchiveUploadTempCleanup(t *testing.T) {
 	if _, err := svc.UploadArchive(context.Background(), ArchiveImportUploadInput{}, header); err == nil {
 		t.Fatal("未拒绝不完整上传")
 	}
-	entries, err := os.ReadDir(filepath.Join(svc.uploadTemp, "archive-imports"))
-	if err != nil || len(entries) != 0 {
-		t.Errorf("上传后遗留暂存目录 %v: %v", entries, err)
+	if _, err := os.Stat(filepath.Join(svc.uploadTemp, "archive-imports")); !os.IsNotExist(err) {
+		t.Errorf("上传不应再依赖工作副本目录: %v", err)
 	}
-	entries, err = os.ReadDir(filepath.Join(svc.storageRoot, "archive-imports"))
+	root := filepath.Join(svc.storageRoot, "archive-imports")
+	entries, err := os.ReadDir(root)
 	if err != nil || len(entries) != 1 {
-		t.Errorf("仅应保留成功上传的原包目录 %v: %v", entries, err)
+		t.Fatalf("仅应保留成功上传的原包目录 %v: %v", entries, err)
+	}
+	original := filepath.Join(root, entries[0].Name(), "original")
+	files, err := os.ReadDir(original)
+	if err != nil || len(files) != 1 || files[0].Name() != header.Filename {
+		t.Fatalf("原包目录存在残留或文件名异常 %v: %v", files, err)
+	}
+	bodyBytes, err := os.ReadFile(filepath.Join(original, header.Filename))
+	if err != nil || string(bodyBytes) != "fixture" {
+		t.Errorf("上传内容与原包不符: %v", err)
 	}
 }
 

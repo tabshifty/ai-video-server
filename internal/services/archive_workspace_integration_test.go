@@ -25,7 +25,7 @@ func workspaceIntegrationDB(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	pool := localMigratedTestDB(t, "ARCHIVE_WORKSPACE_TEST_DSN", "archive_workspace_test_")
 	// 新迁移可重复执行，并能在隔离库中完整撤销、重新应用。
-	for _, name := range []string{"0050_empty_collection_cleanup.down.sql", "0047_archive_workspace.up.sql", "0047_archive_workspace.down.sql", "0047_archive_workspace.up.sql", "0050_empty_collection_cleanup.up.sql"} {
+	for _, name := range []string{"0076_archive_extract_progress.down.sql", "0050_empty_collection_cleanup.down.sql", "0047_archive_workspace.up.sql", "0047_archive_workspace.down.sql", "0047_archive_workspace.up.sql", "0050_empty_collection_cleanup.up.sql", "0076_archive_extract_progress.up.sql"} {
 		raw, e := os.ReadFile(filepath.Join("../../migrations", name))
 		if e != nil {
 			t.Fatal(e)
@@ -118,7 +118,9 @@ func (q *workspaceIntegrationQueue) EnqueueTranscode(string, string, string, str
 	}
 	return nil
 }
-func (*workspaceIntegrationQueue) EnqueueArchiveExtract(uuid.UUID, string) error   { return nil }
+func (*workspaceIntegrationQueue) EnqueueArchiveExtract(uuid.UUID, string, uuid.UUID) error {
+	return nil
+}
 func (*workspaceIntegrationQueue) EnqueueScrapeMovie(string, string, string) error { return nil }
 func (*workspaceIntegrationQueue) EnqueueScrapeTV(string, string, string) error    { return nil }
 func (*workspaceIntegrationQueue) EnqueueScrapeAV(string, string, string) error    { return nil }
@@ -196,6 +198,10 @@ func TestArchiveWorkspacePostgresLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	submittedRevision := r.Revision
+	if submittedRevision == 0 {
+		t.Fatal("提交未推进进度游标")
+	}
 	if len(r.Jobs) != 1 || r.Jobs[0].Snapshot.Title != "快照标题" {
 		t.Fatalf("重复选择/持久快照: %+v", r.Jobs)
 	}
@@ -254,6 +260,14 @@ func TestArchiveWorkspacePostgresLifecycle(t *testing.T) {
 	r, err = svc.GetArchiveWorkspace(ctx, batch)
 	if err != nil {
 		t.Fatal(err)
+	}
+	delta, err := svc.ArchiveProgress(ctx, batch, submittedRevision)
+	if err != nil || delta.Revision <= submittedRevision || len(delta.Changes) != 1 || delta.Changes[0].ID != r.Jobs[0].ID || delta.Changes[0].State != "failed" || delta.Changes[0].VideoID == nil {
+		t.Fatalf("进度变化不完整: %+v %v", delta, err)
+	}
+	unchanged, err := svc.ArchiveProgress(ctx, batch, delta.Revision)
+	if err != nil || len(unchanged.Changes) != 0 {
+		t.Fatalf("重复返回已读取的进度: %+v %v", unchanged, err)
 	}
 	if r.Jobs[0].State != "failed" || r.Files[0].Status == "processing" {
 		t.Fatalf("部分失败未落库: %+v", r.Jobs)
@@ -516,7 +530,14 @@ func TestArchiveWorkspacePostgresLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	exec(`UPDATE archive_import_batches SET extracted_dir=$2 WHERE id=$1`, retryBatch, filepath.Join(obstruction, "子目录"))
-	if _, err = svc.RetryExtract(ctx, retryBatch, "", "auto"); err == nil {
+	if _, err = svc.RetryExtract(ctx, retryBatch, "", "auto"); err != nil {
+		t.Fatal(err)
+	}
+	var attempt uuid.UUID
+	if err = pool.QueryRow(ctx, `SELECT extract_attempt FROM archive_import_batches WHERE id=$1`, retryBatch).Scan(&attempt); err != nil {
+		t.Fatal(err)
+	}
+	if err = svc.ProcessExtractTask(ctx, retryBatch, "", attempt); err == nil {
 		t.Fatal("预期目录清理失败")
 	}
 	var retryStatus string

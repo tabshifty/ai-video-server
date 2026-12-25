@@ -227,6 +227,9 @@ func validateCloudDownload(cfg Config) error {
 var queueNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 func validateQueues(cfg Config) error {
+	if cfg.ArchiveExtractQueue != "" && (!queueNamePattern.MatchString(cfg.ArchiveExtractQueue) || cfg.ArchiveExtractQueue == cfg.AsynqQueue) {
+		return fmt.Errorf("ARCHIVE_EXTRACT_QUEUE must be valid and differ from ASYNQ_QUEUE")
+	}
 	cloudQueue := strings.TrimSpace(cfg.CloudDownloadQueue)
 	if cloudQueue == "" {
 		return fmt.Errorf("CLOUD_DOWNLOAD_QUEUE is required")

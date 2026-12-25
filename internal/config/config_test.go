@@ -327,3 +327,19 @@ func TestLoadRequiresPasswordVaultKey(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
+
+func TestArchiveQueueIsolation(t *testing.T) {
+	setRequiredEnv(t)
+	t.Setenv("ASYNQ_QUEUE", "transcode")
+	for _, name := range []string{"transcode", "bad queue"} {
+		t.Setenv("ARCHIVE_EXTRACT_QUEUE", name)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "ARCHIVE_EXTRACT_QUEUE") {
+			t.Fatalf("归档队列 %q 未正确校验 %v", name, err)
+		}
+	}
+	t.Setenv("ARCHIVE_EXTRACT_QUEUE", "archive-large")
+	cfg, err := Load()
+	if err != nil || cfg.ArchiveExtractQueue != "archive-large" {
+		t.Fatalf("自定义归档队列不可用 %v", err)
+	}
+}

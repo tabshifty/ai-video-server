@@ -168,6 +168,10 @@ export const processAdminArchiveImportBatch = (id) =>
   request.post(`/admin/archive-import/batches/${id}/process`, null, {
     timeout: 0
   })
+export const getAdminArchiveProgress = (id, since) =>
+  request.get(`/admin/archive-import/batches/${id}/progress`, { params: { since } })
+export const cancelAdminArchiveExtract = (id, attempt) =>
+  request.post(`/admin/archive-import/batches/${id}/cancel-extract`, { attempt })
 export const retryAdminArchiveImportExtract = (id, payload) =>
   request.post(`/admin/archive-import/batches/${id}/retry-extract`, payload, {
     timeout: 0

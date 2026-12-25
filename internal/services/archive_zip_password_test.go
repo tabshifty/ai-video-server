@@ -100,11 +100,9 @@ func TestPasswordZipCancellationDoesNotFallback(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "unzip"), []byte("#!/bin/sh\nexec /bin/sleep 30\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	archive := makeEncryptedZipFixture(t, []string{"photo.jpg"}, false, false)
+	out := filepath.Join(root, "out")
 	t.Setenv("PATH", root)
-	archive, out := filepath.Join(root, "input.zip"), filepath.Join(root, "out")
-	if err := writeTestZipArchive(archive, []testZipArchiveEntry{{Name: "photo.jpg", Body: "body"}}); err != nil {
-		t.Fatal(err)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	_, err := (&ArchiveImportService{}).extractArchive(ctx, "zip", archive, out, "test-password", archiveEncodingAuto)
