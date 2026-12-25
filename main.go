@@ -47,7 +47,8 @@ func main() {
 	} else {
 		_ = godotenv.Load()
 	}
-	modeFlag := flag.String("mode", "", "run mode: server|worker")
+	modeFlag := flag.String("mode", "", "run mode: server|worker|archive-audit")
+	auditList := flag.Bool("audit-list", false, "只读巡检时列出待复核的视频目录编号和大小")
 	flag.Parse()
 
 	cfg, err := config.Load()
@@ -69,6 +70,25 @@ func main() {
 		os.Exit(1)
 	}
 	defer pool.Close()
+
+	if mode == "archive-audit" {
+		auditCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+		entries, err := services.AuditArchiveSources(auditCtx, pool, cfg.StorageRoot)
+		cancel()
+		if err != nil {
+			logger.Error("源文件只读巡检未完成", "error", err)
+			os.Exit(1)
+		}
+		var size int64
+		for _, entry := range entries {
+			size += entry.Size
+			if *auditList {
+				logger.Info("源文件待复核", "owner", entry.Owner, "bytes", entry.Size)
+			}
+		}
+		logger.Info("源文件只读巡检完成", "count", len(entries), "bytes", size)
+		return
+	}
 
 	repo := repository.NewVideoRepository(pool)
 	transSvc := services.NewTranscodeService(cfg.StorageRoot)

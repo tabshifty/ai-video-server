@@ -1,5 +1,13 @@
 # plan.md
 
+## 2026-12-25 11:26 +0800 验证服务只读巡检并准备单独发布
+- main.go 新增 archive-audit 模式，internal/services/archive_audit.go 在两次只读事务之间扫描正式源文件目录，跳过近期变更、链接和已登记文件，数据库异常或无引用时停止。移除 scripts/archive-source-audit.py，go.mod 沿用原有依赖版本。更新 docs/家用部署机.md 与 CONTEXT.md。
+- 新增 archive_audit_test.go。隔离 PostgreSQL 16 下定向竞态测试、go test -p 2 ./... -count=1、go vet ./... 和定时任务安装片段语法检查通过。仅提交上述文件及计划，待发布后按实际 LaunchAgent 入口核对数量、字节和退出码。
+
+## 2026-12-25 11:24 +0800 改用服务自身的外盘访问权限执行每周只读巡检
+- 0227c7c 发布后，Go 服务、独立归档消费者、管理端、迁移 0076 和健康检查通过。后台 Python 进程能以只读方式查库，访问 large 时返回 PermissionError 1，手动 SSH 的成功结果不能代替定时任务验证。已移除未生效的定时配置。
+- 在 main.go 和 internal/services 添加只读巡检模式，沿用已签名的服务程序及其现有存储和数据库配置，替换独立 Python 脚本，保留人工复核边界。补充隔离库引用、链接和时间规则用例，更新 docs/家用部署机.md，待验证定时执行结果。
+
 ## 2026-12-25 11:20 +0800 完成归档队列、工作台进度和只读源文件巡检的联调与复核
 - main.go、internal/config、internal/queue 拆分归档消费者，internal/services、internal/handlers、admin-web 增加取消、故障恢复和增量进度。迁移 0076 只新增列与索引。独立复核发现入队超时可能误写失败，隔离库复现运行中、已完成和新尝试三种覆盖，改为匹配解压编号及排队阶段后更新。失败批次也无需反复读取完整清单。
 - scripts/archive-source-audit.py、docs/家用部署机.md、CONTEXT.md 记录调度、恢复和只读核对方法。部署机两次只读巡检结果一致，包括 65 个待核对源文件，未进行删除。待单独发布并验证服务及定时任务。
