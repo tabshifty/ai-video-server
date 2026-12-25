@@ -1,5 +1,21 @@
 # plan.md
 
+## 2026-12-26 01:24 +0800 完成连续全零视频包拦截和重试验证
+- 仅纳入 pkg/ffmpeg/source_check.go、internal/services 的 compression.go 及其测试、internal/queue 的 tasks.go、transcode_publish.go 及其测试、CONTEXT.md 和 plan.md，排除原有 docs/examples/。
+- 设置本机隔离库 TRANSCODE_TEST_DSN 后 go test ./... -count=1、go vet ./...、队列和媒体定向竞态、格式与差异检查通过。未安装 golangci-lint。两次导入每对原件抽取的 9 个正常包逐字节相同，缺失区域也一致。未找到关联云端原件或同名就绪副本，仍需完整来源。临时程序已清理，未更改线上数据或部署。
+
+## 2026-12-26 01:23 +0800 提前识别源片连续全零视频包并限制队列重试
+- pkg/ffmpeg/source_check.go 少量抽读本地 MOV、MP4，遇到全零块后按主视频包位置核实，internal/services/compression.go 在编码前拦截。internal/queue 的 tasks.go 和 transcode_publish.go 仅在确认原件缺失且状态持久化成功时停止自动重试。
+- 修改队列与服务测试覆盖失败写库、重新上传、合法填充、非零损坏和剪辑校验。隔离 PostgreSQL 定向与竞态验证通过。部署机临时程序只读抽查 44512、44514、45707、45742，四份均确认缺失，每份检查耗时约 0.21 至 0.26 秒。
+
+## 2026-12-26 01:19 +0800 隔离队列复现缺失数据仍反复执行
+- internal/queue/transcode_publish_test.go 使用索引保留、后半段置零的真实 MOV 验证失败状态、原件保留和自动重试，另用带容器填充的完整片源模拟替换与手动重试。
+- 本机临时 PostgreSQL 下 TestTranscodeMissingPackets 按预期失败，抽查返回 183，队列仍会重试。待实现提前检测与停止重试条件。
+
+## 2026-12-26 01:18 +0800 排查 12 月 25 日以来转码重复失败并计划提前识别原件缺失
+- 8 条失败来自两份重新导入的 MOV，每份执行 4 次。与 23 日原件的连续零字节区间逐一相同，当前文件哈希均与各自入库记录一致。对原件按视频轨定位，存在连续全零的完整 HEVC 包，相关区间严格解码失败。
+- 拟在 pkg/ffmpeg 和 internal/services 对 MOV、MP4 的 AVC、HEVC 正片抽查数据包，确认连续全零包时保留原件并提示更换片源。internal/queue 在失败状态成功落库后仅对该确定性错误跳过自动重试。待验证正常片、容器填充、剪辑、真实损坏源及本机隔离队列测试。
+
 ## 2026-12-26 00:47 +0800 完成 115 字幕管理与原画内嵌选轨的隔离验证
 - admin-web 电影与分集新增字幕管理、整季匹配、候选与扫描提示。TV 即使在线流缺少内嵌轨道也可从字幕菜单切原画，同语种换集优先恢复轨道类型。补充 internal、pkg/ffmpeg、TV 测试与 CONTEXT.md。
 - 隔离 PostgreSQL 全量 Go 测试、go vet 和定向竞态检查通过。生成 PGS 校验显示、清屏和回退，合成双字幕 MKV 完成探测与提取。管理端 1103 项测试与生产构建、TV 583 项单测通过。未打 TV 包，未访问真实 115 或电视，未部署。

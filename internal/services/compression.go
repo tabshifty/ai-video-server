@@ -323,6 +323,11 @@ func (s *TranscodeService) prepare(ctx context.Context, id uuid.UUID, input, typ
 	if err != nil {
 		return result, err
 	}
+	if optimization == nil {
+		if err = ffmpeg.CheckSourcePackets(ctx, input, src, size); err != nil {
+			return result, err
+		}
+	}
 	if optimization != nil {
 		estimate, e := s.storageEstimate(src, typ, size)
 		if e != nil {

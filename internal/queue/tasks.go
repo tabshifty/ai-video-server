@@ -326,7 +326,10 @@ func (p *Processor) HandleTranscode(ctx context.Context, task *asynq.Task) error
 
 	result, transcodeErr := p.trans.Prepare(ctx, video.ID, inputPath, video.Type, services.IsSameFilePath(inputPath, video.TranscodedPath), progressHandler)
 	if transcodeErr != nil {
-		p.failPrepared(ctx, video, jobID, transcodeErr)
+		recorded := p.failPrepared(ctx, video, jobID, transcodeErr)
+		if recorded && errors.Is(transcodeErr, ffmpegpkg.ErrMissingVideoData) {
+			return fmt.Errorf("%w: %w", asynq.SkipRetry, transcodeErr)
+		}
 		return transcodeErr
 	}
 	thumbPath, metadata := resolveTranscodePersistence(video, result)
@@ -688,7 +691,7 @@ func moveFilePreservingSource(srcPath, dstPath string) error {
 	return nil
 }
 
-func (p *Processor) finalizeTranscodeFailure(ctx context.Context, videoID uuid.UUID, jobID int64, reason string) {
+func (p *Processor) finalizeTranscodeFailure(ctx context.Context, videoID uuid.UUID, jobID int64, reason string) bool {
 	finalizeCtx := ctx
 	cancel := func() {}
 	if ctx == nil || ctx.Err() != nil {
@@ -696,10 +699,13 @@ func (p *Processor) finalizeTranscodeFailure(ctx context.Context, videoID uuid.U
 	}
 	defer cancel()
 
-	if err := p.repo.MarkVideoFailed(finalizeCtx, videoID, reason); err != nil {
-		p.logger.Error("mark video failed state failed", "video_id", videoID, "job_id", jobID, "error", err)
+	videoErr := p.repo.MarkVideoFailed(finalizeCtx, videoID, reason)
+	if videoErr != nil {
+		p.logger.Error("mark video failed state failed", "video_id", videoID, "job_id", jobID, "error", videoErr)
 	}
-	if err := p.repo.FinishTranscodingJob(finalizeCtx, jobID, "failed", reason); err != nil {
-		p.logger.Error("finish transcoding job failed state failed", "video_id", videoID, "job_id", jobID, "error", err)
+	jobErr := p.repo.FinishTranscodingJob(finalizeCtx, jobID, "failed", reason)
+	if jobErr != nil {
+		p.logger.Error("finish transcoding job failed state failed", "video_id", videoID, "job_id", jobID, "error", jobErr)
 	}
+	return videoErr == nil && jobErr == nil
 }

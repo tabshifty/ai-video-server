@@ -1,8 +1,10 @@
 package queue
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -71,6 +73,79 @@ func transcodeTestDB(t *testing.T) *pgxpool.Pool {
 		}
 	}
 	return pool
+}
+
+func TestTranscodeMissingPackets(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip(err)
+	}
+	pool := transcodeTestDB(t)
+	ctx := context.Background()
+	root := t.TempDir()
+	src := filepath.Join(root, "upload.mov")
+	if out, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=10",
+		"-c:v", "libx264", "-g", "25", "-movflags", "+faststart", src).CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	good, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := bytes.Clone(good)
+	clear(bad[len(bad)/2:])
+	if err = os.WriteFile(src, bad, 0600); err != nil {
+		t.Fatal(err)
+	}
+	id, user := uuid.New(), uuid.New()
+	if _, err = pool.Exec(ctx, "INSERT INTO users(id,username,email,password_hash) VALUES($1,'t','t@test.com','x')", user); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = pool.Exec(ctx, "INSERT INTO videos(id,user_id,title,type,status,original_path) VALUES($1,$2,'缺失数据','short','uploaded',$3)", id, user, src); err != nil {
+		t.Fatal(err)
+	}
+	repo := repository.NewVideoRepository(pool)
+	p := NewProcessor(repo, services.NewTranscodeService(root), nil, nil, nil, slog.Default(), root)
+	body, err := json.Marshal(TranscodePayload{VideoID: id.String(), InputPath: src})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := asynq.NewTask(TypeVideoTranscode, body)
+	// 失败记录尚未落库时，队列必须保留重试机会。
+	if _, err = pool.Exec(ctx, "ALTER TABLE transcoding_jobs ADD CONSTRAINT block_failure CHECK(status <> 'failed')"); err != nil {
+		t.Fatal(err)
+	}
+	if err = p.HandleTranscode(ctx, task); err == nil || errors.Is(err, asynq.SkipRetry) {
+		t.Fatalf("写库失败时不应停止重试，%v", err)
+	}
+	if _, err = pool.Exec(ctx, "ALTER TABLE transcoding_jobs DROP CONSTRAINT block_failure"); err != nil {
+		t.Fatal(err)
+	}
+	if err = p.HandleTranscode(ctx, task); !errors.Is(err, asynq.SkipRetry) {
+		t.Fatalf("已确认缺失的视频包不应触发自动重试，%v", err)
+	}
+	var state, msg string
+	if err = pool.QueryRow(ctx, "SELECT status,error_message FROM transcoding_jobs WHERE video_id=$1 ORDER BY id DESC LIMIT 1", id).Scan(&state, &msg); err != nil {
+		t.Fatal(err)
+	}
+	v, err := repo.GetVideoByID(ctx, id)
+	if err != nil || v.Status != "failed" || v.TranscodedPath != "" || state != "failed" || !strings.Contains(msg, "重新上传") || !strings.Contains(msg, "秒") {
+		t.Fatal(v, state, msg, err)
+	}
+	if data, err := os.ReadFile(src); err != nil || !bytes.Equal(data, bad) {
+		t.Fatal("必须保留原件", err)
+	}
+	// 替换为带合法 free 填充的完整片源，手动重试仍应成功。
+	good = append(good, 0, 0, 0, 0, 'f', 'r', 'e', 'e')
+	good = append(good, make([]byte, 1<<20)...)
+	if err = os.WriteFile(src, good, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = p.HandleTranscode(ctx, task); err != nil {
+		t.Fatal(err)
+	}
+	if v, err = repo.GetVideoByID(ctx, id); err != nil || v.Status != "ready" {
+		t.Fatal(v, err)
+	}
 }
 
 func TestTranscodePublish(t *testing.T) {

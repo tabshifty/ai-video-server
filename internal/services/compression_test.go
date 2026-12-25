@@ -779,7 +779,7 @@ func TestCorruptReusedMP4(t *testing.T) {
 		"-c:v", "libx264", "-g", "30", "-movflags", "+faststart", src).CombinedOutput(); err != nil {
 		t.Fatal(err, string(out))
 	}
-	// 保留完整索引和片头，破坏媒体数据的后三分之二，让中点 4.70 秒的严格解码失败。
+	// 用非零乱码破坏媒体数据，验证全零抽查之外的损坏仍会在 4.70 秒处被严格解码拦截。
 	data, err := os.ReadFile(src)
 	if err != nil {
 		t.Fatal(err)
@@ -788,7 +788,9 @@ func TestCorruptReusedMP4(t *testing.T) {
 	if start < 4 {
 		t.Fatal("缺少媒体数据")
 	}
-	clear(data[start+(len(data)-start)/3:])
+	for i := start + (len(data)-start)/3; i < len(data); i++ {
+		data[i] = 0xff
+	}
 	if err := os.WriteFile(src, data, 0600); err != nil {
 		t.Fatal(err)
 	}

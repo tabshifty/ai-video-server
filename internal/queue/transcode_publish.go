@@ -117,19 +117,22 @@ func (p *Processor) cleanupRetired(ctx context.Context, id uuid.UUID, playback s
 	return p.repo.ClearTranscodeCleanup(ctx, id, playback, elapsed)
 }
 
-func (p *Processor) failPrepared(ctx context.Context, v models.Video, job int64, cause error) {
+// failPrepared 返回视频状态和作业失败原因是否均已写入。
+func (p *Processor) failPrepared(ctx context.Context, v models.Video, job int64, cause error) bool {
 	recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if _, err := services.RequiredRegularFileSize(v.TranscodedPath); err == nil {
-		if e := p.repo.UpdateVideoStatus(recovery, v.ID, "ready"); e != nil {
-			p.logger.Error("恢复旧播放状态失败", "error", e)
+		videoErr := p.repo.UpdateVideoStatus(recovery, v.ID, "ready")
+		if videoErr != nil {
+			p.logger.Error("恢复旧播放状态失败", "error", videoErr)
 		}
-		if e := p.repo.FinishTranscodingJob(recovery, job, "failed", cause.Error()); e != nil {
-			p.logger.Error("记录重转码失败", "error", e)
+		jobErr := p.repo.FinishTranscodingJob(recovery, job, "failed", cause.Error())
+		if jobErr != nil {
+			p.logger.Error("记录重转码失败", "error", jobErr)
 		}
-		return
+		return videoErr == nil && jobErr == nil
 	}
-	p.finalizeTranscodeFailure(recovery, v.ID, job, cause.Error())
+	return p.finalizeTranscodeFailure(recovery, v.ID, job, cause.Error())
 }
 
 // 优化期间继续读取旧文件。只有成功替换的旧主文件进入清理清单。
