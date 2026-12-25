@@ -396,8 +396,29 @@ func TestArchiveWorkspacePostgresLifecycle(t *testing.T) {
 		t.Fatal("完成关系重复提交产生多余任务")
 	}
 	// 删除含成功成员的批次：草稿和分组消失，正式关联继续存在。
+	tempBatch := filepath.Join(root, "archive-imports", dupBatch.String())
+	if _, err := os.Stat(tempBatch); !os.IsNotExist(err) {
+		t.Errorf("入库成功后仍有暂存目录: %v", err)
+	}
+	oldWork := filepath.Join(tempBatch, "work", "旧目录")
+	if err := os.MkdirAll(oldWork, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(oldWork, ".DS_Store"), []byte("metadata"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(root, "archive-imports", uuid.NewString())
+	if err := os.MkdirAll(other, 0755); err != nil {
+		t.Fatal(err)
+	}
 	if err = svc.DeleteBatch(ctx, dupBatch); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Stat(tempBatch); !os.IsNotExist(err) {
+		t.Fatalf("删除批次后仍有旧暂存目录: %v", err)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatalf("其他批次受影响: %v", err)
 	}
 	if err = pool.QueryRow(ctx, `SELECT count(*) FROM archive_import_workspaces WHERE batch_id=$1`, dupBatch).Scan(&count); err != nil || count != 0 {
 		t.Fatal("批次删除遗留分组草稿")
