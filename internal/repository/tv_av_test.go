@@ -187,6 +187,43 @@ func TestTVAVCardsPostgres(t *testing.T) {
 	if card := fetch(user, models.TVAVFilter{}, 0)[0]; card.PosterURL != wantLocal || card.BackdropURL != wantLocal {
 		t.Fatalf("欧美旧自动裁图应改用完整原图 %+v", card)
 	}
+	// 欧美发行的编号仅用于关联与检索。列表和合集均显示片名。
+	for _, tc := range []struct {
+		category, code, originalCode, title, want string
+	}{
+		{"", "STASHDB:12345678-1234-1234-1234-123456789abc", "", "  共享片名  ", "共享片名"},
+		{"", "TPDB:example", "OLD-001", "共享片名", "共享片名"},
+		{"", "OLD001", "TPDB:legacy", "TPDB:legacy", "原片"},
+		{"western", "OLD001", "OLD-001", "  ", "原片"},
+		{"japanese", "ABC101", "ABC-101", "共享片名", "ABC-101"},
+		{"fc2", "FC2123", "FC2-123", "共享片名", "FC2-123"},
+	} {
+		exec(`UPDATE videos SET metadata=jsonb_build_object('site_category',$2::text) WHERE id=$1`, id, tc.category)
+		exec(`UPDATE av_profiles SET code=$1, content=jsonb_build_object('original_code',$2::text,
+			'fields',jsonb_build_object('title',$3::text)) WHERE id=$4`, tc.code, tc.originalCode, tc.title, id)
+		if card := fetch(user, models.TVAVFilter{}, 0)[0]; card.Title != tc.want {
+			t.Errorf("%s 列表标题 %q，期望 %q", tc.code, card.Title, tc.want)
+		}
+		queries := []string{tc.want, tc.code}
+		if tc.originalCode != "" {
+			queries = append(queries, tc.originalCode)
+		}
+		for _, query := range queries {
+			got := fetch(user, models.TVAVFilter{CollectionID: &b, Query: query}, 0)
+			if len(got) != 1 || got[0].Title != tc.want {
+				t.Errorf("%s 合集搜索 %q 应返回片名 %q，实际 %+v", tc.code, query, tc.want, got)
+			}
+		}
+	}
+	exec("DELETE FROM av_bindings WHERE video_id=$1", id)
+	exec(`UPDATE videos SET metadata='{"code":"TPDB:legacy"}' WHERE id=$1`, id)
+	if card := fetch(user, models.TVAVFilter{}, 0)[0]; card.Title != "原片" {
+		t.Errorf("未绑定的旧记录应显示原片名，实际 %q", card.Title)
+	}
+	exec("UPDATE videos SET title='TPDB:legacy' WHERE id=$1", id)
+	if card := fetch(user, models.TVAVFilter{}, 0)[0]; card.Title != "未知片名" {
+		t.Errorf("原片名也是平台编号时不应展示编号，实际 %q", card.Title)
+	}
 	exec("UPDATE av_collections SET active=false")
 	_, n, err = repo.TVAVCards(ctx, user, models.TVAVFilter{CollectionID: &b}, 20, 0)
 	if err != nil || n != 0 {

@@ -14,6 +14,7 @@ import (
 const tvAVCards = `
 WITH cards AS (
  SELECT v.id, v.created_at, v.title AS original_title,
+   p.code AS profile_code, NULLIF(trim(p.content#>>'{fields,title}'),'') AS profile_title,
    COALESCE(NULLIF(trim(p.content->>'original_code'),''), NULLIF(trim(p.code),''), NULLIF(trim(v.metadata->>'code'),''), v.title,'') AS code,
    COALESCE(NULLIF(trim(p.content#>>'{fields,overview}'),''),NULLIF(trim(v.description),''),trim(v.metadata->>'overview'),'') AS overview,
    COALESCE(NULLIF(trim(p.content#>>'{fields,actors}'),''),
@@ -40,10 +41,16 @@ WITH cards AS (
  LEFT JOIN user_video_actions done ON done.video_id=v.id AND done.user_id=$1 AND done.action_type='completed'
  WHERE v.type='av' AND v.status='ready'`
 
+// 欧美发行的场景编号只参与搜索。旧资料可能只在原番号或视频元数据里保留该编号。
 const tvAVMatches = `
 ), matches AS (
- SELECT * FROM cards
- WHERE ($2='' OR strpos(lower(concat_ws(' ',code,original_title,actors,overview,tags)),lower($2))>0)
+ SELECT *, CASE WHEN western OR code ~* '^(STASHDB|TPDB):' THEN
+   COALESCE(CASE WHEN profile_title !~* '^(STASHDB|TPDB):' THEN profile_title END,
+            CASE WHEN trim(original_title) !~* '^(STASHDB|TPDB):' THEN NULLIF(trim(original_title),'') END,
+            '未知片名')
+   ELSE code END AS display_title
+ FROM cards
+ WHERE ($2='' OR strpos(lower(concat_ws(' ',code,profile_code,profile_title,original_title,actors,overview,tags)),lower($2))>0)
    AND CASE $3 WHEN 'continue' THEN seconds>0 WHEN 'favorites' THEN saved ELSE true END
    AND CASE $4 WHEN '' THEN true WHEN 'no_poster' THEN thumb='' AND cover=''
        WHEN 'no_summary' THEN overview='' ELSE quality=$4 END
@@ -72,7 +79,7 @@ func (r *VideoRepository) TVAVCards(ctx context.Context, user uuid.UUID, f model
 		// 文本中的未知日期不做强制类型转换，避免一条脏数据导致整页无法加载。
 		order = "CASE WHEN released ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN released END" + direction + " NULLS LAST,created_at DESC"
 	}
-	rows, err := r.pool.Query(ctx, selection+`SELECT id,code,actors,overview,thumb,cover,artwork,has_original,western,cropped,duration,quality,released,saved,seconds
+	rows, err := r.pool.Query(ctx, selection+`SELECT id,display_title,actors,overview,thumb,cover,artwork,has_original,western,cropped,duration,quality,released,saved,seconds
  FROM matches ORDER BY `+order+fmt.Sprintf(",id LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2), append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
