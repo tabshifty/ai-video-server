@@ -382,6 +382,7 @@ func runServer(cfg config.Config, pool *pgxpool.Pool, repo *repository.VideoRepo
 		api.SetDrive(drive, cloudRepo)
 		seriesCtx, stopSeries := context.WithCancel(context.Background())
 		defer stopSeries()
+		go api.RunSubtitleScans(seriesCtx, logger)
 		go api.RunTVScans(seriesCtx, logger)
 		go api.RunTVImports(seriesCtx, logger)
 		api.SetDramaImportService(services.NewDramaImportService(

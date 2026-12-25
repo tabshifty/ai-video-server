@@ -68,7 +68,7 @@ export function createVideoBuiltInViews(defaultColumns) {
   ]
 }
 
-export const subtitleUploadAccept = '.srt,.vtt,.ass,.ssa'
+export const subtitleUploadAccept = '.srt,.vtt,.ass,.ssa,.sup'
 
 const manualVideoStatusValues = ['uploaded', 'scraping', 'av_scrape_pending', 'ready', 'failed']
 

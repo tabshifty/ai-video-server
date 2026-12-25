@@ -3,6 +3,9 @@
 package com.chee.videos.feature.tv
 
 import android.content.Context
+import androidx.media3.common.MimeTypes
+import com.chee.videos.core.model.SubtitleTrackDto
+import java.util.concurrent.atomic.AtomicLong
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.view.accessibility.CaptioningManager
@@ -130,7 +133,9 @@ internal fun TvLongFormMedia3Player(
     seekPositionMs: Long? = null,
     seekRequestKey: Int = 0,
     outputSurface: TvPlaybackOutputSurface = TvPlaybackOutputSurface.TEXTURE_VIEW,
-    subtitleConfigurations: List<MediaItem.SubtitleConfiguration> = emptyList(),
+    subtitleSettings: TvSubtitleSettings,
+    onEmbeddedTracksChanged: (List<SubtitleTrackDto>) -> Unit,
+    allSubtitles: List<MediaItem.SubtitleConfiguration> = emptyList(),
     selectedSubtitleTrackId: String? = null,
     subtitlePreferenceMode: TvSubtitlePreferenceMode = TvSubtitlePreferenceMode.AUTO,
     selectedAudioTrackId: String? = null,
@@ -161,10 +166,22 @@ internal fun TvLongFormMedia3Player(
     val latestOnPlaybackIntentChanged by rememberUpdatedState(onPlaybackIntentChanged)
     val latestOnPlaybackStatusChanged by rememberUpdatedState(onPlaybackStatusChanged)
     val latestOnAudioTracksChanged by rememberUpdatedState(onAudioTracksChanged)
+    val embeddedChanged by rememberUpdatedState(onEmbeddedTracksChanged)
+    val subtitleConfigurations = remember(allSubtitles) { allSubtitles.filterNot { it.mimeType == MimeTypes.APPLICATION_PGS } }
+    val externalTracks by rememberUpdatedState(subtitleConfigurations)
+    val offset = remember { AtomicLong() }
+    androidx.compose.runtime.SideEffect { offset.set(subtitleSettings.delayMs * 1000L) }
+    val sup = allSubtitles.firstOrNull {
+        when (subtitlePreferenceMode) {
+            TvSubtitlePreferenceMode.OFF -> false
+            TvSubtitlePreferenceMode.SPECIFIC -> it.id == selectedSubtitleTrackId
+            TvSubtitlePreferenceMode.AUTO -> it.selectionFlags and androidx.media3.common.C.SELECTION_FLAG_DEFAULT != 0
+        }
+    }?.takeIf { it.mimeType == MimeTypes.APPLICATION_PGS }
     val dataSourceFactory = rememberTvPlaybackDataSource(accessToken)
     val seekIncrementMs = tvSeekStepSeconds.coerceAtLeast(1).toLong() * 1_000L
     val player = remember(context, seekIncrementMs) {
-        ExoPlayer.Builder(context)
+        ExoPlayer.Builder(context, TvTextRenderers(context, offset))
             .setSeekBackIncrementMs(seekIncrementMs)
             .setSeekForwardIncrementMs(seekIncrementMs)
             .build()
@@ -198,6 +215,7 @@ internal fun TvLongFormMedia3Player(
         val listener = object : Player.Listener {
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                 trackSelectionRevision += 1
+                embeddedChanged(buildTvEmbeddedTracks(tracks, externalTracks))
                 latestOnAudioTracksChanged(buildTvMedia3AudioTracks(tracks))
             }
 
@@ -288,6 +306,7 @@ internal fun TvLongFormMedia3Player(
         onDispose {
             player.removeListener(listener)
             player.removeAnalyticsListener(analyticsListener)
+            embeddedChanged(emptyList())
             latestOnAudioTracksChanged(emptyList())
             latestOnPlaybackStatusChanged(TvLongFormPlaybackStatus.Idle)
             latestOnSnapshotChanged(player.readTvMedia3PlaybackSnapshot())
@@ -381,7 +400,7 @@ internal fun TvLongFormMedia3Player(
         latestOnSnapshotChanged(player.readTvMedia3PlaybackSnapshot())
     }
 
-    LaunchedEffect(player, preparedSourceKey, trackSelectionRevision, selectedSubtitleTrackId, subtitlePreferenceMode) {
+    LaunchedEffect(player, preparedSourceKey, trackSelectionRevision, selectedSubtitleTrackId, subtitlePreferenceMode, sup) {
         if (preparedSourceKey.isBlank()) {
             return@LaunchedEffect
         }
@@ -389,7 +408,7 @@ internal fun TvLongFormMedia3Player(
             currentParameters = player.trackSelectionParameters,
             tracks = player.currentTracks,
             selectedSubtitleTrackId = selectedSubtitleTrackId,
-            subtitlePreferenceMode = subtitlePreferenceMode,
+            subtitlePreferenceMode = if (sup != null) TvSubtitlePreferenceMode.OFF else subtitlePreferenceMode,
         )
         if (nextParameters != player.trackSelectionParameters) {
             player.trackSelectionParameters = nextParameters
@@ -504,14 +523,15 @@ internal fun TvLongFormMedia3Player(
                     )
                     setKeepContentOnPlayerReset(true)
                     this.player = player
-                    applyTvLongFormSubtitlePresentation(context, interactionMode)
+                    applyTvLongFormSubtitlePresentation(context, interactionMode, subtitleSettings)
                 }
             },
             update = { view ->
                 view.player = player
-                view.applyTvLongFormSubtitlePresentation(context, interactionMode)
+                view.applyTvLongFormSubtitlePresentation(context, interactionMode, subtitleSettings)
             },
         )
+        if (sup != null) TvSupOverlay(player, sup, dataSourceFactory, subtitleSettings)
     }
 }
 
@@ -554,17 +574,20 @@ private fun PlaybackException.isTvLongFormRetryable(): Boolean {
 private fun PlayerView.applyTvLongFormSubtitlePresentation(
     context: Context,
     interactionMode: TvLongFormInteractionMode,
+    settings: TvSubtitleSettings,
 ) {
     val captions = context.getSystemService(Context.CAPTIONING_SERVICE) as? CaptioningManager
     subtitleView?.apply {
+        val scale = settings.size / 100f
+        translationY = -height * settings.lift / 100f
         if (captions?.isEnabled == true) {
             setStyle(CaptionStyleCompat.createFromCaptionStyle(captions.userStyle))
             setFractionalTextSize(
-                SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * captions.fontScale.coerceIn(0.75f, 2f),
+                SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * scale * captions.fontScale.coerceIn(0.75f, 2f),
             )
         } else {
             setStyle(CaptionStyleCompat.DEFAULT)
-            setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION)
+            setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * scale)
         }
         setBottomPaddingFraction(
             when (interactionMode) {
@@ -671,7 +694,7 @@ private fun findTvMedia3TrackById(
                 val generatedId = if (type == androidx.media3.common.C.TRACK_TYPE_AUDIO) {
                     buildTvMedia3TrackId("audio", groupIndex, trackIndex, format)
                 } else {
-                    format.id.orEmpty()
+                    buildTvMedia3TrackId("text", groupIndex, trackIndex, format)
                 }
                 if (generatedId == trackId || format.id == trackId) {
                     return TvMedia3TrackPosition(groupIndex, trackIndex)

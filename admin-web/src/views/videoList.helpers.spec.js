@@ -348,8 +348,8 @@ describe('videoList helpers', () => {
     expect(getVideoThumbnailPlaceholder({ id: 'video-1', status: 'processing' })).toBe('未就绪')
   })
 
-  it('allows ASS and SSA subtitle uploads alongside SRT and VTT', () => {
-    expect(subtitleUploadAccept.split(',')).toEqual(['.srt', '.vtt', '.ass', '.ssa'])
+  it('allows ASS, SSA and SUP subtitle uploads alongside SRT and VTT', () => {
+    expect(subtitleUploadAccept.split(',')).toEqual(['.srt', '.vtt', '.ass', '.ssa', '.sup'])
   })
 
   it('keeps current page shift selection logic scoped to visible rows', () => {

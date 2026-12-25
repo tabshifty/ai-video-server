@@ -23,7 +23,12 @@ func (a *API) AdminVideoSubtitles(c *gin.Context) {
 		response.Error(c, 1040, err.Error())
 		return
 	}
-	ok(c, gin.H{"items": items})
+	note, err := a.repo.SubtitleScanNote(c.Request.Context(), videoID)
+	if err != nil {
+		response.Error(c, 1040, "读取扫描状态失败")
+		return
+	}
+	ok(c, gin.H{"items": items, "scan_note": note})
 }
 
 func (a *API) AdminUploadVideoSubtitle(c *gin.Context) {
@@ -184,7 +189,7 @@ func (a *API) AdminDeleteVideoSubtitle(c *gin.Context) {
 
 func subtitleSupportedVideoType(videoType string) bool {
 	switch strings.TrimSpace(strings.ToLower(videoType)) {
-	case "movie", "av":
+	case "movie", "av", "episode":
 		return true
 	default:
 		return false

@@ -795,12 +795,17 @@ func buildExtractSubtitleToAssArgs(inputPath string, streamIndex int, outputPath
 }
 
 func ExtractSubtitleToAss(ctx context.Context, inputPath string, streamIndex int, outputPath string) error {
+	return CopySubtitleStream(ctx, inputPath, streamIndex, outputPath)
+}
+
+// CopySubtitleStream 保留 ASS 样式或蓝光 PGS 位图，由输出扩展名指定封装。
+func CopySubtitleStream(ctx context.Context, inputPath string, streamIndex int, outputPath string) error {
 	if err := os.MkdirAll(filepath.Dir(outputPath), 0o755); err != nil {
 		return fmt.Errorf("create subtitle output dir: %w", err)
 	}
 	cmd := exec.CommandContext(ctx, "ffmpeg", buildExtractSubtitleToAssArgs(inputPath, streamIndex, outputPath)...)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("ffmpeg extract ass subtitle failed: %w, output=%s", err, string(out))
+		return fmt.Errorf("ffmpeg copy subtitle stream failed: %w, output=%s", err, string(out))
 	}
 	return nil
 }

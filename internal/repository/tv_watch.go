@@ -85,6 +85,14 @@ func (r *VideoRepository) FinishTVScan(ctx context.Context, j TVScan, folders []
 		if tag.RowsAffected() != 1 {
 			return ErrSeriesConflict
 		}
+		for _, item := range files {
+			if len(item.SubtitleNames) == 0 {
+				continue
+			}
+			if _, err := tx.Exec(ctx, `UPDATE video_cloud_sources SET subtitle_due=now(),subtitle_parent=$3 WHERE account_id=$1 AND file_id=$2 AND NOT localized AND subtitle_due IS NULL`, j.Account, item.File.ID, item.File.Parent); err != nil {
+				return err
+			}
+		}
 		if j.Root {
 			for _, f := range folders {
 				var child uuid.UUID

@@ -64,6 +64,18 @@ class LongFormSubtitleSupportLibVlcTest {
         )
     }
 
+    @Test
+    fun nextEpisodePrefersTheSameSubtitleSourceWhenLanguagesMatch() {
+        val text = subtitleTrack("external", "zh")
+        val bitmap = text.copy(id = "bitmap", format = "sup", mimeType = "application/pgs")
+        val native = text.copy(id = "text-0", sourceType = "embedded", url = "", isEmbedded = true)
+        val next = listOf(text, bitmap, native).map { it.copy(id = "next-" + it.id) }
+        for (choice in listOf(bitmap, native)) {
+            val pref = buildSubtitleTrackPreference(choice)
+            assertEquals("next-" + choice.id, resolveTvSubtitleSelection(next, pref).trackId)
+        }
+    }
+
     private fun subtitleTrack(
         id: String,
         languageCode: String,

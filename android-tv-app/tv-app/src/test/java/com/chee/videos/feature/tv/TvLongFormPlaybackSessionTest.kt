@@ -33,6 +33,12 @@ class TvLongFormPlaybackSessionTest {
     }
 
     @Test
+    fun originalPlaybackOffersSubtitleDiscoveryBeforeTracksLoad() {
+        val actions = buildTvLongFormVisibleActions(TvLongFormPlaybackCapabilities(hasOriginal = true))
+        assertTrue(TvLongFormControlAction.Subtitles in actions)
+    }
+
+    @Test
     fun capabilitiesExposeOnlyRealControls() {
         val actions = buildTvLongFormVisibleActions(
             TvLongFormPlaybackCapabilities(

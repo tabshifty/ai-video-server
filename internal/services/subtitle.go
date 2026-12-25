@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"mime/multipart"
 	"os"
@@ -61,17 +62,26 @@ func (s *SubtitleService) SaveUploadedSubtitle(
 	if fileHeader == nil {
 		return models.VideoSubtitle{}, fmt.Errorf("subtitle file is required")
 	}
-	if fileHeader.Size <= 0 {
-		return models.VideoSubtitle{}, fmt.Errorf("subtitle file is empty")
-	}
-	if fileHeader.Size > maxSubtitleUploadSize {
-		return models.VideoSubtitle{}, fmt.Errorf("subtitle file too large")
-	}
-	plan, err := subtitleUploadPlanForFilename(fileHeader.Filename)
+	src, err := fileHeader.Open()
 	if err != nil {
 		return models.VideoSubtitle{}, err
 	}
+	defer src.Close()
+	return s.saveReader(ctx, videoID, fileHeader.Filename, fileHeader.Size, src, languageCode, label, requestDefault, nil)
+}
 
+func (s *SubtitleService) saveReader(ctx context.Context, videoID uuid.UUID, name string, size int64, src io.Reader, languageCode, label string, requestDefault bool, binding *sidecarBinding) (models.VideoSubtitle, error) {
+	plan, err := subtitleUploadPlanForFilename(name)
+	if err != nil {
+		return models.VideoSubtitle{}, err
+	}
+	limit := int64(maxSubtitleUploadSize)
+	if plan.StoredFormat == "sup" {
+		limit = 128 << 20
+	}
+	if size <= 0 || size > limit {
+		return models.VideoSubtitle{}, fmt.Errorf("字幕为空或超过 %d MB", limit>>20)
+	}
 	dir := filepath.Join(s.storageRoot, "subtitles", videoID.String(), "uploaded")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return models.VideoSubtitle{}, fmt.Errorf("create subtitle dir: %w", err)
@@ -83,17 +93,14 @@ func (s *SubtitleService) SaveUploadedSubtitle(
 		uploadPath = filepath.Join(dir, subtitleID.String()+".source."+plan.UploadedFormat)
 	}
 
-	src, err := fileHeader.Open()
-	if err != nil {
-		return models.VideoSubtitle{}, fmt.Errorf("open subtitle upload: %w", err)
-	}
-	defer src.Close()
-
 	dst, err := os.Create(uploadPath)
 	if err != nil {
 		return models.VideoSubtitle{}, fmt.Errorf("create subtitle file: %w", err)
 	}
-	if _, err := dst.ReadFrom(src); err != nil {
+	if n, err := dst.ReadFrom(io.LimitReader(src, size+1)); err != nil || n != size {
+		if err == nil {
+			err = io.ErrUnexpectedEOF
+		}
 		dst.Close()
 		_ = os.Remove(uploadPath)
 		return models.VideoSubtitle{}, fmt.Errorf("save subtitle file: %w", err)
@@ -121,17 +128,17 @@ func (s *SubtitleService) SaveUploadedSubtitle(
 		_ = os.Remove(targetPath)
 		return models.VideoSubtitle{}, fmt.Errorf("stat subtitle file: %w", err)
 	}
-	hasUploadedDefault, err := s.repo.HasUploadedSubtitleDefault(ctx, videoID)
-	if err != nil {
-		_ = os.Remove(targetPath)
-		return models.VideoSubtitle{}, err
+	if plan.StoredFormat == "sup" {
+		if e := validateSUPFile(targetPath); e != nil {
+			_ = os.Remove(targetPath)
+			return models.VideoSubtitle{}, e
+		}
 	}
-	shouldDefault := requestDefault || !hasUploadedDefault
-
-	meta, err := json.Marshal(map[string]any{
-		"original_filename": strings.TrimSpace(fileHeader.Filename),
-		"original_format":   plan.UploadedFormat,
-	})
+	metadata := map[string]any{"original_filename": strings.TrimSpace(name), "original_format": plan.UploadedFormat}
+	if binding != nil {
+		metadata["sidecar_key"] = binding.key
+	}
+	meta, err := json.Marshal(metadata)
 	if err != nil {
 		_ = os.Remove(targetPath)
 		return models.VideoSubtitle{}, fmt.Errorf("marshal subtitle metadata: %w", err)
@@ -147,20 +154,16 @@ func (s *SubtitleService) SaveUploadedSubtitle(
 		MIMEType:     plan.StoredMIMEType,
 		StoredPath:   targetPath,
 		FileSize:     info.Size(),
-		IsDefault:    shouldDefault,
+		IsDefault:    requestDefault,
 		SortOrder:    0,
 		Metadata:     meta,
 	}
-	if err := s.repo.CreateVideoSubtitle(ctx, subtitle); err != nil {
+	if binding == nil {
+		binding = &sidecarBinding{}
+	}
+	if err := s.repo.SaveExternalSubtitle(ctx, subtitle, binding.key, binding.video, binding.manual); err != nil {
 		_ = os.Remove(targetPath)
 		return models.VideoSubtitle{}, err
-	}
-	if shouldDefault {
-		if err := s.repo.SetVideoSubtitleDefault(ctx, subtitle.ID, true); err != nil {
-			_ = os.Remove(targetPath)
-			_ = s.repo.DeleteVideoSubtitle(ctx, subtitle.ID)
-			return models.VideoSubtitle{}, err
-		}
 	}
 	return s.repo.GetVideoSubtitle(ctx, subtitle.ID)
 }
@@ -219,12 +222,19 @@ func (s *SubtitleService) extractEmbeddedSubtitle(
 		if err := ffmpeg.ExtractSubtitleToWebVTT(ctx, inputPath, probe.Index, outputPath); err != nil {
 			return models.VideoSubtitle{}, false, err
 		}
-	} else if err := ffmpeg.ExtractSubtitleToAss(ctx, inputPath, probe.Index, outputPath); err != nil {
+	} else if err := ffmpeg.CopySubtitleStream(ctx, inputPath, probe.Index, outputPath); err != nil {
+		_ = os.Remove(outputPath)
 		return models.VideoSubtitle{}, false, err
 	} else if plan.StoredFormat == "ass" {
 		if err := sanitizeAssSubtitleFile(outputPath); err != nil {
 			_ = os.Remove(outputPath)
 			return models.VideoSubtitle{}, false, err
+		}
+	}
+	if plan.StoredFormat == "sup" {
+		if e := validateSUPFile(outputPath); e != nil {
+			os.Remove(outputPath)
+			return models.VideoSubtitle{}, false, e
 		}
 	}
 	info, err := os.Stat(outputPath)
@@ -281,6 +291,8 @@ func normalizeSubtitleLanguageCode(raw string) string {
 func subtitleUploadPlanForFilename(filename string) (subtitleUploadPlan, error) {
 	ext := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(filepath.Ext(filename))), ".")
 	switch ext {
+	case "sup":
+		return subtitleUploadPlan{UploadedFormat: "sup", StoredFormat: "sup", StoredMIMEType: "application/pgs"}, nil
 	case "srt":
 		return subtitleUploadPlan{UploadedFormat: "srt", StoredFormat: "srt", StoredMIMEType: "application/x-subrip"}, nil
 	case "vtt":
@@ -296,6 +308,8 @@ func subtitleUploadPlanForFilename(filename string) (subtitleUploadPlan, error) 
 
 func embeddedSubtitleOutputPlanForProbe(probe ffmpeg.SubtitleProbe) embeddedSubtitleOutputPlan {
 	switch strings.ToLower(strings.TrimSpace(probe.Codec)) {
+	case "hdmv_pgs_subtitle":
+		return embeddedSubtitleOutputPlan{Extension: "sup", StoredFormat: "sup", MIMEType: "application/pgs"}
 	case "ass", "ssa":
 		return embeddedSubtitleOutputPlan{
 			Extension:       "ass",

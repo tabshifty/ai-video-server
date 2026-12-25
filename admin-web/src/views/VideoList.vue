@@ -6,6 +6,7 @@ import { useRouter } from 'vue-router'
 import { storageMessage } from './compressionResult'
 import CompressionResult from '../components/CompressionResult.vue'
 import VideoPreviewCover from '../components/VideoPreviewCover.vue'
+import CloudSubtitles from '../components/CloudSubtitles.vue'
 import CloudPicker from '../components/CloudPicker.vue'
 import MagnetBatchDialog from '../components/MagnetBatchDialog.vue'
 import DriveMagnetDialog from '../components/DriveMagnetDialog.vue'
@@ -114,6 +115,7 @@ const loadingImageCollections = ref(false)
 const tagOptions = ref([])
 const loadingTags = ref(false)
 const subtitleItems = ref([])
+const subtitleScanNote = ref('')
 const subtitleLoading = ref(false)
 const subtitleUploadRef = ref(null)
 const subtitleUploadFileList = ref([])
@@ -1076,6 +1078,7 @@ async function refreshPlayURL(expectedToken = detailRequestToken.value) {
 }
 
 function resetSubtitleState() {
+  subtitleScanNote.value = ''
   subtitleItems.value = []
   subtitleForm.language_code = ''
   subtitleForm.label = ''
@@ -1572,6 +1575,7 @@ async function loadSubtitles(videoID = detail.value?.id, expectedToken = detailR
       return
     }
     subtitleItems.value = data.items || []
+    subtitleScanNote.value = data.scan_note || ''
   } finally {
     if (!isStaleDetailRequest(detailRequestToken.value, expectedToken)) {
       subtitleLoading.value = false
@@ -2422,6 +2426,7 @@ onBeforeUnmount(() => {
         <SectionCard dense>
           <el-form-item v-if="supportsSubtitleManage(detail.type)" label="字幕管理">
           <div class="subtitle-panel">
+            <CloudSubtitles v-if="detail.cloud_only" :key="detail.id" :video-id="detail.id" :scan-note="subtitleScanNote" @changed="loadSubtitles(detail.id)" />
             <div class="subtitle-panel__actions">
               <el-button
                 type="primary"
@@ -2433,6 +2438,7 @@ onBeforeUnmount(() => {
                 刷新字幕列表
               </el-button>
               <el-button
+                v-if="!detail.cloud_only"
                 plain
                 size="small"
                 :loading="subtitleLoading"

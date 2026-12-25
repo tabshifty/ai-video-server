@@ -28,6 +28,8 @@ func ReadTVDirectory(ctx context.Context, d TVDirectoryReader, j repository.TVSc
 	var folders []cloud.DriveFile
 	var files []repository.TVFile
 	var before []string
+	subs := map[string][]cloud.DriveFile{}
+	parents := map[string]string{}
 	for pass := 0; pass < 2; pass++ {
 		queue := []folder{{j.Directory, j.Name, 0}}
 		seen := map[string]bool{j.Directory: true}
@@ -61,7 +63,13 @@ func ReadTVDirectory(ctx context.Context, d TVDirectoryReader, j repository.TVSc
 					}
 					seen[f.ID] = true
 					stamp = append(stamp, fmt.Sprintf("%s/%s/%t/%d/%s/%q", dir.id, f.ID, f.Folder, f.Size, f.SHA, f.Name))
+					if pass == 0 && f.IsSubtitle() {
+						subs[dir.id] = append(subs[dir.id], f)
+					}
 					if f.Folder {
+						if pass == 0 && subtitleFolder(f.Name) {
+							parents[f.ID] = dir.id
+						}
 						if j.Root {
 							if pass == 0 {
 								folders = append(folders, f)
@@ -86,6 +94,22 @@ func ReadTVDirectory(ctx context.Context, d TVDirectoryReader, j repository.TVSc
 		} else if !slices.Equal(before, stamp) {
 			return nil, nil, errTVScan
 		}
+	}
+	direct := map[string][]cloud.DriveFile{}
+	for id, items := range subs {
+		direct[id] = append(direct[id], items...)
+		if parent, ok := parents[id]; ok {
+			direct[parent] = append(direct[parent], items...)
+		}
+	}
+	for i, item := range files {
+		files[i].SubtitleNames = []string{}
+		for _, sub := range direct[item.File.Parent] {
+			if SidecarMatch(item.File.Name, sub.Name) {
+				files[i].SubtitleNames = append(files[i].SubtitleNames, sub.Name)
+			}
+		}
+		slices.Sort(files[i].SubtitleNames)
 	}
 	return folders, files, nil
 }

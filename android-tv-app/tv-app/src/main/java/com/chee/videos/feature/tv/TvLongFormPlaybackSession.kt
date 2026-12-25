@@ -13,6 +13,7 @@ internal data class TvLongFormPlaybackCapabilities(
     val hasEpisodePicker: Boolean = false,
     val hasNextEpisode: Boolean = false,
     val hasQualities: Boolean = false,
+    val hasOriginal: Boolean = false,
 )
 
 internal enum class TvLongFormControlAction {
@@ -47,7 +48,7 @@ internal fun buildTvLongFormVisibleActions(
     add(TvLongFormControlAction.PlayPause)
     add(TvLongFormControlAction.Forward)
     if (capabilities.hasNextEpisode) add(TvLongFormControlAction.NextEpisode)
-    if (capabilities.subtitleTrackCount > 0) add(TvLongFormControlAction.Subtitles)
+    if (capabilities.subtitleTrackCount > 0 || capabilities.hasOriginal) add(TvLongFormControlAction.Subtitles)
     if (capabilities.hasQualities) add(TvLongFormControlAction.Quality)
     if (capabilities.audioTrackCount > 1) add(TvLongFormControlAction.AudioTracks)
     if (capabilities.hasEpisodePicker) add(TvLongFormControlAction.Episodes)

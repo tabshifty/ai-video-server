@@ -55,6 +55,7 @@ type TVDecision struct {
 	Ignored  bool `json:"ignored"`
 }
 type TVRow struct {
+	SubtitleNames []string `json:"subtitle_names"`
 	TVDecision
 	Name      string          `json:"name"`
 	Source    string          `json:"source"`
@@ -73,8 +74,9 @@ type TVFolder struct {
 	Parent                                *uuid.UUID
 }
 type TVFile struct {
-	File cloud.DriveFile
-	Path string
+	SubtitleNames []string
+	File          cloud.DriveFile
+	Path          string
 }
 type TVEdits struct {
 	Split    string       `json:"split"`
@@ -204,9 +206,13 @@ func insertTVFiles(ctx context.Context, tx pgx.Tx, b, g uuid.UUID, files []TVFil
 				m.Reason += fmt.Sprintf("，集号偏移 %+d", offset)
 			}
 		}
-		batch.Queue(`INSERT INTO tv_batch_rows(batch_id,group_id,account_id,file_id,parent,pick,sha,filename,folder,size,duration,seen_at,source,reason,season,number,selected,ignored)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
- ON CONFLICT(batch_id,account_id,file_id) DO NOTHING RETURNING id`, b, g, account, f.ID, f.Parent, f.Pick, cloudVideoSHA(f.SHA), f.Name, item.Path, f.Size, f.Duration, f.SeenAt, source, m.Reason, m.Season, m.Number, !m.Ignored && m.Number > 0, m.Ignored)
+		batch.Queue(`WITH refreshed AS (
+ UPDATE tv_batch_rows SET subtitle_names=$19::text[] WHERE batch_id=$1 AND account_id=$3 AND file_id=$4
+ AND $19::text[] IS NOT NULL AND subtitle_names IS DISTINCT FROM $19::text[]
+ )
+ INSERT INTO tv_batch_rows(batch_id,group_id,account_id,file_id,parent,pick,sha,filename,folder,size,duration,seen_at,source,reason,season,number,selected,ignored,subtitle_names)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,COALESCE($19::text[],'{}'))
+ ON CONFLICT(batch_id,account_id,file_id) DO NOTHING RETURNING id`, b, g, account, f.ID, f.Parent, f.Pick, cloudVideoSHA(f.SHA), f.Name, item.Path, f.Size, f.Duration, f.SeenAt, source, m.Reason, m.Season, m.Number, !m.Ignored && m.Number > 0, m.Ignored, item.SubtitleNames)
 	}
 	if batch.Len() == 0 {
 		return ids, nil
@@ -256,7 +262,7 @@ func (r *VideoRepository) TVBatch(ctx context.Context, u, id uuid.UUID) (b TVBat
 		if e != nil {
 			return e
 		}
-		rows, e = tx.Query(ctx, `SELECT r.id,r.group_id,r.season,r.number,r.title,r.selected,r.ignored,r.filename,r.source,r.folder,r.reason,r.published,r.failure,r.manual,
+		rows, e = tx.Query(ctx, `SELECT r.id,r.group_id,r.season,r.number,r.title,r.selected,r.ignored,r.filename,r.source,r.folder,r.reason,r.published,r.failure,r.manual,r.subtitle_names,
  r.account_id,r.file_id,r.parent,r.pick,r.sha,r.size,r.duration,r.seen_at,
  CASE WHEN v.id IS NOT NULL THEN '文件已关联到 '||v.title WHEN target.video_id IS NOT NULL THEN '该集已关联 '||target.file_name ELSE '' END,
  COALESCE(ep.title,'')
@@ -274,7 +280,7 @@ func (r *VideoRepository) TVBatch(ctx context.Context, u, id uuid.UUID) (b TVBat
 			var p TVRow
 			var title string
 			f := &p.File
-			err := row.Scan(&p.ID, &p.GroupID, &p.Season, &p.Number, &p.Title, &p.Selected, &p.Ignored, &p.Name, &p.Source, &p.Path, &p.Reason, &p.Published, &p.Failure, &p.Manual, &f.Account, &f.ID, &f.Parent, &f.Pick, &f.SHA, &f.Size, &f.Duration, &f.SeenAt, &p.Occupied, &title)
+			err := row.Scan(&p.ID, &p.GroupID, &p.Season, &p.Number, &p.Title, &p.Selected, &p.Ignored, &p.Name, &p.Source, &p.Path, &p.Reason, &p.Published, &p.Failure, &p.Manual, &p.SubtitleNames, &f.Account, &f.ID, &f.Parent, &f.Pick, &f.SHA, &f.Size, &f.Duration, &f.SeenAt, &p.Occupied, &title)
 			f.Name = p.Name
 			if p.Title == "" {
 				p.Title = title

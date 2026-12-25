@@ -6,15 +6,21 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
+	"video-server/internal/cloud"
 	"video-server/internal/models"
 	"video-server/internal/utils"
 )
 
 func (r *VideoRepository) CreateVideoSubtitle(ctx context.Context, subtitle models.VideoSubtitle) error {
-	_, err := r.pool.Exec(ctx, `
+	return insertSubtitle(ctx, r.pool, subtitle)
+}
+func insertSubtitle(ctx context.Context, db execer, subtitle models.VideoSubtitle) error {
+	_, err := db.Exec(ctx, `
 INSERT INTO video_subtitles (
   id, video_id, source_type, status, language_code, label, format, mime_type, stored_path, file_size, is_default, sort_order, metadata
 )
@@ -149,7 +155,8 @@ WHERE id = $1
 }
 
 func (r *VideoRepository) DeleteVideoSubtitle(ctx context.Context, subtitleID uuid.UUID) error {
-	_, err := r.pool.Exec(ctx, `DELETE FROM video_subtitles WHERE id = $1`, subtitleID)
+	_, err := r.pool.Exec(ctx, `WITH removed AS (DELETE FROM video_subtitles WHERE id = $1 RETURNING video_id,metadata)
+ INSERT INTO video_subtitle_exclusions SELECT video_id,metadata->>'sidecar_key' FROM removed WHERE metadata ? 'sidecar_key' ON CONFLICT DO NOTHING`, subtitleID)
 	if err != nil {
 		return fmt.Errorf("delete video subtitle: %w", err)
 	}
@@ -310,4 +317,70 @@ func sortVideoSubtitles(items []models.VideoSubtitle) {
 		}
 		return items[i].CreatedAt.Before(items[j].CreatedAt)
 	})
+}
+
+func (r *VideoRepository) SkipSidecar(ctx context.Context, id uuid.UUID, key string, manual bool) (bool, error) {
+	var skip bool
+	err := r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM video_subtitles WHERE video_id=$1 AND status='ready' AND metadata->>'sidecar_key'=$2)
+ OR (NOT $3 AND EXISTS(SELECT FROM video_subtitle_exclusions WHERE video_id=$1 AND source_key=$2))`, id, key, manual).Scan(&skip)
+	return skip, err
+}
+
+func (r *VideoRepository) SaveExternalSubtitle(ctx context.Context, sub models.VideoSubtitle, key string, video cloud.DriveFile, manual bool) error {
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		id := sub.VideoID
+		var locked uuid.UUID
+		if err := tx.QueryRow(ctx, "SELECT id FROM videos WHERE id=$1 FOR UPDATE", id).Scan(&locked); err != nil {
+			return err
+		}
+		if key != "" {
+			if _, err := tx.Exec(ctx, "DELETE FROM video_subtitle_exclusions WHERE video_id=$1 AND source_key=$2 AND $3", id, key, manual); err != nil {
+				return err
+			}
+			var valid bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM video_cloud_sources WHERE video_id=$1 AND account_id=$2 AND file_id=$3 AND pick_code=$4 AND NOT localized)
+ AND NOT EXISTS(SELECT FROM video_subtitle_exclusions WHERE video_id=$1 AND source_key=$5)`, id, video.Account, video.ID, video.Pick, key).Scan(&valid); err != nil {
+				return err
+			}
+			if !valid {
+				return fmt.Errorf("视频来源或字幕选择已变化")
+			}
+		}
+		if sub.IsDefault {
+			if _, err := tx.Exec(ctx, "UPDATE video_subtitles SET is_default=false,updated_at=now() WHERE video_id=$1 AND source_type='uploaded' AND is_default", id); err != nil {
+				return err
+			}
+		} else if err := tx.QueryRow(ctx, "SELECT NOT EXISTS(SELECT FROM video_subtitles WHERE video_id=$1 AND source_type='uploaded' AND status='ready')", id).Scan(&sub.IsDefault); err != nil {
+			return err
+		}
+		return insertSubtitle(ctx, tx, sub)
+	})
+}
+
+func (r *VideoRepository) ClaimSubtitleScan(ctx context.Context) (uuid.UUID, time.Time, error) {
+	var id uuid.UUID
+	var lease time.Time
+	err := r.pool.QueryRow(ctx, `UPDATE video_cloud_sources SET subtitle_due=now()+interval '5 minutes'
+ WHERE video_id=(SELECT c.video_id FROM video_cloud_sources c JOIN videos v ON v.id=c.video_id
+ WHERE c.subtitle_due<=now() AND NOT c.localized AND v.status='ready' AND v.type IN ('episode','movie')
+ ORDER BY c.subtitle_due LIMIT 1 FOR UPDATE OF c SKIP LOCKED)
+ RETURNING video_id,subtitle_due`).Scan(&id, &lease)
+	return id, lease, err
+}
+
+func (r *VideoRepository) FinishSubtitleScan(ctx context.Context, id uuid.UUID, lease time.Time, note string) error {
+	_, err := r.pool.Exec(ctx, "UPDATE video_cloud_sources SET subtitle_due=NULL,subtitle_note=$3 WHERE video_id=$1 AND subtitle_due=$2", id, lease, note)
+	return err
+}
+
+func (r *VideoRepository) SubtitleScanNote(ctx context.Context, id uuid.UUID) (string, error) {
+	var note string
+	err := r.pool.QueryRow(ctx, `SELECT COALESCE((SELECT CASE WHEN subtitle_due IS NOT NULL THEN '字幕自动匹配中，稍后刷新查看' ELSE subtitle_note END
+ FROM video_cloud_sources WHERE video_id=$1 AND NOT localized),'')`, id).Scan(&note)
+	return note, err
+}
+
+func (r *VideoRepository) ClearSubtitleScanNote(ctx context.Context, id uuid.UUID, file cloud.DriveFile) error {
+	_, err := r.pool.Exec(ctx, "UPDATE video_cloud_sources SET subtitle_note='' WHERE video_id=$1 AND account_id=$2 AND file_id=$3 AND subtitle_note<>''", id, file.Account, file.ID)
+	return err
 }

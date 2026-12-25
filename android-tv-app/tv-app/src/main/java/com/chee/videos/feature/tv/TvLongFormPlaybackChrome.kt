@@ -137,6 +137,7 @@ internal fun TvLongFormPlaybackChrome(
     positionMs: Long,
     durationMs: Long,
     tvSeekStepSeconds: Int,
+    subtitleSettings: TvSubtitleSettings,
     subtitleTracks: List<SubtitleTrackDto>,
     selectedSubtitleTrackId: String?,
     subtitlePreferenceMode: TvSubtitlePreferenceMode,
@@ -181,11 +182,13 @@ internal fun TvLongFormPlaybackChrome(
     var centerFeedbackJob by remember { mutableStateOf<Job?>(null) }
 
     val hasQualities = cloud?.choices?.isNotEmpty() == true
-    val capabilities = remember(hasQualities, subtitleTracks.size, audioTracks.size, seasons, onPlayNextEpisode, onOpenEpisodes) {
+    val hasOriginal = cloud?.choices?.any { it.id == "original" } == true
+    val capabilities = remember(hasQualities, hasOriginal, subtitleTracks.size, audioTracks.size, seasons, onPlayNextEpisode, onOpenEpisodes) {
         TvLongFormPlaybackCapabilities(
             subtitleTrackCount = subtitleTracks.size,
             audioTrackCount = audioTracks.size,
             hasQualities = hasQualities,
+            hasOriginal = hasOriginal,
             hasEpisodePicker = onOpenEpisodes != null || seasons.any { it.episodes.isNotEmpty() },
             hasNextEpisode = onPlayNextEpisode != null,
         )
@@ -512,6 +515,7 @@ internal fun TvLongFormPlaybackChrome(
                 closePanel()
             },
             mode = mode,
+            subtitleSettings = subtitleSettings,
             subtitleTracks = subtitleTracks,
             selectedSubtitleTrackId = selectedSubtitleTrackId,
             subtitlePreferenceMode = subtitlePreferenceMode,
@@ -804,6 +808,7 @@ private fun TvLongFormRightPanel(
     cloud: CloudPlayback?,
     onSelectQuality: (String) -> Unit,
     mode: TvLongFormInteractionMode,
+    subtitleSettings: TvSubtitleSettings,
     subtitleTracks: List<SubtitleTrackDto>,
     selectedSubtitleTrackId: String?,
     subtitlePreferenceMode: TvSubtitlePreferenceMode,
@@ -845,6 +850,9 @@ private fun TvLongFormRightPanel(
             ) {
                 when (mode) {
                     TvLongFormInteractionMode.SubtitlePanel -> TvLongFormSubtitlePanel(
+                        settings = subtitleSettings,
+                        offerOriginal = cloud != null && cloud.selectedId != "original" && cloud.choices.any { it.id == "original" },
+                        onOriginal = { onSelectQuality("original") },
                         tracks = subtitleTracks,
                         selectedTrackId = selectedSubtitleTrackId,
                         preferenceMode = subtitlePreferenceMode,
@@ -885,13 +893,20 @@ private fun TvLongFormRightPanel(
 
 @Composable
 private fun TvLongFormSubtitlePanel(
+    offerOriginal: Boolean,
+    onOriginal: () -> Unit,
+    settings: TvSubtitleSettings,
     tracks: List<SubtitleTrackDto>,
     selectedTrackId: String?,
     preferenceMode: TvSubtitlePreferenceMode,
     onSelect: (TvSubtitlePreferenceMode, String?) -> Unit,
 ) {
     Text("字幕", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-    val options = remember(tracks, selectedTrackId, preferenceMode) {
+    if (!offerOriginal && tracks.isEmpty()) {
+        Text("当前播放源未识别到可用的字幕轨道", color = Color.LightGray)
+        return
+    }
+    val options = remember(tracks, offerOriginal, selectedTrackId, preferenceMode, settings.size, settings.lift, settings.delayMs) {
         listOf<TvChromePanelOption>(
             TvChromePanelOption(
                 TvLongFormSubtitleAutoOptionId,
@@ -905,19 +920,37 @@ private fun TvLongFormSubtitlePanel(
                 "",
                 preferenceMode == TvSubtitlePreferenceMode.OFF,
             ),
+        ) + listOfNotNull(
+            if (offerOriginal) TvChromePanelOption("original", "切至原画查看内嵌字幕", "切换后重新打开字幕菜单选轨", false) else null,
         ) + tracks.map {
             TvChromePanelOption(
                 it.id,
                 subtitleTrackDisplayLabel(it),
-                "",
+                if (it.url.isBlank()) "当前播放源" else it.format.uppercase(),
                 preferenceMode == TvSubtitlePreferenceMode.SPECIFIC && it.id == selectedTrackId,
             )
-        }
+        } + listOf(
+            TvChromePanelOption("size+", "放大文字", "${settings.size}%", false),
+            TvChromePanelOption("size-", "缩小文字", "${settings.size}%", false),
+            TvChromePanelOption("lift+", "字幕上移", "${settings.lift}%", false),
+            TvChromePanelOption("lift-", "字幕下移", "${settings.lift}%", false),
+            TvChromePanelOption("delay-", "提前 0.25 秒", "本集偏移 ${settings.delayMs} 毫秒", false),
+            TvChromePanelOption("delay+", "延后 0.25 秒", "本集偏移 ${settings.delayMs} 毫秒", false),
+            TvChromePanelOption("reset", "还原字幕设置", "", false),
+        )
     }
     TvLongFormOptionList(
         options = options,
         onSelect = { option ->
             when (option.id) {
+                "original" -> onOriginal()
+                "size+" -> settings.adjust(scale = 10)
+                "size-" -> settings.adjust(scale = -10)
+                "lift+" -> settings.adjust(move = 2)
+                "lift-" -> settings.adjust(move = -2)
+                "delay-" -> settings.adjust(delay = -250)
+                "delay+" -> settings.adjust(delay = 250)
+                "reset" -> settings.adjust(100 - settings.size, -settings.lift, -settings.delayMs)
                 TvLongFormSubtitleAutoOptionId -> onSelect(TvSubtitlePreferenceMode.AUTO, null)
                 TvLongFormSubtitleOffOptionId -> onSelect(TvSubtitlePreferenceMode.OFF, null)
                 else -> onSelect(TvSubtitlePreferenceMode.SPECIFIC, option.id)
@@ -951,7 +984,7 @@ private fun TvLongFormOptionList(
     val selectedIndex = options.indexOfFirst { it.selected }.coerceAtLeast(0)
     val initialFocusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = selectedIndex)
-    LaunchedEffect(options) {
+    LaunchedEffect(options.map { it.id }, selectedIndex) {
         delay(32L)
         initialFocusRequester.tryRequestFocus()
     }

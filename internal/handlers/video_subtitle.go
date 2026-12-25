@@ -42,7 +42,7 @@ func (a *API) VideoSubtitleFile(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"msg": "query subtitle failed"})
 		return
 	}
-	if subtitle.VideoID != videoID || strings.TrimSpace(subtitle.StoredPath) == "" {
+	if subtitle.Status != "ready" || subtitle.VideoID != videoID || strings.TrimSpace(subtitle.StoredPath) == "" {
 		c.JSON(http.StatusNotFound, gin.H{"msg": "subtitle not found"})
 		return
 	}

@@ -161,6 +161,9 @@ func (r *VideoRepository) RepairEpisode(ctx context.Context, id, episode uuid.UU
 				if _, err = tx.Exec(ctx, `INSERT INTO tv_episode_exclusions(series_id,account_id,file_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, id, account, old); err != nil {
 					return err
 				}
+				if _, err = tx.Exec(ctx, "UPDATE video_subtitles SET status='failed',is_default=false WHERE video_id=$1 AND metadata ? 'sidecar_key'", video); err != nil {
+					return err
+				}
 				if _, err = tx.Exec(ctx, "DELETE FROM video_cloud_sources WHERE video_id=$1", video); err != nil {
 					return err
 				}

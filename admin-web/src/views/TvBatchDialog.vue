@@ -318,6 +318,7 @@ function apply(){
               <el-checkbox :model-value="r.selected&&!r.ignored" :disabled="r.published||r.ignored" :aria-label="'选择 '+r.name" @change="selected=>patch(r,{selected})" />
               <div class="filename">
                 <strong>{{ r.name }}</strong>
+                <small v-if="r.subtitle_names?.length">候选字幕 · {{ r.subtitle_names.join('、') }}</small>
                 <small>{{ sources[r.source] }} · {{ r.path || '单文件' }} · {{ r.manual?'人工调整':r.reason }}</small>
               </div>
               <div class="result">

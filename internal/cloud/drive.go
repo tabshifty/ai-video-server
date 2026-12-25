@@ -415,18 +415,21 @@ func (d *Drive) InspectVideo(ctx context.Context, f *DriveFile) error {
 
 func checkDriveFile(ctx context.Context, s *Session, f *DriveFile) error {
 	var attrs struct {
-		OK            bool
-		ID, Pick, SHA string
-		Hidden        bool
+		OK                    bool
+		ID, Pick, SHA, Parent string
+		Hidden                bool
 	}
 	expr := fmt.Sprintf(`(async()=>{
  const r=await fetch(%s,{credentials:'include',cache:'no-store',signal:AbortSignal.timeout(8000)})
  const j=await r.json(), v=j.data||j
- return {ok:r.ok&&[1,'1',true].includes(j.state),id:String(v.file_id||v.fid||''),pick:String(v.pick_code||v.pc||''),sha:String(v.sha1||v.sha||''),hidden:[v.hidden,v.is_hidden,v.is_private].some(n=>Number(n)===1)}
+ return {ok:r.ok&&[1,'1',true].includes(j.state),id:String(v.file_id||v.fid||''),parent:((id)=>typeof id==='number'&&!`+safeDriveInteger+`(id)?'':String(id))(v.parent_id??v.pid??v.cid??""),pick:String(v.pick_code||v.pc||''),sha:String(v.sha1||v.sha||''),hidden:[v.hidden,v.is_hidden,v.is_private].some(n=>Number(n)===1)}
  })()`, jsString("https://webapi.115.com/category/get?aid=1&cid="+url.QueryEscape(f.ID)))
 	err := s.Evaluate(ctx, expr, &attrs)
 	if err != nil || !attrs.OK || attrs.Hidden || attrs.ID == "" && attrs.Pick == "" || attrs.ID != "" && attrs.ID != f.ID || attrs.Pick != "" && attrs.Pick != f.Pick {
 		return errors.New("115 文件校验失败，请重新选取或检查登录状态")
+	}
+	if f.Parent == "" && digits.MatchString(attrs.Parent) && attrs.Parent != f.ID {
+		f.Parent = attrs.Parent
 	}
 	return f.verifySHA(attrs.SHA)
 }

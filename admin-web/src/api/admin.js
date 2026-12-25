@@ -316,3 +316,6 @@ export const createDramaImport = (taskId, payload) =>
 export const getDramaImportByTask = (taskId) => request.get(`/admin/cloud-downloads/${taskId}/drama-import`)
 export const getDramaImportBatch = (batchId) => request.get(`/admin/drama-imports/${batchId}`)
 export const previewDramaImport = (taskId) => request.get(`/admin/cloud-downloads/${taskId}/drama-import/preview`)
+
+export const cloudSubtitle = (id, action, options = {}) =>
+  request.post(`/admin/videos/${id}/subtitles/cloud`, { action, ...options }, { timeout: 190000 })

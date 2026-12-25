@@ -238,7 +238,7 @@ func saveEpisode(ctx context.Context, tx pgx.Tx, owner, id uuid.UUID, in Episode
 	if err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO video_cloud_sources(video_id,account_id,file_id,pick_code,file_name,file_size,sha1) VALUES($1,$2,$3,$4,$5,$6,$7)`, vid, f.Account, f.ID, f.Pick, f.Name, f.Size, sha); err != nil {
+	if _, err = tx.Exec(ctx, `INSERT INTO video_cloud_sources(video_id,account_id,file_id,pick_code,file_name,file_size,sha1,subtitle_parent,subtitle_due) VALUES($1,$2,$3,$4,$5,$6,$7,$8,now())`, vid, f.Account, f.ID, f.Pick, f.Name, f.Size, sha, f.Parent); err != nil {
 		return err
 	}
 	if _, err = tx.Exec(ctx, `UPDATE tv_episodes SET video_id=$2,revision=revision+1,invalid=false,manual=true,

@@ -7,10 +7,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/SheltonZhu/115driver/pkg/crypto/m115"
+	"github.com/google/uuid"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -36,6 +38,10 @@ func (d *Drive) Original(ctx context.Context, f DriveFile) (*OriginalSource, err
 	if !f.Valid() {
 		return nil, errMedia
 	}
+	return d.originalFile(ctx, f)
+}
+
+func (d *Drive) originalFile(ctx context.Context, f DriveFile) (*OriginalSource, error) {
 	key := driveKey(f)
 	var src *OriginalSource
 	err := d.session(ctx, f.Account, func(s *Session, _ string) error {
@@ -228,4 +234,36 @@ func (src *OriginalSource) Open(ctx context.Context, start, end int64) (io.ReadC
 		return nil, mediaFailure("原文件响应范围或长度不匹配")
 	}
 	return res.Body, nil
+}
+
+func (f DriveFile) IsSubtitle() bool {
+	if !f.regular() || f.Size <= 0 {
+		return false
+	}
+	switch strings.ToLower(filepath.Ext(f.Name)) {
+	case ".sup":
+		return f.Size <= 128<<20
+	case ".srt", ".ass", ".ssa", ".vtt":
+		return f.Size <= 8<<20
+	}
+	return false
+}
+
+func (d *Drive) SelectedSubtitle(owner uuid.UUID, key string) (DriveFile, bool) {
+	f, ok := d.selection(owner, key)
+	return f, ok && f.IsSubtitle()
+}
+
+func (d *Drive) OpenSubtitle(ctx context.Context, f DriveFile) (io.ReadCloser, error) {
+	if !f.IsSubtitle() {
+		return nil, errMedia
+	}
+	if err := d.InspectVideo(ctx, &f); err != nil {
+		return nil, err
+	}
+	src, err := d.originalFile(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	return src.Open(ctx, 0, f.Size-1)
 }

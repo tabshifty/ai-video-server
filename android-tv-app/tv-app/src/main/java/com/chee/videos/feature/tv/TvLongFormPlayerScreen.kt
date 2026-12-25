@@ -1,6 +1,7 @@
 package com.chee.videos.feature.tv
 
 import android.app.Activity
+import com.chee.videos.core.model.SubtitleTrackDto
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -162,6 +163,10 @@ private fun LongFormContent(
     var resumedFromHistoryVideoId by remember(detail.id, uiState.accessToken) { mutableStateOf("") }
     var resumePromptLastPositionMs by remember(detail.id, uiState.accessToken) { mutableStateOf(0L) }
     var resumePromptDismissed by remember(detail.id, uiState.accessToken) { mutableStateOf(false) }
+    val subtitleSettings = remember(detail.id) { TvSubtitleSettings(context) }
+    var embedded by remember(detail.id) { mutableStateOf(emptyList<SubtitleTrackDto>()) }
+    val subtitleChoices = detail.subtitleTracks.filter { it.available && it.url.isNotBlank() } + embedded
+    var manualSubtitleId by remember(detail.id) { mutableStateOf<String?>(null) }
     var selectedSubtitleTrackId by rememberSaveable(detail.id) { mutableStateOf<String?>(null) }
     var subtitlePreferenceMode by rememberSaveable(detail.id) { mutableStateOf(TvSubtitlePreferenceMode.AUTO) }
     var storedSubtitlePreference by remember(detail.id) { mutableStateOf<TvTrackPreference?>(null) }
@@ -269,9 +274,14 @@ private fun LongFormContent(
         storedAudioPreference = viewModel.readTvAudioPreference()
     }
 
-    LaunchedEffect(detail.id, detail.subtitleTracks, storedSubtitlePreference) {
+    LaunchedEffect(detail.id, subtitleChoices, storedSubtitlePreference) {
+        if (manualSubtitleId != null && subtitleChoices.any { it.id == manualSubtitleId }) {
+            selectedSubtitleTrackId = manualSubtitleId
+            subtitlePreferenceMode = TvSubtitlePreferenceMode.SPECIFIC
+            return@LaunchedEffect
+        }
         val selection = resolveTvSubtitleSelection(
-            tracks = detail.subtitleTracks,
+            tracks = subtitleChoices,
             preference = storedSubtitlePreference,
         )
         subtitlePreferenceMode = selection.mode
@@ -453,7 +463,9 @@ private fun LongFormContent(
                 seekPositionMs = media3SeekPositionMs,
                 seekRequestKey = media3SeekRequestKey,
                 outputSurface = playbackRoute.outputSurface,
-                subtitleConfigurations = media3SubtitleConfigurations,
+                allSubtitles = media3SubtitleConfigurations,
+                subtitleSettings = subtitleSettings,
+                onEmbeddedTracksChanged = { embedded = it },
                 selectedSubtitleTrackId = selectedSubtitleTrackId?.takeIf { it.isNotBlank() },
                 subtitlePreferenceMode = subtitlePreferenceMode,
                 selectedAudioTrackId = selectedAudioTrackId,
@@ -566,7 +578,8 @@ private fun LongFormContent(
                 positionMs = screenPositionMs,
                 durationMs = screenDurationMs,
                 tvSeekStepSeconds = uiState.tvSeekStepSeconds,
-                subtitleTracks = detail.subtitleTracks.filter { it.available && it.url.isNotBlank() && !it.isEmbedded },
+                subtitleTracks = subtitleChoices,
+                subtitleSettings = subtitleSettings,
                 selectedSubtitleTrackId = selectedSubtitleTrackId?.takeIf { it.isNotBlank() },
                 subtitlePreferenceMode = subtitlePreferenceMode,
                 audioTracks = media3AudioTracks,
@@ -585,11 +598,12 @@ private fun LongFormContent(
                     media3SeekRequestKey += 1
                 },
                 onSelectSubtitleTrack = { mode, trackId ->
+                    manualSubtitleId = trackId
                     subtitlePreferenceMode = mode
                     selectedSubtitleTrackId = trackId
                     val preference = buildTvSubtitlePreference(
                         mode = mode,
-                        track = detail.subtitleTracks.firstOrNull { it.id == trackId },
+                        track = subtitleChoices.firstOrNull { it.id == trackId },
                     )
                     storedSubtitlePreference = preference
                     viewModel.saveTvSubtitlePreference(preference)

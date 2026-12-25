@@ -62,7 +62,14 @@ func TestTVWatchAndRoot(t *testing.T) {
 	for range 2 {
 		j := next()
 		if j.Group == g.ID {
-			must(r.FinishTVScan(ctx, j, nil, []TVFile{file(9), file(10)}, inspect))
+			updated := file(9)
+			updated.SubtitleNames = []string{"09.chs.sup"}
+			must(r.FinishTVScan(ctx, j, nil, []TVFile{updated, file(10)}, inspect))
+			var names []string
+			must(pool.QueryRow(ctx, "SELECT subtitle_names FROM tv_batch_rows WHERE batch_id=$1 AND file_id='109' AND published", b).Scan(&names))
+			if len(names) != 1 || names[0] != "09.chs.sup" {
+				t.Fatal("追更未刷新已发布集的候选字幕")
+			}
 		} else {
 			must(r.FinishTVScan(ctx, j, nil, []TVFile{file(1)}, inspect))
 		}

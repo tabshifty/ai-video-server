@@ -19,7 +19,7 @@ internal fun buildTvMedia3SubtitleConfigurations(
     baseUrl: String,
 ): List<MediaItem.SubtitleConfiguration> =
     tracks
-        .filter { it.available && it.url.isNotBlank() && !it.isEmbedded }
+        .filter { it.available && it.url.isNotBlank() }
         .mapNotNull { track ->
             val uri = resolvePlaybackAssetUrlForMedia3Track(baseUrl, track.url)
             if (uri.isBlank()) {
@@ -52,6 +52,7 @@ internal fun resolveTvMedia3SubtitleMimeType(mimeType: String, format: String): 
         }
     }
     return when (format.trim().lowercase(Locale.ROOT)) {
+        "sup", "pgs" -> MimeTypes.APPLICATION_PGS
         "srt", "subrip" -> MimeTypes.APPLICATION_SUBRIP
         "vtt", "webvtt" -> MimeTypes.TEXT_VTT
         "ass", "ssa" -> MimeTypes.TEXT_SSA
@@ -214,3 +215,21 @@ private fun audioCodecLabelForMedia3(sampleMimeType: String?): String {
         else -> ""
     }
 }
+
+internal fun buildTvEmbeddedTracks(tracks: Tracks, external: List<MediaItem.SubtitleConfiguration>): List<SubtitleTrackDto> =
+    tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }.flatMapIndexed { groupIndex, group ->
+        (0 until group.length).mapNotNull { i ->
+            val format = group.getTrackFormat(i)
+            if (!group.isTrackSupported(i) || external.any { it.id == format.id }) return@mapNotNull null
+            val language = format.language.orEmpty()
+            val label = format.label?.takeIf { it.isNotBlank() } ?: language.ifBlank { "未标注" }
+            val mime = format.sampleMimeType.orEmpty()
+            SubtitleTrackDto(
+                id = buildTvMedia3TrackId("text", groupIndex, i, format),
+                sourceType = "embedded", isEmbedded = true, available = true,
+                label = "内嵌 ${groupIndex + 1} · $label" + if (mime == MimeTypes.APPLICATION_PGS) " · PGS" else "",
+                mimeType = mime, languageCode = language,
+                isDefault = format.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0,
+            )
+        }
+    }

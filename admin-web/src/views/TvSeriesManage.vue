@@ -4,11 +4,12 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { MoreFilled, Plus, Refresh, Search, VideoCamera, FolderOpened } from '@element-plus/icons-vue'
 import Layout from '../components/Layout.vue'
 import SectionCard from '../components/base/SectionCard.vue'
+import CloudSubtitles from '../components/CloudSubtitles.vue'
 import CloudPicker from '../components/CloudPicker.vue'
 import CloudPlayer from '../components/CloudPlayer.vue'
 import TvBatchDialog from './TvBatchDialog.vue'
 import TvMetadataDialog from './TvMetadataDialog.vue'
-import { createAdminTvSeries, getAdminTvSeries, listAdminTvSeries, saveAdminTvEpisode } from '../api/admin'
+import { cloudSubtitle, createAdminTvSeries, getAdminTvSeries, listAdminTvSeries, saveAdminTvEpisode } from '../api/admin'
 import { editTvEpisode, editTvSeries, editTvSeasonEnd, deleteTvSeries } from '../api/tvMetadata'
 import { matchesSeries, episodeRequest, episodeStatus } from './tvMetadata.helpers'
 
@@ -25,6 +26,29 @@ type Episode = {
 type Season = { season:number, title:string, episode_count:number, completed:boolean }
 type Choice = { token:string, name:string }
 
+const subtitleEpisode = ref<Episode>()
+const scanProgress = ref('')
+async function scanSeason() {
+  const targets = rows.value.filter(e => e.playable && e.video_id)
+  if (!targets.length || scanProgress.value) return
+  const failed:number[] = []
+  let matched = 0
+  try {
+    for (const [i, e] of targets.entries()) {
+      scanProgress.value = '扫描字幕 ' + (i + 1) + '/' + targets.length
+      try {
+        const data = await cloudSubtitle(e.video_id, 'scan')
+        matched += data.matched
+      } catch {
+        failed.push(e.number)
+      }
+    }
+    if (failed.length) ElMessage.warning('以下集数未完成扫描，请单独重试 ' + failed.join('、'))
+    else ElMessage.success('已扫描 ' + targets.length + ' 集，匹配到 ' + matched + ' 条字幕，重复或已移除的字幕已跳过')
+  } finally {
+    scanProgress.value = ''
+  }
+}
 const shows = shallowRef<Summary[]>([])
 const detail = shallowRef<Info & { episodes:Episode[], seasons:Season[] }>()
 const search = ref('')
@@ -226,6 +250,7 @@ onMounted(() => load())
             <el-radio-group v-model="season" class="seasons">
               <el-radio-button v-for="s in seasons" :key="s" :value="s">第 {{ s }} 季</el-radio-button>
             </el-radio-group>
+            <el-button v-if="rows.some(e => e.playable)" link type="primary" :loading="!!scanProgress" @click="scanSeason">{{ scanProgress || '整季匹配字幕' }}</el-button>
             <el-button v-if="selectedSeason" link type="primary" :disabled="saving" @click="toggleEnd">{{ selectedSeason.completed ? '撤销季终' : '确认季终' }}</el-button>
           </div>
           <small v-if="selectedSeason">{{ selectedSeason.title || '第 ' + season + ' 季' }} · {{ selectedSeason.episode_count ? '预计 ' + selectedSeason.episode_count + ' 集' : '总集数待定' }} · {{ selectedSeason.completed ? '已季终' : '未确认季终' }}</small>
@@ -237,6 +262,7 @@ onMounted(() => load())
               <small>{{ row.file ? '115 · ' + row.file : '尚未关联文件' }}</small>
             </span>
             <el-tag :type="row.invalid ? 'danger' : row.playable ? 'success' : row.missing ? 'warning' : 'info'">{{ episodeStatus(row) }}</el-tag>
+            <el-button v-if="row.playable" link type="primary" @click="subtitleEpisode = row">字幕</el-button>
             <el-button v-if="row.playable" link type="primary" @click="preview = '/videos/' + row.video_id + '/cloud/index.m3u8'">试播</el-button>
             <el-button v-else-if="!row.file" link type="primary" @click="add(row)">补集</el-button>
             <el-button v-else link type="primary" @click="add(row, 'replace')">换绑</el-button>
@@ -295,6 +321,10 @@ onMounted(() => load())
         <el-button v-if="action === 'add' && !file" :loading="saving" @click="saveEpisode(true)">保留空位</el-button>
         <el-button type="primary" :disabled="action !== 'edit' && !file" :loading="saving" @click="saveEpisode()">{{ action === 'edit' ? '保存分集' : action === 'replace' ? '确认换绑' : '确认关联' }}</el-button>
       </template>
+    </el-dialog>
+    <el-dialog :model-value="!!subtitleEpisode" append-to-body destroy-on-close width="min(700px,94vw)"
+      :title="'第 ' + subtitleEpisode?.season + ' 季第 ' + subtitleEpisode?.number + ' 集 · 字幕管理'" @close="subtitleEpisode = undefined">
+      <CloudSubtitles v-if="subtitleEpisode?.video_id" :key="subtitleEpisode.video_id" :video-id="subtitleEpisode.video_id" manage />
     </el-dialog>
     <TvBatchDialog ref="batch" @changed="load()" />
     <TvMetadataDialog ref="metadata" @changed="load" />

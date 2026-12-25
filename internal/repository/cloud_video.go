@@ -95,7 +95,7 @@ WHERE f.file_id<>''`, accounts, ids, hashes)
 
 func (r *VideoRepository) CloudSource(ctx context.Context, id uuid.UUID) (cloud.DriveFile, error) {
 	var f cloud.DriveFile
-	err := r.pool.QueryRow(ctx, `SELECT account_id,file_id,pick_code,file_name,file_size,sha1 FROM video_cloud_sources s JOIN videos v ON v.id=s.video_id WHERE video_id=$1 AND NOT localized AND v.status='ready' AND v.type IN ('movie','av','episode')`, id).Scan(&f.Account, &f.ID, &f.Pick, &f.Name, &f.Size, &f.SHA)
+	err := r.pool.QueryRow(ctx, `SELECT account_id,file_id,pick_code,file_name,file_size,sha1,subtitle_parent FROM video_cloud_sources s JOIN videos v ON v.id=s.video_id WHERE video_id=$1 AND NOT localized AND v.status='ready' AND v.type IN ('movie','av','episode')`, id).Scan(&f.Account, &f.ID, &f.Pick, &f.Name, &f.Size, &f.SHA, &f.Parent)
 	return f, err
 }
 
@@ -174,7 +174,7 @@ func (r *VideoRepository) publishCloudVideo(ctx context.Context, owner *uuid.UUI
 				return uuid.Nil, false, err
 			}
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO video_cloud_sources(video_id,account_id,file_id,pick_code,file_name,file_size,sha1) VALUES($1,$2,$3,$4,$5,$6,$7)`, id, f.Account, f.ID, f.Pick, f.Name, f.Size, sha)
+		_, err = tx.Exec(ctx, `INSERT INTO video_cloud_sources(video_id,account_id,file_id,pick_code,file_name,file_size,sha1,subtitle_parent,subtitle_due) VALUES($1,$2,$3,$4,$5,$6,$7,$8,CASE WHEN $9 THEN now() END)`, id, f.Account, f.ID, f.Pick, f.Name, f.Size, sha, f.Parent, in.Type == "movie")
 		if err != nil {
 			return uuid.Nil, false, err
 		}

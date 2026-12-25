@@ -321,6 +321,7 @@ func (a *API) Register(r *gin.Engine) {
 			admin.POST("/videos/:id/pending-delete/keep", a.AdminKeepPendingDeleteShortVideo)
 			admin.GET("/videos/:id", a.AdminVideoDetail)
 			admin.GET("/videos/:id/subtitles", a.AdminVideoSubtitles)
+			admin.POST("/videos/:id/subtitles/cloud", a.AdminCloudSubtitles)
 			admin.POST("/videos/:id/subtitles/upload", a.AdminUploadVideoSubtitle)
 			admin.POST("/videos/:id/subtitles/scan", a.AdminRescanVideoSubtitles)
 			admin.PUT("/videos/:id/subtitles/:subtitle_id", a.AdminUpdateVideoSubtitle)

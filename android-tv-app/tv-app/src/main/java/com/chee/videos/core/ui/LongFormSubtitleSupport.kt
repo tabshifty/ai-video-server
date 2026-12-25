@@ -223,6 +223,8 @@ private fun subtitlePreferenceType(track: SubtitleTrackDto): String {
     return when {
         "forced" in label || "强制" in label -> "forced"
         "commentary" in label || "comment" in label || "解说" in label || "评论" in label -> "commentary"
+        track.isEmbedded && track.url.isBlank() -> "native"
+        track.format.equals("sup", ignoreCase = true) -> "sup"
         track.isDefault -> "default"
         else -> ""
     }
