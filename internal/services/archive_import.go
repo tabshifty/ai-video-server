@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -353,14 +354,22 @@ func (s *ArchiveImportService) UploadArchive(ctx context.Context, in ArchiveImpo
 	batchRoot := filepath.Join(s.storageRoot, "archive-imports", batchID.String())
 	originalDir := filepath.Join(batchRoot, "original")
 	extractedDir := filepath.Join(batchRoot, "extracted")
-	tempDir := filepath.Join(s.uploadTemp, "archive-imports", batchID.String())
+	tempDir := s.archiveTempDir(batchID)
 	if err := os.MkdirAll(originalDir, 0o755); err != nil {
 		return models.ArchiveImportBatch{}, fmt.Errorf("create archive original dir: %w", err)
 	}
+	registered := false
+	defer func() {
+		if !registered {
+			// 入库登记前产生的原包和未写完的副本只属于本次新建批次。
+			s.removeArchiveTempTree(batchRoot)
+		}
+	}()
 	if err := os.MkdirAll(tempDir, 0o755); err != nil {
 		return models.ArchiveImportBatch{}, fmt.Errorf("create archive temp dir: %w", err)
 	}
 
+	defer s.removeEmptyArchiveDir(tempDir)
 	originalFilename := filepath.Base(strings.TrimSpace(fileHeader.Filename))
 	if originalFilename == "." || originalFilename == string(filepath.Separator) || originalFilename == "" {
 		originalFilename = batchID.String() + "." + format
@@ -376,28 +385,28 @@ func (s *ArchiveImportService) UploadArchive(ctx context.Context, in ArchiveImpo
 	if err != nil {
 		return models.ArchiveImportBatch{}, fmt.Errorf("create archive temp file: %w", err)
 	}
+	defer func() {
+		if err := os.Remove(tempPath); err != nil && !os.IsNotExist(err) && s.logger != nil {
+			s.logger.Warn("删除压缩包上传临时文件失败", "path", tempPath, "error", err)
+		}
+	}()
 	written, err := io.Copy(dst, src)
 	if err != nil {
 		dst.Close()
-		_ = os.Remove(tempPath)
 		return models.ArchiveImportBatch{}, fmt.Errorf("write archive temp file: %w", err)
 	}
 	if fileHeader.Size >= 0 && written != fileHeader.Size {
 		dst.Close()
-		_ = os.Remove(tempPath)
 		return models.ArchiveImportBatch{}, fmt.Errorf("archive upload incomplete: received %d bytes, expected %d", written, fileHeader.Size)
 	}
 	if err := dst.Close(); err != nil {
-		_ = os.Remove(tempPath)
 		return models.ArchiveImportBatch{}, fmt.Errorf("close archive temp file: %w", err)
 	}
 
 	originalPath := filepath.Join(originalDir, originalFilename)
 	if err := ffmpeg.CopyFile(originalPath, tempPath); err != nil {
-		_ = os.Remove(tempPath)
 		return models.ArchiveImportBatch{}, fmt.Errorf("copy archive to storage: %w", err)
 	}
-	_ = os.Remove(tempPath)
 
 	batch := models.ArchiveImportBatch{
 		ID:                        batchID,
@@ -418,9 +427,9 @@ func (s *ArchiveImportService) UploadArchive(ctx context.Context, in ArchiveImpo
 		DefaultImageCollectionIDs: dedupeArchiveUUIDs(in.DefaultImageCollectionIDs),
 	}
 	if err := s.insertArchiveBatch(ctx, batch); err != nil {
-		_ = os.RemoveAll(batchRoot)
 		return models.ArchiveImportBatch{}, err
 	}
+	registered = true
 
 	if err := s.enqueueArchiveExtract(ctx, batchID, batch, passwordForInput(in), batch.EncodingRequestedMode); err != nil {
 		_ = s.updateArchiveBatchExtractFailure(ctx, batchID, "failed", err.Error(), batch.EncodingRequestedMode)
@@ -580,7 +589,15 @@ func (s *ArchiveImportService) DeleteBatch(ctx context.Context, batchID uuid.UUI
 	if err = tx.Commit(ctx); err != nil {
 		return err
 	}
-	return removeArchiveBatchFiles(s.storageRoot, batch)
+	storageErr := removeArchiveBatchFiles(s.storageRoot, batch)
+	if strings.TrimSpace(s.uploadTemp) == "" {
+		return storageErr
+	}
+	// 此时已确认没有活跃任务，连同旧版 work 目录和中断的副本一起回收。
+	if err := os.RemoveAll(s.archiveTempDir(batchID)); err != nil {
+		return errors.Join(storageErr, fmt.Errorf("remove archive batch temp: %w", err))
+	}
+	return storageErr
 }
 
 // removeArchiveBatchFiles deletes the batch's original/extracted paths and, for
@@ -757,7 +774,7 @@ func (s *ArchiveImportService) processArchiveFile(ctx context.Context, fileID uu
 		_ = s.updateArchiveFileFailure(ctx, fileID, err.Error())
 		return models.ArchiveImportFileListItem{}, err
 	}
-	defer func() { _ = os.Remove(workPath) }()
+	defer s.removeArchiveWorkFile(workPath)
 
 	if snapshot != nil {
 		file.Title = snapshot.Title
@@ -1829,19 +1846,55 @@ func passwordForInput(in ArchiveImportUploadInput) string {
 	return strings.TrimSpace(in.Password)
 }
 
+func (s *ArchiveImportService) archiveTempDir(batchID uuid.UUID) string {
+	return filepath.Join(s.uploadTemp, "archive-imports", batchID.String())
+}
+
+func (s *ArchiveImportService) removeEmptyArchiveDir(dir string) {
+	// 同批次的其他文件可能正在处理。仅原子删除空目录，不递归删除共享目录。
+	if err := os.Remove(dir); err != nil && !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTEMPTY) && !errors.Is(err, syscall.EEXIST) && s.logger != nil {
+		s.logger.Warn("回收压缩包空目录失败", "path", dir, "error", err)
+	}
+}
+
+func (s *ArchiveImportService) removeArchiveTempTree(dir string) {
+	if err := os.RemoveAll(dir); err != nil && s.logger != nil {
+		s.logger.Warn("回收压缩包临时目录失败", "path", dir, "error", err)
+	}
+}
+
+func (s *ArchiveImportService) removeArchiveWorkFile(path string) {
+	workDir := filepath.Dir(path)
+	s.removeArchiveTempTree(workDir)
+	s.removeEmptyArchiveDir(filepath.Dir(workDir))
+}
+
 func (s *ArchiveImportService) copyArchiveWorkFile(ctx context.Context, file models.ArchiveImportFileListItem) (string, error) {
-	workDir := filepath.Join(s.uploadTemp, "archive-imports", file.BatchID.String(), "work")
-	if err := os.MkdirAll(workDir, 0o755); err != nil {
-		return "", fmt.Errorf("create archive work dir: %w", err)
+	batchDir := s.archiveTempDir(file.BatchID)
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		if err := os.MkdirAll(batchDir, 0o755); err != nil {
+			return "", fmt.Errorf("create archive temp dir: %w", err)
+		}
+		// 每次复制独占目录，避免同名文件、重试和并发回收互相影响。
+		workDir, err := os.MkdirTemp(batchDir, "work-")
+		if os.IsNotExist(err) {
+			// 另一任务在创建工作目录前刚回收了空批次目录。
+			continue
+		}
+		if err != nil {
+			s.removeEmptyArchiveDir(batchDir)
+			return "", fmt.Errorf("create archive work dir: %w", err)
+		}
+		target := filepath.Join(workDir, "source"+filepath.Ext(file.RelativePath))
+		if err := ffmpeg.CopyFile(target, file.FilePath); err != nil {
+			s.removeArchiveWorkFile(target)
+			return "", fmt.Errorf("copy archive work file: %w", err)
+		}
+		return target, nil
 	}
-	target := filepath.Join(workDir, filepath.FromSlash(file.RelativePath))
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-		return "", fmt.Errorf("create archive work parent dir: %w", err)
-	}
-	if err := ffmpeg.CopyFile(target, file.FilePath); err != nil {
-		return "", fmt.Errorf("copy archive work file: %w", err)
-	}
-	return target, nil
 }
 
 func (s *ArchiveImportService) copyArchiveVideoSourceFile(videoID uuid.UUID, file models.ArchiveImportFileListItem, workPath string) (string, error) {

@@ -61,6 +61,9 @@ func TestProcessFilePreservesDescriptionWhitespaceForVideoUpload(t *testing.T) {
 	if !errors.Is(err, saveErr) {
 		t.Fatalf("ProcessFile() error = %v, want %v", err, saveErr)
 	}
+	if _, err := os.Stat(filepath.Join(tempDir, "archive-imports", batchID.String())); !os.IsNotExist(err) {
+		t.Fatalf("保存失败后仍有批次暂存目录: %v", err)
+	}
 	if len(upload.previewInputs) != 1 {
 		t.Fatalf("PreviewUploadedFile() calls = %d, want 1", len(upload.previewInputs))
 	}
