@@ -188,3 +188,37 @@ export function workspaceGroupStatuses(data) {
   for (const id of index.busyGroups) states.set(id, '处理中')
   return states
 }
+
+// 新作业必须从完整工作台读取配置快照，旧作业仅替换发生变化的状态。
+export function applyArchiveProgress(data, progress) {
+  if (!data || data.draft.layout_version < 2 || progress.attempt !== data.attempt ||
+      progress.version !== data.version || progress.revision < data.revision) return null
+  if (progress.revision === data.revision && progress.status === data.batch.status) return data
+  const changes = new Map(progress.changes.map(c => [c.file_id, c]))
+  const jobs = data.jobs.map(job => {
+    const change = changes.get(job.file_id)
+    if (!change || change.id !== job.id) return job
+    return { ...job, state: change.state, last_error: change.last_error }
+  })
+  if (changes.size && jobs.filter((job, i) => data.jobs[i] !== job).length !== changes.size) return null
+  const files = data.files.map(file => {
+    const change = changes.get(file.id)
+    if (!change) return file
+    return { ...file, status: change.status, reason: change.reason, linked_video_id: change.linked_video_id, linked_image_id: change.linked_image_id }
+  })
+  return { ...data, revision: progress.revision, jobs, files, batch: { ...data.batch, status: progress.status } }
+}
+
+export function archiveExtractMetrics(progress, now = Date.now()) {
+  const { done_bytes: done = 0, total_bytes: total = 0, started_at: started } = progress || {}
+  const elapsed = (now - Date.parse(started)) / 1000
+  const rate = elapsed >= 1 ? done / elapsed : 0
+  const seconds = rate > 0 && total > done ? Math.ceil((total - done) / rate) : 0
+  const size = bytes => bytes >= 2 ** 30 ? (bytes / 2 ** 30).toFixed(2) + ' GiB' : (bytes / 2 ** 20).toFixed(1) + ' MiB'
+  return {
+    percent: total > 0 ? Math.min(done < total ? 99 : 100, Math.round(done * 100 / total)) : null,
+    volume: total ? size(done) + ' / ' + size(total) : size(done),
+    speed: rate ? size(rate) + '/s' : '',
+    remaining: !seconds ? '' : seconds < 60 ? seconds + ' 秒' : Math.ceil(seconds / 60) + ' 分钟'
+  }
+}

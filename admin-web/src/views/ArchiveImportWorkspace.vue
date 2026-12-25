@@ -5,8 +5,8 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Back, Refresh, Folder, Document, Plus, Delete, UploadFilled, MoreFilled } from '@element-plus/icons-vue'
 import ArchiveViewport from '../components/ArchiveViewport.vue'
 import ArchiveWorkspaceConfig from '../components/ArchiveWorkspaceConfig.vue'
-import { getAdminArchiveImportBatchDetail, getAdminArchiveWorkspace, saveAdminArchiveWorkspace, submitAdminArchiveWorkspace, generateAdminArchiveWorkspaceGroups, retryAdminArchiveImportExtract, getAdminCollections, getAdminImageCollections, createAdminCollection, createAdminImageCollection, getAdminVideoTags, getAdminPopularVideoTags } from '../api/admin'
-import { cloneWorkspace, descendantIDs, workspaceTree, directoryBreadcrumbs, selectedWorkspaceFiles, summarizeWorkspaceImport, resolveWorkspaceValues, fileTitle, newWorkspaceID, workspaceGroupStatuses, workspaceJobIndex, flattenWorkspaceTree } from './archiveWorkspace.helpers'
+import { getAdminArchiveProgress, cancelAdminArchiveExtract, getAdminArchiveWorkspace, saveAdminArchiveWorkspace, submitAdminArchiveWorkspace, generateAdminArchiveWorkspaceGroups, retryAdminArchiveImportExtract, getAdminCollections, getAdminImageCollections, createAdminCollection, createAdminImageCollection, getAdminVideoTags, getAdminPopularVideoTags } from '../api/admin'
+import { applyArchiveProgress, archiveExtractMetrics, cloneWorkspace, descendantIDs, workspaceTree, directoryBreadcrumbs, selectedWorkspaceFiles, summarizeWorkspaceImport, resolveWorkspaceValues, fileTitle, newWorkspaceID, workspaceGroupStatuses, workspaceJobIndex, flattenWorkspaceTree } from './archiveWorkspace.helpers'
 
 const route = useRoute(), router = useRouter(), batchID = String(route.params.id)
 const data = shallowRef<any>(null), draft = ref<any>(null), batch = shallowRef<any>(null)
@@ -21,6 +21,16 @@ const search = ref(''), cut = ref<{ ids: string[]; dirs: string[] } | null>(null
 const newDirectory = reactive({ open: false, name: '' })
 const groupDialog = reactive({ open: false, id: '', name: '', config: {} as Record<string, any> })
 const collection = reactive({ open: false, kind: 'video', name: '', description: '', target: '' as string, targetKind: 'group-dialog' as 'group-dialog' | 'group' | 'file' | 'batch' })
+const progress = shallowRef<any>(null)
+const metrics = computed(() => archiveExtractMetrics(progress.value?.extract))
+const stage = computed(() => progress.value?.extract?.stage || '')
+const extractTitle = computed(() => {
+  if (batch.value?.status === 'extracting') {
+    return ({ preparing: '准备重新解压', queued: '排队等待解压', cancelling: '正在取消解压', indexing: '正在登记文件清单' } as Record<string, string>)[stage.value] || '正在解压，完成后自动打开工作台'
+  }
+  if (stage.value === 'cancelled') return '已取消解压'
+  return ({ needs_password: '需要压缩包密码', needs_encoding: '需要确认文件名编码', failed: '解压失败' } as Record<string, string>)[batch.value?.status] || '等待完成解压'
+})
 const retry = reactive({ password: '', encoding_mode: 'auto' }), retrying = ref(false)
 const contextMenu = reactive({ open: false, x: 0, y: 0, directory: '' })
 const videoOptions = ref<any[]>([]), imageOptions = ref<any[]>([]), tagOptions = ref<string[]>([])
@@ -121,28 +131,29 @@ async function load(initial = false) {
   fetching = true
   const serial = editSerial, epoch = ++requestEpoch
   try {
-    // 已解压批次的工作台响应已包含完整文件清单，避免首次打开和轮询重复下载。
-    if (draft.value || !batch.value) {
-      try {
-        const result = await getAdminArchiveWorkspace(batchID)
-        if (epoch !== requestEpoch || serial !== editSerial || saving.value || dirty.value || conflict.value) return
-        applyResponse(result, initial || result.version !== data.value?.version)
+    const obsolete = () => epoch !== requestEpoch || serial !== editSerial || saving.value || dirty.value || conflict.value
+    if (!initial || !draft.value) {
+      const update = await getAdminArchiveProgress(batchID, data.value?.revision)
+      if (obsolete()) return
+      progress.value = update
+      if (['uploaded', 'extracting', 'needs_password', 'needs_encoding'].includes(update.status) || (update.status === 'failed' && !update.version && !update.has_partial_files)) {
+        if (draft.value) clearWorkspace()
+        batch.value = update
+        errorText.value = update.last_error || ''
+        return
+      }
+      if (data.value && data.value.attempt !== update.attempt) clearWorkspace()
+      const patched = applyArchiveProgress(data.value, update)
+      if (patched) {
+        applyResponse(patched, false)
         errorText.value = ''
         return
-      } catch (error: any) {
-        if (error.code !== 1071 || epoch !== requestEpoch || serial !== editSerial) throw error
       }
     }
-    const detail = await getAdminArchiveImportBatchDetail(batchID)
-    if (epoch !== requestEpoch || serial !== editSerial) return
-    batch.value = detail
-    if (['uploaded', 'extracting', 'needs_password', 'needs_encoding'].includes(detail.status) || (detail.status === 'failed' && !detail.files?.length)) {
-      if (!detail.files?.length && !dirty.value && !saving.value && !conflict.value && epoch === requestEpoch) clearWorkspace()
-      errorText.value = detail.last_error || ''; return
-    }
     const result = await getAdminArchiveWorkspace(batchID)
-    if (epoch !== requestEpoch || serial !== editSerial || saving.value || dirty.value || conflict.value) return
-    applyResponse(result)
+    if (obsolete()) return
+    if (data.value && data.value.attempt !== result.attempt) clearWorkspace()
+    applyResponse(result, initial || result.version !== data.value?.version)
     errorText.value = ''
   } catch (e: any) {
     if (epoch === requestEpoch) errorText.value = e.message || '加载失败'
@@ -362,6 +373,18 @@ async function submit(ids: string[]) {
     try { const result = await submitAdminArchiveWorkspace(batchID, { version: data.value.version, file_ids: summary.ids }); applyResponse(result, false); ElMessage.success('已提交，后台将持续处理') } catch (e: any) { if (e.code === 409) conflict.value = true; ElMessage.error(e.message) }
   } finally { ++requestEpoch; operation.value = '' }
 }
+async function cancelExtract() {
+  if (busy.value || !progress.value?.attempt) return
+  operation.value = 'cancel'
+  const attempt = progress.value.attempt
+  try {
+    try { await ElMessageBox.confirm('将清理解压半成品并保留原压缩包，之后可以重新解压。', '取消解压', { confirmButtonText: '取消解压', cancelButtonText: '继续解压' }) } catch { return }
+    ++requestEpoch
+    await cancelAdminArchiveExtract(batchID, attempt)
+    ElMessage.success('已提交取消请求')
+  } catch (e: any) { ElMessage.error(e.message) }
+  finally { operation.value = ''; await load() }
+}
 async function retryExtract() {
   if (busy.value || saving.value) return
   operation.value = 'retry'; contextMenu.open = false
@@ -376,10 +399,10 @@ async function retryExtract() {
   finally { ++requestEpoch; operation.value = ''; retrying.value = false }
   if (refreshAfterAttempt) await load(true)
 }
-const canRetryExtract = computed(() => batch.value && !['extracting', 'processing'].includes(batch.value.status) && !activeIDs.value.size && !(data.value?.files || []).some((f: any) => ['ready', 'existing', 'processing'].includes(f.status) || f.linked_video_id || f.linked_image_id))
+const canRetryExtract = computed(() => batch.value && !['uploaded', 'extracting', 'processing'].includes(batch.value.status) && !activeIDs.value.size && !(data.value?.files || []).some((f: any) => ['ready', 'existing', 'processing'].includes(f.status) || f.linked_video_id || f.linked_image_id))
 function beforeUnload(e: BeforeUnloadEvent) { if (dirty.value || saving.value) { e.preventDefault(); e.returnValue = '' } }
 onBeforeRouteLeave(async () => { if (!dirty.value && !saving.value) return true; if (await save()) return true; try { await ElMessageBox.confirm('当前草稿尚未保存，离开会丢失本地编辑。可取消并下载草稿。', '离开工作台', { type: 'warning' }); return true } catch { return false } })
-onMounted(() => { void load(true); void searchVideo(); void searchImage(); void searchTags(); poll = setInterval(() => { void load() }, 4000); window.addEventListener('beforeunload', beforeUnload) })
+onMounted(() => { void load(true); void searchVideo(); void searchImage(); void searchTags(); poll = setInterval(() => { if (!document.hidden) void load() }, 4000); window.addEventListener('beforeunload', beforeUnload) })
 onUnmounted(() => { clearTimeout(timer); clearInterval(poll); window.removeEventListener('beforeunload', beforeUnload) })
 </script>
 
@@ -390,7 +413,19 @@ onUnmounted(() => { clearTimeout(timer); clearInterval(poll); window.removeEvent
       <div class="header-actions"><el-tag v-if="draft" :type="saveError || conflict ? 'danger' : dirty || saving ? 'warning' : 'success'">{{ saveLabel }}</el-tag><el-button v-if="draft" :loading="saving" :disabled="conflict || busy" @click="save()">保存 / 重试</el-button><el-button :icon="Refresh" :disabled="dirty || saving || busy" @click="load(true)">刷新</el-button><el-button v-if="draft" type="primary" :icon="UploadFilled" :disabled="saving || conflict || busy" :loading="operation === 'submit'" @click="submit(Object.keys(draft.files))">全部入库</el-button></div>
     </header>
     <el-alert v-if="saveError || conflict" :title="saveError || '保存冲突'" type="error" :closable="false" show-icon><el-button text @click="exportDraft">下载当前草稿</el-button><el-button text @click="reloadDraft">重新加载服务器草稿</el-button></el-alert>
-    <div v-if="!draft" v-loading="loading" class="workspace-waiting"><el-icon :size="42"><Folder /></el-icon><h2>{{ batch?.status === 'extracting' ? '正在解压，完成后自动打开工作台' : '等待完成解压' }}</h2><p v-if="errorText">{{ errorText }}</p><div v-if="canRetryExtract" class="retry-form"><el-input v-model="retry.password" type="password" show-password placeholder="压缩包密码（可选）" /><el-select v-model="retry.encoding_mode" aria-label="文件名编码"><el-option label="自动识别编码" value="auto" /><el-option label="UTF-8" value="utf8" /><el-option label="GBK" value="gbk" /></el-select><el-button :loading="retrying" @click="retryExtract">重新解压</el-button></div></div>
+    <div v-if="!draft" v-loading="loading" class="workspace-waiting">
+      <el-icon :size="42"><Folder /></el-icon>
+      <h2>{{ extractTitle }}</h2>
+      <section v-if="batch?.status === 'extracting'" class="extract-progress" aria-live="polite">
+        <template v-if="['extracting', 'indexing'].includes(stage)">
+          <el-progress v-if="metrics.percent !== null" :percentage="metrics.percent" :stroke-width="10" />
+          <div class="extract-stat"><span>已解压 {{ metrics.volume }}</span><span>已处理 {{ progress.extract.done_entries || 0 }}<template v-if="progress.extract.total_entries"> / {{ progress.extract.total_entries }}</template> 项</span></div>
+          <div v-if="stage === 'extracting' && metrics.speed" class="extract-stat"><span>平均速度 {{ metrics.speed }}</span><span v-if="metrics.remaining">预计还需 {{ metrics.remaining }}</span></div>
+        </template>
+        <el-button v-if="!['indexing', 'preparing'].includes(stage)" :loading="operation === 'cancel' || stage === 'cancelling'" :disabled="busy" @click="cancelExtract">取消解压</el-button>
+      </section>
+      <p v-if="errorText">{{ errorText }}</p>
+      <div v-if="canRetryExtract" class="retry-form"><el-input v-model="retry.password" type="password" show-password placeholder="压缩包密码（可选）" /><el-select v-model="retry.encoding_mode" aria-label="文件名编码"><el-option label="自动识别编码" value="auto" /><el-option label="UTF-8" value="utf8" /><el-option label="GBK" value="gbk" /></el-select><el-button :loading="retrying" @click="retryExtract">重新解压</el-button></div></div>
     <el-alert v-if="draft && draft.layout_version < 2" title="旧批次正在执行任务，结束后将自动转换为平级分组" type="info" :closable="false" />
     <div v-if="draft" class="workspace-columns" :inert="busy || draft.layout_version < 2" :aria-busy="busy">
       <section class="files-pane" aria-label="虚拟文件管理器">
@@ -587,6 +622,9 @@ onUnmounted(() => { clearTimeout(timer); clearInterval(poll); window.removeEvent
 .context-menu button:disabled{color:var(--text-muted);}
 .workspace-waiting{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;}
 .workspace-waiting h2{font-size:18px;}
+.extract-progress{width:min(460px,90%);display:grid;gap:12px;}
+.extract-stat{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;font-size:13px;font-variant-numeric:tabular-nums;color:var(--el-text-color-regular);}
+.extract-progress .el-button{justify-self:center;margin-top:8px;}
 .retry-form{display:flex;gap:10px;max-width:650px;}
 .error-text{color:var(--danger-600);font-size:12px;}
 .reextract{margin-top:24px;color:var(--text-muted);font-size:12px;}

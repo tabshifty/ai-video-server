@@ -47,6 +47,8 @@ type TranscodePayload struct {
 // Enqueuer wraps asynq client operations.
 type Enqueuer struct {
 	client               *asynq.Client
+	archiveQueue         string
+	redisOpt             asynq.RedisClientOpt
 	queue                string
 	cloudQueue           string
 	cloudIngestQueue     string
@@ -66,6 +68,8 @@ func NewEnqueuer(redisAddr, redisPassword, queue, cloudQueue, cloudIngestQueue s
 		cloudIngestQueue = "cloud-ingest"
 	}
 	return &Enqueuer{
+		archiveQueue:         archiveExtractQueue,
+		redisOpt:             asynq.RedisClientOpt{Addr: redisAddr, Password: redisPassword},
 		client:               asynq.NewClient(asynq.RedisClientOpt{Addr: redisAddr, Password: redisPassword}),
 		queue:                queue,
 		cloudQueue:           cloudQueue,
@@ -129,7 +133,7 @@ type Processor struct {
 }
 
 type ArchiveExtractService interface {
-	ProcessExtractTask(ctx context.Context, batchID uuid.UUID, password string) error
+	ProcessExtractTask(ctx context.Context, batchID uuid.UUID, password string, attempt uuid.UUID) error
 }
 
 func NewProcessor(repo *repository.VideoRepository, trans *services.TranscodeService, scrape *services.ScraperService, subtitle *services.SubtitleService, enqueuer *Enqueuer, logger *slog.Logger, storageRoot string) *Processor {

@@ -68,7 +68,16 @@ func TestProcessFilePreservesDescriptionWhitespaceForVideoUpload(t *testing.T) {
 		t.Fatalf("PreviewUploadedFile() calls = %d, want 1", len(upload.previewInputs))
 	}
 	if len(upload.saveInputs) != 1 {
-		t.Fatalf("SaveUploadedFile() calls = %d, want 1", len(upload.saveInputs))
+		t.Fatalf("SaveImportedFile() calls = %d, want 1", len(upload.saveInputs))
+	}
+	if got := upload.previewInputs[0].FilePath; got != sourcePath {
+		t.Errorf("视频应直接读取解压文件进行查重，实际使用 %q", got)
+	}
+	if _, err := os.Stat(filepath.Dir(upload.saveInputs[0].FilePath)); !os.IsNotExist(err) {
+		t.Errorf("提交失败后仍保留未引用的正式视频副本: %v", err)
+	}
+	if body, err := os.ReadFile(sourcePath); err != nil || string(body) != "video fixture" {
+		t.Errorf("原解压文件被修改: %v", err)
 	}
 	if got := upload.saveInputs[0].Desc; got != description {
 		t.Fatalf("saved description = %q, want %q", got, description)
@@ -208,6 +217,11 @@ func (db *processFileReloadFailureDB) QueryRow(_ context.Context, query string, 
 			*(dest[23].(**time.Time)) = nil
 			return nil
 		})
+	case strings.Contains(query, "FROM videos WHERE id=$1 OR original_path=$2"):
+		return archiveImportScanRow(func(dest ...any) error {
+			*(dest[0].(*bool)) = false
+			return nil
+		})
 	case strings.Contains(query, "SELECT batch_id FROM archive_import_files"):
 		return archiveImportScanRow(func(dest ...any) error {
 			*(dest[0].(*uuid.UUID)) = db.file.BatchID
@@ -246,7 +260,7 @@ func (service *recordingArchiveImportUploadService) PreviewUploadedFile(_ contex
 	return service.previewResult, service.previewErr
 }
 
-func (service *recordingArchiveImportUploadService) SaveUploadedFile(_ context.Context, input LocalUploadInput, _ int64) (UploadResult, error) {
+func (service *recordingArchiveImportUploadService) SaveImportedFile(_ context.Context, input LocalUploadInput, _ int64) (UploadResult, error) {
 	service.saveInputs = append(service.saveInputs, input)
 	return UploadResult{}, service.saveErr
 }

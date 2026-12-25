@@ -113,3 +113,44 @@ func TestArchiveWorkspaceLegacyGuard(t *testing.T) {
 		}
 	})
 }
+
+func (s *workspaceHandlerStub) ArchiveProgress(_ context.Context, _ uuid.UUID, since int64) (services.ArchiveProgress, error) {
+	s.version = since
+	return services.ArchiveProgress{Status: "extracting"}, nil
+}
+func (s *workspaceHandlerStub) CancelArchiveExtract(_ context.Context, _ uuid.UUID, attempt uuid.UUID) error {
+	if attempt == uuid.Nil {
+		return errors.New("尝试已过期")
+	}
+	return nil
+}
+func TestAdminArchiveProgressAndCancel(t *testing.T) {
+	stub := &workspaceHandlerStub{}
+	api := &API{archiveImportSvc: stub}
+	r := gin.New()
+	r.GET("/:id/progress", api.AdminArchiveProgress)
+	r.POST("/:id/cancel-extract", api.AdminCancelArchiveExtract)
+	for _, tc := range []struct {
+		method, path, body string
+		ok                 bool
+	}{
+		{"GET", "progress?since=-1", "", false},
+		{"GET", "progress?since=7", "", true},
+		{"POST", "cancel-extract", "{}", false},
+		{"POST", "cancel-extract", `{"attempt":"` + uuid.NewString() + `"}`, true},
+	} {
+		req := httptest.NewRequest(tc.method, "/"+uuid.NewString()+"/"+tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		var result struct {
+			Code int `json:"code"`
+		}
+		if e := json.Unmarshal(w.Body.Bytes(), &result); e != nil || (result.Code == 0) != tc.ok {
+			t.Fatal(tc.path, w.Body.String(), e)
+		}
+	}
+	if stub.version != 7 {
+		t.Fatal("游标没有传递")
+	}
+}

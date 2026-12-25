@@ -1280,7 +1280,7 @@ async function uploadArchive() {
 }
 
 function canDeleteArchiveBatch(batch) {
-  return !!batch?.id && batch.status !== 'processing'
+  return !!batch?.id && !['uploaded', 'extracting', 'processing'].includes(batch.status)
 }
 
 async function removeArchiveBatch(batch) {

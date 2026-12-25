@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
@@ -146,4 +147,58 @@ func mapLegacyKind(kind string) string {
 		return "file"
 	}
 	return kind
+}
+
+type archiveProgressService interface {
+	ArchiveProgress(context.Context, uuid.UUID, int64) (services.ArchiveProgress, error)
+	CancelArchiveExtract(context.Context, uuid.UUID, uuid.UUID) error
+}
+
+func (a *API) AdminArchiveProgress(c *gin.Context) {
+	svc, ok := a.archiveImportSvc.(archiveProgressService)
+	if !ok {
+		response.Error(c, 503, "进度查询暂不可用")
+		return
+	}
+	id, valid := parseUUID(c.Param("id"))
+	since := int64(-1)
+	if raw, has := c.GetQuery("since"); has {
+		n, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || n < 0 {
+			bad(c, "进度游标无效")
+			return
+		}
+		since = n
+	}
+	if !valid {
+		bad(c, "批次或进度游标无效")
+		return
+	}
+	r, err := svc.ArchiveProgress(c.Request.Context(), id, since)
+	if err != nil {
+		response.Error(c, 1071, "无法读取进度，请检查批次是否仍然存在")
+		return
+	}
+	response.JSON(c, 0, "ok", r)
+}
+
+func (a *API) AdminCancelArchiveExtract(c *gin.Context) {
+	svc, ok := a.archiveImportSvc.(archiveProgressService)
+	if !ok {
+		response.Error(c, 503, "取消解压暂不可用")
+		return
+	}
+	id, valid := parseUUID(c.Param("id"))
+	var in struct {
+		Attempt *uuid.UUID `json:"attempt"`
+	}
+	if !valid || c.ShouldBindJSON(&in) != nil || in.Attempt == nil {
+		bad(c, "批次或解压任务编号无效")
+		return
+	}
+	if err := svc.CancelArchiveExtract(c.Request.Context(), id, *in.Attempt); err != nil {
+		response.Error(c, 1074, err.Error())
+		return
+	}
+	response.JSON(c, 0, "ok", gin.H{"id": id})
 }

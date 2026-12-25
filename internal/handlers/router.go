@@ -397,6 +397,8 @@ func (a *API) Register(r *gin.Engine) {
 			admin.PUT("/archive-import/files/:id/images", a.legacyArchiveWorkspaceGuard("file"), a.AdminUpdateArchiveImportFileImages)
 			admin.POST("/archive-import/files/:id/process", a.legacyArchiveWorkspaceGuard("file"), a.AdminProcessArchiveImportFile)
 			admin.POST("/archive-import/batches/:id/process", a.legacyArchiveWorkspaceGuard("batch"), a.AdminProcessArchiveImportBatch)
+			admin.GET("/archive-import/batches/:id/progress", a.AdminArchiveProgress)
+			admin.POST("/archive-import/batches/:id/cancel-extract", a.AdminCancelArchiveExtract)
 			admin.POST("/archive-import/batches/:id/retry-extract", a.AdminRetryArchiveImportExtract)
 			admin.POST("/archive-import/batches/:id/expand-nested", a.AdminExpandArchiveImportNestedArchives)
 			admin.GET("/tasks", a.AdminTasks)

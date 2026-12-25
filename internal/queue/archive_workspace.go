@@ -19,7 +19,7 @@ func (e *Enqueuer) EnqueueArchiveWorkspace(id uuid.UUID) error {
 	if err != nil {
 		return err
 	}
-	_, err = e.client.Enqueue(asynq.NewTask(TypeArchiveWorkspace, raw), asynq.Queue(archiveExtractQueue), asynq.Unique(45*time.Second), asynq.MaxRetry(3), asynq.Timeout(12*time.Hour))
+	_, err = e.client.Enqueue(asynq.NewTask(TypeArchiveWorkspace, raw), asynq.Queue(e.archiveQueue), asynq.Unique(45*time.Second), asynq.MaxRetry(3), asynq.Timeout(12*time.Hour))
 	if errors.Is(err, asynq.ErrDuplicateTask) {
 		return nil
 	}

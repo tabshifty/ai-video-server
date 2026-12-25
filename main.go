@@ -134,14 +134,19 @@ func (a archiveImportQueueAdapter) EnqueueArchiveWorkspace(id uuid.UUID) error {
 	return a.enqueuer.EnqueueArchiveWorkspace(id)
 }
 
-func (a archiveImportQueueAdapter) EnqueueArchiveExtract(batchID uuid.UUID, password string) error {
+func (a archiveImportQueueAdapter) EnqueueArchiveExtract(batchID uuid.UUID, password string, attempt uuid.UUID) error {
 	if a.enqueuer == nil {
 		return fmt.Errorf("queue enqueuer unavailable")
 	}
 	return a.enqueuer.EnqueueArchiveExtract(queue.ArchiveExtractPayload{
 		BatchID:  batchID.String(),
+		Attempt:  attempt.String(),
 		Password: password,
 	})
+}
+
+func (a archiveImportQueueAdapter) ArchiveTaskAlive(attempt uuid.UUID) (bool, error) {
+	return a.enqueuer.ArchiveTaskAlive(attempt)
 }
 
 type dramaImportQueueAdapter struct {
@@ -229,6 +234,7 @@ func configureContentTranslation(scrapeSvc contentTranslationConfigurer, cfg con
 
 func runServer(cfg config.Config, pool *pgxpool.Pool, repo *repository.VideoRepository, transSvc *services.TranscodeService, logger *slog.Logger) error {
 	enqueuer := queue.NewEnqueuer(cfg.RedisAddr, cfg.RedisPassword, cfg.AsynqQueue, cfg.CloudDownloadQueue, cfg.CloudIngestQueue, cfg.TranscodeTaskTimeout)
+	enqueuer.SetArchiveQueue(cfg.ArchiveExtractQueue)
 	defer enqueuer.Close()
 	redisClient := redis.NewClient(&redis.Options{
 		Addr:     cfg.RedisAddr,
@@ -404,6 +410,7 @@ func runServer(cfg config.Config, pool *pgxpool.Pool, repo *repository.VideoRepo
 func runWorker(cfg config.Config, repo *repository.VideoRepository, transSvc *services.TranscodeService, logger *slog.Logger) error {
 	mux := asynq.NewServeMux()
 	enqueuer := queue.NewEnqueuer(cfg.RedisAddr, cfg.RedisPassword, cfg.AsynqQueue, cfg.CloudDownloadQueue, cfg.CloudIngestQueue, cfg.TranscodeTaskTimeout)
+	enqueuer.SetArchiveQueue(cfg.ArchiveExtractQueue)
 	defer enqueuer.Close()
 	scrapeSvc := services.NewScraperService(repo, cfg.TMDBAPIKey, cfg.TMDBBaseURL, cfg.StorageRoot, cfg.PosterStoragePath, cfg.TMDBTimeout)
 	configureAVScraper(scrapeSvc, cfg)
@@ -486,10 +493,9 @@ func runWorker(cfg config.Config, repo *repository.VideoRepository, transSvc *se
 
 	redisOpt := asynq.RedisClientOpt{Addr: cfg.RedisAddr, Password: cfg.RedisPassword}
 	workerQueues := map[string]int{
-		cfg.AsynqQueue:          10,
-		cfg.ArchiveExtractQueue: 20,
+		cfg.AsynqQueue: 10,
 	}
-	queueNames := []string{cfg.AsynqQueue, cfg.ArchiveExtractQueue}
+	queueNames := []string{cfg.AsynqQueue}
 	if cfg.CloudDownloadEnabled {
 		// 导入走高权重队列，紧跟转码/解包；下载单独起一个 server，
 		// 因为 asynq 的并发槽位是全局的：同 server 里一条最长 6 小时的下载
@@ -501,11 +507,18 @@ func runWorker(cfg config.Config, repo *repository.VideoRepository, transSvc *se
 	srv := asynq.NewServer(
 		redisOpt,
 		asynq.Config{
-			Concurrency: cfg.MaxTranscodeWorkers + cfg.ArchiveExtractWorkers,
+			Concurrency: cfg.MaxTranscodeWorkers,
 			Queues:      workerQueues,
 		},
 	)
-	logger.Info("worker started", "concurrency", cfg.MaxTranscodeWorkers+cfg.ArchiveExtractWorkers, "queues", queueNames)
+	logger.Info("worker started", "concurrency", cfg.MaxTranscodeWorkers, "queues", queueNames)
+	// 归档队列独立限流，避免多个批次同时争用机械盘。
+	archiveSrv := asynq.NewServer(redisOpt, asynq.Config{Concurrency: max(1, cfg.ArchiveExtractWorkers), Queues: map[string]int{cfg.ArchiveExtractQueue: 1}})
+	if err := archiveSrv.Start(mux); err != nil {
+		return fmt.Errorf("start archive server: %w", err)
+	}
+	defer archiveSrv.Shutdown()
+	logger.Info("archive worker started", "queue", cfg.ArchiveExtractQueue, "concurrency", max(1, cfg.ArchiveExtractWorkers))
 
 	var downloadSrv *asynq.Server
 	if cfg.CloudDownloadEnabled {
