@@ -180,6 +180,50 @@ func ltxFixtureRow(code string, i int, added string) string {
 	return fmt.Sprintf("%s,原题,中文,甲乙,2025-01-01,片商,,,4.1,2,ed2k://|file|%s.mp4|1234567890|%032x|/,,%s,导演\n", code, code, i, added)
 }
 
+func TestLTXCatalogueNumberRecheck(t *testing.T) {
+	ctx := context.Background()
+	db := avTestDB(t)
+	r := repository.NewVideoRepository(db)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	owner := uuid.New()
+	_, err := db.Exec(ctx, "INSERT INTO users(id,username,email,password_hash,role) VALUES($1,'ltx-test','ltx@test.local','unused','admin')", owner)
+	check(err)
+	// 同一作品的两种原号共用查重键，已有候选的记录不参加定向复查。
+	_, err = db.Exec(ctx, `INSERT INTO ltx_resources(code) VALUES ('LUXU-1901'), ('259LUXU-1901'), ('GETCHU-4035780'), ('ABC-001');
+ INSERT INTO ltx_entries(resource_id,effective_code,normalized,state,checked_links)
+ SELECT id,code,'','unchecked',now() FROM ltx_resources WHERE id<4;
+ INSERT INTO ltx_entries(resource_id,effective_code,normalized,state,checked_links,revision,matches)
+ VALUES(4,'ABC-001','ABC-1','review',now(),7,'[{"reason":"仅标题或文件名匹配"}]')`)
+	check(err)
+	check(r.CheckLTXLibrary(ctx, RecognizeAVCode))
+	o, err := r.LTXOverview(ctx)
+	check(err)
+	if o.Stats["available"] != 3 || o.Stats["distinct_codes"] != 3 || o.Stats["review"] != 1 || o.Stats["task_count"] != 0 {
+		t.Fatal(o.Stats)
+	}
+	rows, err := r.LTXWorkflows(ctx, []int64{1, 2, 3, 4})
+	check(err)
+	if rows[1].EffectiveCode != "LUXU-1901" || rows[2].EffectiveCode != "259LUXU-1901" ||
+		rows[1].Normalized != rows[2].Normalized || rows[3].Normalized != "GETCHU-4035780" ||
+		rows[4].Revision != 7 || len(rows[4].Matches) != 1 || rows[4].Matches[0].Reason != "仅标题或文件名匹配" {
+		t.Fatal("查重结果或保留的人工候选不符", rows)
+	}
+	check(r.SaveLTXTarget(ctx, models.CloudTarget{}, models.CloudTarget{Account: "99", ID: "43", Path: "云盘链接/daily-ltx"}))
+	for _, id := range []int64{1, 2} {
+		check(r.LTXAction(ctx, id, owner, models.LTXAction{Action: "ingest", Revision: rows[id].Revision}, RecognizeAVCode))
+	}
+	rows, err = r.LTXWorkflows(ctx, []int64{1, 2})
+	check(err)
+	if rows[1].State != "queued" || rows[2].State != "review" || rows[2].TaskID != nil {
+		t.Fatal("长短号重复排队", rows)
+	}
+}
+
 func TestLTXDailyWorkflow(t *testing.T) {
 	db := avTestDB(t)
 	r := repository.NewVideoRepository(db)

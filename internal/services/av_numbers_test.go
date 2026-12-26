@@ -3,8 +3,60 @@ package services
 import (
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 )
+
+func TestAVCatalogueSerials(t *testing.T) {
+	for _, code := range []string{
+		"259LUXU-1901", "259LUXU-1903", "259LUXU-1904", "259LUXU-1907", "259LUXU-1908",
+		"3DSVR-1912", "LUXU-1900", "LUXU-1901", "LUXU-1902", "MLW-2004",
+		"HODV-21985", "HODV-22019", "HODV-22052", "HODV-22069",
+		"GETCHU-4035780", "GETCHU-4038538",
+	} {
+		t.Run(code, func(t *testing.T) {
+			key := code
+			if strings.HasPrefix(code, "LUXU-") {
+				key = "259" + code
+			}
+			for _, raw := range []string{code, "example.com@" + strings.ToLower(code) + "_1080p.mp4"} {
+				if original, got := OriginalAVCode(raw), RecognizeAVCode(raw); original != code || got != key {
+					t.Errorf("%q 的原号及查重键为 %q、%q，期望 %q、%q", raw, original, got, code, key)
+				}
+			}
+		})
+	}
+}
+
+func TestAVCatalogueSerialBoundaries(t *testing.T) {
+	for _, tc := range []struct{ input, original, key string }{
+		{"Movie 2024.mp4", "", ""},
+		{"Film-1998.1080p.mp4", "", ""},
+		{"ABC001_2024.720p.mp4", "ABC-001", "ABC-1"},
+		{"Trailer_2024-02-30.mp4", "", ""},
+		{"PART-22019.mp4", "", ""},
+		{"HODV-22020.mp4", "HODV-22020", "HODV-22020"},
+		{"www.98t.la@www.98t.la@HODV-22052_restored.mp4", "HODV-22052", "HODV-22052"},
+		{"259LUXU-1901 示例TV 1888", "259LUXU-1901", "259LUXU-1901"},
+		{"259LUXU-1901 示例TV-1888", "", ""},
+		{"259LUXU-1901 TV 1888", "", ""},
+		{"ABC-123@HODV-22052.mp4", "", ""},
+		{"getchu4035781.mp4", "GETCHU-4035781", "GETCHU-4035781"},
+		{"GETCHU-40357801.mp4", "", ""},
+		{"Movie-1234567.mp4", "", ""},
+		{"LUXU-013", "LUXU-013", "LUXU-13"},
+		{"MLW-2004_ABC-123.mp4", "", ""},
+		{"GETCHU-4035780_ABC-123.mp4", "", ""},
+		{"MESU-001(GETCHU-4035780).mp4", "", ""},
+		{"GETCHU-4038538(HRM-009).mp4", "", ""},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			if orig, key := OriginalAVCode(tc.input), RecognizeAVCode(tc.input); orig != tc.original || key != tc.key {
+				t.Errorf("原号及查重键为 %q、%q，期望 %q、%q", orig, key, tc.original, tc.key)
+			}
+		})
+	}
+}
 
 func TestAVNumberOriginalAndProfileKey(t *testing.T) {
 	for _, tc := range []struct{ input, original, key string }{

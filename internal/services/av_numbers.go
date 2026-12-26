@@ -8,16 +8,20 @@ import (
 
 var (
 	// 先匹配完整厂牌和素人系列，再处理普通字母号，避免把 FC2 的 PPV 部分单独当成番号。
-	avFileNumber      = regexp.MustCompile(`(?i)\b(?:T[0-9]{5,8}|FC2-?(?:PPV-?)?[0-9]{5,9}|[A-Z]{1,4}[0-9]{1,4}-[0-9]{2,4}[A-Z]?|[0-9]{6}-[0-9]{2,4}|[0-9]*[A-Z]{2,12}-?[0-9]{2,6}[A-Z]?)\b`)
-	avCatalogNumber   = regexp.MustCompile(`^([0-9]*[A-Z]{2,12})-?([0-9]{1,6}[A-Z]?)$`)
-	avFC2Number       = regexp.MustCompile(`^FC2[-_ ]?(PPV[-_ ]?)?([0-9]{5,9})$`)
-	avShortNumber     = regexp.MustCompile(`^[0-9]*[A-Z]{2,12}-[0-9]$`)
-	avNoise           = regexp.MustCompile(`^(?:CD|PART|DISC|DISK|DVD|HEVC|AVC|H264|H265|UHD|HD|FPS|MP|BLURAY|WEB|AAC|XVID)-?[0-9]|(?:19|20)[0-9]{2}$|(?:480|576|720|1080|1440|2160|4320)P$`)
+	// 七位流水号只在已知的 GETCHU 系列中提取，普通文件名仍限制在六位。
+	avFileNumber    = regexp.MustCompile(`(?i)\b(?:T[0-9]{5,8}|FC2-?(?:PPV-?)?[0-9]{5,9}|GETCHU-?[0-9]{7}|[A-Z]{1,4}[0-9]{1,4}-[0-9]{2,4}[A-Z]?|[0-9]{6}-[0-9]{2,4}|[0-9]*[A-Z]{2,12}-?[0-9]{2,6}[A-Z]?)\b`)
+	avCatalogNumber = regexp.MustCompile(`^([0-9]*[A-Z]{2,12})-?([0-9]{1,7}[A-Z]?)$`)
+	avFC2Number     = regexp.MustCompile(`^FC2[-_ ]?(PPV[-_ ]?)?([0-9]{5,9})$`)
+	avShortNumber   = regexp.MustCompile(`^[0-9]*[A-Z]{2,12}-[0-9]$`)
+	// 年份必须是完整的四位数字段。已知系列的 19xx、20xx 是流水号，日期仍由上游日期规则校验。
+	avNoise           = regexp.MustCompile(`^(?:CD|PART|DISC|DISK|DVD|HEVC|AVC|H264|H265|UHD|HD|FPS|MP|BLURAY|WEB|AAC|XVID)-?[0-9]|(?:^|[^0-9])(?:19|20)[0-9]{2}$|(?:480|576|720|1080|1440|2160|4320)P$`)
+	avYearSerial      = regexp.MustCompile(`^(?:(?:259)?LUXU|3DSVR|MLW)-?(?:19|20)[0-9]{2}$`)
 	avWesternDate     = regexp.MustCompile(`^([A-Z0-9][A-Z0-9.()_-]*?)[._-]([0-9]{4}|[0-9]{2})[._-]([0-9]{2})[._-]([0-9]{2})(?:\b|_)`)
 	avStudioSeparator = regexp.MustCompile(`[^A-Z0-9]`)
 	avNumberFold      = strings.NewReplacer("-", "", " ", "")
 	avLeadingDigits   = regexp.MustCompile(`^[0-9]+[A-Z]`)
-	avDomainPrefix    = regexp.MustCompile(`^(?:[A-Z0-9-]+\.)+[A-Z]{2,24}@`)
+	avDomainPrefix    = regexp.MustCompile(`^(?:(?:[A-Z0-9-]+\.)+[A-Z]{2,24}@)+`)
+	avTitleTV         = regexp.MustCompile(`[\p{Han}\p{Hiragana}\p{Katakana}ー]TV [0-9]{3,4}$`)
 	avFileSeparator   = strings.NewReplacer("_", "-", ".", "-", " ", "-")
 )
 
@@ -60,7 +64,7 @@ func parseOriginalAVCode(input string) (string, bool) {
 	}
 	raw := strings.ToUpper(strings.TrimSpace(input))
 	raw = raw[strings.LastIndexAny(raw, "/\\")+1:]
-	// 仅移除文件名开头的“域名@”，保留正文中的多番号冲突检查。
+	// 仅移除文件名开头连续的“域名@”，保留正文中的多番号冲突检查。
 	raw = avDomainPrefix.ReplaceAllString(raw, "")
 	var code string
 	if western := avWesternDate.FindStringSubmatch(raw); western != nil && !avFileNumber.MatchString(western[1]) {
@@ -77,6 +81,9 @@ func parseOriginalAVCode(input string) (string, bool) {
 	for _, pos := range avFileNumber.FindAllStringIndex(normalized, -1) {
 		number := normalized[pos[0]:pos[1]]
 		switch {
+		case strings.HasPrefix(number, "TV-") && avTitleTV.MatchString(raw[:pos[1]]):
+			// 空格归一化后“栏目名TV 1888”会像第二个番号。独立的 TV 号和显式连字符仍参与冲突检查。
+			continue
 		case strings.HasPrefix(number, "FC2"):
 			m := avFC2Number.FindStringSubmatch(number)
 			if m == nil {
@@ -88,7 +95,7 @@ func parseOriginalAVCode(input string) (string, bool) {
 			}
 		case number[0] == 'T' && !strings.Contains(number, "-") && len(number) >= 6 && strings.Trim(number[1:], "0123456789") == "":
 			number = number[:3] + "-" + number[3:]
-		case avNoise.MatchString(number):
+		case avNoise.MatchString(number) && !avYearSerial.MatchString(number):
 			// ABC001-1080P 会先匹配到含数字厂牌的规则，仅保留清晰度或年份前的完整番号。
 			head, _, separated := strings.Cut(number, "-")
 			m := avCatalogNumber.FindStringSubmatch(head)
@@ -135,7 +142,12 @@ func RecognizeAVCode(input string) string {
 	if serial == "" {
 		serial = "0"
 	}
-	return prefix + "-" + serial
+	key := prefix + "-" + serial
+	// 只为原先被年份过滤的系列短号补足厂牌，既有发行键及站点检索原号保持不变。
+	if full := avSeriesNumbers[prefix]; full != "" && avYearSerial.MatchString(key) {
+		return full + key
+	}
+	return key
 }
 
 var avSeriesNumbers = map[string]string{"LUXU": "259", "ARA": "261", "MIUM": "300", "NTK": "300", "MAAN": "300"}
