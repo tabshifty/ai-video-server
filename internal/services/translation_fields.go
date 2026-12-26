@@ -57,6 +57,10 @@ func checkedTranslation(source, value string, tokens []actorToken) string {
 			return ""
 		}
 	}
+	return checkedTranslationCodes(source, value)
+}
+
+func checkedTranslationCodes(source, value string) string {
 	codes := translationCode.FindAllString(source, -1)
 	got := translationCode.FindAllString(value, -1)
 	// 只有独立的前缀编号可以无歧义地补回，错号、重复编号及正文缺号均交由重试处理。

@@ -45,6 +45,8 @@ func translationFailureMessage(err error) string {
 type TranslationResult struct {
 	Title       string
 	Description string
+	// 只记录通过代称校验后由翻译器还原的假名原名，不采信模型自行输出的姓名。
+	retainedNames []string
 }
 
 type contentTranslator interface {
@@ -184,6 +186,9 @@ func (t *OpenAITextTranslator) TranslateScrapeContent(ctx context.Context, title
 			continue
 		}
 		name := t.actorName(ctx, a.name)
+		if name == a.name && hasKana(name) {
+			result.retainedNames = append(result.retainedNames, name)
+		}
 		result.Title = strings.ReplaceAll(result.Title, a.token, name)
 		result.Description = strings.ReplaceAll(result.Description, a.token, name)
 	}

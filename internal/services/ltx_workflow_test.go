@@ -2,7 +2,10 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -359,6 +362,41 @@ func TestLTXTranslationRules(t *testing.T) {
 	p.Sources["overview"] = "手动"
 	if translate("title").State != "保留人工资料" || translate("overview").State != "保留人工资料" || translator.calls != 4 {
 		t.Fatal(fields)
+	}
+}
+
+func TestLTXTranslationRetainedName(t *testing.T) {
+	r := repository.NewVideoRepository(avTestDB(t))
+	const source = "小林あきの旅 ABC-123"
+	for _, tc := range []struct{ name, answer, want string }{
+		{"保留演员原名", "演员甲的旅行 ABC-123", "小林あき的旅行 ABC-123"},
+		{"正文仍有假名", "演员甲の旅行 ABC-123", ""},
+		{"演员代称丢失", "她的旅行 ABC-123", ""},
+		{"影片错号", "演员甲的旅行 ABC-456", ""},
+		{"原名以外无中文", "演员甲 Trip ABC-123", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				var in openAIChatCompletionRequest
+				if err := json.NewDecoder(req.Body).Decode(&in); err != nil {
+					t.Error(err)
+					return
+				}
+				answer := tc.answer
+				if strings.Contains(in.Messages[0].Content, "日本演员姓名") {
+					answer = "小林あき"
+				} else if strings.Contains(in.Messages[0].Content, `"title"`) {
+					answer = fmt.Sprintf(`{"title":%q,"description":""}`, answer)
+				}
+				_ = json.NewEncoder(w).Encode(openAIChatCompletionResponse{Choices: []openAIChatCompletionChoice{{Message: openAIChatMessage{Content: answer}}}})
+			}))
+			defer server.Close()
+			s := ScraperService{textTranslator: NewOpenAITextTranslator(TranslationConfig{APIURL: server.URL})}
+			got, err := s.avTranslate(context.Background(), r, "title", source, true, "小林あき")
+			if got != tc.want || (err == nil) != (tc.want != "") {
+				t.Fatalf("译文 %q，错误 %v", got, err)
+			}
+		})
 	}
 }
 

@@ -576,7 +576,7 @@ func (s *ScraperService) avTranslate(ctx context.Context, r *repository.VideoRep
 		}
 	}
 	if automatic {
-		scope += "|ltx1|" + strings.Join(actors, "、")
+		scope += "|ltx2|" + strings.Join(actors, "、")
 	}
 	key := fmt.Sprintf("%x", sha256.Sum256([]byte(scope+"|"+field+"|"+value)))
 	return r.AVCachedTranslation(ctx, key, func() (string, error) {
@@ -590,10 +590,10 @@ func (s *ScraperService) avTranslate(ctx context.Context, r *repository.VideoRep
 		if field == "overview" {
 			out = result.Description
 		}
-		if automatic {
-			out = checkedTranslation(value, strings.TrimSpace(out), nil)
-			if !ltxChinese(out) {
-				out = ""
+		if automatic && e == nil {
+			out = checkedLTXTranslation(value, strings.TrimSpace(out), result.retainedNames)
+			if out == "" {
+				e = translationProblem("译文未通过中文正文、演员原名或影片编号校验")
 			}
 		}
 		if e != nil || strings.TrimSpace(out) == "" {

@@ -15,6 +15,21 @@ func ltxChinese(value string) bool {
 	return !hasKana(value) && strings.ContainsFunc(value, func(c rune) bool { return unicode.Is(unicode.Han, c) })
 }
 
+// 校验正文时排除已核实的演员原名，避免姓名内的假名误伤中文或汉字掩盖未翻译的正文。
+func checkedLTXTranslation(source, value string, retainedNames []string) string {
+	body := value
+	for _, name := range retainedNames {
+		if strings.Count(source, name) != strings.Count(value, name) {
+			return ""
+		}
+		body = strings.ReplaceAll(body, name, "")
+	}
+	if !ltxChinese(body) {
+		return ""
+	}
+	return checkedTranslationCodes(source, value)
+}
+
 // RunLTXTranslations 与下载和刮削分开认领，单项失败不影响播放及后续资料。
 func (s *ScraperService) RunLTXTranslations(ctx context.Context, r *repository.VideoRepository, logger *slog.Logger) {
 	ticker := time.NewTicker(5 * time.Second)
