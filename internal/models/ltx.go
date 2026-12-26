@@ -49,6 +49,7 @@ type LTXAttempt struct {
 // LTXWorkflow 供管理端比较目录、云下载、发布与资料状态。
 type LTXWorkflow struct {
 	TaskStatus       string             `json:"task_status,omitempty"`
+	BackgroundWait   bool               `json:"background_wait,omitempty"`
 	CanChangeSource  bool               `json:"can_change_source,omitempty"`
 	State            string             `json:"state"`
 	Revision         int64              `json:"revision"`

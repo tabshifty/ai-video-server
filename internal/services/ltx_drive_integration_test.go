@@ -273,6 +273,41 @@ func TestLTXDrivePublication(t *testing.T) {
 	}
 }
 
+func TestLTXBackgroundCompletion(t *testing.T) {
+	for _, protocol := range []string{"ed2k", "magnet"} {
+		t.Run(protocol, func(t *testing.T) {
+			run := setupLTXDrive(t, protocol, false)
+			run.submit(t)
+			before := run.entry(t)
+			_, err := run.db.Exec(run.ctx, `UPDATE cloud_download_tasks SET started_at=now()-interval '25 minutes',progress_percent=99;
+ UPDATE ltx_settings SET concurrency=1,next_submit=now();
+ INSERT INTO ltx_resources(code) VALUES('XYZ-002');
+ INSERT INTO ltx_links(resource_id,protocol,info_hash,raw_url,file_name)
+ SELECT id,'ed2k',md5(code),'ed2k://|file|'||code||'.mp4|1234567890|'||md5(code)||'|/',code||'.mp4'
+ FROM ltx_resources WHERE code='XYZ-002'`)
+			run.check(t, err)
+			run.r = repository.NewVideoRepository(run.db)
+			run.check(t, run.r.CheckLTXLibrary(run.ctx, RecognizeAVCode))
+			run.check(t, run.r.LTXAction(run.ctx, 2, run.owner, models.LTXAction{Action: "ingest", Revision: 1}, RecognizeAVCode))
+			next, err := run.r.ClaimLTX(run.ctx, RecognizeAVCode)
+			run.check(t, err)
+			if next == nil || next.Code != "XYZ-002" || !run.entry(t).BackgroundWait {
+				t.Fatal("手动任务等待过久没有让位")
+			}
+			// 新任务仍占用唯一的前台名额时，旧任务可以独立完成选片和发布。
+			late := run.claim(t)
+			if late.Task.ID != *before.TaskID || !late.BackgroundWait {
+				t.Fatal("后台查询未复用原云下载任务")
+			}
+			run.check(t, run.svc.handleLTXWork(run.ctx, run.r, run.drive, late))
+			run.checkPublication(t, "linked", "300")
+			if after := run.entry(t); after.BackgroundWait || len(after.Attempts) != 1 || run.submitted.Load() != 1 {
+				t.Fatal("迟到完成后仍显示后台等待或重复提交")
+			}
+		})
+	}
+}
+
 func TestLTXDriveManualReview(t *testing.T) {
 	run := setupLTXDrive(t, "magnet", true)
 	ctx, r := run.ctx, run.r

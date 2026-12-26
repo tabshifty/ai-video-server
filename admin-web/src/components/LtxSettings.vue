@@ -201,6 +201,7 @@ onMounted(load)
       <div class="pair">
         <el-form-item label="最大并发数">
           <el-input-number v-model="settings.concurrency" :min="1" :max="8" :precision="0" />
+          <small>提交 115 满 15 分钟仍未完成的任务转入后台等待，腾出位置给下一条。</small>
         </el-form-item>
         <el-form-item label="最短提交间隔（秒）">
           <el-input-number v-model="settings.interval_seconds" :min="1" :max="3600" :precision="0" />

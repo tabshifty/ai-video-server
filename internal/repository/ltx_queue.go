@@ -16,12 +16,17 @@ import (
 
 // LTXWork 是一次短期认领，网络调用不持有数据库事务。
 type LTXWork struct {
-	ID      int64
-	Code    string
-	Lease   uuid.UUID
-	Task    models.CloudDownloadTask
-	MinFree int64
+	ID             int64
+	Code           string
+	Lease          uuid.UUID
+	Task           models.CloudDownloadTask
+	MinFree        int64
+	BackgroundWait bool
 }
+
+// 只从提交权落库时起算。后台任务保留 downloading 状态与同号互斥，不因进度更新重新计时。
+const ltxBackgroundWait = `(t.source='ltx' AND t.status IN ('submitting','queued') AND t.started_at IS NOT NULL
+ AND t.started_at<=now()-interval '15 minutes')`
 
 var ltxParts = regexp.MustCompile(`(?i)(^|[^a-z0-9])(cd|disc|disk|part|pt|vol)[ _.-]*[0-9a-z]([0-9]*)([^a-z0-9]|$)|[0-9]([_ .-](0?[1-9]|[ab])|[ab])\.[a-z0-9]+$|[上下前后][集篇]|分段|合集|合辑|不同版本|加长版|导演剪辑|[无無]修正`)
 var ltxEdition = regexp.MustCompile(`(?i)4k|8k|2160p|1080p|720p|remux|uncensored|中字|字幕版|无字幕|無字幕|马赛克|馬賽克|[无無]码|[無无]碼`)
@@ -36,15 +41,17 @@ type ltxItem struct {
 	TaskID, LinkID     int64
 	Charge             *time.Time
 	Lease              *uuid.UUID
+	BackgroundWait     bool
 }
 
 const ltxItemSelect = `SELECT e.resource_id,e.revision,e.state,e.effective_code,e.normalized,e.origin,e.owner_id,e.target,
- coalesce(e.task_id,0),coalesce(e.link_id,0),e.charged_date,e.lease,r.active,r.historical,r.links_updated_at,e.video_id
- FROM ltx_entries e JOIN ltx_resources r ON r.id=e.resource_id `
+ coalesce(e.task_id,0),coalesce(e.link_id,0),e.charged_date,e.lease,r.active,r.historical,r.links_updated_at,e.video_id,
+ e.state='downloading' AND ` + ltxBackgroundWait + `
+ FROM ltx_entries e JOIN ltx_resources r ON r.id=e.resource_id LEFT JOIN cloud_download_tasks t ON t.id=e.task_id `
 
 func loadLTX(row pgx.Row) (ltxItem, error) {
 	var e ltxItem
-	err := row.Scan(&e.ID, &e.Revision, &e.State, &e.Code, &e.Key, &e.Origin, &e.Owner, &e.Target, &e.TaskID, &e.LinkID, &e.Charge, &e.Lease, &e.Active, &e.Historical, &e.Checked, &e.Video)
+	err := row.Scan(&e.ID, &e.Revision, &e.State, &e.Code, &e.Key, &e.Origin, &e.Owner, &e.Target, &e.TaskID, &e.LinkID, &e.Charge, &e.Lease, &e.Active, &e.Historical, &e.Checked, &e.Video, &e.BackgroundWait)
 	return e, err
 }
 
@@ -137,12 +144,11 @@ func (r *VideoRepository) ClaimLTX(ctx context.Context, norm func(string) string
 		// 已提交的任务即使暂停也要核对。明确未提交的受阻项等待恢复。
 		e, err := loadLTX(tx.QueryRow(ctx, ltxItemSelect+`WHERE e.state='downloading' AND e.due<=now()
  AND (e.lease IS NULL OR e.lease_end<now()) ORDER BY e.due LIMIT 1 FOR UPDATE OF e SKIP LOCKED`))
-		if errors.Is(err, pgx.ErrNoRows) {
-			if !canSubmit || target.ID == "" {
-				return nil
-			}
-			e, err = loadLTX(tx.QueryRow(ctx, ltxItemSelect+`
- WHERE (SELECT count(*) FROM ltx_entries WHERE state='downloading')<(SELECT concurrency FROM ltx_settings)
+		// 到期的慢任务给可提交的新任务让位。没有空位、暂停或限速时仍按原顺序查询回执。
+		if canSubmit && target.ID != "" && (errors.Is(err, pgx.ErrNoRows) || err == nil && e.BackgroundWait) {
+			candidate, claimErr := loadLTX(tx.QueryRow(ctx, ltxItemSelect+`
+ WHERE (SELECT count(*) FROM ltx_entries busy LEFT JOIN cloud_download_tasks t ON t.id=busy.task_id
+        WHERE busy.state='downloading' AND NOT `+ltxBackgroundWait+`)<(SELECT concurrency FROM ltx_settings)
  AND r.active AND e.due<=now() AND e.lease IS NULL AND (
    (e.state IN ('queued','blocked') AND (e.origin='manual' OR (e.origin='new' AND $1) OR (e.origin='history' AND $2)))
    OR (e.state='available' AND (($1 AND NOT r.historical) OR ($2 AND r.historical)))
@@ -152,6 +158,12 @@ func (r *VideoRepository) ClaimLTX(ctx context.Context, norm func(string) string
   (SELECT count(distinct charged_code) FROM ltx_entries WHERE charged_date=`+ltxToday+`)<30)
  ORDER BY (e.origin='manual' AND e.state IN ('queued','blocked')) DESC,r.historical,coalesce(r.added_at,r.date) DESC NULLS LAST,r.code
  LIMIT 1 FOR UPDATE OF e SKIP LOCKED`, allowNew, allowHistory))
+			if !errors.Is(claimErr, pgx.ErrNoRows) {
+				e, err = candidate, claimErr
+			}
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
 		}
 		if err != nil {
 			return err
@@ -251,7 +263,7 @@ func (r *VideoRepository) ClaimLTX(ctx context.Context, norm func(string) string
 		if err != nil {
 			return err
 		}
-		work = &LTXWork{ID: e.ID, Code: e.Code, Task: task, Lease: lease, MinFree: reserve * 1000000000}
+		work = &LTXWork{ID: e.ID, Code: e.Code, Task: task, Lease: lease, MinFree: reserve * 1000000000, BackgroundWait: e.BackgroundWait}
 		return nil
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -284,6 +296,9 @@ func (r *VideoRepository) FinishLTX(ctx context.Context, w *LTXWork, state, mess
 			next, label, delay = "blocked", "等待恢复", 60
 		case "downloading":
 			label, delay = "下载中", 15
+			if w.BackgroundWait {
+				label, delay = "后台等待", 60
+			}
 		case "scan_failed":
 			next, label = "review", "扫描失败"
 		case "review":

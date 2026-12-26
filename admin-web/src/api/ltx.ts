@@ -27,7 +27,7 @@ export type SyncRun = {
 export type ResourceLink = { id: number; protocol: string; file_name: string; size_bytes?: number; position: number; error?: string }
 export type Field = 'title'|'overview'
 type Workflow = {
-  state: string; revision: number; effective_code?: string; normalized?: string; reason?: string
+  state: string; revision: number; effective_code?: string; normalized?: string; reason?: string; background_wait?: boolean
   video_id?: string; task_id?: number; task_status?: string; can_change_source?: boolean; progress?: number; origin?: 'new'|'history'|'manual'
   matches?: { id: string; title: string; code?: string; original_code?: string; release_date?: string; studio?: string; reason: string }[]
   candidates?: { id: string; path: string; size: number; duration: number; code?: string; suspect?: boolean; reason?: string }[]

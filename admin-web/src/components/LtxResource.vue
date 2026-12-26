@@ -140,6 +140,7 @@ onBeforeUnmount(() => window.clearInterval(timer))
         <p>原始番号 {{ row.code }}　检索番号 {{ workflow?.effective_code || row.code }}　归一化 {{ workflow?.normalized || '待核对' }}</p>
         <p v-if="!workflow">已录入清单，等待片库查重。请稍后刷新。</p>
         <p v-if="workflow?.reason" :class="{ warning: ['review', 'failed', 'blocked'].includes(workflow.state) }">{{ workflow.reason }}</p>
+        <p v-if="workflow?.background_wait">已等待至少 15 分钟，已释放并发名额。后台会继续查询原任务，下载完成后自动核对正片。</p>
         <p v-if="state === 'blocked'">解除限制后会继续核对原任务。请先检查 115 登录状态、专用目录、配额与剩余空间。</p>
         <p v-else-if="state === 'linked'">已建立播放关联。若 115 播放版本尚未就绪，请稍后试播。</p>
         <div class="line">

@@ -17,13 +17,15 @@ export const states: Record<string, { label: string; tone: string }> = {
 
 export const scopes: Record<string, string> = {
   today: '今日新增', new: '全部新增', history: '全部历史', covered: '已覆盖的资源', tasks: '有云下载任务',
-  new_pending: '新增待处理',
+  new_pending: '新增待处理', background_wait: '后台等待',
   history_pending: '历史待补录', history_today: '历史今日已启动', removed: '来源已移除'
 }
 export const runLabels = { queued:'待同步', running:'同步中', success:'已同步', unchanged:'无变化', failed:'同步失败' }
 export const runTones = { queued:'info', running:'info', success:'success', unchanged:'neutral', failed:'danger' }
 export const attemptLabel = (state: string) => states[state]?.label || (/[\u4e00-\u9fff]/.test(state) ? state : '状态未知')
-export const statusFor = (row: Resource) => states[row.workflow?.state || 'unchecked'] || states.unchecked
+export const statusFor = (row: Resource) => row.workflow?.state === 'downloading' && row.workflow.background_wait
+  ? { label: '后台等待', tone: 'info' }
+  : states[row.workflow?.state || 'unchecked'] || states.unchecked
 export const canStart = (row: Resource) => row.active && row.workflow?.state === 'available'
   && row.links?.some(link => !link.error)
 export const titleFor = (row: Resource) => row.title_zh || row.title || '暂无片名'

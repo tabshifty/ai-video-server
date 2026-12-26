@@ -35,6 +35,8 @@ func ltxFilter(f models.LTXCatalogueFilter) (string, string, error) {
 		where += " AND " + ltxTodayNew
 	case "tasks":
 		where += " AND e.task_id IS NOT NULL"
+	case "background_wait":
+		where += " AND e.state='downloading' AND EXISTS(SELECT FROM cloud_download_tasks t WHERE t.id=e.task_id AND " + ltxBackgroundWait + ")"
 	case "covered":
 		where += " AND e.state IN ('matched','linked')"
 	case "history_today":

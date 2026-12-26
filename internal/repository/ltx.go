@@ -36,6 +36,8 @@ func (r *VideoRepository) LTXOverview(ctx context.Context) (models.LTXOverview, 
  'linked',count(*) FILTER(WHERE state='linked'),'available',count(*) FILTER(WHERE state='available'),
  'failed',count(*) FILTER(WHERE state='failed'),'ignored',count(*) FILTER(WHERE state='ignored'),
  'queued',count(*) FILTER(WHERE state='queued'),'downloading',count(*) FILTER(WHERE state='downloading'),
+ 'background_wait',(SELECT count(*) FROM items i JOIN cloud_download_tasks t ON t.id=i.task_id
+   WHERE i.state='downloading' AND `+ltxBackgroundWait+`),
  'blocked',count(*) FILTER(WHERE state='blocked'),
  'history_used',(SELECT used FROM charges),'history_left',greatest(0,30-(SELECT used FROM charges)),
  'new_pending',count(distinct code) FILTER(WHERE (NOT historical AND state='available') OR (origin='new' AND state IN ('queued','blocked'))),
@@ -73,6 +75,7 @@ func (r *VideoRepository) LTXWorkflows(ctx context.Context, ids []int64) (map[in
 	}
 	rows, err := r.pool.Query(ctx, `SELECT e.resource_id,e.state,e.revision,e.effective_code,e.normalized,e.reason,e.video_id,e.task_id,e.matches,
  coalesce(j.state,CASE WHEN e.state='linked' THEN '待补排' ELSE '' END),coalesce(j.message,''),CASE WHEN e.translate_lease IS NOT NULL AND e.translate_until>now() THEN '翻译中' ELSE e.translation_state END,e.translation_note,e.fields,e.origin,t.progress_percent,coalesce(t.status,''),
+ e.state='downloading' AND `+ltxBackgroundWait+`,
  coalesce(t.status='failed' OR (t.status='pending' AND NOT EXISTS(SELECT FROM ltx_links l WHERE l.id=e.link_id AND l.active AND l.error='')),false),
  coalesce((SELECT jsonb_agg(jsonb_build_object('link_id',a.link_id,'reason',a.reason,'state',a.state) ORDER BY a.id)
  FROM ltx_attempts a WHERE a.resource_id=e.resource_id),'[]') FROM ltx_entries e
@@ -85,7 +88,7 @@ func (r *VideoRepository) LTXWorkflows(ctx context.Context, ids []int64) (map[in
 	for rows.Next() {
 		var id int64
 		w := new(models.LTXWorkflow)
-		if err := rows.Scan(&id, &w.State, &w.Revision, &w.EffectiveCode, &w.Normalized, &w.Reason, &w.VideoID, &w.TaskID, &w.Matches, &w.ScrapeState, &w.ScrapeNote, &w.TranslationState, &w.TranslationNote, &w.Fields, &w.Origin, &w.Progress, &w.TaskStatus, &w.CanChangeSource, &w.Attempts); err != nil {
+		if err := rows.Scan(&id, &w.State, &w.Revision, &w.EffectiveCode, &w.Normalized, &w.Reason, &w.VideoID, &w.TaskID, &w.Matches, &w.ScrapeState, &w.ScrapeNote, &w.TranslationState, &w.TranslationNote, &w.Fields, &w.Origin, &w.Progress, &w.TaskStatus, &w.BackgroundWait, &w.CanChangeSource, &w.Attempts); err != nil {
 			return nil, err
 		}
 		out[id] = w

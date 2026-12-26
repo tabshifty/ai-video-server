@@ -86,6 +86,10 @@ async function switchPage(page: number) {
           <button type="button" :aria-pressed="scope === 'tasks'" @click="emit('filter', { scope: 'tasks' })">
             云下载任务 <b>{{ stats.task_count }}</b> 个
           </button>
+          <button v-if="stats.background_wait" type="button" :aria-pressed="scope === 'background_wait'"
+            @click="emit('filter', { scope: 'background_wait' })">
+            后台等待 <b>{{ stats.background_wait }}</b> 个（不占并发名额）
+          </button>
         </div>
         <span>可入库预计 {{ bytes(stats.estimated_bytes) }}，另有 {{ stats.unknown_sizes }} 个大小未知
           <el-tooltip content="只统计可入库的番号。同一番号有多个来源时按最大已知大小估算，未计入大小未知的番号。" placement="top">

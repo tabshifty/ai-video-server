@@ -65,6 +65,18 @@ describe('LTX 浏览、查重和入库', () => {
     expect(request.get).toHaveBeenLastCalledWith('/admin/ltx/resources', expect.objectContaining({ params: expect.objectContaining({ state: 'review', page: 1 }) }))
   })
 
+  it('云下载满 15 分钟转为后台等待，不能重新提交或抢先换源', () => {
+    const link = { id: 12, protocol: 'magnet', error: '' }
+    const row = { active: true, links: [link], workflow: { state: 'downloading', task_id: 9 } }
+    expect(statusFor(row).label).toBe('下载中')
+    row.workflow.background_wait = true
+    expect(statusFor(row).label).toBe('后台等待')
+    expect(canStart(row)).toBe(false)
+    expect(canChooseSource(row, link)).toBe(false)
+    row.workflow.state = 'linked'
+    expect(statusFor(row).label).toBe('已关联')
+  })
+
   it('仅允许未关联且有可用来源的资源发起下载', () => {
     const row = { active: true, links: [{protocol: 'magnet', error: ''}] }
     expect(statusFor(row).label).toBe('待查重')

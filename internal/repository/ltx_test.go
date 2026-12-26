@@ -100,6 +100,106 @@ func TestLTXBackfill(t *testing.T) {
 	}
 }
 
+func TestLTXLongWait(t *testing.T) {
+	for _, status := range []string{models.CloudDownloadQueued, models.CloudDownloadSubmitting} {
+		t.Run(status, func(t *testing.T) {
+			db := cloudVideoTestPool(t)
+			ctx := context.Background()
+			r := NewVideoRepository(db)
+			check := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			exec := func(sql string) { t.Helper(); _, err := db.Exec(ctx, sql); check(err) }
+			norm := func(s string) string { return strings.TrimSuffix(s, ".mp4") }
+			claim := func(code string) *LTXWork {
+				t.Helper()
+				w, err := r.ClaimLTX(ctx, norm)
+				check(err)
+				var got string
+				if w != nil {
+					got = w.Code
+				}
+				if got != code {
+					t.Fatalf("期望认领 %q，得到 %q", code, got)
+				}
+				return w
+			}
+			exec(`UPDATE ltx_settings SET auto_history=true,concurrency=1,owner_id=gen_random_uuid(),
+ target='{"id":"13","account":"9","path":"云盘链接/daily-ltx"}';
+ INSERT INTO ltx_resources(code,historical) VALUES('ABC-11',true),('ABC-12',true),('ABC-13',false);
+ INSERT INTO ltx_links(resource_id,protocol,info_hash,raw_url,file_name)
+ SELECT id,'ed2k',md5(code),'ed2k://|file|'||code||'.mp4|1234567890|'||md5(code)||'|/',code||'.mp4' FROM ltx_resources`)
+			check(r.CheckLTXLibrary(ctx, norm))
+			first := claim("ABC-11")
+			next := first.Task
+			next.Status = status
+			check(r.UpdateLTXTask(ctx, first.Task, &next, nil, first.Lease))
+			check(r.FinishLTX(ctx, first, "downloading", "等待 115"))
+			exec(`UPDATE ltx_settings SET auto_new=true,next_submit=now();
+ UPDATE cloud_download_tasks SET created_at=now()-interval '2 hours',started_at=now()-interval '14 minutes';
+ UPDATE ltx_entries SET due=now()+interval '1 hour' WHERE state='downloading'`)
+			claim("")
+			rows, err := r.LTXWorkflows(ctx, []int64{first.ID})
+			check(err)
+			if rows[first.ID].BackgroundWait {
+				t.Fatal("尚未满 15 分钟就释放了名额")
+			}
+			// 进度刚有更新仍按首次提交计时。超时任务和新任务同时到期，先为新增资源放行。
+			exec(`UPDATE cloud_download_tasks SET started_at=now()-interval '15 minutes',progress_percent=97,progress_updated_at=now();
+ UPDATE ltx_entries SET due=now() WHERE state='downloading';
+ UPDATE ltx_settings SET next_submit=now()+interval '1 hour'`)
+			r = NewVideoRepository(db)
+			old := claim("ABC-11")
+			if old.Task.ID != first.Task.ID || old.Task.Status != status || !old.BackgroundWait {
+				t.Fatal("限速期间应仅查询原任务")
+			}
+			check(r.FinishLTX(ctx, old, "downloading", "等待 115"))
+			rows, err = r.LTXWorkflows(ctx, []int64{first.ID})
+			check(err)
+			row := rows[first.ID]
+			if !row.BackgroundWait || row.State != "downloading" || row.Progress == nil || *row.Progress != 97 ||
+				len(row.Attempts) != 1 || row.Attempts[0].State != "后台等待" || row.CanChangeSource {
+				t.Fatal("后台等待仍需保留进度、来源与唯一的原任务", row)
+			}
+			var slowPoll bool
+			check(db.QueryRow(ctx, "SELECT due>now()+interval '45 seconds' FROM ltx_entries WHERE resource_id=$1", first.ID).Scan(&slowPoll))
+			if !slowPoll {
+				t.Fatal("长时间等待时应降低查询频率")
+			}
+			exec("UPDATE ltx_entries SET due=now(); UPDATE ltx_settings SET next_submit=now()")
+			fresh := claim("ABC-13")
+			if fresh.Task.ID == first.Task.ID {
+				t.Fatal("顺延没有创建独立的新任务")
+			}
+			// 等待中的旧任务可以继续查询，新任务仍要遵守并发限制。
+			exec("UPDATE ltx_settings SET next_submit=now()")
+			old = claim("ABC-11")
+			check(r.FinishLTX(ctx, old, "downloading", "等待 115"))
+			claim("")
+			exec("UPDATE ltx_entries SET due=now()")
+			exec("UPDATE ltx_settings SET auto_history=false,auto_new=false")
+			old = claim("ABC-11")
+			if old.Task.ID != first.Task.ID || old.Lease == first.Lease {
+				t.Fatal("暂停时仍应继续核对原提交")
+			}
+			claim("")
+			o, err := r.LTXOverview(ctx)
+			check(err)
+			if o.Stats["history_used"] != 1 || o.Stats["task_count"] != 2 || o.Stats["downloading"] != 2 || o.Stats["background_wait"] != 1 {
+				t.Fatal("顺延改变了名额或重复提交", o.Stats)
+			}
+			waiting, total, _, err := r.LTXCatalogue(ctx, models.LTXCatalogueFilter{Page: 1, PageSize: 10, Scope: "background_wait"})
+			check(err)
+			if total != 1 || len(waiting) != 1 || waiting[0].ID != first.ID {
+				t.Fatal("筛选后台等待时未找到原任务")
+			}
+		})
+	}
+}
+
 func TestLTXRecoveryAndSourceGuard(t *testing.T) {
 	db := cloudVideoTestPool(t)
 	ctx := context.Background()
