@@ -214,7 +214,8 @@ onBeforeUnmount(() => window.clearInterval(timer))
     </div>
 
     <LtxSettings v-if="settingTab" :initial="settingTab" @saved="refresh" @close="settingTab = undefined" />
-    <LtxResource v-if="detail" :id="detail" :auto-translate="overview?.settings.auto_translate" @play="play" @changed="refresh" @close="detail = undefined" />
+    <LtxResource v-if="detail" :id="detail" :auto-translate="overview?.settings.auto_translate" :wait-minutes="overview?.settings.wait_minutes"
+      @play="play" @changed="refresh" @close="detail = undefined" />
     <VideoQuickPreview v-if="preview" :start="{ page: 1, size: 1, total: 1, rows: [preview], index: 0 }"
       :filters="{}" @close="preview = undefined" />
   </Layout>

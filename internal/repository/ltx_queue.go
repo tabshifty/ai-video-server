@@ -26,7 +26,7 @@ type LTXWork struct {
 
 // 只从提交权落库时起算。后台任务保留 downloading 状态与同号互斥，不因进度更新重新计时。
 const ltxBackgroundWait = `(t.source='ltx' AND t.status IN ('submitting','queued') AND t.started_at IS NOT NULL
- AND t.started_at<=now()-interval '15 minutes')`
+ AND t.started_at<=now()-(SELECT wait_minutes FROM ltx_settings WHERE singleton)*interval '1 minute')`
 
 var ltxParts = regexp.MustCompile(`(?i)(^|[^a-z0-9])(cd|disc|disk|part|pt|vol)[ _.-]*[0-9a-z]([0-9]*)([^a-z0-9]|$)|[0-9]([_ .-](0?[1-9]|[ab])|[ab])\.[a-z0-9]+$|[上下前后][集篇]|分段|合集|合辑|不同版本|加长版|导演剪辑|[无無]修正`)
 var ltxEdition = regexp.MustCompile(`(?i)4k|8k|2160p|1080p|720p|remux|uncensored|中字|字幕版|无字幕|無字幕|马赛克|馬賽克|[无無]码|[無无]碼`)

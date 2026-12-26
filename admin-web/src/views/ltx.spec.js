@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { searchMenuItems } from '../components/base/commandPalette.helpers'
 import request from '../api/request'
 import { ltx } from '../api/ltx'
-import { accountHint, attemptLabel, canChooseSource, canStart, canTranslate, coverURL, listQuery, sourceSummary, statusFor, syncPayload, useResourceList } from './ltx'
+import { accountHint, attemptLabel, automationPayload, canChooseSource, canStart, canTranslate, coverURL, listQuery, sourceSummary, statusFor, syncPayload, useResourceList } from './ltx'
 
 vi.mock('../api/request', () => ({ default: { get: vi.fn(), put: vi.fn(), post: vi.fn() } }))
 beforeEach(() => vi.clearAllMocks())
@@ -10,6 +10,17 @@ beforeEach(() => vi.clearAllMocks())
 describe('LTX 设置', () => {
   it('从采集与导入以及命令面板找到资源库', () => {
     expect(searchMenuItems('ltx')[0]).toMatchObject({ path: '/ltx', groupKey: 'ingest', title: 'LTX 资源库' })
+  })
+
+  it('入盘等待上限按整分钟保存，保留原有开关和按秒设置的提交间隔', () => {
+    const form = { auto_history: true, auto_new: false, auto_translate: true, concurrency: 2, interval_seconds: 30, reserve_gb: 0 }
+    for (const wait_minutes of [1, 8, 1440]) {
+      ltx.saveAutomation(automationPayload({ ...form, wait_minutes }))
+      expect(request.post).toHaveBeenLastCalledWith('/admin/ltx/settings', { ...form, wait_minutes })
+    }
+    for (const wait_minutes of [null, undefined, 0, -1, 1.5, 1441]) {
+      expect(() => automationPayload({ ...form, wait_minutes })).toThrow(/入盘等待上限/)
+    }
   })
 
   it('测试或保存代理不带回显标记，留空不重写已有凭据，清除时不再传密码', () => {
@@ -65,7 +76,7 @@ describe('LTX 浏览、查重和入库', () => {
     expect(request.get).toHaveBeenLastCalledWith('/admin/ltx/resources', expect.objectContaining({ params: expect.objectContaining({ state: 'review', page: 1 }) }))
   })
 
-  it('云下载满 15 分钟转为后台等待，不能重新提交或抢先换源', () => {
+  it('云下载达到等待上限后转为后台等待，不能重新提交或抢先换源', () => {
     const link = { id: 12, protocol: 'magnet', error: '' }
     const row = { active: true, links: [link], workflow: { state: 'downloading', task_id: 9 } }
     expect(statusFor(row).label).toBe('下载中')

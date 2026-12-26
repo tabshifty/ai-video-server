@@ -275,7 +275,7 @@ func TestLTXDailyWorkflow(t *testing.T) {
 	target, err := resolveLTXTarget(ctx, d, "56", true)
 	check(err)
 	check(r.SaveLTXTarget(ctx, models.CloudTarget{}, target))
-	settings := models.LTXSettings{AutoNew: true, AutoHistory: true, AutoTranslate: true, Concurrency: 2, Interval: 30}
+	settings := models.LTXSettings{AutoNew: true, AutoHistory: true, AutoTranslate: true, Concurrency: 2, Interval: 30, WaitMinutes: 15}
 	check(r.SaveLTXSettings(ctx, settings, owner))
 	session := &fakeCloudSession{quota: cloud.Quota{SurplusKnown: true, Surplus: 100}, submitResult: cloud.SubmitResult{State: true}}
 	svc := &CloudDownloadService{ensureSession: func(context.Context) (cloudSession, cloud.State, error) {

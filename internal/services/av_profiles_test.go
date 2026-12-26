@@ -513,7 +513,7 @@ func TestAVCloudProfileJob(t *testing.T) {
 		}
 	})
 	// LTX 工作流依赖发行与刮削任务，回滚前先按逆序解除外键。
-	for _, name := range []string{"0080_ltx_workflow", "0079_ltx_catalogue", "0062_av_profiles"} {
+	for _, name := range []string{"0081_ltx_wait_minutes", "0080_ltx_workflow", "0079_ltx_catalogue", "0062_av_profiles"} {
 		down, err := os.ReadFile("../../migrations/" + name + ".down.sql")
 		check(err)
 		exec(string(down))

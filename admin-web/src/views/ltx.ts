@@ -1,5 +1,5 @@
 import { reactive, ref, shallowRef } from 'vue'
-import { ltx, type Resource, type ResourceLink, type ResourceList, type SyncSettings } from '../api/ltx'
+import { ltx, type Automation, type Resource, type ResourceLink, type ResourceList, type SyncSettings } from '../api/ltx'
 import { formatFileSize } from './videoList.helpers'
 
 export const states: Record<string, { label: string; tone: string }> = {
@@ -48,6 +48,16 @@ export function sourceSummary(links?: ResourceLink[]) {
   if (!available?.length) return '无可用链接'
   const summary = [...new Set(available.map(l => protocolLabel(l.protocol)))].join(' / ')
   return summary + ' · ' + (available.length > 1 ? available.length + ' 个来源' : bytes(available[0].size_bytes))
+}
+
+export function automationPayload(form: Automation): Automation {
+  if (!Number.isInteger(form.wait_minutes) || form.wait_minutes < 1 || form.wait_minutes > 1440) {
+    throw new Error('入盘等待上限须为 1 至 1440 的整数分钟')
+  }
+  if (![form.concurrency, form.interval_seconds, form.reserve_gb].every(Number.isInteger)) {
+    throw new Error('请填写完整的并发数、提交间隔和预留空间')
+  }
+  return { ...form }
 }
 
 export function syncPayload(form: SyncSettings): SyncSettings {

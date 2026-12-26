@@ -102,10 +102,22 @@ func TestLTXCatalogueHTTP(t *testing.T) {
 	if out := call("admin", "GET", "resources/1", "", 0); !strings.Contains(out, `"effective_code":"DEF-003"`) || !strings.Contains(out, `"code":"TEST-0001"`) {
 		t.Fatal(out)
 	}
+	if !strings.Contains(call("admin", "GET", "overview", "", 0), `"wait_minutes":15`) {
+		t.Fatal("入盘等待上限默认应为 15 分钟")
+	}
+	for _, minutes := range []string{"1", "1440", "4"} {
+		call("admin", "POST", "settings", `{"concurrency":2,"interval_seconds":30,"wait_minutes":`+minutes+`}`, 0)
+	}
+	for _, minutes := range []string{"0", "-1", "1.5", "1441"} {
+		call("admin", "POST", "settings", `{"concurrency":2,"interval_seconds":30,"wait_minutes":`+minutes+`}`, 1)
+	}
 	call("admin", "POST", "settings", `{"auto_new":true,"concurrency":2,"interval_seconds":30}`, 503)
 	_, err = db.Exec(ctx, `UPDATE ltx_settings SET target='{"id":"13","account":"9","path":"云盘链接/daily-ltx"}',auto_new=true,auto_history=true`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	call("admin", "POST", "settings", `{"auto_new":true,"auto_history":false,"auto_translate":false,"concurrency":2,"interval_seconds":30}`, 0)
+	if !strings.Contains(call("admin", "GET", "overview", "", 0), `"wait_minutes":4`) {
+		t.Fatal("无效输入或旧版请求更改了等待上限")
+	}
 }

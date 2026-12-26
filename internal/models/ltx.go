@@ -9,6 +9,7 @@ type LTXSettings struct {
 	AutoTranslate bool `json:"auto_translate"`
 	Concurrency   int  `json:"concurrency"`
 	Interval      int  `json:"interval_seconds"`
+	WaitMinutes   int  `json:"wait_minutes" binding:"min=1,max=1440"`
 	ReserveGB     int  `json:"reserve_gb"`
 }
 

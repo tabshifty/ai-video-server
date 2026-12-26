@@ -3,7 +3,7 @@ import { onMounted, ref, shallowRef } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ltx, type Automation, type SyncSettings, type Target } from '../api/ltx'
 import CloudFolderPicker from './CloudFolderPicker.vue'
-import { accountHint, message, syncPayload } from '../views/ltx'
+import { accountHint, automationPayload, message, syncPayload } from '../views/ltx'
 
 const props = defineProps<{ initial: 'network' | 'target' | 'automation' }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
@@ -93,10 +93,7 @@ function saveTarget() {
 
 function saveAutomation() {
   run('save', async () => {
-    const body = settings.value!
-    if (![body.concurrency, body.interval_seconds, body.reserve_gb].every(Number.isInteger)) {
-      throw new Error('请填写完整的并发数、提交间隔和预留空间')
-    }
+    const body = automationPayload(settings.value!)
     if ((body.auto_new && !previous.value?.auto_new) || (body.auto_history && !previous.value?.auto_history)) {
       try {
         await ElMessageBox.confirm('启动后会自动提交 115 云下载，消耗配额并占用网盘空间。请确认专用目录及预留空间已核实。', '开启自动入库',
@@ -201,12 +198,15 @@ onMounted(load)
       <div class="pair">
         <el-form-item label="最大并发数">
           <el-input-number v-model="settings.concurrency" :min="1" :max="8" :precision="0" />
-          <small>提交 115 满 15 分钟仍未完成的任务转入后台等待，腾出位置给下一条。</small>
         </el-form-item>
         <el-form-item label="最短提交间隔（秒）">
           <el-input-number v-model="settings.interval_seconds" :min="1" :max="3600" :precision="0" />
         </el-form-item>
       </div>
+      <el-form-item label="入盘等待上限（分钟）">
+        <el-input-number v-model="settings.wait_minutes" :min="1" :max="1440" :precision="0" />
+        <small>可设 1 至 1440 分钟。从提交到 115 起计时，超时未完成的任务转入后台等待，让出并发名额。保存后也适用于已提交的任务。</small>
+      </el-form-item>
       <el-form-item label="云盘预留空间（GB）">
         <el-input-number v-model="settings.reserve_gb" :min="0" :max="1000000" :precision="0" />
         <small>设为 0 关闭空间保护。暂停新增或历史补录不会取消已提交的任务。</small>

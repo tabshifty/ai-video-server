@@ -15,9 +15,9 @@ const ltxToday = "(now() AT TIME ZONE 'Asia/Shanghai')::date"
 func (r *VideoRepository) LTXOverview(ctx context.Context) (models.LTXOverview, error) {
 	var o models.LTXOverview
 	s := &o.Settings
-	err := r.pool.QueryRow(ctx, `SELECT auto_new,auto_history,auto_translate,concurrency,interval_seconds,reserve_gb,
+	err := r.pool.QueryRow(ctx, `SELECT auto_new,auto_history,auto_translate,concurrency,interval_seconds,wait_minutes,reserve_gb,
  recheck OR EXISTS(SELECT FROM ltx_resources r LEFT JOIN ltx_entries e ON e.resource_id=r.id WHERE r.active AND e.resource_id IS NULL),problem FROM ltx_settings`).Scan(
-		&s.AutoNew, &s.AutoHistory, &s.AutoTranslate, &s.Concurrency, &s.Interval, &s.ReserveGB, &o.Checking, &o.Problem)
+		&s.AutoNew, &s.AutoHistory, &s.AutoTranslate, &s.Concurrency, &s.Interval, &s.WaitMinutes, &s.ReserveGB, &o.Checking, &o.Problem)
 	if err != nil {
 		return o, err
 	}
@@ -49,12 +49,13 @@ func (r *VideoRepository) LTXOverview(ctx context.Context) (models.LTXOverview, 
 
 // SaveLTXSettings 保持目标目录与来源网络配置不变。
 func (r *VideoRepository) SaveLTXSettings(ctx context.Context, s models.LTXSettings, owner uuid.UUID) error {
-	if s.Concurrency < 1 || s.Concurrency > 8 || s.Interval < 1 || s.Interval > 3600 || s.ReserveGB < 0 || s.ReserveGB > 1000000 {
-		return errors.New("请核对并发、间隔及空间保护值")
+	if s.Concurrency < 1 || s.Concurrency > 8 || s.Interval < 1 || s.Interval > 3600 ||
+		s.WaitMinutes < 1 || s.WaitMinutes > 1440 || s.ReserveGB < 0 || s.ReserveGB > 1000000 {
+		return errors.New("请核对并发、提交间隔、入盘等待上限及空间保护值")
 	}
 	tag, err := r.pool.Exec(ctx, `UPDATE ltx_settings SET auto_new=$1,auto_history=$2,auto_translate=$3,concurrency=$4,
- interval_seconds=$5,reserve_gb=$6,owner_id=$7 WHERE NOT ($1 OR $2) OR coalesce(target->>'id','')<>''`,
-		s.AutoNew, s.AutoHistory, s.AutoTranslate, s.Concurrency, s.Interval, s.ReserveGB, owner)
+ interval_seconds=$5,wait_minutes=$6,reserve_gb=$7,owner_id=$8 WHERE NOT ($1 OR $2) OR coalesce(target->>'id','')<>''`,
+		s.AutoNew, s.AutoHistory, s.AutoTranslate, s.Concurrency, s.Interval, s.WaitMinutes, s.ReserveGB, owner)
 	if err == nil && tag.RowsAffected() != 1 {
 		return errors.New("请先设置并确认 115 专用目录")
 	}

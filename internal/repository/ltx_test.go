@@ -100,6 +100,24 @@ func TestLTXBackfill(t *testing.T) {
 	}
 }
 
+func TestLTXWaitMinutesMigration(t *testing.T) {
+	db := cloudVideoTestPool(t)
+	ctx := context.Background()
+	for _, sql := range []string{
+		readMigrationForTest(t, "0081_ltx_wait_minutes.down.sql"),
+		"UPDATE ltx_settings SET auto_history=true,concurrency=3,interval_seconds=45",
+		readMigrationForTest(t, "0081_ltx_wait_minutes.up.sql"),
+	} {
+		if _, err := db.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var ok bool
+	if err := db.QueryRow(ctx, `SELECT wait_minutes=15 AND auto_history AND concurrency=3 AND interval_seconds=45 FROM ltx_settings`).Scan(&ok); err != nil || !ok {
+		t.Fatal("升级应保留已有调度参数并默认等待 15 分钟", err)
+	}
+}
+
 func TestLTXLongWait(t *testing.T) {
 	for _, status := range []string{models.CloudDownloadQueued, models.CloudDownloadSubmitting} {
 		t.Run(status, func(t *testing.T) {
@@ -147,8 +165,18 @@ func TestLTXLongWait(t *testing.T) {
 			if rows[first.ID].BackgroundWait {
 				t.Fatal("尚未满 15 分钟就释放了名额")
 			}
+			// 缩短或延长上限都按原提交时间重算，不能重提或提前消耗名额。
+			exec("UPDATE ltx_settings SET wait_minutes=10")
+			overview, err := r.LTXOverview(ctx)
+			check(err)
+			if overview.Stats["background_wait"] != 1 {
+				t.Fatal("缩短等待上限后，在途任务应转为后台等待")
+			}
+			exec(`UPDATE ltx_settings SET wait_minutes=20;
+ UPDATE cloud_download_tasks SET started_at=now()-interval '18 minutes'`)
+			claim("")
 			// 进度刚有更新仍按首次提交计时。超时任务和新任务同时到期，先为新增资源放行。
-			exec(`UPDATE cloud_download_tasks SET started_at=now()-interval '15 minutes',progress_percent=97,progress_updated_at=now();
+			exec(`UPDATE cloud_download_tasks SET started_at=now()-interval '20 minutes',progress_percent=97,progress_updated_at=now();
  UPDATE ltx_entries SET due=now() WHERE state='downloading';
  UPDATE ltx_settings SET next_submit=now()+interval '1 hour'`)
 			r = NewVideoRepository(db)

@@ -16,7 +16,7 @@ export type SyncSettings = {
 export type Target = { account: string; id: string; path: string; missing?: boolean; matched?: boolean; message?: string }
 export type Automation = {
   auto_new: boolean; auto_history: boolean; auto_translate: boolean
-  concurrency: number; interval_seconds: number; reserve_gb: number
+  concurrency: number; interval_seconds: number; wait_minutes: number; reserve_gb: number
 }
 export type Overview = { settings: Automation; stats: Record<string, number>; checking: boolean; problem?: string }
 export type SyncRun = {
