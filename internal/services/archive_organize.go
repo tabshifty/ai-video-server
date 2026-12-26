@@ -12,19 +12,21 @@ import (
 	"video-server/internal/models"
 )
 
-// ArchiveOrganizationRequest uses the same snapshot for grouping and collection previews.
+// ArchiveOrganizationRequest previews groups, collections or file titles against one snapshot.
 type ArchiveOrganizationRequest struct {
-	Version     int64          `json:"version"`
-	Cursor      *ArchiveCursor `json:"cursor,omitempty"`
-	Collections bool           `json:"collections,omitempty"`
-	MergeIDs    []string       `json:"merge_ids,omitempty"`
-	SuggestIDs  []string       `json:"suggest_ids,omitempty"`
+	Version      int64          `json:"version"`
+	Cursor       *ArchiveCursor `json:"cursor,omitempty"`
+	Collections  bool           `json:"collections,omitempty"`
+	MergeIDs     []string       `json:"merge_ids,omitempty"`
+	SuggestIDs   []string       `json:"suggest_ids,omitempty"`
+	TitleFileIDs []string       `json:"title_file_ids,omitempty"`
 }
 
 // ArchiveOrganization is a read-only proposal against one saved workspace.
 type ArchiveOrganization struct {
-	Targets []ArchiveCollectionTarget `json:"targets,omitempty"`
-	Catalog []ArchiveCollectionOption `json:"catalog,omitempty"`
+	Targets    []ArchiveCollectionTarget `json:"targets,omitempty"`
+	Catalog    []ArchiveCollectionOption `json:"catalog,omitempty"`
+	TitleModes map[string]string         `json:"title_modes,omitempty"`
 	ArchiveCursor
 	Version     int64                     `json:"version"`
 	Items       []ArchiveOrganizationItem `json:"items"`
@@ -83,7 +85,18 @@ func (s *ArchiveImportService) PreviewArchiveOrganization(ctx context.Context, i
 
 	out.ArchiveCursor = cursor
 	out.Version = v
-	if in.Collections {
+	if in.TitleFileIDs != nil {
+		if in.Cursor == nil || *in.Cursor != cursor {
+			return out, ErrArchiveWorkspaceConflict
+		}
+		if in.Collections || len(in.MergeIDs) > 0 || len(in.SuggestIDs) > 0 {
+			return out, errors.New("标题复核只能使用已保存的分组")
+		}
+		out.TitleModes, out.ModelStatus, err = s.organizer.reviewTitles(ctx, d, files, active, in.TitleFileIDs)
+		if err != nil {
+			return out, err
+		}
+	} else if in.Collections {
 		if in.Cursor == nil || *in.Cursor != cursor {
 			return out, ErrArchiveWorkspaceConflict
 		}

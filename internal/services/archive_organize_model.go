@@ -101,7 +101,7 @@ func (o *archiveOrganizer) advise(ctx context.Context, items []ArchiveOrganizati
 	return "used"
 }
 
-// 两类请求共用一个并发槽和同一套回环地址、超时与卸载策略。
+// 整理请求共用一个并发槽和同一套回环地址、超时与卸载策略。
 func (o *archiveOrganizer) complete(ctx context.Context, prompt string, input, props map[string]any, keys []string, budget int, content *string) string {
 	select {
 	case o.slot <- struct{}{}:
