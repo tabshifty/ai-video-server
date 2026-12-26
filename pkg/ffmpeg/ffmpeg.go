@@ -21,6 +21,7 @@ var ErrWebPEncodingUnavailable = errors.New("webp encoding unavailable")
 // VideoProbe holds basic media attributes from ffprobe.
 type VideoProbe struct {
 	FPS           float64
+	Level         int   `json:"-"` // ffprobe 视频等级，AVC 5.2 表示为 52。
 	VideoFrames   int64 `json:"-"`
 	Rotation      int
 	croppedWidth  int
@@ -97,6 +98,7 @@ type TranscodeOptions struct {
 	SourceWidth                 int
 	SourceHeight                int
 	MaxVideoDimension           int
+	AVCLevel52                  bool
 	SpatialAQ                   bool
 	SDRFilter                   string
 	// AudioStreamIndex selects a probed audio stream; nil retains optional first audio.
@@ -122,6 +124,17 @@ type TranscodeProgress struct {
 func preferredHardwareHevcEncoder() string { return "hevc_videotoolbox" }
 
 func preferredHardwareAvcEncoder() string { return "h264_videotoolbox" }
+
+// RequiresAVCLevel52 按 H.264 表 A-1 的每帧及每秒宏块数判断。VideoToolbox
+// 自动选级可能给 4K 60 帧写入 5.1。超出 5.2 能力时不能强行标为 5.2。
+func RequiresAVCLevel52(width, height int, fps float64) bool {
+	if width <= 0 || height <= 0 || width > 4096 || height > 4096 {
+		return false
+	}
+	blocks := ((width + 15) / 16) * ((height + 15) / 16)
+	rate := float64(blocks) * fps
+	return blocks <= 36864 && rate > 983040 && rate <= 2073600
+}
 
 func buildTranscodeVideoArgs(inputPath, outputPath string, profile TranscodeProfile, options TranscodeOptions) []string {
 	encoder := preferredHardwareHevcEncoder()
@@ -158,6 +171,9 @@ func buildTranscodeVideoArgs(inputPath, outputPath string, profile TranscodeProf
 	)
 	if options.CopyVideo {
 		args = append(args, "-c:v", "copy")
+		if profile == TranscodeProfileAVCCompat && options.AVCLevel52 {
+			args = append(args, "-bsf:v", "h264_metadata=level=5.2")
+		}
 	} else {
 		var filters []string
 		if options.SDRFilter != "" {
@@ -179,6 +195,10 @@ func buildTranscodeVideoArgs(inputPath, outputPath string, profile TranscodeProf
 			"-allow_sw", "0",
 		)
 		switch profile {
+		case TranscodeProfileAVCCompat:
+			if options.AVCLevel52 {
+				args = append(args, "-profile:v", "high", "-level:v", "5.2")
+			}
 		case TranscodeProfileHEVCPrimary:
 			args = append(args, "-tag:v", "hvc1")
 			if options.SpatialAQ {
@@ -427,7 +447,7 @@ func ProbePacketDurations(ctx context.Context, inputPath string) (VideoProbe, er
 func probeMedia(ctx context.Context, inputPath string, countPackets bool) (VideoProbe, error) {
 	args := []string{
 		"-v", "error",
-		"-show_entries", "stream=codec_type,width,height,codec_name,bit_rate,channels,duration,start_time,avg_frame_rate,nb_frames,codec_tag_string,profile,pix_fmt,color_transfer,color_primaries,color_space:stream_disposition=attached_pic,timed_thumbnails,still_image:stream_side_data=side_data_type,rotation,crop_left,crop_right,crop_top,crop_bottom,dv_profile,dv_level,dv_bl_signal_compatibility_id:format=duration,start_time,bit_rate,format_name:format_tags=major_brand",
+		"-show_entries", "stream=codec_type,width,height,codec_name,bit_rate,channels,duration,start_time,avg_frame_rate,nb_frames,codec_tag_string,profile,level,pix_fmt,color_transfer,color_primaries,color_space:stream_disposition=attached_pic,timed_thumbnails,still_image:stream_side_data=side_data_type,rotation,crop_left,crop_right,crop_top,crop_bottom,dv_profile,dv_level,dv_bl_signal_compatibility_id:format=duration,start_time,bit_rate,format_name:format_tags=major_brand",
 		"-of", "json",
 	}
 	if countPackets {
@@ -455,6 +475,7 @@ func parseProbeOutput(raw []byte) (VideoProbe, error) {
 			CodecType   string      `json:"codec_type"`
 			Disposition disposition `json:"disposition"`
 			FPS         string      `json:"avg_frame_rate"`
+			Level       int         `json:"level"`
 			Frames      string      `json:"nb_frames"`
 			Duration    string      `json:"duration"`
 			StartTime   string      `json:"start_time"`
@@ -513,6 +534,7 @@ func parseProbeOutput(raw []byte) (VideoProbe, error) {
 				probe.VideoStart = start - base
 			}
 			probe.Width, probe.Height = stream.Width, stream.Height
+			probe.Level = stream.Level
 			probe.Codec = strings.ToLower(strings.TrimSpace(stream.CodecName))
 			probe.BitrateKbps = parseBitrateKbps(stream.BitRate, "")
 			if probe.BitrateKbps > 0 {

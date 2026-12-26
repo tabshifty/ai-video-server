@@ -1,5 +1,13 @@
 # plan.md
 
+## 2026-12-27 00:11 +0800 实测并修正短视频 AVC 高帧率等级
+- 合成竖屏 2160×3840、60000/1001 帧样片复现默认 VideoToolbox 输出 5.1。pkg/ffmpeg、internal/services 定向测试先确认缺少等级判定，再补上宏块速率判断、硬编参数、已知低标流的转封装修正和成片复核。仅对后续处理生效，不扫描存量。临时 PostgreSQL 16 的原上报测试通过。
+- AVCLevel52、BuildTranscodeVideoArgs、CompatiblePlayback 及 TEST_VIDEO_HARDWARE=1 的 TestShortAVCLevel52Hardware 均通过。转封装和硬编实际输出均为 5.2，尺寸、帧数和帧率未变，转封装前后的解码画面哈希相同。待接入 TV 与管理端诊断。
+
+## 2026-12-27 00:07 +0800 规划 TV 短视频解码兼容与错误诊断
+- 针对竖屏 4K 约 60 帧 AVC 的初始化失败，先用合成素材复核 VideoToolbox 实际输出等级。保留原有显示尺寸、帧率和同源播放约定，短视频与投放启用 Media3 初始化候选回退。检查现有重试边界，不自动重转片库或改动文件超时策略。
+- 在 android-tv-app、internal、migrations、admin-web 扩展现有错误日志，按播放尝试记录脱敏的解码器、音视频输入格式和底层诊断码，兼容旧版和云端记录。同步 TV 版本、CONTEXT.md。待验证 pkg/ffmpeg、internal/services、隔离 PostgreSQL、TV 单测及管理端测试和构建，不部署或打包。
+
 ## 2026-12-26 23:54 +0800 TV 0.1.173 补测跳转提示消失前的确认操作
 - 服务端修改已独立提交为 fbc75cc。复查 TvLongFormPlaybackChrome.kt 和 TvLongFormPlaybackSession.kt 时发现 300 毫秒自动提交与提示消失之间仍可能误暂停。此时按确认只收起跳转提示，尚未提交则先执行一次跳转，后续单独的确认恢复原行为。
 - TvLongFormPlaybackSessionTest.kt 增加回归用例。重新执行 :tv-app:testDebugUnitTest，125 个测试类共 606 项全部通过。TV 版本、播放与展示修改、测试、片库说明及 CONTEXT.md 一起提交，保留原有 docs/examples/ 未跟踪文件。

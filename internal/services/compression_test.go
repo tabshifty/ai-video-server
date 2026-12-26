@@ -16,6 +16,78 @@ import (
 	"video-server/pkg/ffmpeg"
 )
 
+func TestShortAVCLevel52(t *testing.T) {
+	s := NewTranscodeService(t.TempDir())
+	p := ffmpeg.VideoProbe{Codec: "h264", Level: 51, Width: 2160, Height: 3840, FPS: 59.94, Duration: 20, BitrateKbps: 8000,
+		Compatibility: ffmpeg.PlaybackCompatibilityProbe{VideoStreamFound: true, PixelFormat: "yuv420p"}}
+	d, err := s.chooseCompression(p, "short", false)
+	if err != nil || !d.opts.CopyVideo || !d.opts.AVCLevel52 || d.plan.Mode != "remux" {
+		t.Fatalf("低标等级应无损转封装 %+v %v", d, err)
+	}
+	if err := validatePlayback(p, p, d.opts); err == nil || !strings.Contains(err.Error(), "5.2") {
+		t.Fatalf("未拦截低标成片 %v", err)
+	}
+	p.Level = 52
+	if err := validatePlayback(p, p, d.opts); err != nil {
+		t.Fatal(err)
+	}
+	d, err = s.chooseCompression(p, "short", false)
+	if err != nil || !d.opts.CopyVideo || d.opts.AVCLevel52 {
+		t.Fatalf("正确等级应可复用 %+v %v", d, err)
+	}
+	p.Codec = "hevc"
+	d, err = s.chooseCompression(p, "short", false)
+	if err != nil || d.opts.CopyVideo || !d.opts.AVCLevel52 {
+		t.Fatalf("AVC 硬编需要 5.2 %+v %v", d, err)
+	}
+	d, err = s.chooseCompression(p, "movie", false)
+	if err != nil || d.opts.AVCLevel52 {
+		t.Fatalf("不改变 HEVC 策略 %+v %v", d, err)
+	}
+}
+
+func TestShortAVCLevel52Hardware(t *testing.T) {
+	if os.Getenv("TEST_VIDEO_HARDWARE") != "1" {
+		t.Skip("设置 TEST_VIDEO_HARDWARE=1 验证 VideoToolbox 等级和转封装")
+	}
+	root := t.TempDir()
+	src := filepath.Join(root, "portrait.mp4")
+	if log, err := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=2160x3840:rate=60000/1001:duration=1",
+		"-c:v", "h264_videotoolbox", "-profile:v", "high", "-level:v", "5.1", "-b:v", "8000k", src).CombinedOutput(); err != nil {
+		t.Fatal(err, string(log))
+	}
+	ctx := context.Background()
+	before, err := ffmpeg.Probe(ctx, src)
+	if err != nil || before.Level != 51 {
+		t.Fatalf("源视频等级 %d %v", before.Level, err)
+	}
+	for _, encode := range []bool{false, true} {
+		s := NewTranscodeService(root)
+		s.Legacy = encode // 既有兼容流默认复用，旧策略强制硬编。
+		result, err := s.Prepare(ctx, uuid.New(), src, "short", true, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := ffmpeg.Probe(ctx, result.TranscodedPath)
+		if err != nil || out.Level != 52 || out.Width != 2160 || out.Height != 3840 ||
+			out.VideoFrames != before.VideoFrames || out.FPS != before.FPS {
+			t.Fatalf("硬编=%t 成片 %+v %v", encode, out, err)
+		}
+		if !encode {
+			hash := func(file string) []byte {
+				sum, err := exec.Command("ffmpeg", "-v", "error", "-i", file, "-map", "0:V:0", "-f", "hash", "-").Output()
+				if err != nil {
+					t.Fatal(err)
+				}
+				return sum
+			}
+			if !bytes.Equal(hash(src), hash(result.TranscodedPath)) {
+				t.Fatal("转封装改变了画面")
+			}
+		}
+	}
+}
+
 func TestCompatiblePlayback(t *testing.T) {
 	if _, e := exec.LookPath("ffmpeg"); e != nil {
 		t.Skip(e)

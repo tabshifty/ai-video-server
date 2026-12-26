@@ -62,14 +62,21 @@ func validatePlaybackFile(ctx context.Context, input, dst string, src, out ffmpe
 	return validatePlayback(src, out, opts)
 }
 
-func validatePlayback(src, out ffmpeg.VideoProbe, opts ffmpeg.TranscodeOptions) error {
-	limit := opts.MaxVideoDimension
+func outputDisplaySize(src ffmpeg.VideoProbe, limit int) (int, int) {
 	w, h := src.DisplaySize()
-	ow, oh := out.DisplaySize()
 	if limit > 0 && max(w, h) > limit {
 		ratio := float64(limit) / float64(max(w, h))
 		w = int(math.Round(float64(w)*ratio/2)) * 2
 		h = int(math.Round(float64(h)*ratio/2)) * 2
+	}
+	return w, h
+}
+
+func validatePlayback(src, out ffmpeg.VideoProbe, opts ffmpeg.TranscodeOptions) error {
+	w, h := outputDisplaySize(src, opts.MaxVideoDimension)
+	ow, oh := out.DisplaySize()
+	if opts.AVCLevel52 && out.Codec == "h264" && out.Level < 52 {
+		return fmt.Errorf("高帧率 AVC 输出等级低于 5.2，已保留输入")
 	}
 	if w != ow || h != oh || ow <= 0 || oh <= 0 || out.Duration <= 0 || math.Abs(out.Duration-src.Duration) > math.Max(1, src.Duration*.01) {
 		return fmt.Errorf("输出显示尺寸或时长异常，预计 %dx%d %.2f 秒，实际 %dx%d %.2f 秒", w, h, src.Duration, ow, oh, out.Duration)
@@ -163,6 +170,10 @@ func (s *TranscodeService) chooseCompression(p ffmpeg.VideoProbe, typ string, ex
 	w, h := p.DisplaySize()
 	d := compressionDecision{profile: chooseTranscodeOutputProfile("", targetType), plan: buildTranscodePlan(p, nil, targetType), compatible: compatibleVideo(p, hevc)}
 	d.opts = ffmpeg.TranscodeOptions{SourceDuration: probeDurationSeconds(p.Duration), SourceWidth: w, SourceHeight: h, MaxVideoDimension: d.profile.MaxVideoDimension, AudioStreamIndex: p.AudioStreamIndex, VideoBitrateKbps: d.plan.TargetBitrateKbps}
+	if normalizeVideoType(typ) == "short" && !hevc {
+		ow, oh := outputDisplaySize(p, d.opts.MaxVideoDimension)
+		d.opts.AVCLevel52 = ffmpeg.RequiresAVCLevel52(ow, oh, p.FPS)
+	}
 	if p.AudioChannels > 2 {
 		d.opts.AudioKbps = p.AudioChannels * 64
 	}
@@ -243,6 +254,11 @@ func (d *compressionDecision) setRate(k int) {
 }
 func (d *compressionDecision) copyStream(p ffmpeg.VideoProbe, reason string) {
 	d.reason = reason
+	// 保留已正确标级的原流。只有确认等级偏低时才在新容器中改写 SPS。
+	d.opts.AVCLevel52 = d.opts.AVCLevel52 && p.Codec == "h264" && p.Level > 0 && p.Level < 52
+	if d.opts.AVCLevel52 {
+		d.reason += "，无损修正 AVC 等级至 5.2"
+	}
 	d.opts.CopyVideo = true
 	d.opts.MaxVideoDimension = 0
 	d.setRate(0)
@@ -376,7 +392,7 @@ func (s *TranscodeService) prepare(ctx context.Context, id uuid.UUID, input, typ
 				"encode_ms": encode.Milliseconds(),
 			}}}, nil
 		}
-		if d.plan.Mode == "remux" && reusableMP4(src) {
+		if d.plan.Mode == "remux" && !d.opts.AVCLevel52 && reusableMP4(src) {
 			d.plan.Mode = "reuse"
 			// 外部导入文件可能被原地修改，禁止与其共享可写的文件内容。
 			if CheckVideoOwnedPath(s.storageRoot, id, input) != nil || os.Link(input, dst) != nil {

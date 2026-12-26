@@ -23,6 +23,45 @@ func TestPreferredHardwareAvcEncoder(t *testing.T) {
 	}
 }
 
+func TestAVCLevel52(t *testing.T) {
+	for _, tt := range []struct {
+		w, h int
+		fps  float64
+		want bool
+	}{
+		{2160, 3840, 60000.0 / 1001, true},
+		{3840, 2160, 60, true},
+		{2160, 3840, 30, false},
+		{2160, 3840, 0, false},
+		{1080, 1920, 60, false},
+		{2160, 3840, 120, false},
+		{4096, 4096, 30, false},
+		{4096, 2160, 60, true},
+	} {
+		if got := RequiresAVCLevel52(tt.w, tt.h, tt.fps); got != tt.want {
+			t.Errorf("%+v got %t", tt, got)
+		}
+	}
+	opts := TranscodeOptions{AVCLevel52: true}
+	encode := buildTranscodeVideoArgs("in", "out", TranscodeProfileAVCCompat, opts)
+	assertArgPair(t, encode, "-profile:v", "high")
+	assertArgPair(t, encode, "-level:v", "5.2")
+	assertArgAbsent(t, encode, "-bsf:v")
+	assertArgAbsent(t, encode, "-r")
+	assertArgAbsent(t, encode, "-vf")
+	opts.CopyVideo = true
+	remux := buildTranscodeVideoArgs("in", "out", TranscodeProfileAVCCompat, opts)
+	assertArgPair(t, remux, "-c:v", "copy")
+	assertArgPair(t, remux, "-bsf:v", "h264_metadata=level=5.2")
+	assertArgAbsent(t, remux, "-level:v")
+	for _, copyVideo := range []bool{false, true} {
+		opts.CopyVideo = copyVideo
+		hevc := buildTranscodeVideoArgs("in", "out", TranscodeProfileHEVCPrimary, opts)
+		assertArgAbsent(t, hevc, "-level:v")
+		assertArgAbsent(t, hevc, "-bsf:v")
+	}
+}
+
 func TestBuildTranscodeVideoArgsDropsChangedAudioFramesBeforeInput(t *testing.T) {
 	for _, profile := range []TranscodeProfile{TranscodeProfileHEVCPrimary, TranscodeProfileAVCCompat} {
 		t.Run(string(profile), func(t *testing.T) {
