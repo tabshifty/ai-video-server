@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -44,6 +45,9 @@ type CloudVideoLink struct {
 func cloudVideoSHA(value string) string {
 	sha := strings.ToLower(strings.TrimSpace(value))
 	if len(sha) != 40 {
+		return ""
+	}
+	if _, err := hex.DecodeString(sha); err != nil {
 		return ""
 	}
 	return sha

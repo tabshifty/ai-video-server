@@ -74,7 +74,7 @@ func (a *API) drivePreview(c *gin.Context) {
 		return
 	}
 	owner, _ := middleware.UserIDFromContext(c)
-	file, found := a.drive.Selected(owner, c.Param("token"))
+	file, found := a.drive.PreviewFile(owner, c.Param("token"))
 	if !found {
 		c.Status(410)
 		return

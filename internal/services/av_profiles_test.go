@@ -512,9 +512,12 @@ func TestAVCloudProfileJob(t *testing.T) {
 			t.Fatal("未建立独立发行")
 		}
 	})
-	down, e := os.ReadFile("../../migrations/0062_av_profiles.down.sql")
-	check(e)
-	exec(string(down))
+	// LTX 工作流依赖发行与刮削任务，回滚前先按逆序解除外键。
+	for _, name := range []string{"0080_ltx_workflow", "0079_ltx_catalogue", "0062_av_profiles"} {
+		down, err := os.ReadFile("../../migrations/" + name + ".down.sql")
+		check(err)
+		exec(string(down))
+	}
 	if _, e = r.CloudSource(ctx, id); e != nil {
 		t.Fatal("回滚后云端播放不可用", e)
 	}

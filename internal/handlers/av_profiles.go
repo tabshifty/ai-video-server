@@ -73,6 +73,8 @@ func (a *API) AVJobs(c *gin.Context) {
 		p, sites, e := a.scrapeSvc.AVPlan(ctx, a.repo, id, in.Mode, in.Site)
 		msg := "待抓取"
 		switch {
+		case e == services.ErrLTXAVOnly:
+			msg = e.Error()
 		case e != nil:
 			msg = "请核对番号、类型和发布状态"
 		case p.ID != uuid.Nil && seen[p.ID]:

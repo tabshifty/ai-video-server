@@ -32,6 +32,7 @@ const (
 // Cloud download task provenance. The first explicit action keeps its source;
 // later submissions of the same info hash do not rewrite it.
 const (
+	CloudDownloadSourceLTX       = "ltx"
 	CloudDownloadSourceForumPost = "forum_post"
 	CloudDownloadSourceToolbox   = "toolbox"
 	CloudDownloadSourceManual    = "manual"
@@ -228,5 +229,5 @@ type CloudTarget struct {
 
 // DriveMagnet 标识视频管理发起的免落盘、手动选片任务。
 func (t CloudDownloadTask) DriveMagnet() bool {
-	return t.Protocol == "magnet" && t.CloudOnly && t.IngestBatchID == nil
+	return t.Source != CloudDownloadSourceLTX && t.Protocol == "magnet" && t.CloudOnly && t.IngestBatchID == nil
 }

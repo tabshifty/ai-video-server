@@ -124,6 +124,8 @@ func avReviewDecision(hits []avScrapeCandidate) (string, string) {
 func avSiteFailure(e error) string {
 	msg := strings.ToLower(e.Error())
 	switch {
+	case errors.Is(e, errStashRateLimit):
+		return "站点限流"
 	case errors.Is(e, errAVLoginRequired), strings.Contains(msg, "状态码=401"):
 		return "需要登录"
 	case errors.Is(e, errAVAgeRequired):

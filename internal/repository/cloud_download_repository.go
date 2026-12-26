@@ -176,7 +176,7 @@ func (r *CloudDownloadRepository) SetArchived(ctx context.Context, ids []int64, 
 	tag, err := r.pool.Exec(ctx, `
 UPDATE cloud_download_tasks
 SET archived_at = CASE WHEN $2 THEN now() ELSE NULL END
-WHERE id = ANY($1) AND (archived_at IS NOT NULL) <> $2`, ids, archived)
+WHERE id = ANY($1) AND source<>'ltx' AND (archived_at IS NOT NULL) <> $2`, ids, archived)
 	if err != nil {
 		return 0, fmt.Errorf("set cloud download archive: %w", err)
 	}
@@ -195,6 +195,7 @@ func (r *CloudDownloadRepository) List(ctx context.Context, filter models.CloudD
 	if filter.Archived {
 		where = "WHERE t.archived_at IS NOT NULL"
 	}
+	where += " AND t.source <> 'ltx'"
 	args := []any{}
 	if status := filter.Status; status != "" {
 		args = append(args, status)
@@ -401,7 +402,7 @@ func (r *CloudDownloadRepository) ListUnfinished(ctx context.Context, limit int)
 		limit = 500
 	}
 	query := cloudDownloadSelect + `
- WHERE t.status IN ('pending', 'submitting', 'queued', 'ready', 'downloading')
+ WHERE t.source <> 'ltx' AND t.status IN ('pending', 'submitting', 'queued', 'ready', 'downloading')
  ORDER BY t.updated_at ASC
  LIMIT $1`
 	rows, err := r.pool.Query(ctx, query, limit)
@@ -436,7 +437,7 @@ UPDATE cloud_download_tasks SET
     error_message = NULL,
     finished_at = NULL,
     updated_at = now()
-WHERE id = $1 AND status IN ('failed', 'blocked')`, id)
+WHERE id = $1 AND source <> 'ltx' AND status IN ('failed', 'blocked')`, id)
 	if err != nil {
 		return false, fmt.Errorf("retry cloud download: %w", err)
 	}
@@ -453,7 +454,7 @@ UPDATE cloud_download_tasks SET
     download_triggered_at = NULL, finished_at = NULL,
     progress_percent = NULL, progress_updated_at = NULL, cloud_status = NULL,
     blocked_reason = NULL, error_message = NULL, updated_at = now()
-WHERE id = $1 AND status = 'completed' AND retry_count = $2
+WHERE id = $1 AND source <> 'ltx' AND status = 'completed' AND retry_count = $2
   AND NOT EXISTS (SELECT 1 FROM cloud_download_imports WHERE task_id = $1 AND status NOT IN ('failed','imported','skipped_existing'))
   AND NOT EXISTS (SELECT 1 FROM drama_import_batches WHERE cloud_task_id = $1 AND status NOT IN ('failed','completed'))
   AND NOT EXISTS (SELECT 1 FROM cloud_download_file_deletions WHERE task_id = $1 AND status = 'deleting')`, id, retryCount)
@@ -493,7 +494,7 @@ SELECT t.info_hash, t.id, t.status, COALESCE(t.blocked_reason, ''),
 FROM cloud_download_tasks t
 LEFT JOIN cloud_download_imports i ON i.task_id = t.id
 LEFT JOIN drama_import_batches d ON d.cloud_task_id = t.id
-WHERE t.info_hash = ANY($1)`, infoHashes)
+WHERE t.info_hash = ANY($1) AND t.source<>'ltx'`, infoHashes)
 	if err != nil {
 		return nil, fmt.Errorf("cloud download statuses: %w", err)
 	}
@@ -517,7 +518,7 @@ UPDATE cloud_download_tasks SET status='completed', progress_percent=100, progre
     finished_at=now(), updated_at=now(), blocked_reason=NULL, error_message=NULL,
     declared_name=$2, declared_size=$3, cloud_file_id=$4, cloud_parent_id=$5,
     cloud_user_id=$6, cloud_file_category=$7, pick_code=$8
-WHERE id=$1 AND cloud_only AND protocol='magnet' AND (ingest_batch_id IS NULL OR magnet_state='pending')
+WHERE id=$1 AND source<>'ltx' AND cloud_only AND protocol='magnet' AND (ingest_batch_id IS NULL OR magnet_state='pending')
   AND status IN ('pending','submitting','queued','ready')`, id, result.DeclaredName, result.DeclaredSize, result.CloudFileID, result.CloudParentID, result.CloudUserID, result.CloudFileCategory, result.PickCode)
 	return err
 }

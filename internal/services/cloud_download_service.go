@@ -240,6 +240,9 @@ func (s *CloudDownloadService) SubmitInTransaction(ctx context.Context, tx pgx.T
 
 // EnqueueCommittedTask wakes a committed task without turning a transient queue error into download failure.
 func (s *CloudDownloadService) EnqueueCommittedTask(task models.CloudDownloadTask) error {
+	if task.Source == models.CloudDownloadSourceLTX {
+		return models.ErrCloudDownloadNotRetryable
+	}
 	return s.enqueuer.EnqueueCloudDownload(task.ID, task.RetryCount)
 }
 
@@ -284,6 +287,10 @@ func (s *CloudDownloadService) submit(ctx context.Context, postID *uuid.UUID, ra
 		return models.CloudDownloadTask{}, false, err
 	}
 
+	// 已被 LTX 认领的链接只能由资源库调度，不允许通用入口重交或取出原始链接。
+	if task.Source == models.CloudDownloadSourceLTX {
+		return models.CloudDownloadTask{}, false, models.ErrCloudDownloadNotRetryable
+	}
 	if retryPolicy != nil {
 		if err := retryPolicy(task); err != nil {
 			return task, created, err
@@ -542,7 +549,7 @@ func (s *CloudDownloadService) ForceRetry(ctx context.Context, id int64) (models
 		}
 		return models.CloudDownloadTask{}, err
 	}
-	if task.Status != models.CloudDownloadFailed && task.Status != models.CloudDownloadBlocked {
+	if task.Source == models.CloudDownloadSourceLTX || task.Status != models.CloudDownloadFailed && task.Status != models.CloudDownloadBlocked {
 		return task, fmt.Errorf("%w: %s", models.ErrCloudDownloadNotRetryable, task.Status)
 	}
 	session, _, err := s.ensureSession(ctx)
@@ -604,7 +611,7 @@ func (s *CloudDownloadService) Retry(ctx context.Context, id int64) (models.Clou
 		}
 		return models.CloudDownloadTask{}, err
 	}
-	if task.Status != models.CloudDownloadFailed && task.Status != models.CloudDownloadBlocked {
+	if task.Source == models.CloudDownloadSourceLTX || task.Status != models.CloudDownloadFailed && task.Status != models.CloudDownloadBlocked {
 		return task, fmt.Errorf("%w: %s", models.ErrCloudDownloadNotRetryable, task.Status)
 	}
 	bumped, err := s.repo.BumpRetry(ctx, id)
@@ -635,7 +642,11 @@ func (s *CloudDownloadService) enqueueRetry(ctx context.Context, id int64, bumpe
 
 // Get returns one task.
 func (s *CloudDownloadService) Get(ctx context.Context, id int64) (models.CloudDownloadTask, error) {
-	return s.repo.GetByID(ctx, id)
+	task, err := s.repo.GetByID(ctx, id)
+	if task.Source == models.CloudDownloadSourceLTX {
+		return models.CloudDownloadTask{}, models.ErrCloudDownloadNotFound
+	}
+	return task, err
 }
 
 // List returns a filtered page, decorated with explicit import summaries.
@@ -812,7 +823,7 @@ func (s *CloudDownloadService) MarkFailed(ctx context.Context, id int64, message
 		}
 		return err
 	}
-	if models.CloudDownloadTerminal(task.Status) || task.Status == models.CloudDownloadBlocked {
+	if task.Source == models.CloudDownloadSourceLTX || models.CloudDownloadTerminal(task.Status) || task.Status == models.CloudDownloadBlocked {
 		return nil
 	}
 	return s.fail(ctx, id, truncateMessage(message, 800))
@@ -828,7 +839,7 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 		}
 		return err
 	}
-	if models.CloudDownloadTerminal(task.Status) || task.Status == models.CloudDownloadBlocked {
+	if task.Source == models.CloudDownloadSourceLTX || models.CloudDownloadTerminal(task.Status) || task.Status == models.CloudDownloadBlocked {
 		// blocked needs an explicit user retry, which resets the row to pending.
 		return nil
 	}

@@ -123,7 +123,7 @@ func (s *CloudDownloadImportService) SetIngestBatchRepository(repo cloudIngestBa
 // GetImportTask restores task and import state without requiring the downloaded source to exist.
 func (s *CloudDownloadImportService) GetImportTask(ctx context.Context, taskID int64) (models.CloudDownloadTask, error) {
 	task, err := s.taskRepo.GetByID(ctx, taskID)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, pgx.ErrNoRows) || task.Source == models.CloudDownloadSourceLTX {
 		return models.CloudDownloadTask{}, models.ErrCloudDownloadNotFound
 	}
 	if err != nil {

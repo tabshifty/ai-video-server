@@ -7,6 +7,8 @@ import (
 )
 
 type AVContent struct {
+	// 只记录已采用的站点译文，供重新聚合时核对原文与来源。
+	Adopted      map[string]LTXText  `json:"adopted,omitempty"`
 	OriginalCode string              `json:"original_code,omitempty"`
 	Fields       map[string]string   `json:"fields"`
 	Sources      map[string]string   `json:"sources"`

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/google/uuid"
 )
+
+var errStashRateLimit = errors.New("站点限流")
 
 const javStashBase = "https://javstash.org"
 const javStashFields = `{id code title details release_date duration performers{performer{name}} tags{name} studio{name} images{url}}`
@@ -75,6 +78,9 @@ func (s *ScraperService) stashRequest(ctx context.Context, site, query string, v
 	defer resp.Body.Close()
 	if resp.StatusCode == 401 || resp.StatusCode == 403 {
 		return javStashData{}, errAVLoginRequired
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return javStashData{}, errStashRateLimit
 	}
 	if resp.StatusCode != 200 {
 		return javStashData{}, errAVAccessRestricted

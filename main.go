@@ -474,6 +474,8 @@ func runWorker(cfg config.Config, repo *repository.VideoRepository, transSvc *se
 	go processor.RunRotationReconciler(workspaceCtx)
 	go processor.RunRotationBatchPreviews(workspaceCtx)
 	go processor.RunRotationBatches(workspaceCtx)
+	go services.RunLTXSync(workspaceCtx, repo, logger, sessionCipher)
+	go services.RunLTXMatching(workspaceCtx, repo, logger)
 	if cfg.CloudDownloadEnabled {
 		cloudClient := cloud.NewClient(cfg.CloudBrowserCDP, cfg.CloudBrowserApp)
 		cloudRepo := repository.NewCloudDownloadRepository(pool)
@@ -501,6 +503,7 @@ func runWorker(cfg config.Config, repo *repository.VideoRepository, transSvc *se
 		drive := cloud.NewDrive(cloudClient)
 		scrapeSvc.SetAVDrive(drive)
 		go services.RunMagnetScans(workspaceCtx, repo, cloudRepo, drive, logger)
+		go cloudSvc.RunLTXDownloads(workspaceCtx, repo, drive, logger)
 		go services.RunCloudLocalizer(workspaceCtx, repo, drive, cfg.StorageRoot, logger)
 		processor.SetCloudDownloadImportService(cloudImportSvc)
 		// Recover rows left behind by a hard deploy kill or a lost enqueue.
@@ -511,6 +514,7 @@ func runWorker(cfg config.Config, repo *repository.VideoRepository, transSvc *se
 		logger.Info("cloud download worker enabled", "cdp", cfg.CloudBrowserCDP, "download_dir", cfg.DownloadDir)
 	}
 	go scrapeSvc.RunAVJobs(workspaceCtx, repo, logger)
+	go scrapeSvc.RunLTXTranslations(workspaceCtx, repo, logger)
 	processor.Register(mux)
 
 	redisOpt := asynq.RedisClientOpt{Addr: cfg.RedisAddr, Password: cfg.RedisPassword}

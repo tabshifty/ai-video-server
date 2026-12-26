@@ -406,6 +406,7 @@ func (a *API) Register(r *gin.Engine) {
 			admin.GET("/tasks", a.AdminTasks)
 			// Keep the routes registered when the feature is off so every
 			// endpoint returns the same 503 envelope instead of a raw 404.
+			a.registerLTX(admin)
 			admin.GET("/cloud-drive/files", a.driveBrowse)
 			admin.POST("/cloud-drive/recycle", a.driveRecycle)
 			admin.POST("/cloud-drive/magnets", a.driveMagnetCreate)

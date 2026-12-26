@@ -153,6 +153,21 @@ func AggregateAV(p *models.AVProfile) {
 		}
 	}
 	finalizeAVFields(p)
+	for field, adopted := range p.Adopted {
+		if p.Locks[field] || p.Sources[field] == "手动" {
+			continue
+		}
+		if p.Sources[field] == "javstash" || p.Sources[field] == avTitleFallback {
+			if p.Fields[field] == adopted.Source && adopted.Translated != "" {
+				p.Fields[field] = adopted.Translated
+				continue
+			}
+			if p.Fields[field] == adopted.Translated {
+				continue
+			}
+		}
+		delete(p.Adopted, field)
+	}
 }
 
 const avTitleFallback = "标题兜底"
@@ -186,7 +201,14 @@ func finalizeAVFields(p *models.AVProfile) bool {
 	return changed
 }
 
+var ErrLTXAVOnly = errors.New("请在 LTX 资源库补刮 JAVStash")
+
 func (s *ScraperService) AVPlan(ctx context.Context, r *repository.VideoRepository, id uuid.UUID, mode, site string) (models.AVProfile, []string, error) {
+	if owned, err := r.IsLTXVideo(ctx, id); err != nil {
+		return models.AVProfile{}, nil, err
+	} else if owned {
+		return models.AVProfile{}, nil, ErrLTXAVOnly
+	}
 	return s.avPlan(ctx, r, id, mode, site, &westernInput{})
 }
 
@@ -295,6 +317,9 @@ func (scan avSiteScan) match(p models.AVProfile, query string) models.AVSnapshot
 	current := maps.Clone(p.Fields)
 	if current != nil {
 		current["code"] = query
+		if t, ok := p.Adopted["title"]; ok && current["title"] == t.Translated && p.Sources["title"] == "javstash" {
+			current["title"] = t.Source
+		}
 	}
 	latest := latestAV(p, true)
 	var choices []map[string]string
@@ -349,9 +374,22 @@ func (scan avSiteScan) match(p models.AVProfile, query string) models.AVSnapshot
 
 func (s *ScraperService) processAV(ctx context.Context, r *repository.VideoRepository, j models.AVJob) (string, string) {
 	var w westernInput
-	p, sites, e := s.avPlan(ctx, r, j.Video, j.Mode, j.Site, &w)
+	mode, site := j.Mode, j.Site
+	if j.Mode == "ltx" {
+		mode, site = "refresh", "javstash"
+		if !slices.Contains(s.loadAVScraperSiteConfig(ctx).EnabledSites, site) {
+			return "失败", "JAVStash 站点未启用"
+		}
+		if javStashKey() == "" {
+			return "失败", "缺少 JAVStash 密钥"
+		}
+	}
+	p, sites, e := s.avPlan(ctx, r, j.Video, mode, site, &w)
 	if e != nil {
 		return "失败", "请检查视频及番号"
+	}
+	if j.Mode == "ltx" && (j.Profile == nil || len(w.sites) != 0 || len(sites) != 1 || sites[0] != "javstash" || !r.LTXAVCurrent(ctx, j, p)) {
+		return "失败", "请核对 LTX 发行绑定及站点配置"
 	}
 	if j.Mode == "fc2_missing" && len(sites) == 0 {
 		return "跳过", "无需补抓 FC2 资料"
@@ -411,6 +449,14 @@ func (s *ScraperService) processAV(ctx context.Context, r *repository.VideoRepos
 		scan := read(i)
 		if ctx.Err() != nil {
 			return "失败", "任务超时，请补抓缺失来源"
+		}
+		if j.Mode == "ltx" && len(scan.hits) > 0 && (len(scan.hits) != 1 || avNumberMatch(scan.hits[0].Code, query) != avMatchExact) {
+			for k := range scan.hits {
+				if scan.hits[k].Raw == nil {
+					scan.hits[k].Raw = map[string]any{}
+				}
+				scan.hits[k].Raw["match_reason"] = "待人工确认"
+			}
 		}
 		x := scan.match(p, query)
 		if e = r.RecordAV(ctx, j, p.ID, x); e != nil {
@@ -474,7 +520,12 @@ func (s *ScraperService) processAV(ctx context.Context, r *repository.VideoRepos
 			}
 		}
 	}
-	if e = r.SaveAV(ctx, p); e != nil {
+	if j.Mode == "ltx" {
+		e = r.SaveLTXAV(ctx, j, p)
+	} else {
+		e = r.SaveAV(ctx, p)
+	}
+	if e != nil {
 		if created != "" {
 			os.Remove(created)
 		}
@@ -510,6 +561,10 @@ func (s *ScraperService) RunAVJobs(ctx context.Context, r *repository.VideoRepos
 }
 
 func (s *ScraperService) AVTranslate(ctx context.Context, r *repository.VideoRepository, field, value string, actors ...string) (string, error) {
+	return s.avTranslate(ctx, r, field, value, false, actors...)
+}
+
+func (s *ScraperService) avTranslate(ctx context.Context, r *repository.VideoRepository, field, value string, automatic bool, actors ...string) (string, error) {
 	if s.textTranslator == nil || value == "" || (field != "title" && field != "overview") {
 		return "", errors.New("请配置翻译服务并选择非空标题或简介")
 	}
@@ -519,6 +574,9 @@ func (s *ScraperService) AVTranslate(ctx context.Context, r *repository.VideoRep
 		if strings.HasPrefix(strings.ToLower(client.model), "hy-mt") {
 			scope += "|hy2|" + strings.Join(actors, "、")
 		}
+	}
+	if automatic {
+		scope += "|ltx1|" + strings.Join(actors, "、")
 	}
 	key := fmt.Sprintf("%x", sha256.Sum256([]byte(scope+"|"+field+"|"+value)))
 	return r.AVCachedTranslation(ctx, key, func() (string, error) {
@@ -531,6 +589,12 @@ func (s *ScraperService) AVTranslate(ctx context.Context, r *repository.VideoRep
 		out := result.Title
 		if field == "overview" {
 			out = result.Description
+		}
+		if automatic {
+			out = checkedTranslation(value, strings.TrimSpace(out), nil)
+			if !ltxChinese(out) {
+				out = ""
+			}
 		}
 		if e != nil || strings.TrimSpace(out) == "" {
 			reason := translationFailureMessage(e)

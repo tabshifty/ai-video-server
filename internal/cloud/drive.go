@@ -33,9 +33,10 @@ type Page struct {
 	Total   int         `json:"total"`
 }
 type selection struct {
-	file  DriveFile
-	owner uuid.UUID
-	until time.Time
+	file        DriveFile
+	owner       uuid.UUID
+	until       time.Time
+	previewOnly bool
 }
 type Drive struct {
 	client    *Client
@@ -199,7 +200,7 @@ func (d *Drive) browse(ctx context.Context, owner uuid.UUID, dir, query string, 
 					}
 				}
 				f.Token = uuid.NewString()
-				d.files[f.Token] = selection{f, owner, now.Add(30 * time.Minute)}
+				d.files[f.Token] = selection{file: f, owner: owner, until: now.Add(30 * time.Minute)}
 			}
 			out.Items = append(out.Items, f)
 		}
@@ -223,7 +224,7 @@ func (d *Drive) selection(owner uuid.UUID, key string) (DriveFile, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	v, ok := d.files[key]
-	return v.file, ok && owner == v.owner && time.Now().Before(v.until)
+	return v.file, ok && !v.previewOnly && owner == v.owner && time.Now().Before(v.until)
 }
 
 type Playlist struct {
