@@ -1,7 +1,7 @@
 <script setup>
-import { computed, ref, reactive, watch } from 'vue'
+import { computed, h, ref, reactive, watch } from 'vue'
 import { Folder } from '@element-plus/icons-vue'
-import { canRecycle, driveStatus, filterDriveRows, reconcileDriveSelection } from './cloudPicker.helpers'
+import { canRecycle, driveRecycleTargets, driveStatus, filterDriveRows, reconcileDriveSelection, recycleDriveFiles } from './cloudPicker.helpers'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '../api/request'
 import { getAdminCollections, getAdminImageCollections, getAdminImages, getAdminVideoDetail } from '../api/admin'
@@ -21,6 +21,9 @@ const task = ref(null)
 const binding = ref(null)
 const magnet = ref(null)
 const recycling = ref('')
+const recycleMode = ref(false)
+const recycleTokens = ref(new Set())
+const recycleFailures = ref([])
 const crumbs = ref([])
 const keyword = ref('')
 const selected = ref([])
@@ -43,6 +46,8 @@ const ready = computed(() => selected.value.filter(f => !f.done))
 const unlinkedOnly = ref(false)
 const includeOthers = ref(false)
 const visibleRows = computed(() => filterDriveRows(rows.value, unlinkedOnly.value))
+const recyclable = computed(() => driveRecycleTargets(visibleRows.value))
+const recycleSelection = computed(() => driveRecycleTargets(recyclable.value, recycleTokens.value))
 const unlinkedCount = computed(() => rows.value.filter(row => driveStatus(row).selectable).length)
 const linkedCount = computed(() => rows.value.filter(row => row.link).length)
 const detailRow = ref(null)
@@ -73,6 +78,8 @@ watch(detailRow, async (row, _, onCleanup) => {
 
 let sequence = 0
 async function browse(target = 1) {
+  recycleTokens.value.clear()
+  recycleFailures.value = []
   const current = ++sequence
   busy.value = true
   error.value = ''
@@ -103,6 +110,7 @@ function navigate(path) {
   browse()
 }
 function open(item = null, folder = null) {
+  setRecycleMode(false)
   magnet.value = folder
   unlinkedOnly.value = false
   includeOthers.value = false
@@ -136,32 +144,63 @@ async function openMagnet(row) {
 }
 defineExpose({ open, openBinding, openMagnet })
 
+function setRecycleMode(enabled) {
+  recycleMode.value = enabled
+  recycleTokens.value.clear()
+  recycleFailures.value = []
+}
+
+function toggleRecyclePage(checked) {
+  recycleTokens.value = new Set(checked ? recyclable.value.map(row => row.token) : [])
+}
+
 async function recycle(row) {
-  if (busy.value || saving.value || !canRecycle(row)) return
+  if (busy.value || saving.value || props.selectionOnly) return
+  const files = row ? driveRecycleTargets([row]) : recycleSelection.value
+  if (!files.length || (!row && !recycleMode.value)) return
+  const message = row
+    ? '确定把「' + row.name + '」移入 115 回收站？如需恢复，请前往 115 回收站。'
+    : h('div', [
+        h('p', '确定把以下 ' + files.length + ' 个文件移入 115 回收站？'),
+        h('ol', { style: { maxHeight: '32vh', overflow: 'auto', paddingLeft: '2em', overflowWrap: 'anywhere' } },
+          files.map(file => h('li', file.name))),
+        h('p', '已关联或内容重复的文件会被拦截。如需恢复，请前往 115 回收站。')
+      ])
   try {
-    await ElMessageBox.confirm('确定把「' + row.name + '」移入 115 回收站？如需恢复，请前往 115 回收站。', '移入 115 回收站', {
+    await ElMessageBox.confirm(message, '移入 115 回收站', {
       type: 'warning', confirmButtonText: '移入回收站', cancelButtonText: '取消'
     })
   } catch { return }
   saving.value = true
-  recycling.value = row.token
-  let refreshPage = page.value
   try {
-    await request.post('/admin/cloud-drive/recycle', { token: row.token, confirm: true })
-    selected.value = selected.value.filter(file => file.id !== row.id)
-    if (page.value > 1 && total.value === (page.value - 1) * 50 + 1) refreshPage--
-    ElMessage.success('已移入 115 回收站')
-    emit('completed')
-  } catch (e) {
-    ElMessage.error(e.message)
+    const { moved, failures } = await recycleDriveFiles(files, (token, index) => {
+      recycling.value = '正在移入回收站 ' + (index + 1) + ' / ' + files.length
+      return request.post('/admin/cloud-drive/recycle', { token, confirm: true })
+    })
+    if (moved.length) {
+      selected.value = selected.value.filter(file => !moved.includes(file.id))
+      emit('completed')
+    }
+    const lastPage = Math.max(1, Math.ceil((total.value - moved.length) / 50))
+    recycling.value = '正在刷新网盘'
+    await browse(Math.min(page.value, lastPage))
+    recycleFailures.value = failures
+    if (failures.length) ElMessage.warning('已移入 ' + moved.length + ' 个，未确认成功 ' + failures.length + ' 个')
+    else ElMessage.success('已移入 115 回收站，共 ' + moved.length + ' 个文件')
   } finally {
-    await browse(refreshPage)
     recycling.value = ''
     saving.value = false
   }
 }
 function toggle(file) {
-  if (saving.value || !driveStatus(file).selectable) return
+  if (saving.value) return
+  if (recycleMode.value) {
+    if (!canRecycle(file)) return
+    if (recycleTokens.value.has(file.token)) recycleTokens.value.delete(file.token)
+    else recycleTokens.value.add(file.token)
+    return
+  }
+  if (!driveStatus(file).selectable) return
   const index = selected.value.findIndex(f => f.id === file.id)
   if (index >= 0) selected.value.splice(index, 1)
   else if (binding.value || props.single) selected.value = [{ ...file }]
@@ -217,12 +256,12 @@ async function submit() {
 </script>
 <template>
   <el-dialog v-model="visible" append-to-body destroy-on-close width="min(860px, 96vw)"
-    :title="binding ? '手动关联 115 播放源' : configuring ? '115 云端入库' : '从 115 网盘选择视频'"
+    :title="recycleMode ? '批量移入 115 回收站' : binding ? '手动关联 115 播放源' : configuring ? '115 云端入库' : '从 115 网盘选择视频'"
     :close-on-click-modal="false" :show-close="!saving" :close-on-press-escape="!saving"
     style="--el-dialog-padding-primary: 0px" top="6vh" @closed="preview = ''; selected = []; busy = false; sequence++">
     <template v-if="!configuring">
       <el-alert v-if="binding" class="binding-hint" type="info" :closable="false" :title="'为「' + (binding.ingest_title || binding.declared_name) + '」选择一个视频。关联后将保留原资料并结束此下载任务。'" />
-      <div class="drive-browser" v-loading="!!recycling">
+      <div class="drive-browser" v-loading="!!recycling" :element-loading-text="recycling" :inert="!!recycling">
         <el-alert v-if="magnet" type="info" :closable="false" title="可进入子目录，跨目录勾选视频。每个视频单独入库，其他文件保留在 115。" />
         <div class="drive-bar">
           <el-button v-if="magnet" @click="magnet = null; navigate([{ name: '我的网盘', id: '0' }])">浏览全部网盘</el-button>
@@ -240,7 +279,20 @@ async function submit() {
             <el-checkbox v-model="unlinkedOnly">仅看未关联</el-checkbox>
             <el-checkbox v-if="!binding" v-model="includeOthers" @change="browse()">显示其他文件</el-checkbox>
           </div>
-          <span role="status">本页 {{ unlinkedCount }} 个未关联视频 · {{ linkedCount }} 个已关联或重复</span>
+          <span v-if="!recycleMode" role="status">本页 {{ unlinkedCount }} 个未关联视频 · {{ linkedCount }} 个已关联或重复</span>
+          <el-button v-if="!selectionOnly && !binding && !magnet && !recycleMode" type="danger" plain size="small"
+            :disabled="busy || saving" @click="setRecycleMode(true)">批量移入回收站</el-button>
+        </div>
+        <div v-if="recycleMode" class="drive-filter recycle-bar">
+          <el-checkbox :disabled="busy || saving || !recyclable.length"
+            :model-value="!!recyclable.length && recycleSelection.length === recyclable.length"
+            :indeterminate="recycleSelection.length > 0 && recycleSelection.length < recyclable.length"
+            @change="toggleRecyclePage">全选本页可回收文件（{{ recyclable.length }}）</el-checkbox>
+          <span>仅处理本页勾选的文件，翻页或切换目录会清空勾选。</span>
+        </div>
+        <div v-if="recycleFailures.length" class="recycle-failures" role="alert">
+          <strong>以下文件未确认移入，请核对</strong>
+          <div v-for="(reason, index) in recycleFailures" :key="index">{{ reason }}</div>
         </div>
         <el-alert v-if="error" :title="error" type="warning" :closable="false" />
         <ul v-loading="busy" class="drive-files" aria-label="网盘文件">
@@ -250,8 +302,8 @@ async function submit() {
             </el-button>
             <template v-else>
               <el-checkbox
-                :disabled="saving || !driveStatus(row).selectable"
-                :aria-label="row.name" :model-value="selected.some(f => f.id === row.id)"
+                :disabled="saving || (recycleMode ? !canRecycle(row) : !driveStatus(row).selectable)"
+                :aria-label="row.name" :model-value="recycleMode ? recycleTokens.has(row.token) : selected.some(f => f.id === row.id)"
                 @change="toggle(row)"
               />
               <div class="file-info">
@@ -264,7 +316,7 @@ async function submit() {
               </div>
               <div class="file-actions">
                 <el-button link type="primary" v-if="!row.other" class="file-preview" @click="preview = '/admin/cloud-drive/preview/' + row.token + '/index.m3u8'">预览</el-button>
-                <el-button v-if="!selectionOnly" link type="danger" :disabled="saving || !canRecycle(row)" :title="row.link ? '已关联或内容重复，不能移入回收站' : ''"
+                <el-button v-if="!selectionOnly && !recycleMode" link type="danger" :disabled="saving || !canRecycle(row)" :title="row.link ? '已关联或内容重复，不能移入回收站' : ''"
                   @click="recycle(row)">移入回收站</el-button>
               </div>
             </template>
@@ -301,8 +353,13 @@ async function submit() {
     <template #footer>
       <div class="drive-footer">
         <span v-if="binding && selected.length" class="binding-name" :title="selected[0].name">已选文件「{{ selected[0].name }}」</span>
-        <el-button :disabled="saving" @click="visible = false">关闭</el-button>
-        <el-button v-if="selectionOnly" type="primary" :disabled="busy || !selected.length" @click="chooseFiles">使用所选文件（{{ selected.length }}）</el-button>
+        <el-button v-if="!recycleMode" :disabled="saving" @click="visible = false">关闭</el-button>
+        <template v-if="recycleMode">
+          <el-button :disabled="saving" @click="setRecycleMode(false)">退出批量回收</el-button>
+          <el-button type="danger" :loading="saving" :disabled="busy || !recycleSelection.length"
+            @click="recycle()">移入回收站（{{ recycleSelection.length }}）</el-button>
+        </template>
+        <el-button v-else-if="selectionOnly" type="primary" :disabled="busy || !selected.length" @click="chooseFiles">使用所选文件（{{ selected.length }}）</el-button>
         <template v-else-if="binding">
           <el-button type="primary" :loading="saving" :disabled="busy || selected.length !== 1" @click="bindSelected">确认关联</el-button>
         </template>
@@ -376,6 +433,21 @@ async function submit() {
 .drive-filter {
   justify-content: space-between;
   padding-bottom: var(--space-2);
+}
+
+.recycle-bar,
+.recycle-failures {
+  background: var(--el-color-danger-light-9);
+  padding: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-2);
+  border-radius: var(--el-border-radius-base);
+}
+
+.recycle-failures {
+  color: var(--el-color-danger);
+  overflow-wrap: anywhere;
+  max-height: 15vh;
+  overflow-y: auto;
 }
 
 .drive-filter span,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canRecycle, driveStatus, filterDriveRows, reconcileDriveSelection } from './cloudPicker.helpers'
+import { canRecycle, driveRecycleTargets, recycleDriveFiles, driveStatus, filterDriveRows, reconcileDriveSelection } from './cloudPicker.helpers'
 
 const folder = { id: '1', folder: true }
 const fresh = { id: '2', token: 'new', link: null }
@@ -34,4 +34,39 @@ it('非视频附件可单独回收，不可加入选片结果', () => {
   expect(driveStatus(attachment).selectable).toBe(false)
   expect(canRecycle(attachment)).toBe(true)
   expect(filterDriveRows([attachment, linked], true)).toEqual([attachment])
+})
+
+describe('115 批量回收', () => {
+  const attachment = { id: '5', name: '字幕.srt', token: 'sub', link: null, other: true }
+  const page = [
+    fresh, attachment, { ...folder, token: 'dir', link: null }, { ...linked, token: 'linked' },
+    { ...duplicate, token: 'copy' }, { token: 'unknown' }, { link: null }, fresh
+  ]
+
+  it('全选本页只包含可回收的文件，排除已关联、重复、未知、目录和缺少令牌的项', () => {
+    expect(driveRecycleTargets(page)).toEqual([fresh, attachment])
+    expect(driveRecycleTargets(page, new Set(['sub', 'copy', 'linked']))).toEqual([attachment])
+    expect(driveRecycleTargets(page, new Set())).toEqual([])
+  })
+
+  it('不沿用其他页、旧令牌或已关联的勾选', () => {
+    const selected = new Set(['old', 'sub', 'elsewhere'])
+    expect(driveRecycleTargets([fresh, { ...attachment, link: linked.link }], selected)).toEqual([])
+  })
+
+  it('依次处理，单条拒绝或结果未知时不重发，保留失败原因并继续后续文件', async () => {
+    const video = { ...fresh, name: '视频.mp4' }
+    const unknown = { ...video, id: '6', token: 'pending', name: '待确认.mp4' }
+    const events = []
+    const result = await recycleDriveFiles([video, unknown, attachment], async token => {
+      events.push(token)
+      await Promise.resolve()
+      events.push('完成 ' + token)
+      if (token === 'new') throw new Error('文件已关联')
+      return { deleted: token === 'sub' }
+    })
+    expect(events).toEqual(['new', '完成 new', 'pending', '完成 pending', 'sub', '完成 sub'])
+    expect(result.moved).toEqual([attachment.id])
+    expect(result.failures).toEqual(['视频.mp4 · 文件已关联', '待确认.mp4 · 请核对 115 回收站'])
+  })
 })

@@ -31,3 +31,28 @@ export function reconcileDriveSelection(selected, rows) {
 export function canRecycle(row) {
   return Boolean(row.token && !row.folder && row.link === null)
 }
+
+// 只接受当前可见列表里的有效令牌，翻页后不能沿用上页勾选。
+export function driveRecycleTargets(rows, tokens) {
+  const files = new Map()
+  for (const row of rows) {
+    if (canRecycle(row) && (!tokens || tokens.has(row.token))) files.set(row.id, row)
+  }
+  return [...files.values()]
+}
+
+// 逐个调用原有回收接口。只认明确成功的回执，超时等不确定结果不自动重发。
+export async function recycleDriveFiles(files, move) {
+  const moved = []
+  const failures = []
+  for (const [index, file] of files.entries()) {
+    try {
+      const result = await move(file.token, index)
+      if (result?.deleted !== true) throw new Error('请核对 115 回收站')
+      moved.push(file.id)
+    } catch (e) {
+      failures.push(file.name + ' · ' + (e?.message || '请核对 115 回收站'))
+    }
+  }
+  return { moved, failures }
+}
