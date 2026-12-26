@@ -2,10 +2,12 @@
 
 package com.chee.videos.feature.tv
 
+import android.content.Context
 import android.util.Log
 import androidx.media3.common.Format
-import androidx.media3.common.Timeline
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.DecoderReuseEvaluation
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import com.chee.videos.core.util.UrlBuilder
@@ -27,9 +29,17 @@ internal data class TvShortPlaybackAttempt(
     val profile: String,
     val retries: Int = 0,
 ) {
+    val codecs = TvCodecState()
+
     fun diagnosticPrefix(event: String): String =
         "event=$event entry=${entry.wireValue} attempt=$attemptId videoId=$videoId " +
             "source=$sourcePath profile=$profile"
+}
+
+// 初始化失败时仅尝试系统为同一格式列出的其他解码器，沿用当前片源和播放位置。
+internal fun createTvShortPlayer(context: Context): ExoPlayer {
+    val renderers = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+    return ExoPlayer.Builder(context, renderers).build().apply { repeatMode = Player.REPEAT_MODE_OFF }
 }
 
 internal fun buildTvShortPlaybackSourceUrl(baseUrl: String, videoId: String): String =
@@ -135,7 +145,7 @@ internal class TvShortPlaybackDiagnostics {
             val attempt = eventTime.playbackAttempt() ?: return
             val entry = if (attempt.entry == TvShortPlaybackEntry.Remote) "remote" else "short"
             report(tvFailure(attempt.videoId, entry, eventTime.eventPlaybackPositionMs,
-                attempt.retries, error.errorCodeName, error.cause))
+                attempt.retries, error.errorCodeName, error.cause, attempt.codecs.snapshot(error)))
             Log.e(
                 TvShortPlaybackDiagnosticLogTag,
                 "${attempt.diagnosticPrefix("player_error")} " +
@@ -145,11 +155,13 @@ internal class TvShortPlaybackDiagnostics {
     }
 
     fun attach(player: ExoPlayer) {
+        player.addAnalyticsListener(TvCodecEvents)
         player.addAnalyticsListener(analyticsListener)
     }
 
     fun detach(player: ExoPlayer) {
         player.removeAnalyticsListener(analyticsListener)
+        player.removeAnalyticsListener(TvCodecEvents)
     }
 
     fun sourcePrepared(attempt: TvShortPlaybackAttempt) {
@@ -157,21 +169,5 @@ internal class TvShortPlaybackDiagnostics {
     }
 }
 
-private fun AnalyticsListener.EventTime.playbackAttempt(): TvShortPlaybackAttempt? {
-    if (!timeline.isEmpty && windowIndex in 0 until timeline.windowCount) {
-        val attempt = timeline
-            .getWindow(windowIndex, Timeline.Window())
-            .mediaItem
-            .localConfiguration
-            ?.tag as? TvShortPlaybackAttempt
-        if (attempt != null) return attempt
-    }
-    if (!currentTimeline.isEmpty && currentWindowIndex in 0 until currentTimeline.windowCount) {
-        return currentTimeline
-            .getWindow(currentWindowIndex, Timeline.Window())
-            .mediaItem
-            .localConfiguration
-            ?.tag as? TvShortPlaybackAttempt
-    }
-    return null
-}
+private fun AnalyticsListener.EventTime.playbackAttempt(): TvShortPlaybackAttempt? =
+    playbackItem()?.localConfiguration?.tag as? TvShortPlaybackAttempt

@@ -25,13 +25,34 @@ var (
 	tvVersion   = regexp.MustCompile(`^[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}$`)
 	tvErrorCode = regexp.MustCompile(`^(ERROR_CODE_[A-Z0-9_]{1,64}|STARTUP_TIMEOUT|ROUTE_BLOCKED|SOURCE_MISSING|DETAIL_FAILED)$`)
 	tvCause     = regexp.MustCompile(`^([A-Za-z0-9_]{1,65}(Exception|Error))?$`)
+	tvDecoder   = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,96}$`)
+	tvCodec     = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+	tvVideoMIME = regexp.MustCompile(`^video/[a-z0-9.+_-]{1,48}$`)
+	tvAudioMIME = regexp.MustCompile(`^audio/[a-z0-9.+_-]{1,48}$`)
 )
+
+func validPlaybackDiagnostics(d *models.PlaybackDiagnostics) bool {
+	if d == nil {
+		return true
+	}
+	valid := func(pattern *regexp.Regexp, value string) bool {
+		return value == "" || pattern.MatchString(value) && !tvSecret.MatchString(value)
+	}
+	return valid(tvDecoder, d.VideoDecoder) && valid(tvDecoder, d.AudioDecoder) &&
+		valid(tvCodec, d.VideoCodec) && valid(tvCodec, d.AudioCodec) &&
+		valid(tvVideoMIME, d.VideoMIME) && valid(tvAudioMIME, d.AudioMIME) &&
+		d.Width >= 0 && d.Width <= 32768 && d.Height >= 0 && d.Height <= 32768 &&
+		d.FrameRate >= 0 && d.FrameRate <= 1000 && d.Channels >= 0 && d.Channels <= 64 &&
+		d.SampleRate >= 0 && d.SampleRate <= 768000 &&
+		slices.Contains([]string{"", "video", "audio"}, d.FailedTrack) &&
+		slices.Contains([]string{"", "handled", "exceeds", "type", "subtype", "drm"}, d.FormatSupport)
+}
 
 func validPlaybackReport(e models.PlaybackError) bool {
 	return e.VideoID != uuid.Nil && slices.Contains(tvEntries, e.Entry) &&
 		tvDevice.MatchString(e.Device) && strings.TrimSpace(e.Device) != "" && tvVersion.MatchString(e.Version) &&
 		tvErrorCode.MatchString(e.Code) && tvCause.MatchString(e.Cause) &&
-		!tvSecret.MatchString(e.Device+e.Code+e.Cause) &&
+		!tvSecret.MatchString(e.Device+e.Code+e.Cause) && validPlaybackDiagnostics(e.Diagnostics) &&
 		e.PositionMS >= 0 && e.PositionMS <= 1<<42 && e.Retries >= 0 && e.Retries <= 10000 &&
 		(e.HTTPStatus == 0 || e.HTTPStatus >= 100 && e.HTTPStatus <= 599)
 }

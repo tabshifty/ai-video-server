@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -103,6 +104,35 @@ func TestPlaybackErrors(t *testing.T) {
 		}
 	}
 	request("GET", "/?from=oops", "", false)
+	withDiagnostics := func(d string) string {
+		return strings.TrimSuffix(body, "}") + `,"diagnostics":{` + d + `}}`
+	}
+	for _, invalid := range []string{
+		`"video_decoder":"https://cdn.invalid/secret"`, `"audio_decoder":"c2.token.decoder"`,
+		`"video_mime":"audio/mp4a-latm"`, `"audio_mime":"audio/authorization"`,
+		`"video_codec":"avc1.123?cookie=secret"`, `"audio_codec":"Bearer.secret"`,
+		`"width":-1`, `"height":40000`, `"frame_rate":1001`, `"channels":128`, `"sample_rate":-1`,
+		`"diagnostic_code":"https://secret"`, `"diagnostic_code":2147483648`,
+		`"failed_track":"secret"`, `"format_support":"secret"`,
+	} {
+		request("POST", "/", withDiagnostics(invalid), false)
+	}
+	diagnostics := `"video_decoder":"c2.vendor.avc.decoder","video_mime":"video/avc","video_codec":"avc1.640033","width":2160,"height":3840,"frame_rate":59.94,"audio_decoder":"OMX.vendor.aac","audio_mime":"audio/mp4a-latm","audio_codec":"mp4a.40.2","channels":2,"sample_rate":48000,"failed_track":"video","format_support":"exceeds","diagnostic_code":-1100`
+	if !strings.Contains(request("POST", "/", withDiagnostics(diagnostics+`,"message":"secret"`), true), `"saved":true`) {
+		t.Fatal("新诊断未入库")
+	}
+	result := request("GET", "/?entry=long", "", true)
+	var page struct {
+		Items []struct {
+			Diagnostics map[string]any `json:"diagnostics"`
+		} `json:"items"`
+	}
+	check(json.Unmarshal([]byte(result), &page))
+	var want map[string]any
+	check(json.Unmarshal([]byte("{"+diagnostics+"}"), &want))
+	if len(page.Items) != 2 || !reflect.DeepEqual(page.Items[0].Diagnostics, want) || page.Items[1].Diagnostics != nil || strings.Contains(result, "secret") {
+		t.Fatal(result)
+	}
 	exec("UPDATE playback_errors SET created_at=now()-interval '31 days'")
 	request("POST", "/", body, true)
 	var count int

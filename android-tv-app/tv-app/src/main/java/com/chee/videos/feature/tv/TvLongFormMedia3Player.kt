@@ -30,7 +30,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.text.CueGroup
@@ -84,19 +83,8 @@ internal fun parseTvLongFormMedia3EventIdentity(mediaItemId: String): TvLongForm
     )
 }
 
-private fun AnalyticsListener.EventTime.eventIdentity(): TvLongFormMedia3EventIdentity? {
-    if (!timeline.isEmpty && windowIndex in 0 until timeline.windowCount) {
-        return parseTvLongFormMedia3EventIdentity(
-            timeline.getWindow(windowIndex, Timeline.Window()).mediaItem.mediaId,
-        )
-    }
-    if (!currentTimeline.isEmpty && currentWindowIndex in 0 until currentTimeline.windowCount) {
-        return parseTvLongFormMedia3EventIdentity(
-            currentTimeline.getWindow(currentWindowIndex, Timeline.Window()).mediaItem.mediaId,
-        )
-    }
-    return null
-}
+private fun AnalyticsListener.EventTime.eventIdentity(): TvLongFormMedia3EventIdentity? =
+    playbackItem()?.mediaId?.let(::parseTvLongFormMedia3EventIdentity)
 
 // Media3 会把部分片源的 ID3 CHAP 放入多个轨道，按起点去重。
 internal fun tvMediaChapters(tracks: Tracks): List<TvTimedText> = buildList {
@@ -346,7 +334,7 @@ internal fun TvLongFormMedia3Player(
                 }
                 isMedia3Playing = false
                 report(tvFailure(eventIdentity.mediaId, "long", eventTime.eventPlaybackPositionMs,
-                    latestRetryCount, error.errorCodeName, error.cause))
+                    latestRetryCount, error.errorCodeName, error.cause, eventTime.codecState()?.snapshot(error)))
                 latestOnPlaybackStatusChanged(TvLongFormPlaybackStatus.Error)
                 latestOnPlayingChanged(false, eventIdentity)
                 latestOnError(
@@ -357,10 +345,12 @@ internal fun TvLongFormMedia3Player(
             }
         }
         player.addListener(listener)
+        player.addAnalyticsListener(TvCodecEvents)
         player.addAnalyticsListener(analyticsListener)
         onDispose {
             player.removeListener(listener)
             player.removeAnalyticsListener(analyticsListener)
+            player.removeAnalyticsListener(TvCodecEvents)
             embeddedChanged(emptyList())
             latestOnAudioTracksChanged(emptyList())
             latestOnPlaybackStatusChanged(TvLongFormPlaybackStatus.Idle)
@@ -408,6 +398,7 @@ internal fun TvLongFormMedia3Player(
             val mediaItem = MediaItem.Builder()
                 .setUri(sourceUrl)
                 .setMediaId(buildTvLongFormMedia3ItemId(mediaId, retryKey))
+                .setTag(TvCodecState())
                 .setSubtitleConfigurations(subtitleConfigurations)
                 .setMediaMetadata(
                     androidx.media3.common.MediaMetadata.Builder()

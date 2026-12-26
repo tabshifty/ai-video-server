@@ -130,6 +130,7 @@ fun TvDramaPlayerScreen(
         DisposableEffect(token, player) {
             val boundToken = token
             val boundVideoId = episode.videoId
+            val codecs = TvCodecState()
             ended = false
             paused = false
             rendered = false
@@ -153,13 +154,14 @@ fun TvDramaPlayerScreen(
                     if (!current()) return
                     buffering = false
                     reportFailure(tvFailure(boundVideoId, "drama", player.currentPosition,
-                        state.retries, error.errorCodeName, error.cause))
+                        state.retries, error.errorCodeName, error.cause, codecs.snapshot(error)))
                     playerError = "播放失败，按确定键重试；上下键切集"
                     reveal()
                 }
             }
             player.addListener(listener)
-            val item = MediaItem.Builder().setMediaId(boundToken.orEmpty())
+            player.addAnalyticsListener(TvCodecEvents)
+            val item = MediaItem.Builder().setMediaId(boundToken.orEmpty()).setTag(codecs)
                 .setUri(buildTvShortPlaybackSourceUrl(baseUrl, boundVideoId)).build()
             player.setMediaSource(ProgressiveMediaSource.Factory(sourceFactory).createMediaSource(item), state.startMs)
             player.prepare()
@@ -169,6 +171,7 @@ fun TvDramaPlayerScreen(
                     viewModel.record(boundVideoId, player.currentPosition, player.playbackState == Player.STATE_ENDED)
                 }
                 player.removeListener(listener)
+                player.removeAnalyticsListener(TvCodecEvents)
                 player.stop()
                 player.clearMediaItems()
             }

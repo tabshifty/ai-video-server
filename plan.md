@@ -1,5 +1,17 @@
 # plan.md
 
+## 2026-12-27 00:29 +0800 完成 TV 0.1.174 四入口诊断与短视频解码器回退验证
+- TvShortFeedScreen、TvRemotePlaybackScreen 共用允许候选回退的播放器。TvShortPlaybackDiagnostics、TvLongFormMedia3Player 和 TvDramaPlayerScreen 按媒体项采集输入格式和解码组件。测试覆盖重试隔离、敏感字段、诊断码与上报大小。版本和 CONTEXT.md 已更新，TV 单测 125 类、608 项全部通过。
+- 在临时 Android 15 模拟器中使用已编译的诊断类与 Media3 1.4.1 构造跨重试事件，确认旧错误归属、音频诊断码与脱敏。临时进程没有应用的系统音频设置访问能力，另用无音轨合成片、仅视频渲染器和相同的候选回退设置验证。模拟首选不可用时备用解码器收到首帧并播放至结束，全部不可用时获得带组件、尺寸、格式及设备支持状态的错误。
+- 用该上报数据复验 Go 接口、隔离 PostgreSQL 16 和 0082 回退再迁移，回退保留基础记录。Chrome 在 390、500、1024、1440 像素宽度下使用隔离接口输出验证新旧记录共存、诊断展示及无横向溢出。Go 全量测试、go vet、定向竞态、差异检查通过。提交仅含 TV、服务端、迁移、管理端详情、测试和根级记录，排除原有 docs/examples/。无 BA102 真机验证，未打包、部署或批量处理已有视频。
+
+## 2026-12-27 00:18 +0800 接通诊断存储与管理端展示，补充 TV 上报边界用例
+- 迁移 0082 为 playback_errors 增加可空 JSONB 字段，internal/models、handlers、repository 仅读写有限格式标识、解码组件和数值。隔离 PostgreSQL 的 TestPlaybackErrors 通过。admin-web 播放错误日志区分初始化和解码过程中失败，诊断按轨道显示。定向与 1,163 项全量测试、生产构建均通过，构建保留已有分块提示。
+- TV 测试先确认缺少尝试隔离与格式诊断，再补齐 TvPlaybackError、TvPlaybackErrors 和 TvCodecDiagnostics 的字段、脱敏及事件采集。待接入四入口、验证回退和全量回归。
+
+## 2026-12-27 00:14 +0800 补充错误诊断存储与展示的回归用例
+- internal/handlers/playback_errors_test.go 在隔离 PostgreSQL 验证旧记录兼容、敏感字段拦截和结构化诊断往返。原接口忽略新增字段，未拒绝非法诊断。admin-web 的 playbackErrors.spec.js 两项新断言按预期失败，管理端缺少初始化错误分类和诊断格式化。待实现和复验。
+
 ## 2026-12-27 00:11 +0800 实测并修正短视频 AVC 高帧率等级
 - 合成竖屏 2160×3840、60000/1001 帧样片复现默认 VideoToolbox 输出 5.1。pkg/ffmpeg、internal/services 定向测试先确认缺少等级判定，再补上宏块速率判断、硬编参数、已知低标流的转封装修正和成片复核。仅对后续处理生效，不扫描存量。临时 PostgreSQL 16 的原上报测试通过。
 - AVCLevel52、BuildTranscodeVideoArgs、CompatiblePlayback 及 TEST_VIDEO_HARDWARE=1 的 TestShortAVCLevel52Hardware 均通过。转封装和硬编实际输出均为 5.2，尺寸、帧数和帧率未变，转封装前后的解码画面哈希相同。待接入 TV 与管理端诊断。

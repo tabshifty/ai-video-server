@@ -9,6 +9,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.datasource.HttpDataSource
 import com.chee.videos.core.model.ApiEnvelope
+import com.chee.videos.core.model.TvPlaybackDiagnostics
 import com.chee.videos.core.model.TvPlaybackError
 import com.chee.videos.core.util.UrlBuilder
 import com.chee.videos.tv.BuildConfig
@@ -29,28 +30,55 @@ private val videoIdPattern = Regex("(?i)[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12
 private val devicePattern = Regex("""[\p{L}\p{N} ._()+-]{1,80}""")
 private val secretPattern = Regex("cookie|bearer|authorization|token", RegexOption.IGNORE_CASE)
 private val causePattern = Regex("[A-Za-z0-9_]{1,65}(Exception|Error)")
+private val decoderPattern = Regex("[A-Za-z0-9_.-]{1,96}")
+private val codecPattern = Regex("[A-Za-z0-9_.-]{1,64}")
+private val videoMimePattern = Regex("video/[a-z0-9.+_-]{1,48}")
+private val audioMimePattern = Regex("audio/[a-z0-9.+_-]{1,48}")
+
+private fun String?.safeLabel(pattern: Regex) = this?.takeIf {
+    it.matches(pattern) && !secretPattern.containsMatchIn(it)
+}
+
+private fun TvPlaybackDiagnostics.sanitized(): TvPlaybackDiagnostics? = copy(
+    videoDecoder = videoDecoder.safeLabel(decoderPattern),
+    videoMime = videoMime.safeLabel(videoMimePattern),
+    videoCodec = videoCodec.safeLabel(codecPattern),
+    width = width?.takeIf { it in 1..32768 },
+    height = height?.takeIf { it in 1..32768 },
+    frameRate = frameRate?.takeIf { it > 0f && it <= 1000f },
+    audioDecoder = audioDecoder.safeLabel(decoderPattern),
+    audioMime = audioMime.safeLabel(audioMimePattern),
+    audioCodec = audioCodec.safeLabel(codecPattern),
+    channels = channels?.takeIf { it in 1..64 },
+    sampleRate = sampleRate?.takeIf { it in 1..768000 },
+    failedTrack = failedTrack?.takeIf { it == "video" || it == "audio" },
+    formatSupport = formatSupport?.takeIf { it in listOf("handled", "exceeds", "type", "subtype", "drm") },
+).takeUnless { it == TvPlaybackDiagnostics() }
 
 internal data class TvFailure(
     val videoId: String, val entry: String, val positionMs: Long, val retries: Int,
     val code: String, val cause: String, val httpStatus: Int,
+    val diagnostics: TvPlaybackDiagnostics? = null,
 ) {
     fun payload(model: String, version: String): TvPlaybackError {
         val device = model.trim().takeIf {
             it.matches(devicePattern) && !secretPattern.containsMatchIn(it)
         } ?: "未知设备"
-        return TvPlaybackError(videoId, entry, device, version, positionMs, retries, code, cause, httpStatus)
+        return TvPlaybackError(videoId, entry, device, version, positionMs, retries, code, cause, httpStatus, diagnostics)
     }
 }
 
 // 异常消息、请求头和媒体地址可能包含临时凭据，只保留异常类名与状态码。
 internal fun tvFailure(
     videoId: String, entry: String, positionMs: Long, retries: Int, code: String, cause: Throwable? = null,
+    diagnostics: TvPlaybackDiagnostics? = null,
 ): TvFailure {
     val chain = generateSequence(cause) { it.cause }.take(8).toList()
     val status = chain.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
     val type = chain.lastOrNull()?.javaClass?.simpleName.orEmpty()
         .takeIf { it.matches(causePattern) && !secretPattern.containsMatchIn(it) }.orEmpty()
-    return TvFailure(videoId, entry, positionMs.coerceAtLeast(0), retries.coerceIn(0, 10000), code, type, status ?: 0)
+    return TvFailure(videoId, entry, positionMs.coerceAtLeast(0), retries.coerceIn(0, 10000), code, type,
+        status ?: 0, diagnostics?.sanitized())
 }
 
 internal interface PlaybackErrorApi {

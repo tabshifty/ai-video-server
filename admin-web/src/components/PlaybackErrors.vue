@@ -3,9 +3,10 @@ import { onMounted, reactive, ref } from 'vue'
 import { RefreshRight } from '@element-plus/icons-vue'
 import SectionCard from './base/SectionCard.vue'
 import request from '../api/request'
-import { playbackEntries, playbackParams, playbackPosition, playbackReason } from './playbackErrors'
+import { playbackDiagnostics, playbackEntries, playbackParams, playbackPosition, playbackReason } from './playbackErrors'
 
 type Row = {
+  diagnostics?: Record<string, string | number>
   id: number, created_at: string, entry: string, title: string, video_id: string, code: string,
   http_status: number, position_ms: number, retries: number, device: string, version: string, cause: string
 }
@@ -90,6 +91,9 @@ onMounted(() => load())
           <div>{{ row.device }} · v{{ row.version }}</div>
           <div>进度 {{ playbackPosition(row.position_ms) }} · 已重试 {{ row.retries }} 次</div>
         </div>
+        <div v-if="row.diagnostics" class="diagnostics">
+          <div v-for="line in playbackDiagnostics(row.diagnostics)" :key="line">{{ line }}</div>
+        </div>
       </article>
     </div>
     <p v-else-if="!error" class="empty">{{ loading ? '正在读取播放错误…' : '未找到符合条件的播放错误记录' }}</p>
@@ -130,6 +134,14 @@ article {
 strong, time { color: var(--text-primary); }
 time { font-variant-numeric: tabular-nums; }
 .source { color: var(--primary-text); }
+.diagnostics {
+  grid-column: 1 / -1;
+  padding: 8px 12px;
+  border-left: 2px solid var(--line-soft);
+  background: var(--bg-surface);
+  font-variant-numeric: tabular-nums;
+}
+.diagnostics:empty { display: none; }
 .status { color: var(--danger-600); margin-left: 8px; }
 small { display: block; font: var(--text-caption)/1.6 var(--font-mono); color: var(--text-muted); }
 .empty { text-align: center; color: var(--text-muted); }

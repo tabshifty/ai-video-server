@@ -121,9 +121,7 @@ fun TvShortFeedScreen(
     val coroutineScope = rememberCoroutineScope()
     val dataSourceFactory = rememberTvPlaybackDataSource(accessToken)
     val sharedPlayer = remember(context) {
-        ExoPlayer.Builder(context).build().apply {
-            repeatMode = Player.REPEAT_MODE_OFF
-        }
+        createTvShortPlayer(context)
     }
     val reportFailure by rememberUpdatedState(LocalPlaybackErrors.current)
     val diagnostics = remember { TvShortPlaybackDiagnostics().apply { report = { reportFailure(it) } } }

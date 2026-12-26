@@ -67,7 +67,6 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -248,9 +247,7 @@ fun TvRemotePlaybackScreen(
     val rootFocusRequester = remember { FocusRequester() }
     val dataSourceFactory = rememberTvPlaybackDataSource(accessToken)
     val sharedPlayer = remember(context) {
-        ExoPlayer.Builder(context).build().apply {
-            repeatMode = Player.REPEAT_MODE_OFF
-        }
+        createTvShortPlayer(context)
     }
     val reportFailure by rememberUpdatedState(LocalPlaybackErrors.current)
     val diagnostics = remember { TvShortPlaybackDiagnostics().apply { report = { reportFailure(it) } } }
