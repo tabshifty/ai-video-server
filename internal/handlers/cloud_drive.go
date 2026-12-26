@@ -102,7 +102,7 @@ func (a *API) cloudVideoPart(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
 	switch c.Param("part") {
 	case "direct.json":
-		playlist, err := a.drive.Direct(c.Request.Context(), file, c.Query("quality"))
+		playlist, err := a.drive.DirectTrack(c.Request.Context(), file, c.Query("quality"), c.Query("track"))
 		if err != nil {
 			a.cloudPlaybackError(c, "CLOUD_DIRECT", 502, err)
 			c.Status(http.StatusBadGateway)
@@ -130,7 +130,7 @@ func (a *API) drivePart(c *gin.Context, file cloud.DriveFile) {
 		}
 		idx = n
 	}
-	p, b, err := a.drive.ReadPlayback(c.Request.Context(), file, idx, c.Query("quality"))
+	p, b, err := a.drive.ReadPlaybackTrack(c.Request.Context(), file, idx, c.Query("quality"), c.Query("track"))
 	if err != nil {
 		if c.Param("id") != "" {
 			stage := "CLOUD_SEGMENT"

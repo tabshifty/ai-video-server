@@ -1,5 +1,39 @@
 # plan.md
 
+## 2026-12-26 23:53 +0800 补齐兼容场景并复核 TV 背景兜底
+- internal/cloud/quality_test.go 和两处联机用例兼容单清单与分离清单，检查固定画质、独立音轨和刷新后的时间线。go test -p 2 ./... -count=1、go test -race ./internal/cloud -count=1 和 go vet ./... 均通过。依赖指定数据库、浏览器的条件用例按默认配置跳过，真实媒体链路另用上述只读方式验证。
+- LongFormAudioPreferenceFallbackTest 复现仅保存语言时从已选 AAC 回到 DTS，调整 LongFormAudioTrackSupport.kt 后定向回归通过。CloudDirect.kt 保护 Gson 反射模型，TvLongFormMedia3Player.kt 的音频启动告警限定为当前片源首次输出。
+- TvSeriesCatalog.kt 与 TvLongFormDetailScreen.kt 共享遮罩并保留竖图模糊和缺图兜底，docs/AV合集与电视片库.md 更新裁切说明。:tv-app:testDebugUnitTest 共 605 项通过，git diff --check 通过。未打包或部署，界面与遥控交互仅做代码和单元测试核验。
+
+## 2026-12-26 23:46 +0800 TV 云端原画选轨、一次定位与只读设备复验
+- TvCloudAudio.kt、TvSubtitlePlayback.kt、TvLongFormMedia3Player.kt 和 TvLongFormPlayerScreen.kt 在云端初选时兼顾同语言、同角色和相同声道的 AAC，起播时短暂等待音频入队，续播点在准备前设置，避免再次定位。CloudPlayback.kt 和 TvLongFormPlaybackChrome.kt 在自动档缺轨时只尝试一次原画，允许查看单轨和手选音轨。相关定向及 TV 全量单测通过。
+- 使用模拟器验证 800P，使用 BA102 在临时静音诊断进程中验证 1600P 分片能列出四轨、切换立体声、暂停恢复。原画两轮均自动选到第三条 AAC 5.1，四次恢复音频时钟在 26 至 242 毫秒内推进。对照组 DTS 也未重现长时间静音，不能据此断言实际听感或证明加速。未装包、未改系统音量，诊断程序、端口、模拟器和临时文件已清理。
+- 复核现有联机测试对纯分片清单的假设、直连模型混淆保护和语言偏好恢复，随后重跑服务端及 TV 测试。
+
+## 2026-12-26 23:30 +0800 服务端和 TV 分片直连已按轨道隔离
+- internal/cloud/{quality,drive,direct}.go 与 internal/handlers/cloud_drive.go 生成固定画质的相对地址主清单，视频和独立音轨各自走同一鉴权入口。CloudDirect.kt 只为合法子清单建独立会话，音轨重取失败不拖累视频直连。
+- 云盘与接口定向测试通过。TV CloudDirectTest 先因缺少独立会话失败，接入后和 CloudQualityTest 一同通过。只读实片复验两档各五条子清单，每条 593 片，逐轨首片经直连、代理均匹配对应媒体类型，未改动线上服务。
+
+## 2026-12-26 23:26 +0800 分离音轨回归用例确认缺口
+- internal/cloud/quality_test.go 覆盖同名声道、分组、固定画质、非法轨道和未授权域名。定向运行按预期失败，旧画质结构和取片逻辑未携带音轨。
+
+## 2026-12-26 23:24 +0800 实片定位到 115 分离音轨被丢弃，补充服务端方案
+- 用户指定的 BA102 运行 Android 14 和 TV 0.1.172。只读核验《杯雪·一战成名》，1600P 和 800P 只含 H.264 视频，115 主清单另列四条 AAC 音轨（三条同名 5.1 和一条立体声），原画 MKV 有 DTS、E-AC-3、两条 AAC。internal/cloud/quality.go 只保留视频，问题可在进入 TV 前复现。
+- 扩展 internal/cloud、internal/handlers/cloud_drive.go 与 TV CloudDirect，保留固定画质下的本地多轨主清单，视频和音轨分别取子清单、校验、刷新及代理回退。保留单流兼容与现有鉴权，不向主清单泄露上游地址。原画优先同语言兼容音轨并移除二次定位。待验证真实分片、协议隔离、TV 选轨和完整回归。
+
+## 2026-12-26 23:16 +0800 完成 TV 快捷跳转和确认按键隔离
+- TvLongFormPlaybackChrome.kt、TvLongFormPlaybackSession.kt 与 TvLongFormPlayerScreen.kt 区分隐藏控件下的 300 毫秒合并跳转和进度条预览。进度确认由外层消费，同次重复按下和抬起不会传给播放按钮。换画质或遮挡时清空待提交跳转。
+- TvLongFormPlaybackSessionTest、TvSeriesPolicyTest、TvLongFormMedia3PlayerTest 通过，含反向连按、首尾范围、精确确认后焦点转移和独立播放按键。
+
+## 2026-12-26 23:13 +0800 完成 TV 详情和封面布局调整
+- TvSeriesCatalog.kt 与 TvLongFormDetailScreen.kt 共用双向渐变背景，电影信息左对齐，保留旧 18+ 详情的独立面板。TvAvCatalog.kt 取消图片留边，TvShortFeedScreen.kt 使用 25sp 字号和 33sp 行高。TV 版本更新为 0.1.173（173）。
+- 详情、片库与短视频定向单测通过。下一步验证快进操作和云端音轨。
+
+## 2026-12-26 23:10 +0800 规划 TV 详情、海报与长短视频播放修复
+- 电影详情对齐电视剧的铺屏背景、双向渐变和左侧信息，保留焦点与软刷新。检查 TvAvCatalog.kt 详细和海报模式的图片裁切、简介弹窗与元数据，给 TvShortFeedScreen.kt 的多行标题明确行高。
+- 在 TvLongFormPlaybackChrome.kt 恢复隐藏状态下的左右键连按合并跳转，保留进度条精确预览并隔离确认键。沿 CloudDirect、CloudPlayback、TvLongFormMedia3Player 和服务端清单检查音轨识别、回退、起播定位和暂停恢复，避免反复切换或错误显示音轨。
+- 补定向回归，执行 :tv-app:testDebugUnitTest、复核差异，更新 TV 版本与 CONTEXT.md。遵循 TV 模块约定跳过 APK 构建和发布，当前 adb 未连接设备。
+
 ## 2026-12-26 19:23 +0800 提交视频管理的 115 批量移入回收站功能
 - 提交范围仅含 admin-web/src/components 的 CloudPicker.vue、cloudPicker.helpers.js、cloudPicker.spec.js、根级 CONTEXT.md 和 plan.md。差异和中文编码检查通过。保留原有 docs/examples/，未操作真实网盘。
 

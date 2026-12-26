@@ -24,14 +24,23 @@ func directPart(raw string) bool {
 
 // 每次请求重新签发，播放器刷新时仍传入首次选中的实际档位。
 func (d *Drive) Direct(ctx context.Context, f DriveFile, quality string) (DirectPlaylist, error) {
+	return d.DirectTrack(ctx, f, quality, "")
+}
+
+func (d *Drive) DirectTrack(ctx context.Context, f DriveFile, quality, track string) (DirectPlaylist, error) {
 	var out DirectPlaylist
-	if !f.Valid() || quality != "" && !qualityID.MatchString(quality) {
+	if !f.Valid() || !validPlaybackStream(quality, track) {
 		return out, errMedia
 	}
 	err := d.session(ctx, f.Account, func(s *Session, _ string) error {
-		p, err := loadPlaylist(ctx, s, f, quality, true)
+		p, err := loadPlaylist(ctx, s, f, quality, track, true)
 		if err != nil {
 			return err
+		}
+		if len(p.Parts) == 0 {
+			// 多轨主清单没有直连分片。旧客户端校验后会自动改用项目的 HLS 入口。
+			out = DirectPlaylist{Text: p.Text, Parts: []string{}, Quality: p.quality}
+			return nil
 		}
 		if !strings.Contains(p.Text, "#EXT-X-ENDLIST") {
 			return mediaFailure("直连清单缺少结束标记")

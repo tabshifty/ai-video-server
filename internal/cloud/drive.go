@@ -325,24 +325,28 @@ func fetchMedia(ctx context.Context, s *Session, raw string, part bool) ([]byte,
 
 // Read 使用服务端持有的文件身份和分片序号。每次取片前校验账号，失效只重取一次。
 func (d *Drive) Read(ctx context.Context, f DriveFile, index int) (*Playlist, []byte, error) {
-	return d.read(ctx, f, index, false, "")
+	return d.read(ctx, f, index, false, "", "")
 }
 
 // ReadPlayback 在取片并发限制内按需修正音频。转本地仍使用原始输入。
 func (d *Drive) ReadPlayback(ctx context.Context, f DriveFile, index int, quality string) (*Playlist, []byte, error) {
-	if quality != "" && !qualityID.MatchString(quality) {
-		return nil, nil, errMedia
-	}
-	return d.read(ctx, f, index, true, quality)
+	return d.ReadPlaybackTrack(ctx, f, index, quality, "")
 }
 
-func (d *Drive) read(ctx context.Context, f DriveFile, index int, playback bool, quality string) (*Playlist, []byte, error) {
+func (d *Drive) ReadPlaybackTrack(ctx context.Context, f DriveFile, index int, quality, track string) (*Playlist, []byte, error) {
+	if !validPlaybackStream(quality, track) {
+		return nil, nil, errMedia
+	}
+	return d.read(ctx, f, index, true, quality, track)
+}
+
+func (d *Drive) read(ctx context.Context, f DriveFile, index int, playback bool, quality, track string) (*Playlist, []byte, error) {
 	if !f.Valid() || index < -1 {
 		return nil, nil, errMedia
 	}
 	key := driveKey(f) + ":local"
 	if playback {
-		key = driveKey(f) + ":play:" + quality
+		key = driveKey(f) + ":play:" + quality + ":" + track
 	}
 	var p *Playlist
 	var data []byte
@@ -352,7 +356,7 @@ func (d *Drive) read(ctx context.Context, f DriveFile, index int, playback bool,
 		d.mu.Unlock()
 		for attempt := 0; attempt < 2; attempt++ {
 			if p == nil || time.Now().After(p.expires) || attempt > 0 {
-				next, err := loadPlaylist(ctx, s, f, quality, playback)
+				next, err := loadPlaylist(ctx, s, f, quality, track, playback)
 				if err != nil {
 					return err
 				}
@@ -374,7 +378,7 @@ func (d *Drive) read(ctx context.Context, f DriveFile, index int, playback bool,
 				}
 				d.playlists[key] = p
 				if playback && quality == "" && p.quality != "" {
-					d.playlists[driveKey(f)+":play:"+p.quality] = p
+					d.playlists[driveKey(f)+":play:"+p.quality+":"] = p
 				}
 				d.mu.Unlock()
 			}

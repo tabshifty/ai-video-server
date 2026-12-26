@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -32,28 +33,46 @@ func TestDirectLive(t *testing.T) {
 		if err != nil {
 			t.Fatal("直连清单不可用")
 		}
-		for _, idx := range []int{0, len(p.Parts) / 2} {
-			req, _ := http.NewRequestWithContext(ctx, "GET", p.Parts[idx], nil)
-			req.Header.Set("User-Agent", p.Agent)
-			req.Header.Set("Accept-Encoding", "identity")
-			res, err := client.Do(req)
-			if err != nil {
-				t.Fatal("连接失败")
+		if len(p.Parts) == 0 {
+			if !strings.Contains(p.Text, "#EXT-X-MEDIA:TYPE=AUDIO") {
+				t.Fatal("主清单缺少独立音轨")
 			}
-			b, err := io.ReadAll(io.LimitReader(res.Body, 16<<20))
-			res.Body.Close()
-			_, bad := mismatchedAudioClock(b)
-			t.Log("分片", idx, res.StatusCode, res.ContentLength, len(b), "需音频校正", bad)
-			if err != nil || res.StatusCode != 200 || int64(len(b)) != res.ContentLength || len(b) < 188 || len(b)%188 != 0 || b[0] != 0x47 {
-				t.Fatal("无效分片")
+			for _, track := range []string{"video", "a1"} {
+				leaf, err := d.DirectTrack(ctx, f, p.Quality, track)
+				if err != nil || len(leaf.Parts) == 0 {
+					t.Fatal("直连子清单不可用", track)
+				}
+				checkLiveParts(t, ctx, d, f, &client, leaf, track)
 			}
-			next, err := d.Direct(ctx, f, p.Quality)
-			if err != nil || next.Text != p.Text {
-				t.Fatal("刷新后清单不一致")
-			}
-			p = next
+		} else {
+			checkLiveParts(t, ctx, d, f, &client, p, "")
 		}
 		return
 	}
 	t.Fatal("缺少样片")
+}
+
+func checkLiveParts(t *testing.T, ctx context.Context, d *Drive, f DriveFile, client *http.Client, p DirectPlaylist, track string) {
+	t.Helper()
+	for _, idx := range []int{0, len(p.Parts) / 2} {
+		req, _ := http.NewRequestWithContext(ctx, "GET", p.Parts[idx], nil)
+		req.Header.Set("User-Agent", p.Agent)
+		req.Header.Set("Accept-Encoding", "identity")
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal("连接失败")
+		}
+		b, err := io.ReadAll(io.LimitReader(res.Body, 16<<20))
+		res.Body.Close()
+		_, bad := mismatchedAudioClock(b)
+		t.Log("分片", idx, res.StatusCode, res.ContentLength, len(b), "需音频校正", bad)
+		if err != nil || res.StatusCode != 200 || int64(len(b)) != res.ContentLength || len(b) < 188 || len(b)%188 != 0 || b[0] != 0x47 {
+			t.Fatal("无效分片")
+		}
+		next, err := d.DirectTrack(ctx, f, p.Quality, track)
+		if err != nil || next.Text != p.Text || len(next.Parts) != len(p.Parts) {
+			t.Fatal("刷新后清单不一致")
+		}
+		p = next
+	}
 }

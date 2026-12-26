@@ -68,12 +68,32 @@ func TestCloudPlaybackLive(t *testing.T) {
 			t.Fatal("越界范围失败")
 		}
 		p, _, err := d.ReadPlayback(ctx, f, -1, "")
-		if err != nil || list[0].ID != "" && !strings.Contains(p.Text, "0.ts?quality="+list[0].ID) {
+		if err != nil {
 			t.Fatal("默认清单失败")
 		}
-		_, b, err := d.ReadPlayback(ctx, f, 0, list[0].ID)
-		if err != nil || len(b) < 188 {
-			t.Fatal("定档取片失败")
+		tracks := []string{""}
+		if strings.Contains(p.Text, "#EXT-X-MEDIA:TYPE=AUDIO") {
+			tracks = []string{"video", "a1"}
+		}
+		for _, track := range tracks {
+			leaf, suffix := p, ""
+			if list[0].ID != "" {
+				suffix = "?quality=" + list[0].ID
+			}
+			if track != "" {
+				suffix += "&track=" + track
+				if !strings.Contains(p.Text, "index.m3u8"+suffix) {
+					t.Fatal("缺少播放子清单", track)
+				}
+				leaf, _, err = d.ReadPlaybackTrack(ctx, f, -1, list[0].ID, track)
+			}
+			if err != nil || !strings.Contains(leaf.Text, "0.ts"+suffix) {
+				t.Fatal("定档清单失败", track)
+			}
+			_, b, err := d.ReadPlaybackTrack(ctx, f, 0, list[0].ID, track)
+			if err != nil || len(b) < 188 {
+				t.Fatal("定档取片失败", track)
+			}
 		}
 		t.Log("原画及在线档位验证通过", len(list), list[0].Label)
 		return
