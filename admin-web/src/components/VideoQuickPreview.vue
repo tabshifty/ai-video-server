@@ -14,9 +14,11 @@ type Cursor = { page: number, size: number, total: number, rows: Row[], index: n
 const props = defineProps<{
   start: Cursor
   filters: Record<string, any>
-  remove: (row: Row) => Promise<void>
+  remove?: (row: Row) => Promise<void>
 }>()
 const emit = defineEmits<{ close: [edit?: Row], cover: [row: Row] }>()
+// 资源核对等只读入口只传单片，不提供管理操作。
+const readOnly = computed(() => !props.remove)
 const prefsKey = 'admin-video-preview-v1'
 function readPrefs() {
   try { return previewPreferences(localStorage.getItem(prefsKey)) }
@@ -186,7 +188,7 @@ function select(next: Cursor) {
 }
 
 async function move(direction: number) {
-  if (busy.value || disposed) return
+  if (readOnly.value || busy.value || disposed) return
   moving.value = true
   navigation = new AbortController()
   const { signal } = navigation
@@ -210,7 +212,7 @@ function updateCover(target: Row, thumbnail: string) {
 
 async function capture() {
   const media = player.value
-  if (busy.value || loading.value || error.value || row.value.status !== 'ready' || !media || media.readyState < 2) return
+  if (readOnly.value || busy.value || loading.value || error.value || row.value.status !== 'ready' || !media || media.readyState < 2) return
   const target = row.value
   const seconds = media.currentTime
   action.value = 'capture'
@@ -228,7 +230,7 @@ async function capture() {
 }
 
 async function remove() {
-  if (busy.value) return
+  if (!props.remove || busy.value) return
   action.value = 'delete'
   const wasPlaying = !player.value?.paused
   player.value?.pause()
@@ -244,7 +246,7 @@ async function remove() {
 }
 
 function edit() {
-  if (busy.value) return
+  if (readOnly.value || busy.value) return
   editAfterClose = row.value
   visible.value = false
 }
@@ -314,17 +316,23 @@ onBeforeUnmount(stop)
           </div>
           <div v-else-if="loading || moving" class="message" role="status">{{ moving ? '正在查找可播放视频…' : '正在加载视频…' }}</div>
           <button v-else-if="blocked" class="start" @click="play"><el-icon><VideoPlay /></el-icon>点击播放</button>
-          <button class="arrow prev" aria-label="上一个视频" title="上一个视频 (↑)" :disabled="busy || position <= 1" @click="move(-1)"><el-icon><ArrowLeft /></el-icon></button>
-          <button class="arrow next" aria-label="下一个视频" title="下一个视频 (↓)" :disabled="busy || position >= cursor.total" @click="move(1)"><el-icon><ArrowRight /></el-icon></button>
+          <button v-if="!readOnly" class="arrow prev" aria-label="上一个视频" title="上一个视频 (↑)" :disabled="busy || position <= 1" @click="move(-1)"><el-icon><ArrowLeft /></el-icon></button>
+          <button v-if="!readOnly" class="arrow next" aria-label="下一个视频" title="下一个视频 (↓)" :disabled="busy || position >= cursor.total" @click="move(1)"><el-icon><ArrowRight /></el-icon></button>
         </div>
         <aside v-if="showInfo">
+          <template v-if="readOnly">
+            <h3>{{ row.code || '影片详情' }}</h3>
+            <p class="release">{{ row.title }}</p>
+            <p class="release">{{ row.description || '暂无简介' }}</p>
+            <p v-if="row.cloud_only" class="hint">若 115 还未生成播放版本，请稍后重试，无需重新入盘。</p>
+          </template>
           <h3>视频信息</h3>
           <dl>
             <dt>类型</dt><dd>{{ typeLabel(row.type) }}</dd>
             <dt>时长</dt><dd>{{ formatVideoDuration(row.duration_seconds) }}</dd>
-            <dt>大小</dt><dd>{{ formatFileSize(row.file_size) }}</dd>
+            <dt>大小</dt><dd>{{ formatFileSize(row.file_size ?? detail?.file_size) }}</dd>
             <dt>分辨率</dt><dd>{{ detail?.width && detail?.height ? detail.width + ' × ' + detail.height : '—' }}</dd>
-            <dt>上传用户</dt><dd :title="row.upload_user">{{ row.upload_user || '—' }}</dd>
+            <dt>上传用户</dt><dd :title="row.upload_user">{{ row.upload_user || detail?.upload_user || '—' }}</dd>
           </dl>
           <p v-if="infoError" role="status">详细信息暂不可用</p>
           <template v-if="detail">
@@ -334,23 +342,23 @@ onBeforeUnmount(stop)
               <span v-for="tag in detail.tags" :key="tag" :title="tag"># {{ tag }}</span>
               <small v-if="!detail.collections?.length && !detail.tags?.length">暂无合集或标签</small>
             </div>
-            <VideoRotationPanel v-if="!row.cloud_only && row.status === 'ready'" :key="row.id" :video="detail" @click.capture="player?.pause()"
+            <VideoRotationPanel v-if="!readOnly && !row.cloud_only && row.status === 'ready'" :key="row.id" :video="detail" @click.capture="player?.pause()"
               @completed="updateCover(row, ''); loadMedia(player?.currentTime, !player?.paused)" />
           </template>
-          <p class="hint">空格 播放 / 暂停<br>↑ ↓ 切换视频　← → 跳转 5 秒<br>按住 Shift 跳转 30 秒<br>M 静音　F 全屏　Esc 退出</p>
+          <p class="hint">空格 播放 / 暂停<br><template v-if="!readOnly">↑ ↓ 切换视频　</template>← → 跳转 5 秒<br>按住 Shift 跳转 30 秒<br>M 静音　F 全屏　Esc 退出</p>
         </aside>
       </div>
       <div class="tools">
-        <button :aria-pressed="auto" @click="auto = !auto; savePrefs()"><i class="auto-dot" />自动连播</button>
+        <button v-if="!readOnly" :aria-pressed="auto" @click="auto = !auto; savePrefs()"><i class="auto-dot" />自动连播</button>
         <button title="全屏 (F)" aria-label="全屏" @click="fullscreen"><el-icon><FullScreen /></el-icon></button>
         <span class="spacer" />
-        <button :disabled="busy || loading || !!error || row.status !== 'ready'" :title="row.cloud_only ? '无封面时使用当前画面，刮削海报优先 (C)' : '截帧设为封面 (C)'" @click="capture">
+        <button v-if="!readOnly" :disabled="busy || loading || !!error || row.status !== 'ready'" :title="row.cloud_only ? '无封面时使用当前画面，刮削海报优先 (C)' : '截帧设为封面 (C)'" @click="capture">
           <el-icon><Camera /></el-icon>{{ action === 'capture' ? '截帧中…' : '设为封面' }}
         </button>
-        <button :disabled="busy" title="编辑视频 (E)" @click="edit"><el-icon><EditPen /></el-icon>编辑</button>
-        <button class="danger" :disabled="busy" @click="remove"><el-icon><Delete /></el-icon>删除</button>
+        <button v-if="!readOnly" :disabled="busy" title="编辑视频 (E)" @click="edit"><el-icon><EditPen /></el-icon>编辑</button>
+        <button v-if="!readOnly" class="danger" :disabled="busy" @click="remove"><el-icon><Delete /></el-icon>删除</button>
       </div>
-      <nav ref="strip" aria-label="本页视频">
+      <nav v-if="!readOnly" ref="strip" aria-label="本页视频">
         <button v-for="(item, index) in cursor.rows" :key="item.id" :title="item.title"
           :aria-label="item.title || '视频 ' + (index + 1)" :aria-current="cursor.index === index"
           :disabled="busy || !isPlayable(item)" @click="select({ ...cursor, index })">
@@ -376,6 +384,7 @@ onBeforeUnmount(stop)
 :global(.quick-preview-dialog > .el-dialog__header) { display: none; }
 :global(.quick-preview-dialog > .el-dialog__body) { padding: 0; }
 
+.release { white-space: pre-wrap; overflow-wrap: anywhere; }
 .preview-shell {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

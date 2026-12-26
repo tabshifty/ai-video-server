@@ -7,8 +7,8 @@ import { candidateDraft, candidateImages, reviewChoices } from './avScrapeReview
 import { avMediaOptions, avSortedImages } from './avProfileMedia'
 import AVJobs from './AVJobs.vue'
 import { AV_SITE_OPTIONS } from '../views/avManualScrape.helpers'
-const props = defineProps({ id: String, saving: Boolean, basicDirty: Boolean })
-const emit = defineEmits(['actors-updated', 'actor-updating', 'manual-scrape'])
+const props = defineProps({ id: String, saving: Boolean, basicDirty: Boolean, reviewOnly: Boolean })
+const emit = defineEmits(['actors-updated', 'actor-updating', 'manual-scrape', 'recapture'])
 const actorUpdating = ref(false)
 const translating = ref('')
 const endpoint = '/admin/av-scrape/profiles/' + props.id
@@ -37,7 +37,7 @@ const sourceLabels = {
   external_id: '站点标识', content_id: '内容标识', code: '番号', thumb_url: '封面来源', extrafanart: '剧照', trailer_url: '预告片',
 }
 const sections = { actors: '演员关联', fields: '字段与来源', images: '封面与剧照', trailers: '预告片', history: '来源历史' }
-const activeTab = ref('actors')
+const activeTab = ref(props.reviewOnly ? 'history' : 'actors')
 function review(choice) {
   draft.value = candidateDraft(draft.value, choice, Object.keys(labels))
   activeTab.value = 'fields'
@@ -224,12 +224,12 @@ async function translate(field) {
       <h3>{{ bound ? current.code : '尚未关联发行' }}</h3>
       <div class="actions">
         <el-button link @click="load()">刷新资料</el-button>
-        <el-button :disabled="saving || busy || actorUpdating" @click="openManualScrape">手动刮削</el-button>
-        <AVJobs ref="jobs" :ids="[id]" :sites="AV_SITE_OPTIONS" :dirty="fieldsChanged || saving || busy || actorUpdating"
+        <el-button v-if="!reviewOnly" :disabled="saving || busy || actorUpdating" @click="openManualScrape">手动刮削</el-button>
+        <AVJobs ref="jobs" :review-only="reviewOnly" @recapture="emit('recapture')" :ids="[id]" :sites="AV_SITE_OPTIONS" :dirty="fieldsChanged || saving || busy || actorUpdating"
           @reviewed="load()" />
       </div>
     </div>
-    <details class="release" :open="!bound">
+    <details v-if="!reviewOnly" class="release" :open="!bound">
       <summary>{{ bound ? '管理发行 · ' + (current.versions?.length || 1) + ' 个版本' : '查找或新建发行' }}</summary>
       <p v-if="bound">关联版本：{{ current.versions?.join('、') }}</p>
       <p v-if="data.original_code">原始番号 {{ data.original_code }} · 关联键 {{ data.code }}</p>

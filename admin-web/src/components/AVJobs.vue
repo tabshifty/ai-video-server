@@ -9,10 +9,11 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 
 const props = defineProps({
   dirty: Boolean,
+  reviewOnly: Boolean,
   ids: { type: Array, default: () => [] },
   sites: { type: Array, default: () => [] },
 })
-const emit = defineEmits(['reviewed'])
+const emit = defineEmits(['reviewed', 'recapture'])
 const reviewing = ref(null)
 function openReview(job) {
   if (props.dirty) {
@@ -27,6 +28,11 @@ function reviewed() {
   if (visible.value) load()
 }
 async function recapture(site) {
+  if (props.reviewOnly) {
+    reviewing.value = null
+    emit('recapture')
+    return
+  }
   const job = reviewing.value
   if (await submit('preview', [job.video], site)) reviewing.value = null
 }
@@ -104,7 +110,7 @@ async function submit(mode, ids, source) {
 defineExpose({ load, openReview })
 </script>
 <template>
-  <el-button @click="open">AV 刮削任务</el-button>
+  <el-button v-if="!reviewOnly" @click="open">AV 刮削任务</el-button>
   <el-drawer v-model="visible" title="AV 刮削任务" size="min(820px, 100vw)" header-class="av-job-header" append-to-body>
     <template #header="{ titleId, titleClass }">
       <span :id="titleId" :class="titleClass" role="heading" aria-level="2">AV 刮削任务</span>

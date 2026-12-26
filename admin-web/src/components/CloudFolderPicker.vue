@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { Folder } from '@element-plus/icons-vue'
 import request from '../api/request'
 
 type FolderRow = { id: string, name: string }
+const props = defineProps<{ requiredPath?: string[]; disabled?: boolean }>()
 const emit = defineEmits<{ select: [target: { id: string, path: string, account: string }] }>()
 const visible = ref(false)
 const busy = ref(false)
@@ -15,6 +16,10 @@ const total = ref(0)
 const name = ref('')
 const error = ref('')
 const endpoint = '/admin/cloud-drive/folders'
+const validPath = computed(() => !props.requiredPath || (
+  props.requiredPath.length + 1 === crumbs.value.length &&
+  props.requiredPath.every((part, i) => crumbs.value[i + 1].name === part)
+))
 
 async function browse(path: FolderRow[], next = 1) {
   if (busy.value) return
@@ -46,7 +51,7 @@ function open() {
 }
 
 async function create() {
-  if (!name.value.trim() || busy.value) return
+  if (props.requiredPath || !name.value.trim() || busy.value) return
   busy.value = true
   error.value = ''
   try {
@@ -65,18 +70,19 @@ async function create() {
 
 function select() {
   const folder = crumbs.value.at(-1)
-  if (!folder || busy.value) return
+  if (!folder || busy.value || !validPath.value) return
   emit('select', { account: account.value, id: folder.id, path: crumbs.value.map(f => f.name).join(' / ') })
   visible.value = false
 }
 </script>
 
 <template>
-  <el-button @click="open">选择文件夹</el-button>
+  <el-button :disabled="disabled" @click="open">{{ requiredPath ? '浏览并选择目录' : '选择文件夹' }}</el-button>
   <el-dialog v-model="visible" append-to-body title="选择 115 保存目录" width="min(92vw, 540px)"
     :show-close="!busy" :close-on-click-modal="false" :close-on-press-escape="!busy">
     <el-alert v-if="error" type="error" :title="error" :closable="false" />
     <el-button v-if="error && !account" :disabled="busy" @click="open">重新加载</el-button>
+    <p v-if="requiredPath">请选择「{{ requiredPath.join('/') }}」。如目录缺失，请返回设置核对后创建。</p>
     <nav aria-label="当前目录">
       <span v-for="(folder, i) in crumbs" :key="folder.id">
         {{ i ? ' / ' : '' }}
@@ -90,13 +96,13 @@ function select() {
     </div>
     <el-pagination v-if="total > 50" :disabled="busy" :current-page="page" :page-size="50" :total="total"
       layout="prev, pager, next" @current-change="browse(crumbs, $event)" />
-    <el-input v-if="account" v-model="name" :disabled="busy" placeholder="输入子文件夹名称" maxlength="255" @keyup.enter="create">
+    <el-input v-if="account && !requiredPath" v-model="name" :disabled="busy" placeholder="输入子文件夹名称" maxlength="255" @keyup.enter="create">
       <template #append><el-button :disabled="busy || !name.trim()" @click="create">新建并进入</el-button></template>
     </el-input>
-    <small>新建的文件夹会立即保存在 115 云盘，取消选择后仍会保留。</small>
+    <small v-if="!requiredPath">新建的文件夹会立即保存在 115 云盘，取消选择后仍会保留。</small>
     <template #footer>
       <el-button :disabled="busy" @click="visible = false">取消</el-button>
-      <el-button type="primary" :disabled="busy || !account || !!name.trim()" @click="select">选择当前目录</el-button>
+      <el-button type="primary" :disabled="busy || !account || !validPath || !!name.trim()" @click="select">选择当前目录</el-button>
     </template>
   </el-dialog>
 </template>

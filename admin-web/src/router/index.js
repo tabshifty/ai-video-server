@@ -64,6 +64,7 @@ const routes = [
   { path: '/settings', component: SystemSettings },
   { path: '/tasks', component: TaskMonitor },
   { path: '/forum-posts', component: ForumPostList },
+  { path: '/ltx', component: () => import('../views/LtxCatalogue.vue') },
   { path: '/cloud-downloads/:id/archive-import', name: 'CloudArchiveImport', component: CloudDownloadList, meta: { title: '115 云下载' } },
   { path: '/cloud-downloads', name: 'CloudDownloadList', component: CloudDownloadList, meta: { title: '115 云下载' } }
 ]
