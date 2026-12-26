@@ -132,6 +132,14 @@ fun resolveAudioSelectionOnTrackLoad(
         return normalizedSelection
     }
     val preference = storedPreference?.takeUnless { it.isBlank() } ?: return null
+    // 只指定语言时保留已选中的同语种正片轨，避免开播后又切回列表第一条 DTS。
+    if (preference.type.isBlank() && preference.language.isNotBlank()) {
+        val language = normalizeLongFormLanguageCode(preference.language)
+        tracks.firstOrNull {
+            it.selected && normalizeLongFormLanguageCode(it.languageCode) == language &&
+                (it.preferenceType.isBlank() || it.preferenceType == "default")
+        }?.let { return it.id }
+    }
     val match = resolveLongFormTrackByLanguage(
         tracks = tracks.map {
             TvLongFormVlcTrack(

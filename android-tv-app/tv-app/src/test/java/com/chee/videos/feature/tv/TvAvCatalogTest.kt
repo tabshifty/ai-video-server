@@ -7,6 +7,15 @@ import org.junit.Test
 class TvAvCatalogTest {
     private val item = TvCatalogWallItemDto("片源", "av", "ABC-001", overview = "  ", posterUrl = "  ")
 
+    @Test fun bothLayoutsFillCoverBoundsAndKeepTheAlternativeImage() {
+        val source = java.io.File("src/main/java/com/chee/videos/feature/tv/TvAvCatalog.kt").readText()
+        val poster = source.substringAfter("private fun AvPoster(").substringBefore("private fun EmptyPoster(")
+        assertTrue(poster.contains("contentScale = ContentScale.Crop"))
+        assertFalse(poster.contains("ContentScale.Fit"))
+        assertTrue(poster.contains("item.coverFor(!compact)"))
+        assertTrue(poster.contains("onAspect(image.intrinsicWidth > image.intrinsicHeight)"))
+    }
+
     @Test fun missingDataKeepsPlaybackTargetAndPlaceholders() {
         val card = tvAvCard(item)
         assertEquals("暂无简介", card.summary)

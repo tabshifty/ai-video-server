@@ -23,6 +23,21 @@ class CloudQualityTest {
     private val highest = CloudQuality("1234567890abcdef", "1080P")
     private val lower = CloudQuality("aaaaaaaaaaaaaaaa", "720P")
 
+    @Test fun missingAudioOnlyLeavesTheDefaultOnlineSourceOnce() {
+        val playback = CloudPlayback(base)
+        playback.applyQualities(Result.success(listOf(highest)))
+        assertEquals(false, playback.recoverMissingAudio())
+        playback.applyQualities(Result.success(listOf(highest, lower, original)))
+        assertEquals(true, playback.recoverMissingAudio())
+        assertEquals("original", playback.selectedId)
+        assertEquals(false, playback.fallback())
+        playback.select(lower.id)
+        assertEquals(false, playback.recoverMissingAudio())
+        playback.select(original.id)
+        assertEquals(true, playback.fallback())
+        assertEquals(false, playback.recoverMissingAudio())
+    }
+
     @Test
     fun waitsForProbeAndStartsOnlyOriginalWithoutRequestingHls() {
         val playback = CloudPlayback(base)

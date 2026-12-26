@@ -330,7 +330,7 @@ internal fun AvTile(
                 Spacer(Modifier.padding(top = 4.dp).fillMaxWidth(.92f).height(28.dp).background(AppChrome.SurfaceStrong, shape))
                 Box(Modifier.padding(top = 9.dp).fillMaxSize().clip(shape).background(wash)
                     .then(if (focused) Modifier.border(2.dp, accent, shape) else Modifier)) {
-                    AvPoster(item, baseUrl, token, compact = true, album = true)
+                    AvPoster(item, baseUrl, token, compact = true)
                     Box(Modifier.matchParentSize().background(Brush.verticalGradient(.25f to Color.Transparent, 1f to AppChrome.Canvas.copy(.93f))))
                     Text("${item.count} 部", Modifier.align(Alignment.TopEnd).padding(10.dp)
                         .background(AppChrome.SurfaceElevated, AppChrome.PillShape).padding(horizontal = 9.dp, vertical = 4.dp),
@@ -400,7 +400,7 @@ internal fun AvTile(
             }
             return@Row
         }
-        AvPoster(item, baseUrl, token, modifier = Modifier.padding(8.dp).fillMaxWidth(if (wide) .5f else .3f).clip(AppChrome.ChipShape),
+        AvPoster(item, baseUrl, token, modifier = Modifier.fillMaxWidth(if (wide) .5f else .3f),
             showFooter = wide, onAspect = { wide = it })
         Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 12.dp, vertical = 11.dp),
             verticalArrangement = Arrangement.SpaceBetween) {
@@ -561,7 +561,7 @@ private fun AvInfoIcon(icon: ImageVector, label: String, enabled: Boolean = true
 private fun AvPoster(
     item: TvAvCard, baseUrl: String, token: String, compact: Boolean = false,
     modifier: Modifier = Modifier.fillMaxWidth(),
-    album: Boolean = false, showFooter: Boolean = false, onAspect: (Boolean) -> Unit = {},
+    showFooter: Boolean = false, onAspect: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val preferred = item.coverFor(compact)
@@ -584,7 +584,7 @@ private fun AvPoster(
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 if (request == null) EmptyPoster()
                 else SubcomposeAsyncImage(model = request, contentDescription = null, modifier = Modifier.fillMaxSize(),
-                    contentScale = if (album) ContentScale.Crop else ContentScale.Fit,
+                    contentScale = ContentScale.Crop,
                     onSuccess = {
                         val image = it.result.drawable
                         if (image.intrinsicWidth > 0 && image.intrinsicHeight > 0) {

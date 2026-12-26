@@ -1,5 +1,9 @@
 # plan.md
 
+## 2026-12-26 23:54 +0800 TV 0.1.173 补测跳转提示消失前的确认操作
+- 服务端修改已独立提交为 fbc75cc。复查 TvLongFormPlaybackChrome.kt 和 TvLongFormPlaybackSession.kt 时发现 300 毫秒自动提交与提示消失之间仍可能误暂停。此时按确认只收起跳转提示，尚未提交则先执行一次跳转，后续单独的确认恢复原行为。
+- TvLongFormPlaybackSessionTest.kt 增加回归用例。重新执行 :tv-app:testDebugUnitTest，125 个测试类共 606 项全部通过。TV 版本、播放与展示修改、测试、片库说明及 CONTEXT.md 一起提交，保留原有 docs/examples/ 未跟踪文件。
+
 ## 2026-12-26 23:53 +0800 补齐兼容场景并复核 TV 背景兜底
 - internal/cloud/quality_test.go 和两处联机用例兼容单清单与分离清单，检查固定画质、独立音轨和刷新后的时间线。go test -p 2 ./... -count=1、go test -race ./internal/cloud -count=1 和 go vet ./... 均通过。依赖指定数据库、浏览器的条件用例按默认配置跳过，真实媒体链路另用上述只读方式验证。
 - LongFormAudioPreferenceFallbackTest 复现仅保存语言时从已选 AAC 回到 DTS，调整 LongFormAudioTrackSupport.kt 后定向回归通过。CloudDirect.kt 保护 Gson 反射模型，TvLongFormMedia3Player.kt 的音频启动告警限定为当前片源首次输出。

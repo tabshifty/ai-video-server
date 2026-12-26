@@ -20,7 +20,14 @@ class TvLongFormDetailGlassPanelSpecTest {
     }
 
     @Test
-    fun `detail screen routes bottom panel through TvDetailGlassPanel`() {
+    fun `movies use the series backdrop and only legacy av uses a glass panel`() {
+        val series = java.io.File("src/main/java/com/chee/videos/feature/tv/TvSeriesCatalog.kt").readText()
+        assertTrue(series.substringAfter("private fun Banner(").substringBefore("content()").contains("TvDetailBackdropShade()"))
+        assertTrue(detailSource.substringAfter("TvLongFormDetailBackground(hero = hero, cover = cover)")
+            .substringBefore("TvIconActionButton(").contains("TvDetailBackdropShade()"))
+        assertTrue(detailSource.contains("hero.usesPosterAsBackdropFallback"))
+        assertTrue(detailSource.contains("Modifier.fillMaxWidth(.72f)"))
+        assertTrue(Regex("""if \(movie\)\s*\{\s*information\(\)\s*}\s*else\s*\{\s*TvDetailGlassPanel""").containsMatchIn(detailSource))
         assertTrue(
             "TvLongFormDetailScreen 必须 import 玻璃面板 helper",
             detailSource.contains("import com.chee.videos.core.ui.TvDetailGlassPanel"),
@@ -30,7 +37,7 @@ class TvLongFormDetailGlassPanelSpecTest {
             detailSource.contains("import com.chee.videos.core.ui.TvDetailPanelTokens"),
         )
         assertTrue(
-            "TvLongFormDetailScreen 底部面板必须用 TvDetailGlassPanel 容器",
+            "旧版 18+ 详情仍使用底部玻璃面板",
             detailSource.contains("TvDetailGlassPanel("),
         )
         assertTrue(

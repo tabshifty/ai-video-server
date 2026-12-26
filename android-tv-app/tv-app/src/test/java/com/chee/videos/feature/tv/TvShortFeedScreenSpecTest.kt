@@ -9,6 +9,16 @@ import org.junit.Test
 
 class TvShortFeedScreenSpecTest {
     @Test
+    fun multilineTitleHasRoomForEachLine() {
+        val overlay = Path.of("src/main/java/com/chee/videos/feature/tv/TvShortFeedScreen.kt").readText()
+            .substringAfter("private fun TvShortFeedOverlay(").substringAfter("if (title.isNotBlank())")
+            .substringBefore("TextOverflow.Ellipsis")
+        val size = Regex("""fontSize = (\d+).sp""").find(overlay)!!.groupValues[1].toInt()
+        val height = Regex("""lineHeight = (\d+).sp""").find(overlay)!!.groupValues[1].toInt()
+        assertTrue(height >= size * 1.25 && overlay.contains("maxLines = 3"))
+    }
+
+    @Test
     fun shortFeedScreenUsesRootKeyHandlingAndFixedFitPlayback() {
         val sourcePath = Path.of("src/main/java/com/chee/videos/feature/tv/TvShortFeedScreen.kt")
         assertTrue("TV 短视频页必须存在", sourcePath.exists())

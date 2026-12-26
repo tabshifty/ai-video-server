@@ -60,10 +60,17 @@ private fun Banner(base: String, show: TvSeries, content: @Composable BoxScope.(
     Box(Modifier.fillMaxSize().background(Ink)) {
         AsyncImage(dramaImageUrl(base, show.backdrop.ifBlank { show.poster }), null,
             Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Ink, Ink.copy(.7f), Ink.copy(.1f))))
-            .background(Brush.verticalGradient(listOf(Color.Transparent, Ink.copy(.12f), Ink))))
+        TvDetailBackdropShade()
         content()
     }
+}
+
+private val detailHorizontalShade = Brush.horizontalGradient(listOf(Ink, Ink.copy(.7f), Ink.copy(.1f)))
+private val detailVerticalShade = Brush.verticalGradient(listOf(Color.Transparent, Ink.copy(.12f), Ink))
+
+@Composable
+internal fun BoxScope.TvDetailBackdropShade() {
+    Box(Modifier.matchParentSize().background(detailHorizontalShade).background(detailVerticalShade))
 }
 
 @Composable

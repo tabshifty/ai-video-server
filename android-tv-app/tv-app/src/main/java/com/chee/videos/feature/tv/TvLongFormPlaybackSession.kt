@@ -30,6 +30,43 @@ internal val tvPlaybackSpeeds = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
 internal fun tvPreviewSeekStepMs(seconds: Int, repeats: Int): Long =
     seconds.coerceAtLeast(1) * 1_000L * if (repeats >= 5) 3 else 1
 
+internal data class TvStepSeek(val anchorMs: Long, val targetMs: Long)
+
+internal fun nextTvStepSeek(pending: TvStepSeek?, positionMs: Long, durationMs: Long, deltaMs: Long): TvStepSeek {
+    val anchor = pending?.anchorMs ?: positionMs.coerceAtLeast(0)
+    val end = durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE
+    return TvStepSeek(anchor, ((pending?.targetMs ?: anchor) + deltaMs).coerceIn(0L, end))
+}
+
+internal enum class TvConfirmAction { FinishStep, CommitTimeline, Toggle, Consume, Pass }
+
+// 进度条提交后焦点会移动，原按键的重复事件和抬起不能落到新按钮上。
+internal class TvPlaybackConfirmKey {
+    private var captured: Int? = null
+
+    fun resolve(
+        key: Int, action: Int, repeats: Int, mode: TvLongFormInteractionMode,
+        pending: Boolean, stepFeedback: Boolean = false,
+    ): TvConfirmAction {
+        if (key != AndroidKeyEvent.KEYCODE_DPAD_CENTER && key != AndroidKeyEvent.KEYCODE_ENTER &&
+            key != AndroidKeyEvent.KEYCODE_NUMPAD_ENTER) return TvConfirmAction.Pass
+        if (captured == key && (action == AndroidKeyEvent.ACTION_UP || repeats > 0)) {
+            if (action == AndroidKeyEvent.ACTION_UP) captured = null
+            return TvConfirmAction.Consume
+        }
+        if (action != AndroidKeyEvent.ACTION_DOWN) return TvConfirmAction.Pass
+        val result = when {
+            mode == TvLongFormInteractionMode.PrecisionSeek -> TvConfirmAction.CommitTimeline
+            pending && mode == TvLongFormInteractionMode.Controls -> TvConfirmAction.FinishStep
+            mode == TvLongFormInteractionMode.Hidden ->
+                if (pending || stepFeedback) TvConfirmAction.FinishStep else TvConfirmAction.Toggle
+            else -> TvConfirmAction.Pass
+        }
+        captured = key.takeUnless { result == TvConfirmAction.Pass }
+        return result
+    }
+}
+
 internal fun tvRemainingPlaybackMs(duration: Long, position: Long, speed: Float): Long =
     ((duration.coerceAtLeast(0L) - position.coerceAtLeast(0L)).coerceAtLeast(0L) /
         (speed.takeIf { it in tvPlaybackSpeeds } ?: 1f).toDouble()).toLong()
@@ -87,7 +124,8 @@ internal fun buildTvLongFormVisibleActions(
     if (capabilities.hasNextEpisode) add(TvLongFormControlAction.NextEpisode)
     if (capabilities.hasEpisodePicker) add(TvLongFormControlAction.Episodes)
     if (capabilities.subtitleTrackCount > 0 || capabilities.hasOriginal) add(TvLongFormControlAction.Subtitles)
-    if (capabilities.audioTrackCount > 1) add(TvLongFormControlAction.AudioTracks)
+    if (capabilities.audioTrackCount > 1 || capabilities.hasOriginal ||
+        (capabilities.hasQualities && capabilities.audioTrackCount > 0)) add(TvLongFormControlAction.AudioTracks)
     if (capabilities.hasQualities) add(TvLongFormControlAction.Quality)
     add(TvLongFormControlAction.Speed)
 }

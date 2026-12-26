@@ -76,6 +76,14 @@ class CloudPlayback internal constructor(private val defaultUrl: String?) {
         }
     }
 
+    // 旧服务端可能只下发视频。自动档只回退一次，尊重手动选择及原画失败后的在线回退。
+    fun recoverMissingAudio(): Boolean {
+        if (!isCloud || selection.isNotEmpty() || "original" in failed || choices.none { it.id == "original" }) return false
+        failed += selectedId
+        selection = "original"
+        return true
+    }
+
     // 同一轮播放中每种来源只尝试一次。手动选档或重新探测后才允许再次尝试。
     fun fallback(): Boolean {
         if (!isCloud || choices.isEmpty()) return false

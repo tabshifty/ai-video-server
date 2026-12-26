@@ -3,6 +3,7 @@
 package com.chee.videos.core.player
 
 import android.net.Uri
+import androidx.annotation.Keep
 import androidx.media3.common.C
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -20,23 +21,31 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 private val cdnHost = Regex("cpats[0-9]+\\.115\\.com")
 private val qualityId = Regex("[0-9a-f]{16}")
-private val partName = Regex("([0-9]+)\\.ts")
+private val streamPath = Regex("""(index\.m3u8|[0-9]+\.ts)(?:\?quality=([a-f0-9]{16})(?:&track=(video|a[1-9][0-9]?))?)?""")
 
+private fun streamQuery(quality: String, track: String): String = when {
+    quality.isBlank() -> ""
+    track.isBlank() -> "?quality=$quality"
+    else -> "?quality=$quality&track=$track"
+}
+
+@Keep
 internal data class DirectManifest(
     val playlist: String,
     val parts: List<String>,
     @SerializedName("user_agent") val agent: String,
     val quality: String,
 ) {
-    fun valid(requested: String): Boolean {
+    fun valid(requested: String, track: String = ""): Boolean {
         if (requested.isNotEmpty() && requested != quality) return false
         if (quality.isNotEmpty() && !qualityId.matches(quality)) return false
         if (agent.isBlank() || agent.any { it.code !in 32..126 } || parts.isEmpty()) return false
-        val suffix = if (quality.isEmpty()) "" else "?quality=$quality"
+        val suffix = streamQuery(quality, track)
         val lines = playlist.lineSequence().filter { it.isNotBlank() && !it.startsWith('#') }
         if (!playlist.startsWith("#EXTM3U") || !playlist.contains("#EXT-X-ENDLIST") ||
             playlist.contains("URI=", ignoreCase = true) ||
@@ -51,7 +60,7 @@ internal data class DirectManifest(
 }
 
 // 生命周期与本次 MediaSource 一致。地址仅驻留内存，播放器始终使用项目内的分片路径。
-internal class DirectSession(private val load: (String) -> DirectManifest?) {
+internal class DirectSession(private val track: String = "", private val load: (String) -> DirectManifest?) {
     private var manifest: DirectManifest? = null
 
     private fun checkCancellation() {
@@ -60,7 +69,7 @@ internal class DirectSession(private val load: (String) -> DirectManifest?) {
 
     private fun checked(quality: String): DirectManifest? {
         val result = try {
-            load(quality)?.takeIf { it.valid(quality) }
+            load(quality)?.takeIf { it.valid(quality, track) }
         } catch (_: IOException) {
             null
         } catch (_: RuntimeException) {
@@ -78,8 +87,9 @@ internal class DirectSession(private val load: (String) -> DirectManifest?) {
     }
 
     @Synchronized
-    fun part(index: Int, fetch: (String, String) -> ByteArray?): ByteArray? {
+    fun part(index: Int, quality: String? = null, fetch: (String, String) -> ByteArray?): ByteArray? {
         val first = manifest ?: return null
+        if (quality != null && first.quality != quality) return null
         val url = first.parts.getOrNull(index) ?: return null
         fetch(url, first.agent)?.let { return it }
         // Media3 拖动时会中断旧的加载线程，取消不代表地址过期。
@@ -89,6 +99,29 @@ internal class DirectSession(private val load: (String) -> DirectManifest?) {
         checkCancellation()
         manifest = if (data == null) null else fresh
         return data
+    }
+}
+
+// 主清单由项目代理提供。视频和各音轨可以同时请求同序号分片，不能共享清单或刷新锁。
+internal class DirectStreams(
+    private val requested: String,
+    private val load: (String) -> DirectManifest?,
+) {
+    private val sessions = ConcurrentHashMap<String, DirectSession>()
+
+    fun playlist(path: String): String? {
+        val (file, quality, track) = streamPath.matchEntire(path)?.destructured ?: return null
+        if (file != "index.m3u8" || (requested.isNotEmpty() && requested != quality)) return null
+        if (track.isEmpty() && quality != requested) return null
+        return sessions.computeIfAbsent(track) {
+            DirectSession(track) { id -> load(streamQuery(id, track)) }
+        }.start(quality)
+    }
+
+    fun part(path: String, fetch: (String, String) -> ByteArray?): ByteArray? {
+        val (file, quality, track) = streamPath.matchEntire(path)?.destructured ?: return null
+        val number = file.removeSuffix(".ts").toIntOrNull() ?: return null
+        return sessions[track]?.part(number, quality, fetch)
     }
 }
 
@@ -144,8 +177,8 @@ internal fun cloudPlaybackFactory(
     val index = sourceUrl.toHttpUrlOrNull() ?: return proxy
     if (!index.encodedPath.endsWith("/cloud/index.m3u8")) return proxy
     val directory = sourceUrl.substringBeforeLast('/') + "/"
-    val session = DirectSession { quality ->
-        val endpoint = directory + "direct.json" + if (quality.isEmpty()) "" else "?quality=$quality"
+    val streams = DirectStreams(index.queryParameter("quality").orEmpty()) { query ->
+        val endpoint = directory + "direct.json" + query
         val spec = DataSpec.Builder().setUri(endpoint).build()
         DataSourceInputStream(proxy.createDataSource(), spec).bufferedReader().use {
             Gson().fromJson(it, DirectEnvelope::class.java)?.data
@@ -166,14 +199,11 @@ internal fun cloudPlaybackFactory(
             }
             override fun open(dataSpec: DataSpec): Long {
                 val uri = dataSpec.uri.toString()
+                val path = uri.removePrefix(directory)
                 val bytes = when {
-                    uri == sourceUrl -> session.start(index.queryParameter("quality").orEmpty())?.toByteArray()
-                    uri.startsWith(directory) -> {
-                        val name = uri.removePrefix(directory).substringBefore('?')
-                        val number = partName.matchEntire(name)?.groupValues?.get(1)?.toIntOrNull()
-                        number?.let { session.part(it, ::fetchPart) }
-                    }
-                    else -> null
+                    !uri.startsWith(directory) -> null
+                    path.startsWith("index.m3u8") -> streams.playlist(path)?.toByteArray()
+                    else -> streams.part(path, ::fetchPart)
                 }
                 val source = if (bytes == null) proxy.createDataSource() else ByteArrayDataSource(bytes)
                 active = source
@@ -184,4 +214,5 @@ internal fun cloudPlaybackFactory(
     }
 }
 
+@Keep
 private class DirectEnvelope(val data: DirectManifest?)

@@ -10,6 +10,58 @@ class CloudDirectTest {
         listOf("https://cpats01.115.com/video.ts?key=$key"), "test", quality,
     )
 
+    @Test fun defaultQualityCanPlayBothMuxedAndSeparateSources() {
+        val muxed = DirectStreams("") { manifest("muxed") }
+        assertNotNull(muxed.playlist("index.m3u8"))
+        assertNotNull(muxed.part("0.ts?quality=$quality") { _, _ -> byteArrayOf(1) })
+        assertNull(muxed.part("0.ts") { _, _ -> fail("固定画质不可缺省"); null })
+        val separate = DirectStreams("") { query ->
+            if (query.isBlank()) DirectManifest("#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO", emptyList(), "", quality)
+            else manifest("a1").copy(playlist = manifest("a1").playlist.replace(quality, "$quality&track=a1"))
+        }
+        assertNull(separate.playlist("index.m3u8"))
+        assertNotNull(separate.playlist("index.m3u8?quality=$quality&track=a1"))
+        assertNotNull(separate.part("0.ts?quality=$quality&track=a1") { _, _ -> byteArrayOf(1) })
+    }
+
+    @Test fun separateStreamsUseDifferentSessionsEvenAtTheSameIndex() {
+        val loads = mutableListOf<String>()
+        val streams = DirectStreams(quality) { query ->
+            loads += query
+            val track = query.substringAfter("&track=", "")
+            if (track.isEmpty()) return@DirectStreams null
+            val m = manifest(track)
+            m.copy(playlist = m.playlist.replace(quality, "$quality&track=$track"))
+        }
+        assertNull(streams.playlist("index.m3u8?quality=$quality"))
+        for (track in listOf("video", "a1", "a2")) {
+            assertNotNull(streams.playlist("index.m3u8?quality=$quality&track=$track"))
+        }
+        assertNull(streams.part("0.ts?quality=$quality&track=a1") { _, _ -> null })
+        for (track in listOf("video", "a2")) {
+            assertArrayEquals(byteArrayOf(1), streams.part("0.ts?quality=$quality&track=$track") { url, agent ->
+                assertTrue(url.endsWith("key=$track"))
+                assertEquals("test", agent)
+                byteArrayOf(1)
+            })
+        }
+        assertEquals(2, loads.count { it == "?quality=$quality&track=a1" })
+        assertEquals(1, loads.count { it == "?quality=$quality&track=video" })
+        assertEquals(1, loads.count { it == "?quality=$quality&track=a2" })
+    }
+
+    @Test fun cannotUseAnotherTrackOrQualityForADirectPart() {
+        val streams = DirectStreams(quality) {
+            val m = manifest("good")
+            m.copy(playlist = m.playlist.replace(quality, "$quality&track=a1"))
+        }
+        assertNull(streams.playlist("index.m3u8?quality=$quality&track=a2"))
+        assertNotNull(streams.playlist("index.m3u8?quality=$quality&track=a1"))
+        for (bad in listOf("track=a1", "quality=$quality&track=a2", "quality=$quality&track=../", "quality=bbbbbbbbbbbbbbbb&track=a1")) {
+            assertNull(streams.part("0.ts?$bad") { _, _ -> fail("错配分片不得发往直连"); null })
+        }
+    }
+
     @Test fun refreshesOnlyTheSameTimelineAndQuality() {
         var loads = 0
         val session = DirectSession { id ->

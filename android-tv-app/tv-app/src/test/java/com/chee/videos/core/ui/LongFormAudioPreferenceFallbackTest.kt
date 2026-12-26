@@ -26,6 +26,18 @@ class LongFormAudioPreferenceFallbackTest {
     )
 
     @Test
+    fun languageOnlyDoesNotSwitchAwayFromAnAlreadySelectedCompatibleTrack() {
+        val tracks = listOf(
+            track("DTS", 1, languageCode = "chi", preferenceType = "default"),
+            track("AAC", 2, languageCode = "zh").copy(selected = true),
+        )
+        val language = TvTrackPreference(language = "zh")
+        assertEquals("AAC", resolveAudioSelectionOnTrackLoad(null, language, tracks))
+        assertEquals("DTS", resolveAudioSelectionOnTrackLoad("DTS", language, tracks))
+        assertEquals("DTS", resolveAudioSelectionOnTrackLoad(null, language.copy(type = "default"), tracks))
+    }
+
+    @Test
     fun currentSelectionWins_whenMatchingTrackExists() {
         val tracks = listOf(
             track("audio-1-stereo-english", 1, languageCode = "en"),

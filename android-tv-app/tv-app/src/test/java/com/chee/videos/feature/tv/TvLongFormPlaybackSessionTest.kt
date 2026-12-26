@@ -9,6 +9,48 @@ import org.junit.Test
 
 class TvLongFormPlaybackSessionTest {
     @Test
+    fun quickStepsUseOneAnchorEvenWhileThePlayerContinues() {
+        val forward = nextTvStepSeek(null, 25_000, 40_000, 10_000)
+        val end = nextTvStepSeek(forward, 25_250, 40_000, 10_000)
+        assertEquals(TvStepSeek(25_000, 40_000), end)
+        assertEquals(TvStepSeek(25_000, 30_000), nextTvStepSeek(end, 25_500, 40_000, -10_000))
+        assertEquals(TvStepSeek(3_000, 0), nextTvStepSeek(null, 3_000, 0, -10_000))
+    }
+
+    @Test
+    fun confirmDuringSeekNeverActivatesPlayPauseAfterFocusMoves() {
+        val hidden = TvLongFormInteractionMode.Hidden
+        val controls = TvLongFormInteractionMode.Controls
+        val timeline = TvLongFormInteractionMode.PrecisionSeek
+        val down = AndroidKeyEvent.ACTION_DOWN
+        val up = AndroidKeyEvent.ACTION_UP
+        for (key in listOf(AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_ENTER, AndroidKeyEvent.KEYCODE_NUMPAD_ENTER)) {
+            val gate = TvPlaybackConfirmKey()
+            assertEquals(TvConfirmAction.FinishStep, gate.resolve(key, down, 0, hidden, true))
+            assertEquals(TvConfirmAction.Consume, gate.resolve(key, down, 1, hidden, false))
+            assertEquals(TvConfirmAction.Consume, gate.resolve(key, up, 0, hidden, false))
+            assertEquals(TvConfirmAction.CommitTimeline, gate.resolve(key, down, 0, timeline, false))
+            assertEquals(TvConfirmAction.Consume, gate.resolve(key, down, 1, controls, false))
+            assertEquals(TvConfirmAction.Consume, gate.resolve(key, up, 0, controls, false))
+            assertEquals(TvConfirmAction.Pass, gate.resolve(key, down, 0, controls, false))
+            assertEquals(TvConfirmAction.Pass, gate.resolve(key, up, 0, controls, false))
+            assertEquals(TvConfirmAction.Toggle, gate.resolve(key, down, 0, hidden, false))
+            assertEquals(TvConfirmAction.Consume, gate.resolve(key, up, 0, controls, false))
+        }
+    }
+
+    @Test
+    fun confirmationWhileStepFeedbackIsStillVisibleOnlyClosesTheFeedback() {
+        val gate = TvPlaybackConfirmKey()
+        val key = AndroidKeyEvent.KEYCODE_DPAD_CENTER
+        val hidden = TvLongFormInteractionMode.Hidden
+        assertEquals(TvConfirmAction.FinishStep, gate.resolve(key, AndroidKeyEvent.ACTION_DOWN, 0, hidden,
+            pending = false, stepFeedback = true))
+        assertEquals(TvConfirmAction.Consume, gate.resolve(key, AndroidKeyEvent.ACTION_UP, 0, hidden, false))
+        assertEquals(TvConfirmAction.Toggle, gate.resolve(key, AndroidKeyEvent.ACTION_DOWN, 0, hidden, false))
+    }
+
+    @Test
     fun dialogueHistoryKeepsOnlyRecentRealTextAndDeduplicatesRepeatedRenderEvents() {
         val history = TvDialogueHistory()
         history.record(0, "  ")
@@ -67,6 +109,10 @@ class TvLongFormPlaybackSessionTest {
     fun originalPlaybackOffersSubtitleDiscoveryBeforeTracksLoad() {
         val actions = buildTvLongFormVisibleActions(TvLongFormPlaybackCapabilities(hasOriginal = true))
         assertTrue(TvLongFormControlAction.Subtitles in actions)
+        assertTrue(TvLongFormControlAction.AudioTracks in actions)
+        assertTrue(TvLongFormControlAction.AudioTracks in buildTvLongFormVisibleActions(
+            TvLongFormPlaybackCapabilities(hasQualities = true, audioTrackCount = 1),
+        ))
     }
 
     @Test

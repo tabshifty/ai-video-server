@@ -180,7 +180,8 @@ internal fun TvLongFormPlaybackChrome(
     val timelineFocusRequester = remember { FocusRequester() }
     var mode by remember { mutableStateOf(TvLongFormInteractionMode.Hidden) }
     var lastInteractionAt by remember { mutableLongStateOf(0L) }
-    var pendingStepSeek by remember { mutableStateOf<TvChromePendingSeek?>(null) }
+    var pendingStepSeek by remember { mutableStateOf<TvStepSeek?>(null) }
+    val confirmKey = remember { TvPlaybackConfirmKey() }
     var precisionSeekStartMs by remember { mutableLongStateOf(0L) }
     var precisionSeekTargetMs by remember { mutableLongStateOf(0L) }
     var centerFeedback by remember { mutableStateOf<TvChromeCenterFeedback?>(null) }
@@ -233,8 +234,8 @@ internal fun TvLongFormPlaybackChrome(
         targetMs.coerceAtLeast(0L)
     }
 
-    fun showCenterFeedback(icon: ImageVector, text: String) {
-        centerFeedback = TvChromeCenterFeedback(icon, text)
+    fun showCenterFeedback(icon: ImageVector, text: String, stepSeek: Boolean = false) {
+        centerFeedback = TvChromeCenterFeedback(icon, text, stepSeek)
         centerFeedbackJob?.cancel()
         centerFeedbackJob = scope.launch {
             delay(900L)
@@ -258,16 +259,21 @@ internal fun TvLongFormPlaybackChrome(
         )
     }
 
+    fun commitStepSeek() {
+        val pending = pendingStepSeek ?: return
+        pendingStepSeek = null
+        onSeekTo(pending.targetMs)
+    }
+
     fun performStepSeek(deltaMs: Long) {
-        val previous = pendingStepSeek
-        val anchor = previous?.anchorMs ?: positionMs.coerceAtLeast(0L)
-        val currentTarget = previous?.targetMs ?: anchor
-        val target = clampPosition(currentTarget + deltaMs)
-        pendingStepSeek = TvChromePendingSeek(anchorMs = anchor, targetMs = target)
+        val next = nextTvStepSeek(pendingStepSeek, positionMs, safeDurationMs, deltaMs)
+        pendingStepSeek = next
+        val (anchor, target) = next
         showCenterFeedback(
-            icon = if (deltaMs >= 0L) Icons.Filled.FastForward else Icons.Filled.FastRewind,
+            icon = if (target >= anchor) Icons.Filled.FastForward else Icons.Filled.FastRewind,
+            stepSeek = true,
             text = buildString {
-                append(if (deltaMs >= 0L) "+" else "-")
+                append(if (target >= anchor) "+" else "-")
                 append(formatTvLongFormTime(abs(target - anchor)))
                 append("  ")
                 append(formatTvLongFormTime(target))
@@ -276,9 +282,7 @@ internal fun TvLongFormPlaybackChrome(
         seekCommitJob?.cancel()
         seekCommitJob = scope.launch {
             delay(TvLongFormSeekCommitDelayMillis)
-            val pending = pendingStepSeek ?: return@launch
-            onSeekTo(pending.targetMs)
-            pendingStepSeek = null
+            commitStepSeek()
         }
     }
 
@@ -292,12 +296,12 @@ internal fun TvLongFormPlaybackChrome(
         rootFocusRequester.tryRequestFocus()
     }
 
-    fun beginPrecisionSeek(delta: Long = 0L) {
+    fun beginPrecisionSeek() {
         if (mode == TvLongFormInteractionMode.PrecisionSeek) return
         seekCommitJob?.cancel()
         pendingStepSeek = null
         precisionSeekStartMs = effectivePositionMs
-        precisionSeekTargetMs = clampPosition(effectivePositionMs + delta)
+        precisionSeekTargetMs = clampPosition(effectivePositionMs)
         updateMode(TvLongFormInteractionMode.PrecisionSeek)
     }
 
@@ -323,7 +327,10 @@ internal fun TvLongFormPlaybackChrome(
         onInteractionModeChanged(mode)
     }
 
-    LaunchedEffect(blockingUiVisible) {
+    LaunchedEffect(blockingUiVisible, cloud?.selectedId) {
+        seekCommitJob?.cancel()
+        pendingStepSeek = null
+        if (centerFeedback?.stepSeek == true) centerFeedback = null
         if (blockingUiVisible && mode != TvLongFormInteractionMode.Hidden) {
             updateMode(TvLongFormInteractionMode.Hidden)
         }
@@ -370,10 +377,35 @@ internal fun TvLongFormPlaybackChrome(
             .onPreviewKeyEvent { event ->
                 if (blockingUiVisible) return@onPreviewKeyEvent false
                 val nativeEvent = event.nativeKeyEvent
+                val keyCode = nativeEvent.keyCode
+                val confirmation = confirmKey.resolve(
+                    keyCode, nativeEvent.action, nativeEvent.repeatCount, mode,
+                    pending = pendingStepSeek != null, stepFeedback = centerFeedback?.stepSeek == true,
+                )
+                when (confirmation) {
+                    TvConfirmAction.FinishStep -> {
+                        // 跳转已自动执行但提示仍可见时，确定只收起提示。
+                        seekCommitJob?.cancel()
+                        commitStepSeek()
+                        centerFeedback = null
+                        return@onPreviewKeyEvent true
+                    }
+                    TvConfirmAction.CommitTimeline -> {
+                        onSeekTo(precisionSeekTargetMs)
+                        updateMode(TvLongFormInteractionMode.Controls)
+                        return@onPreviewKeyEvent true
+                    }
+                    TvConfirmAction.Toggle -> {
+                        togglePlayback()
+                        revealControls()
+                        return@onPreviewKeyEvent true
+                    }
+                    TvConfirmAction.Consume -> return@onPreviewKeyEvent true
+                    TvConfirmAction.Pass -> Unit
+                }
                 if (nativeEvent.action != AndroidKeyEvent.ACTION_DOWN) {
                     return@onPreviewKeyEvent false
                 }
-                val keyCode = nativeEvent.keyCode
                 when (resolveTvLongFormMediaPlaybackCommand(keyCode)) {
                     TvLongFormMediaPlaybackCommand.Play -> {
                         setPlaybackIntent(true)
@@ -415,14 +447,6 @@ internal fun TvLongFormPlaybackChrome(
                     return@onPreviewKeyEvent false
                 }
                 when (keyCode) {
-                    AndroidKeyEvent.KEYCODE_DPAD_CENTER,
-                    AndroidKeyEvent.KEYCODE_ENTER,
-                    AndroidKeyEvent.KEYCODE_NUMPAD_ENTER,
-                    -> {
-                        togglePlayback()
-                        revealControls()
-                        true
-                    }
                     AndroidKeyEvent.KEYCODE_DPAD_UP -> {
                         // 剧集、合集由外层优先接管上键，普通影片可直接打开播放定位。
                         focusedAction = TvLongFormControlAction.Bookmarks
@@ -435,7 +459,7 @@ internal fun TvLongFormPlaybackChrome(
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_LEFT, AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
                         val direction = if (keyCode == AndroidKeyEvent.KEYCODE_DPAD_RIGHT) 1 else -1
-                        beginPrecisionSeek(direction * tvSeekStepSeconds.coerceAtLeast(1) * 1_000L)
+                        performStepSeek(direction * tvPreviewSeekStepMs(tvSeekStepSeconds, nativeEvent.repeatCount))
                         true
                     }
                     else -> false
@@ -479,15 +503,6 @@ internal fun TvLongFormPlaybackChrome(
                             precisionSeekTargetMs = clampPosition(
                                 precisionSeekTargetMs + seekStep,
                             )
-                            true
-                        }
-                        AndroidKeyEvent.KEYCODE_DPAD_CENTER,
-                        AndroidKeyEvent.KEYCODE_ENTER,
-                        AndroidKeyEvent.KEYCODE_NUMPAD_ENTER,
-                        -> {
-                            onSeekTo(precisionSeekTargetMs)
-                            updateMode(TvLongFormInteractionMode.Controls)
-                            actionFocusRequesters[TvLongFormControlAction.PlayPause]?.tryRequestFocus()
                             true
                         }
                         AndroidKeyEvent.KEYCODE_DPAD_UP -> true
@@ -980,6 +995,8 @@ private fun TvLongFormRightPanel(
                         )
                     }
                     TvLongFormInteractionMode.AudioPanel -> TvLongFormAudioPanel(
+                        offerOriginal = cloud != null && cloud.selectedId != "original" && cloud.choices.any { it.id == "original" },
+                        onOriginal = { onSelectQuality("original") },
                         tracks = audioTracks,
                         selectedTrackId = selectedAudioTrackId,
                         onSelect = onSelectAudioTrack,
@@ -1068,19 +1085,28 @@ private fun TvLongFormSubtitlePanel(
 
 @Composable
 private fun TvLongFormAudioPanel(
+    offerOriginal: Boolean,
+    onOriginal: () -> Unit,
     tracks: List<LongFormAudioTrack>,
     selectedTrackId: String?,
     onSelect: (String?) -> Unit,
 ) {
     Text("音轨", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-    val options = remember(tracks, selectedTrackId) {
-        listOf(
-            TvChromePanelOption(null, "自动选择", "跟随视频默认音轨", selectedTrackId.isNullOrBlank()),
-        ) + tracks.map {
-            TvChromePanelOption(it.id, it.label, it.detail, it.id == selectedTrackId)
+    if (tracks.isEmpty()) Text("当前画质未识别到可播放的音轨", color = AppChrome.TextSecondary)
+    val options = remember(tracks, selectedTrackId, offerOriginal) {
+        buildList {
+            if (tracks.isNotEmpty()) {
+                val current = tracks.firstOrNull { it.selected }
+                val hint = current?.let { listOf(it.label, it.detail).filter(String::isNotBlank).joinToString(" · ") }
+                add(TvChromePanelOption(null, "自动选择", hint ?: "跟随视频默认音轨", selectedTrackId.isNullOrBlank()))
+                tracks.forEach { add(TvChromePanelOption(it.id, it.label, it.detail, it.id == selectedTrackId)) }
+            }
+            if (offerOriginal) add(TvChromePanelOption("original", "切至原画查看音轨", "切换后重新打开音轨菜单", false))
         }
     }
-    TvLongFormOptionList(options = options, onSelect = { onSelect(it.id) })
+    if (options.isNotEmpty()) TvLongFormOptionList(options = options) {
+        if (it.id == "original") onOriginal() else onSelect(it.id)
+    }
 }
 
 @Composable
@@ -1269,8 +1295,7 @@ private fun TvLongFormPanelRow(
     }
 }
 
-private data class TvChromePendingSeek(val anchorMs: Long, val targetMs: Long)
-private data class TvChromeCenterFeedback(val icon: ImageVector, val text: String)
+private data class TvChromeCenterFeedback(val icon: ImageVector, val text: String, val stepSeek: Boolean)
 private data class TvChromePanelOption(
     val id: String?,
     val title: String,

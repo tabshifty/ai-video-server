@@ -45,7 +45,7 @@ internal class TvSubtitleSettings(context: Context) {
     }
 }
 
-internal class TvTextRenderers(context: Context, private val offset: AtomicLong) : DefaultRenderersFactory(context) {
+internal open class TvTextRenderers(context: Context, private val offset: AtomicLong) : DefaultRenderersFactory(context) {
     override fun buildTextRenderers(context: Context, output: TextOutput, outputLooper: Looper,
                                     extensionRendererMode: Int, out: ArrayList<Renderer>) {
         val start = out.size

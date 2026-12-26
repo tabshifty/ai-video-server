@@ -564,6 +564,12 @@ private fun LongFormContent(
                 onPlaybackStatusChanged = { status ->
                     playbackStatus = status
                 },
+                onMissingAudio = { identity ->
+                    if (identity == currentPlaybackIdentity && cloud.recoverMissingAudio()) {
+                        changeCloudSource()
+                        android.widget.Toast.makeText(context, "在线画质无可用音轨，已切换到原画", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                },
                 onAudioTracksChanged = { tracks ->
                     media3AudioTracks = tracks
                     val resolvedSelection = resolveAudioSelectionOnTrackLoad(
@@ -594,7 +600,7 @@ private fun LongFormContent(
                     }
                 },
                 title = mediaTitle,
-                secondaryTitle = if (series != null) "↑ 选集 · ${if (series.autoplay) "自动连播" else "单集播放"}" else if (current >= 0) "↑ 合集列表 · ${if (shuffle) "随机播放" else "顺序播放"}" else "↑ 播放定位 · 左右预览进度",
+                secondaryTitle = if (series != null) "↑ 选集 · ${if (series.autoplay) "自动连播" else "单集播放"}" else if (current >= 0) "↑ 合集列表 · ${if (shuffle) "随机播放" else "顺序播放"}" else "↑ 播放定位 · 左右快退快进",
                 isPlaying = playbackSession.hasStartedPlayback && !playbackSession.isPausedByUser && isPlayerActuallyPlaying,
                 positionMs = screenPositionMs,
                 durationMs = screenDurationMs,

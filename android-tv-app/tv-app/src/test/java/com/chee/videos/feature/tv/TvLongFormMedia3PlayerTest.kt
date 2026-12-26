@@ -8,6 +8,38 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TvLongFormMedia3PlayerTest {
+    @Test fun startPositionIsAppliedOnceBeforePreparing() {
+        assertEquals(0L, tvMediaStartMs(null, null, -1L))
+        assertEquals(45_000L, tvMediaStartMs(null, null, 45_000L))
+        assertEquals(0L, tvMediaStartMs(null, 0L, 45_000L))
+        assertEquals(65_000L, tvMediaStartMs(65_000L, 0L, 45_000L))
+        val player = java.io.File("src/main/java/com/chee/videos/feature/tv/TvLongFormMedia3Player.kt").readText()
+        assertFalse(player.contains("player.seekTo(initialPositionMs)"))
+        assertTrue(player.indexOf("player.setMediaSource(mediaSource, startMs)") in 0 until player.indexOf("player.prepare()"))
+    }
+
+    @Test fun automaticCloudAudioKeepsLanguageRoleAndSurroundChannelsWhenAvailable() {
+        val dts = TvCloudAudioFormat("audio/vnd.dts", "chi", 6, 0)
+        val aac = TvCloudAudioFormat("audio/mp4a-latm", "zh", 6, 0)
+        assertEquals(2, dts.compatibilityScore(aac))
+        assertEquals(1, dts.compatibilityScore(aac.copy(channels = 2)))
+        assertEquals(0, dts.compatibilityScore(aac.copy(language = "eng")))
+        assertEquals(0, dts.compatibilityScore(aac.copy(roles = 8)))
+        assertEquals(0, dts.compatibilityScore(dts))
+        assertEquals(0, aac.compatibilityScore(aac))
+        assertEquals(0, dts.copy(language = null).compatibilityScore(aac.copy(language = null)))
+    }
+
+    @Test fun audioWaitIsBoundedAndDoesNotInterruptOngoingPlayback() {
+        val wait = TvAudioPreroll()
+        assertFalse(wait.ready(10, playing = false, queued = false))
+        assertFalse(wait.ready(300, playing = false, queued = false))
+        assertTrue(wait.ready(310, playing = false, queued = true))
+        assertTrue(wait.ready(320, playing = true, queued = false))
+        assertFalse(wait.ready(550, playing = false, queued = false))
+        assertTrue(wait.ready(2550, playing = false, queued = false))
+    }
+
     @Test
     fun delayedMedia3EventsOnlyBelongToThePreparedIdentity() {
         val prepared = TvLongFormMedia3EventIdentity(mediaId = "video-2", retryKey = 0)

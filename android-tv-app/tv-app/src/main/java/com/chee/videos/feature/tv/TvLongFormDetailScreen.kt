@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
@@ -41,6 +43,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
@@ -142,13 +145,13 @@ fun TvLongFormDetailScreen(
                             .addHeader("Authorization", "Bearer ${uiState.accessToken}").build()
                     }
                 }
+                val movie = normalizeTvLongFormVideoType(uiState.videoType) == "movie"
                 TvLongFormDetailBackground(hero = hero, cover = cover)
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(TvLongFormBackdropScrimBrush),
-                )
+                if (movie) {
+                    TvDetailBackdropShade()
+                } else {
+                    Box(Modifier.matchParentSize().background(TvLongFormBackdropScrimBrush))
+                }
 
                 TvIconActionButton(
                     icon = Icons.AutoMirrored.Filled.ArrowBack,
@@ -157,41 +160,47 @@ fun TvLongFormDetailScreen(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .statusBarsPadding()
-                        .padding(start = 28.dp, top = 28.dp),
-                    size = 52.dp,
+                        .padding(start = if (movie) 40.dp else 28.dp, top = 28.dp),
+                    size = if (movie) 40.dp else 52.dp,
                     iconSize = 24.dp,
                     containerColor = AppChrome.Surface.copy(alpha = 0.78f),
                     contentColor = AppChrome.TextPrimary,
                     focusedScale = 1.08f,
                 )
 
-                TvDetailGlassPanel(
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                ) {
+                val information: @Composable () -> Unit = {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(
+                        modifier = if (movie) {
+                            Modifier.fillMaxSize().statusBarsPadding().padding(top = 68.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(start = 40.dp, end = 40.dp, top = 20.dp, bottom = 28.dp)
+                        } else {
+                            Modifier.fillMaxWidth().padding(
                                 horizontal = TvDetailPanelTokens.ContentPaddingHorizontalDp,
                                 vertical = TvDetailPanelTokens.ContentPaddingVerticalDp,
-                            ),
+                            )
+                        },
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(
-                            text = hero.eyebrow,
-                            color = AppChrome.AccentCyan,
-                            style = MaterialTheme.typography.labelLarge,
+                            text = if (movie && hero.metaLine.isNotBlank()) "${hero.eyebrow}   ·   ${hero.metaLine}" else hero.eyebrow,
+                            color = if (movie) AppChrome.Accent else AppChrome.AccentCyan,
+                            style = if (movie) MaterialTheme.typography.titleSmall else MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             text = hero.title,
                             color = AppChrome.TextPrimary,
-                            style = MaterialTheme.typography.headlineLarge,
+                            modifier = if (movie) Modifier.fillMaxWidth(.76f) else Modifier,
+                            style = if (movie) MaterialTheme.typography.headlineLarge.copy(fontSize = 32.sp, lineHeight = 40.sp)
+                                else MaterialTheme.typography.headlineLarge,
                             fontWeight = FontWeight.Bold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (hero.metaLine.isNotBlank()) {
+                        if (!movie && hero.metaLine.isNotBlank()) {
                             Text(
                                 text = hero.metaLine, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 color = AppChrome.TextSecondary,
@@ -200,12 +209,13 @@ fun TvLongFormDetailScreen(
                         }
                         Text(
                             text = hero.summary,
-                            color = AppChrome.TextMuted,
+                            modifier = if (movie) Modifier.fillMaxWidth(.72f) else Modifier,
+                            color = if (movie) AppChrome.TextSecondary else AppChrome.TextMuted,
                             style = MaterialTheme.typography.bodyLarge,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (hero.actors.isNotEmpty()) {
+                        if (!movie && hero.actors.isNotEmpty()) {
                             TvLongFormActorRow(actors = hero.actors)
                         }
                         if (uiState.refreshing) {
@@ -253,7 +263,15 @@ fun TvLongFormDetailScreen(
                             )
                             AvExtras(detail, uiState.baseUrl, uiState.accessToken, onRelated)
                         }
+                        if (movie && hero.actors.isNotEmpty()) {
+                            TvLongFormActorRow(actors = hero.actors)
+                        }
                     }
+                }
+                if (movie) {
+                    information()
+                } else {
+                    TvDetailGlassPanel(modifier = Modifier.align(Alignment.BottomCenter), content = information)
                 }
             }
         }

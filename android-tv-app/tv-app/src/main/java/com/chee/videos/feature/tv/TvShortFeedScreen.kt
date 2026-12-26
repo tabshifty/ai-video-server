@@ -876,8 +876,10 @@ private fun TvShortFeedOverlay(
         Column(Modifier.align(Alignment.BottomStart).fillMaxWidth(.34f).padding(start = 44.dp, bottom = 52.dp, end = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(if (selected < 0) "长按确定  ·  视频操作" else "↑ ↓ 选择   ·   确定执行   ·   返回收起", color = AppChrome.Accent, fontSize = 13.sp)
-            if (title.isNotBlank()) Text(title, color = AppChrome.TextPrimary, fontSize = 25.sp, fontWeight = FontWeight.Bold,
-                maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (title.isNotBlank()) Text(
+                title, color = AppChrome.TextPrimary, fontSize = 25.sp, lineHeight = 33.sp,
+                fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis,
+            )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(if (player.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, null,
                     Modifier.size(28.dp).background(AppChrome.TextPrimary, CircleShape).padding(5.dp), tint = AppChrome.Canvas)

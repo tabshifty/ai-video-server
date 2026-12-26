@@ -7,13 +7,12 @@ import org.junit.Test
 
 class TvLongFormDetailSoftRefreshSpecTest {
     @Test
-    fun `long form detail keeps inline refresh state inside glass panel`() {
+    fun `long form detail keeps inline refresh state inside shared information`() {
         val source = Path.of("src/main/java/com/chee/videos/feature/tv/TvLongFormDetailScreen.kt").readText()
-        val panelBody = source.substringAfter("TvDetailGlassPanel(")
-            .substringBefore("}\n            }\n        }")
+        val panelBody = source.substringAfter("val information:").substringBefore("information()")
 
-        assertTrue("长视频详情已有内容刷新时必须在底部玻璃面板内显示轻量 loading", panelBody.contains("if (uiState.refreshing)") && panelBody.contains("TvInlineLoadingState("))
-        assertTrue("长视频详情已有内容失败时必须在底部玻璃面板内显示轻量错误条", panelBody.contains("if (!uiState.errorMessage.isNullOrBlank())") && panelBody.contains("TvLongFormInlineError("))
+        assertTrue("已有内容刷新时在详情内提示加载", panelBody.contains("if (uiState.refreshing)") && panelBody.contains("TvInlineLoadingState("))
+        assertTrue("已有内容刷新失败时保留轻量错误条", panelBody.contains("if (!uiState.errorMessage.isNullOrBlank())") && panelBody.contains("TvLongFormInlineError("))
         assertTrue("长视频详情轻量状态必须位于操作按钮之前，保证内容区域保持完整", panelBody.indexOf("TvLongFormInlineError(") < panelBody.indexOf("Row(horizontalArrangement = Arrangement.spacedBy(12.dp))"))
     }
 

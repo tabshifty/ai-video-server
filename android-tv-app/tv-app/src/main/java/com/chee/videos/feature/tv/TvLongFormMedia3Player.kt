@@ -25,6 +25,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -122,6 +123,9 @@ internal data class TvMedia3PlaybackSnapshot(
     val durationMs: Long,
 )
 
+internal fun tvMediaStartMs(episodeMs: Long?, switchMs: Long?, initialMs: Long): Long =
+    (episodeMs ?: switchMs ?: initialMs).coerceAtLeast(0L)
+
 internal fun shouldReportTvLongFormMedia3StartupTimeout(
     preparedSourceKey: String,
     shouldPlay: Boolean,
@@ -178,6 +182,7 @@ internal fun TvLongFormMedia3Player(
     onPlaybackIntentChanged: (Boolean) -> Unit = {},
     onPlaybackStatusChanged: (TvLongFormPlaybackStatus) -> Unit = {},
     onAudioTracksChanged: (List<LongFormAudioTrack>) -> Unit = {},
+    onMissingAudio: (TvLongFormMedia3EventIdentity) -> Unit = {},
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -195,6 +200,7 @@ internal fun TvLongFormMedia3Player(
     val latestOnPlaybackIntentChanged by rememberUpdatedState(onPlaybackIntentChanged)
     val latestOnPlaybackStatusChanged by rememberUpdatedState(onPlaybackStatusChanged)
     val latestOnAudioTracksChanged by rememberUpdatedState(onAudioTracksChanged)
+    val latestOnMissingAudio by rememberUpdatedState(onMissingAudio)
     val embeddedChanged by rememberUpdatedState(onEmbeddedTracksChanged)
     val subtitleConfigurations = remember(allSubtitles) { allSubtitles.filterNot { it.mimeType == MimeTypes.APPLICATION_PGS } }
     val externalTracks by rememberUpdatedState(subtitleConfigurations)
@@ -209,8 +215,13 @@ internal fun TvLongFormMedia3Player(
     }?.takeIf { it.mimeType == MimeTypes.APPLICATION_PGS }
     val dataSourceFactory = rememberTvPlaybackDataSource(accessToken)
     val seekIncrementMs = tvSeekStepSeconds.coerceAtLeast(1).toLong() * 1_000L
-    val player = remember(context, seekIncrementMs) {
-        ExoPlayer.Builder(context, TvTextRenderers(context, offset))
+    val cloudPath = sourceUrl.substringBefore('?')
+    val cloudHls = cloudPath.endsWith("/cloud/index.m3u8")
+    val cloudMedia = cloudHls || cloudPath.endsWith("/cloud/original")
+    val player = remember(context, seekIncrementMs, cloudMedia) {
+        val renderers = if (cloudMedia) TvCloudRenderers(context, offset) else TvTextRenderers(context, offset)
+        ExoPlayer.Builder(context, renderers)
+            .apply { if (cloudMedia) setTrackSelector(TvCloudTrackSelector(context)) }
             .setSeekBackIncrementMs(seekIncrementMs)
             .setSeekForwardIncrementMs(seekIncrementMs)
             .build()
@@ -223,9 +234,11 @@ internal fun TvLongFormMedia3Player(
     var preparedPlayerSourceKey by remember { mutableStateOf<Any?>(null) }
     var preparedSourceKey by remember { mutableStateOf("") }
     var preparedIdentity by remember { mutableStateOf<TvLongFormMedia3EventIdentity?>(null) }
-    var resumeAppliedSourceKey by remember { mutableStateOf("") }
+    var lastSeekRequest by remember(player, mediaId) { mutableStateOf(0) }
     var playbackState by remember { mutableStateOf(Player.STATE_IDLE) }
     var isMedia3Playing by remember { mutableStateOf(false) }
+    var audioAdvancing by remember(player) { mutableStateOf(false) }
+    var audioWarningFor by remember(player) { mutableStateOf<TvLongFormMedia3EventIdentity?>(null) }
     var trackSelectionRevision by remember { mutableStateOf(0) }
     var pendingInternalPlaybackIntent by remember(player) { mutableStateOf<Boolean?>(null) }
 
@@ -275,6 +288,11 @@ internal fun TvLongFormMedia3Player(
             }
         }
         val analyticsListener = object : AnalyticsListener {
+            override fun onAudioPositionAdvancing(eventTime: AnalyticsListener.EventTime, playoutStartSystemTimeMs: Long) {
+                val identity = eventTime.eventIdentity() ?: return
+                if (isCurrentTvLongFormMedia3Event(identity, preparedIdentity)) audioAdvancing = true
+            }
+
             override fun onIsPlayingChanged(eventTime: AnalyticsListener.EventTime, isPlaying: Boolean) {
                 val eventIdentity = eventTime.eventIdentity() ?: return
                 if (isCurrentTvLongFormMedia3Event(eventIdentity, preparedIdentity)) {
@@ -366,7 +384,6 @@ internal fun TvLongFormMedia3Player(
             preparedPlayerSourceKey = null
             preparedSourceKey = ""
             preparedIdentity = null
-            resumeAppliedSourceKey = ""
             playbackState = Player.STATE_IDLE
             isMedia3Playing = false
             latestOnPlaybackStatusChanged(TvLongFormPlaybackStatus.Idle)
@@ -387,7 +404,7 @@ internal fun TvLongFormMedia3Player(
             preparedPlayerSourceKey = playerSourceKey
             preparedSourceKey = sourceKey
             preparedIdentity = nextIdentity
-            resumeAppliedSourceKey = ""
+            audioAdvancing = false
             val mediaItem = MediaItem.Builder()
                 .setUri(sourceUrl)
                 .setMediaId(buildTvLongFormMedia3ItemId(mediaId, retryKey))
@@ -399,17 +416,9 @@ internal fun TvLongFormMedia3Player(
                 )
                 .build()
             val mediaSource = longFormMediaSourceFactory(dataSourceFactory, sourceUrl).createMediaSource(mediaItem)
-            if (episodeStartMs != null) {
-                // 分集详情已就绪，首帧前指定起点。准备阶段的零位置和画质回退不能覆盖续播点。
-                player.setMediaSource(mediaSource, episodeStartMs.coerceAtLeast(0L))
-                resumeAppliedSourceKey = sourceKey
-            } else if (switchingQuality) {
-                val position = player.currentPosition.coerceAtLeast(0L)
-                player.setMediaSource(mediaSource, position)
-                resumeAppliedSourceKey = sourceKey
-            } else {
-                player.setMediaSource(mediaSource, true)
-            }
+            // 在 prepare 前一次性指定起点，后续进度快照及暂停都不能再次触发定位。
+            val startMs = tvMediaStartMs(episodeStartMs, player.currentPosition.takeIf { switchingQuality }, initialPositionMs)
+            player.setMediaSource(mediaSource, startMs)
             player.prepare()
             playbackState = Player.STATE_IDLE
             isMedia3Playing = false
@@ -423,20 +432,34 @@ internal fun TvLongFormMedia3Player(
         player.setPlaybackSpeed(playbackSpeed)
     }
 
-    LaunchedEffect(player, preparedSourceKey, initialPositionMs) {
-        if (preparedSourceKey.isBlank() || resumeAppliedSourceKey == preparedSourceKey || initialPositionMs <= 0L) {
-            return@LaunchedEffect
+    LaunchedEffect(player, preparedIdentity, isMedia3Playing, shouldPlay, trackSelectionRevision, audioAdvancing) {
+        val identity = preparedIdentity ?: return@LaunchedEffect
+        if (!cloudMedia || !shouldPlay || !isMedia3Playing || audioWarningFor == identity) return@LaunchedEffect
+        val tracks = player.currentTracks
+        if (!tracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) return@LaunchedEffect
+        val selected = tracks.isTypeSelected(C.TRACK_TYPE_AUDIO)
+        if (selected && audioAdvancing) return@LaunchedEffect
+        // 缓冲或暂停时不判定缺轨。只诊断本次片源的首次音频输出，避免迟到的暂停回调误报。
+        delay(if (selected) 3_000L else 1_200L)
+        if (!player.isPlaying || identity != preparedIdentity || player.currentTracks != tracks) return@LaunchedEffect
+        val code = when {
+            !tracks.containsType(C.TRACK_TYPE_AUDIO) -> "ERROR_CODE_AUDIO_MISSING"
+            !tracks.isTypeSupported(C.TRACK_TYPE_AUDIO, true) -> "ERROR_CODE_AUDIO_UNSUPPORTED"
+            !selected -> "ERROR_CODE_AUDIO_UNSELECTED"
+            !audioAdvancing -> "ERROR_CODE_AUDIO_OUTPUT_DELAYED"
+            else -> return@LaunchedEffect
         }
-        delay(250L)
-        player.seekTo(initialPositionMs)
-        resumeAppliedSourceKey = preparedSourceKey
+        audioWarningFor = identity
+        report(tvFailure(identity.mediaId, "long", player.currentPosition, latestRetryCount, code))
+        if (cloudHls && !selected) latestOnMissingAudio(identity)
     }
 
     LaunchedEffect(player, preparedSourceKey, seekPositionMs, seekRequestKey) {
         val target = seekPositionMs ?: return@LaunchedEffect
-        if (preparedSourceKey.isBlank() || seekRequestKey <= 0) {
+        if (preparedSourceKey.isBlank() || seekRequestKey <= 0 || lastSeekRequest == seekRequestKey) {
             return@LaunchedEffect
         }
+        lastSeekRequest = seekRequestKey
         player.seekTo(target.coerceAtLeast(0L))
         latestOnSnapshotChanged(player.readTvMedia3PlaybackSnapshot())
     }
