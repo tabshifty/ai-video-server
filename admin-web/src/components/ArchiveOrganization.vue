@@ -71,7 +71,7 @@ function close() {
   <el-dialog :model-value="true" :title="configuring ? '智能整理 · 合集与标签' : '智能整理 · 分组建议'" width="min(820px, 95vw)" align-center
     append-to-body :close-on-click-modal="false" :show-close="!applying" :before-close="close">
     <ArchiveCollectionSuggestions v-if="configuring && plan" :batch-id="batchId" :plan="plan" :defaults="defaults" :merge-ids="selection.ids"
-      :groups="groups" :applying="applying" @back="configuring = false" @stale="emit('stale')" @apply="changes => emit('apply', selection.ids, changes)" />
+      :groups="groups" :applying="applying" @back="configuring = false" @close="close" @stale="emit('stale')" @apply="changes => emit('apply', selection.ids, changes)" />
     <div v-else-if="!plan" class="loading" role="status">
       <el-icon class="is-loading" :size="26"><Loading /></el-icon>
       <strong>正在核对目录和分组</strong>

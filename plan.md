@@ -1,5 +1,17 @@
 # plan.md
 
+## 2026-12-26 09:53 +0800 验证智能整理按媒体类型选择已有合集或跳过新建
+- 修正 `ArchiveCollectionPicker.vue` 展开下拉框时重复发起检索的问题，空结果或接口失败时保持下拉框可见。统一 `ArchiveCollectionSuggestions.vue` 的勾选与高亮状态，`archiveCollections.js` 只统计通过完整校验的分组。已更新 `archiveCollections.spec.js`、`CONTEXT.md` 和 `docs/design/2026-12-25-archive-classification.md`。
+- 管理端 `npm test` 共 91 个文件、1110 项通过，`npm run build` 通过，保留包体积提示。隔离浏览器验证选择、分页、空结果、失败重试、跨页禁用新建及新建确认清单。模拟接口核对双侧复用、单侧跳过和仅合并三次保存的请求，空操作关闭无写入。未连接正式批次，未部署或入库。
+
+## 2026-12-26 09:41 +0800 分离选已有、新建和跳过的显示及提交行为
+- 定向测试先复现 7 项失败，原来只保存一段文字，无法区分搜索意图和新建意图。将视频和图片的选择各自保存为处理方式、已有选项与新建名称，按明确方式提交。8 项规则测试通过。
+- 在 `ArchiveCollectionPicker.vue` 中提供按类型独立搜索、分页、重试和跳过入口。`ArchiveCollectionSuggestions.vue` 新增全页不新建选项，跳过全部配置后可仅合并或关闭，沿用 `ArchiveOrganization.vue` 的原有保存与关闭流程。生产构建通过，待检查交互和最终请求内容。
+
+## 2026-12-26 09:38 +0800 为智能整理的合集配置增加明确的选择方式
+- 原有智能整理通过名称自动判断新建或复用，搜索文字也可能变成待建名称。计划在 `admin-web/src/components/ArchiveCollectionSuggestions.vue`、`archiveCollections.js` 及其测试中为每组视频、图片分别提供「选择已有」「新建合集」「不创建」，支持整批不新建。保留默认合集、已有配置和标签，全部跳过时允许仅合并或直接关闭。
+- 复用管理员视频和图片合集检索、工作台保存接口。按编号复用已有合集，只为明确新建的项提交名称。先验证模式切换、部分跳过和空变更，再运行管理端测试、生产构建和隔离页面验证。不修改正式批次，不执行入库。
+
 ## 2026-12-26 09:14 +0800 完成 TV 聚焦反馈复验
 - 全量单测首次运行发现 TvTypographySpecTest 要求在 TvShellApp.kt 显式注入电视字体。将 TvTheme 移到该入口并同步 TvFocusSpecTest，保留原有字体约束，AppChrome.kt 无最终改动。CONTEXT.md 记录默认蒙层与自定义反馈的边界。
 - 复跑 :tv-app:testDebugUnitTest，125 个测试套件共 593 项全部通过，无跳过。未连接电视，尚未真机目测。按 TV 模块要求跳过 APK 构建与发布。
