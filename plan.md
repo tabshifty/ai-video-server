@@ -1,5 +1,17 @@
 # plan.md
 
+## 2026-12-26 09:14 +0800 完成 TV 聚焦反馈复验
+- 全量单测首次运行发现 TvTypographySpecTest 要求在 TvShellApp.kt 显式注入电视字体。将 TvTheme 移到该入口并同步 TvFocusSpecTest，保留原有字体约束，AppChrome.kt 无最终改动。CONTEXT.md 记录默认蒙层与自定义反馈的边界。
+- 复跑 :tv-app:testDebugUnitTest，125 个测试套件共 593 项全部通过，无跳过。未连接电视，尚未真机目测。按 TV 模块要求跳过 APK 构建与发布。
+
+## 2026-12-26 09:10 +0800 统一 TV 聚焦绘制并补齐独立控件反馈
+- core/ui/AppChrome.kt 新增 TvTheme，TvShellApp 包住连接、配对、目录与播放器。使用 Material 3 的 LocalRippleConfiguration 关闭系统聚焦和按压状态层。TvIconAction 支持禁用，TvRemotePlaybackScreen、TvDramaCatalog 与 AvExtras 复用 TV 按钮，TvDramaPlayerScreen 的选集及倍速保留手写描边且关闭默认阴影。TV 版本更新至 0.1.172。
+- TvFocusSpecTest 新增两项检查，改动前均失败。接入主题和自定义按钮后，焦点、按钮、海报墙与投放的 44 项定向单测通过。
+
+## 2026-12-26 09:08 +0800 规划移除 TV 端默认聚焦蒙层
+- 检查 android-tv-app 的 TvShellApp、共享按钮、目录、播放器、设置与面板，确认 Material 3 主题向 clickable、selectable 和 toggleable 提供默认水波纹。计划在 TV 主题统一关闭这层绘制，保留 A 版手写的缩放、描边、选中色和按压反馈。
+- 先新增焦点样式回归检查，再为仅依赖默认反馈的图集、短剧分页和投放按钮补齐自定义提示，更新 TV 版本、CONTEXT.md 并执行定向与完整 TV 单测。按模块约定不构建 APK。
+
 ## 2026-12-26 03:44 +0800 验证 TV 全景影院 A 版并收口提交
 - 新增 TvSavedVideos 电影片单与短视频收藏，按类型过滤混合分页。TvShellApp 统一浏览区比例，TvFocus 支持交互节点接管焦点，短视频支持长按确定，短剧选集内可调倍速。TvLongFormMedia3Player 与播放面板读取真实章节和文字对白，补齐定位、搜索隔离、合集跨行及收藏选片测试。技术约定追加至 CONTEXT.md。
 - TV 工程 :tv-app:testDebugUnitTest 通过，包含原生 Kotlin 编译与 125 个测试套件共 591 项，零跳过。git diff --cached --check、改动范围与 UTF-8 检查通过。未连接 adb 设备，尚未真机检查画面、按键和媒体解码。按模块规则跳过 APK 构建和发布，仅提交 TV 工程与根级两份记录，保留原有 docs/examples/。

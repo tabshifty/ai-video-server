@@ -82,15 +82,24 @@ internal fun AvExtras(detail: VideoDetailDto, baseUrl: String, token: String, on
                         }
                         AsyncImage(picture, "影片图片", modifier = Modifier.fillMaxWidth().height(280.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Button(modifier = if (facts.isEmpty()) Modifier.focusRequester(first) else Modifier, onClick = { selected = (page + paths.size - 1) % paths.size }) { Text("上一张") }
-                            Button(onClick = { selected = (page + 1) % paths.size }) { Text("下一张  ${page+1} / ${paths.size}") }
+                            TvActionButton(
+                                text = "上一张",
+                                modifier = if (facts.isEmpty()) Modifier.focusRequester(first) else Modifier,
+                                onClick = { selected = (page + paths.size - 1) % paths.size },
+                            )
+                            TvActionButton(
+                                text = "下一张  ${page + 1} / ${paths.size}",
+                                onClick = { selected = (page + 1) % paths.size },
+                            )
                         }
                     }
                 }
                 itemsIndexed(works) { index, work ->
-                    Button(modifier = if (facts.isEmpty() && paths.isEmpty() && index == 0) Modifier.focusRequester(first) else Modifier, onClick = { work["id"]?.let(onRelated) }) {
-                        Text(work["actor"].orEmpty() + " · " + work["title"].orEmpty(), maxLines = 1)
-                    }
+                    TvActionButton(
+                        text = work["actor"].orEmpty() + " · " + work["title"].orEmpty(),
+                        modifier = if (facts.isEmpty() && paths.isEmpty() && index == 0) Modifier.focusRequester(first) else Modifier,
+                        onClick = { work["id"]?.let(onRelated) },
+                    )
                 }
             }
         }

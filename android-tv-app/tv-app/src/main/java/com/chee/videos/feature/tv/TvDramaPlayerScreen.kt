@@ -326,6 +326,7 @@ internal fun DramaEpisodePanel(
                         tvPlaybackSpeeds.forEach { rate ->
                             var focused by remember { mutableStateOf(false) }
                             Button({ onSpeed(rate) }, Modifier.onFocusChanged { focused = it.hasFocus },
+                                elevation = null,
                                 contentPadding = PaddingValues(horizontal = 8.dp),
                                 border = if (focused) BorderStroke(2.dp, AppChrome.TextPrimary) else null,
                                 colors = ButtonDefaults.buttonColors(
@@ -344,6 +345,7 @@ internal fun DramaEpisodePanel(
                         Button(onClick = { onSelect(index) },
                             modifier = Modifier.then(if (index == selected) Modifier.focusRequester(focus) else Modifier)
                                 .onFocusChanged { focused = it.hasFocus },
+                            elevation = null,
                             contentPadding = PaddingValues(horizontal = 4.dp),
                             border = if (focused) BorderStroke(2.dp, AppChrome.TextPrimary) else null,
                             colors = ButtonDefaults.buttonColors(containerColor = if (index == selected) AppChrome.Accent else AppChrome.SurfaceStrong,

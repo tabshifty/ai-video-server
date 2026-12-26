@@ -9,7 +9,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -78,6 +77,7 @@ import com.chee.videos.core.ui.AppChrome
 import com.chee.videos.core.ui.KeepScreenOnEffect
 import com.chee.videos.core.ui.LaunchedTvInitialFocus
 import com.chee.videos.core.ui.TvErrorState
+import com.chee.videos.core.ui.TvIconActionButton
 import com.chee.videos.core.ui.TvMotionTokens
 import com.chee.videos.core.ui.TvPageLoadingState
 import com.chee.videos.core.ui.tryRequestFocus
@@ -768,16 +768,15 @@ private fun TvRemoteActionBubble(
 ) {
     val alpha = if (enabled) 1f else 0.45f
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box(
-            modifier = Modifier
-                .clip(CircleShape)
-                .background(Color(0xD9151A22))
-                .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
-                .padding(18.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, contentDescription = label, tint = Color.White.copy(alpha = alpha))
-        }
+        TvIconActionButton(
+            icon = icon,
+            contentDescription = label,
+            onClick = onClick,
+            enabled = enabled,
+            size = 60.dp,
+            containerColor = Color(0xD9151A22),
+            contentColor = Color.White.copy(alpha = alpha),
+        )
         Text(label, color = Color.White.copy(alpha = alpha), style = MaterialTheme.typography.bodySmall)
     }
 }

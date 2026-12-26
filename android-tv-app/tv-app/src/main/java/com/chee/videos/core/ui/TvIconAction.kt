@@ -34,6 +34,7 @@ fun TvIconActionButton(
     containerColor: Color = AppChrome.Surface.copy(alpha = 0.62f),
     contentColor: Color = AppChrome.TextPrimary,
     focusedScale: Float = 1.1f,
+    enabled: Boolean = true,
 ) {
     var focused by remember { mutableStateOf(false) }
     Surface(
@@ -44,8 +45,8 @@ fun TvIconActionButton(
         modifier = modifier
             .size(size)
             .onFocusChanged { focused = it.hasFocus }
-            .tvFocusableScaleOnly(focusedScale = focusedScale, ownsFocus = false)
-            .clickable(onClick = onClick),
+            .tvFocusableScaleOnly(enabled = enabled, focusedScale = focusedScale, ownsFocus = false)
+            .clickable(enabled = enabled, onClick = onClick),
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(

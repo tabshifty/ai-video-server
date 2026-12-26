@@ -166,8 +166,8 @@ fun TvDramaCatalog(
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         when {
                             state.loading -> CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp))
-                            state.error != null -> Button(onClick = viewModel::loadMore) { Text("加载失败，重试") }
-                            state.hasMore -> Button(onClick = viewModel::loadMore) { Text("加载更多") }
+                            state.error != null -> TvActionButton("加载失败，重试", viewModel::loadMore)
+                            state.hasMore -> TvActionButton("加载更多", viewModel::loadMore)
                         }
                     }
                 }

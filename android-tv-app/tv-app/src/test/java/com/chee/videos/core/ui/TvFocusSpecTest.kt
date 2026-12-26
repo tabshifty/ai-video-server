@@ -1,10 +1,41 @@
 package com.chee.videos.core.ui
 
+import java.nio.file.Path
+import kotlin.io.path.readText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TvFocusSpecTest {
+    private val sources = Path.of("src/main/java/com/chee/videos")
+
+    @Test
+    fun `tv theme suppresses material state layers while keeping custom focus`() {
+        val source = sources.resolve("tv/TvShellApp.kt").readText()
+        val theme = source.substringAfter("fun TvTheme(").substringBefore("fun TvShellApp(")
+        val shell = source.substringAfter("fun TvShellApp(")
+        assertTrue("TV 各页面必须共用电视主题", shell.substringBefore("TvScreensaverHost(").contains("TvTheme {"))
+        assertTrue("电视主题必须关闭 Material 3 默认聚焦蒙层", theme.contains("LocalRippleConfiguration provides null"))
+        listOf("TvActionButton", "TvIconAction").forEach { component ->
+            val button = sources.resolve("core/ui/$component.kt").readText()
+            assertTrue("$component 保留按压缩放和焦点描边",
+                button.contains(".tvFocusableScaleOnly(") && button.contains("if (focused) BorderStroke("))
+        }
+    }
+
+    @Test
+    fun `gallery paging and remote controls provide their own focus cues`() {
+        val gallery = sources.resolve("feature/tv/AvExtras.kt").readText()
+        val drama = sources.resolve("feature/tv/TvDramaCatalog.kt").readText()
+        val remote = sources.resolve("feature/tv/TvRemotePlaybackScreen.kt").readText()
+            .substringAfter("private fun TvRemoteActionBubble(").substringBefore("internal fun calculateTvRemoteSeekTarget(")
+        for (page in listOf(gallery, drama)) {
+            assertTrue("图集和短剧分页必须保留 TV 按钮焦点", page.contains("TvActionButton(") &&
+                !Regex("""\bButton\s*\(""").containsMatchIn(page))
+        }
+        assertTrue("投放控制按钮必须保留自定义焦点", remote.contains("TvIconActionButton("))
+    }
+
     @Test
     fun `poster focus safe space covers scale overflow and halo`() {
         assertTrue(

@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -108,6 +110,15 @@ import com.chee.videos.feature.tv.buildTvSeriesDetailRoute
 import com.chee.videos.feature.tv.buildTvSeriesPlayerRoute
 import kotlinx.coroutines.delay
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TvTheme(content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = AppDarkColors, typography = TvTypography) {
+        // TV 控件自行绘制焦点与按压反馈。关闭 Material 默认状态层，避免圆角卡片外多出灰色矩形。
+        CompositionLocalProvider(LocalRippleConfiguration provides null, content = content)
+    }
+}
+
 @Composable
 fun TvShellApp(
     appRootViewModel: AppRootViewModel = hiltViewModel(),
@@ -115,7 +126,7 @@ fun TvShellApp(
     val appState by appRootViewModel.appState.collectAsStateWithLifecycle()
     val readyState = appState as? AppRootState.Ready
 
-    MaterialTheme(colorScheme = AppDarkColors, typography = TvTypography) {
+    TvTheme {
         Surface(modifier = Modifier.fillMaxSize(), color = AppChrome.Canvas) {
             TvScreensaverHost(baseUrl = readyState?.baseUrl, accessToken = readyState?.accessToken) {
             when (val state = appState) {
