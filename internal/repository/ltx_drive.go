@@ -42,7 +42,9 @@ func (r *VideoRepository) LTXTarget(ctx context.Context) (models.CloudTarget, er
 
 // SaveLTXTarget 持久化已核实的保存目录，防止旧请求覆盖其他管理员的设置。
 func (r *VideoRepository) SaveLTXTarget(ctx context.Context, previous, target models.CloudTarget) error {
-	tag, err := r.pool.Exec(ctx, `UPDATE ltx_settings SET target=$1 WHERE singleton AND target=$2`, target, previous)
+	tag, err := r.pool.Exec(ctx, `UPDATE ltx_settings SET target=$1,quota_total=NULL,quota_remaining=NULL,quota_checked_at=NULL,
+ monthly_total=CASE WHEN coalesce(target->>'account',$3)=$3 THEN monthly_total ELSE 0 END
+ WHERE singleton AND target=$2`, target, previous, target.Account)
 	if err != nil {
 		return err
 	}
@@ -85,19 +87,38 @@ var (
 
 // ltxSubmissionAllowed 在外部检查结束后、提交权生效前最后复核，已发出的任务不受暂停影响。
 func ltxSubmissionAllowed(ctx context.Context, tx pgx.Tx, t models.CloudDownloadTask) error {
-	var enabled bool
-	err := tx.QueryRow(ctx, `SELECT e.origin='manual' OR e.origin='new' AND s.auto_new OR e.origin='history' AND s.auto_history
+	var enabled, manual bool
+	err := tx.QueryRow(ctx, `SELECT e.origin='manual' OR e.origin='new' AND s.auto_new OR e.origin='history' AND s.auto_history,e.origin='manual'
  FROM ltx_settings s JOIN ltx_entries e ON e.target=s.target JOIN ltx_resources r ON r.id=e.resource_id
  JOIN ltx_links l ON l.resource_id=r.id AND l.id=e.link_id
  WHERE e.task_id=$1 AND s.target=$2 AND r.active AND l.active AND l.error=''
  AND l.info_hash=$3 AND l.protocol=$4 AND l.raw_url=$5
- FOR SHARE OF s, r, l`, t.ID, t.Target, t.InfoHash, t.Protocol, t.SourceURL).Scan(&enabled)
+ FOR UPDATE OF s FOR SHARE OF r, l`, t.ID, t.Target, t.InfoHash, t.Protocol, t.SourceURL).Scan(&enabled, &manual)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrLTXSubmissionChanged
 	}
-	if err == nil && !enabled {
+	if err != nil || manual {
+		return err
+	}
+	if !enabled {
 		return ErrLTXSubmissionPaused
 	}
+	q, err := readLTXQuota(tx.QueryRow(ctx, ltxQuotaQuery))
+	if err != nil {
+		return err
+	}
+	if q.monthLeft == 0 {
+		return ErrLTXQuota
+	}
+	// 先取得提交权再访问 115。即使回执丢失也记一次，查原任务不重复记账。
+	tag, err := tx.Exec(ctx, `UPDATE ltx_attempts SET auto_submitted_at=now() WHERE task_id=$1 AND auto_submitted_at IS NULL`, t.ID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return errLTXChanged
+	}
+	_, err = tx.Exec(ctx, "UPDATE ltx_settings SET quota_remaining=quota_remaining-1")
 	return err
 }
 

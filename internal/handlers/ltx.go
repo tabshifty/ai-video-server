@@ -49,10 +49,12 @@ func (a *API) registerLTX(admin *gin.RouterGroup) {
 			response.Error(c, 500, "无法读取入库设置")
 			return
 		}
-		// 旧版管理页不提交等待上限，保留服务端已保存的值。
-		settings := models.LTXSettings{WaitMinutes: previous.Settings.WaitMinutes}
-		if c.ShouldBindJSON(&settings) != nil {
-			bad(c, "请核对调度设置，入盘等待上限须为 1 至 1440 的整数分钟")
+		// 旧版管理页未提交的等待上限与配额设置沿用已保存的值。
+		old := previous.Settings
+		settings := models.LTXSettings{WaitMinutes: old.WaitMinutes, DailyLimit: old.DailyLimit,
+			MonthlyTotal: old.MonthlyTotal, QuotaPercent: old.QuotaPercent, ReservePercent: old.ReservePercent}
+		if c.ShouldBindJSON(&settings) != nil || !settings.ValidQuota() {
+			bad(c, "请核对调度设置，等待上限须为 1 至 1440 的整数分钟，分配和预留比例之和不能超过 100%")
 			return
 		}
 		enabling := settings.AutoNew && !previous.Settings.AutoNew || settings.AutoHistory && !previous.Settings.AutoHistory

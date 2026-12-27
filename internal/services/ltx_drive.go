@@ -21,6 +21,7 @@ type LTXDriveResult struct {
 type ltxTaskStore interface {
 	MarkLTXScanning(context.Context, int64, uuid.UUID) error
 	UpdateLTXTask(context.Context, models.CloudDownloadTask, *models.CloudDownloadTask, []models.LTXDriveFile, uuid.UUID) error
+	RecordLTXQuota(context.Context, models.CloudTarget, cloud.Quota) error
 }
 type ltxPollDrive interface {
 	ltxScanDrive
@@ -125,11 +126,20 @@ func (s *CloudDownloadService) pollLTX(ctx context.Context, r ltxTaskStore, d lt
 	return scanLTXResult(ctx, r, d, t, next, code, lease)
 }
 
+// 读取失败即让旧余额失效，不能在下一轮继续按旧值创建任务。
+func checkLTXQuota(ctx context.Context, r ltxTaskStore, session cloudSession, target models.CloudTarget) (cloud.Quota, error) {
+	q, err := session.Quota(ctx)
+	if err != nil {
+		q = cloud.Quota{}
+	}
+	return q, errors.Join(err, r.RecordLTXQuota(ctx, target, q))
+}
+
 func submitLTX(ctx context.Context, r ltxTaskStore, d ltxPollDrive, session cloudSession, t models.CloudDownloadTask, minFree int64, lease uuid.UUID) (LTXDriveResult, error) {
 	if err := checkLTXTarget(ctx, d, t.Target); err != nil {
 		return ltxHold(t, err.Error()), nil
 	}
-	quota, err := session.Quota(ctx)
+	quota, err := checkLTXQuota(ctx, r, session, t.Target)
 	if err != nil || !quota.SurplusKnown {
 		return ltxHold(t, "无法核实 115 云下载剩余额度"), nil
 	}
@@ -149,7 +159,7 @@ func submitLTX(ctx context.Context, r ltxTaskStore, d ltxPollDrive, session clou
 	next := t
 	next.Status = models.CloudDownloadSubmitting
 	if err := r.UpdateLTXTask(ctx, t, &next, nil, lease); err != nil {
-		if errors.Is(err, repository.ErrLTXSubmissionPaused) {
+		if errors.Is(err, repository.ErrLTXSubmissionPaused) || errors.Is(err, repository.ErrLTXQuota) {
 			return ltxHold(t, err.Error()), nil
 		}
 		if errors.Is(err, repository.ErrLTXSubmissionChanged) {

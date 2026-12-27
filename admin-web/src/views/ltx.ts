@@ -18,7 +18,8 @@ export const states: Record<string, { label: string; tone: string }> = {
 export const scopes: Record<string, string> = {
   today: '今日新增', new: '全部新增', history: '全部历史', covered: '已覆盖的资源', tasks: '有云下载任务',
   new_pending: '新增待处理', background_wait: '后台等待',
-  history_pending: '历史待补录', history_today: '历史今日已启动', removed: '来源已移除'
+  history_pending: '历史待补录', daily_today: '今日自动启动', new_today: '新增今日已启动',
+  history_today: '历史今日已启动', removed: '来源已移除'
 }
 export const runLabels = { queued:'待同步', running:'同步中', success:'已同步', unchanged:'无变化', failed:'同步失败' }
 export const runTones = { queued:'info', running:'info', success:'success', unchanged:'neutral', failed:'danger' }
@@ -56,6 +57,13 @@ export function automationPayload(form: Automation): Automation {
   }
   if (![form.concurrency, form.interval_seconds, form.reserve_gb].every(Number.isInteger)) {
     throw new Error('请填写完整的并发数、提交间隔和预留空间')
+  }
+  if (![form.daily_limit, form.monthly_total].every(v => Number.isInteger(v) && v >= 0 && v <= 1000000)) {
+    throw new Error('每日上限和备用月总额须为 0 至 1000000 的整数')
+  }
+  if (![form.quota_percent, form.reserve_percent].every(Number.isInteger) ||
+      form.quota_percent < 1 || form.reserve_percent < 0 || form.quota_percent + form.reserve_percent > 100) {
+    throw new Error('LTX 分配比例至少为 1%，与预留比例之和不能超过 100%')
   }
   return { ...form }
 }

@@ -71,6 +71,7 @@ async function switchPage(page: number) {
 
     <el-alert v-if="latest?.error" :title="latest.error" type="error" :closable="false" show-icon />
     <el-alert v-if="overview?.problem" :title="overview.problem" type="warning" :closable="false" show-icon />
+    <el-alert v-if="overview?.quota_note" :title="overview.quota_note" type="warning" :closable="false" show-icon />
     <template v-if="stats && settings">
       <button type="button" class="mobile-summary" :aria-expanded="expanded" @click="expanded = !expanded">
         <span>目录 {{ stats.total }} 条 · 今日新增 {{ stats.today_new }}</span>
@@ -105,17 +106,30 @@ async function switchPage(page: number) {
         </button>
       </div>
       <div class="queues">
+        <div class="quota">
+          <b>今日共享名额</b>
+          <button type="button" :aria-pressed="scope === 'daily_today'" @click="emit('filter', { scope: 'daily_today' })">
+            已启动 {{ stats.daily_used }} 个
+          </button>
+          <template v-if="stats.quota_remaining >= 0 && stats.quota_total > 0">
+            <span>今日上限 {{ stats.daily_limit }}</span>
+            <b>剩余 {{ stats.daily_left }}</b>
+            <span>本月自动提交 {{ stats.monthly_used }} / {{ stats.monthly_limit }} 次</span>
+            <span>115 余额 {{ stats.quota_remaining }} / {{ stats.quota_total }} 次，预留 {{ stats.quota_reserved }} 次</span>
+          </template>
+          <span v-else>等待核实 115 月额度</span>
+        </div>
         <div>
           <b>新增优先</b>
           <span>{{ settings.auto_new ? '已开启' : '已暂停' }}</span>
           <button type="button" :aria-pressed="scope === 'today'" @click="emit('filter', { scope: 'today' })">今日新增 {{ stats.today_new }}</button>
+          <button type="button" :aria-pressed="scope === 'new_today'" @click="emit('filter', { scope: 'new_today' })">已启动 {{ stats.new_used }}</button>
           <button type="button" :aria-pressed="scope === 'new_pending'" @click="emit('filter', { scope: 'new_pending' })">待处理 {{ stats.new_pending }}</button>
         </div>
         <div>
           <b>历史补录</b>
-          <span>{{ settings.auto_history ? '已开启' : '已暂停' }}</span>
-          <button type="button" :aria-pressed="scope === 'history_today'" @click="emit('filter', { scope: 'history_today' })">今日已启动 {{ stats.history_used }} / 30</button>
-          <span>剩余 {{ stats.history_left }}</span>
+          <span>{{ !settings.auto_history ? '已暂停' : overview?.waiting_for_sync ? '等待同步与查重' : '已开启' }}</span>
+          <button type="button" :aria-pressed="scope === 'history_today'" @click="emit('filter', { scope: 'history_today' })">已启动 {{ stats.history_used }}</button>
           <button type="button" :aria-pressed="scope === 'history_pending'" @click="emit('filter', { scope: 'history_pending' })">待补录 {{ stats.history_pending }}</button>
         </div>
         <div>
@@ -175,6 +189,7 @@ button:not(.el-button):hover, button[aria-pressed="true"] { color:var(--el-color
 .warning { color:var(--warning-600); }
 .danger { color:var(--danger-600); }
 .queues { margin-top:var(--space-3); }
+.quota { flex-basis:100%; padding-bottom:var(--space-2); border-bottom:1px solid var(--line-soft); }
 .log { display:grid; gap:6px; border-bottom:1px solid var(--line-soft); padding:14px 0; overflow-wrap:anywhere; }
 .el-alert { margin-bottom:var(--space-3); }
 .mobile-summary { display:none; }

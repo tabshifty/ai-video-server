@@ -170,6 +170,10 @@ type ltxTaskMemory struct {
 
 func (r *ltxTaskMemory) MarkLTXScanning(context.Context, int64, uuid.UUID) error { return nil }
 
+func (r *ltxTaskMemory) RecordLTXQuota(context.Context, models.CloudTarget, cloud.Quota) error {
+	return nil
+}
+
 func (r *ltxTaskMemory) UpdateLTXTask(ctx context.Context, prev models.CloudDownloadTask, next *models.CloudDownloadTask, files []models.LTXDriveFile, lease uuid.UUID) error {
 	if prev.Status != r.task.Status {
 		return errors.New("过期任务")

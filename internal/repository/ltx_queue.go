@@ -146,6 +146,10 @@ func (r *VideoRepository) ClaimLTX(ctx context.Context, norm func(string) string
  AND (e.lease IS NULL OR e.lease_end<now()) ORDER BY e.due LIMIT 1 FOR UPDATE OF e SKIP LOCKED`))
 		// 到期的慢任务给可提交的新任务让位。没有空位、暂停或限速时仍按原顺序查询回执。
 		if canSubmit && target.ID != "" && (errors.Is(err, pgx.ErrNoRows) || err == nil && e.BackgroundWait) {
+			q, quotaErr := readLTXQuota(tx.QueryRow(ctx, ltxQuotaQuery))
+			if quotaErr != nil {
+				return quotaErr
+			}
 			candidate, claimErr := loadLTX(tx.QueryRow(ctx, ltxItemSelect+`
  WHERE (SELECT count(*) FROM ltx_entries busy LEFT JOIN cloud_download_tasks t ON t.id=busy.task_id
         WHERE busy.state='downloading' AND NOT `+ltxBackgroundWait+`)<(SELECT concurrency FROM ltx_settings)
@@ -154,10 +158,11 @@ func (r *VideoRepository) ClaimLTX(ctx context.Context, norm func(string) string
    OR (e.state='available' AND (($1 AND NOT r.historical) OR ($2 AND r.historical)))
    OR (e.state='failed' AND e.retry_new_links AND r.links_updated_at>e.checked_links AND
        ((e.origin='new' AND $1) OR (e.origin='history' AND $2)))
- ) AND ((e.origin='manual' AND e.state IN ('queued','blocked')) OR NOT r.historical OR e.charged_date IS NOT NULL OR
-  (SELECT count(distinct charged_code) FROM ltx_entries WHERE charged_date=`+ltxToday+`)<30)
- ORDER BY (e.origin='manual' AND e.state IN ('queued','blocked')) DESC,r.historical,coalesce(r.added_at,r.date) DESC NULLS LAST,r.code
- LIMIT 1 FOR UPDATE OF e SKIP LOCKED`, allowNew, allowHistory))
+ ) AND ((e.origin='manual' AND e.state IN ('queued','blocked')) OR ($3 AND (e.charged_date IS NOT NULL OR $4)))
+ ORDER BY (e.origin='manual' AND e.state IN ('queued','blocked')) DESC,r.historical,
+ CASE WHEN NOT r.historical THEN (r.first_seen_at AT TIME ZONE 'Asia/Shanghai')::date END,
+ coalesce(r.added_at,r.date) DESC NULLS LAST,r.code
+ LIMIT 1 FOR UPDATE OF e SKIP LOCKED`, allowNew, allowHistory && !q.waitForSync, q.monthLeft > 0, q.dailyLeft > 0))
 			if !errors.Is(claimErr, pgx.ErrNoRows) {
 				e, err = candidate, claimErr
 			}
@@ -211,7 +216,7 @@ func (r *VideoRepository) ClaimLTX(ctx context.Context, norm func(string) string
 					return e.setDecision(ctx, tx)
 				}
 			}
-			if e.Origin == "history" && e.Charge == nil {
+			if e.Origin != "manual" && e.Charge == nil {
 				var charged bool
 				if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM ltx_entries WHERE charged_code=$1 AND charged_date=`+ltxToday+")", e.Key).Scan(&charged); err != nil {
 					return err
@@ -256,8 +261,8 @@ func (r *VideoRepository) ClaimLTX(ctx context.Context, norm func(string) string
 		}
 		lease := uuid.New()
 		_, err = tx.Exec(ctx, `UPDATE ltx_entries SET state='downloading',task_id=$2,link_id=$3,owner_id=$4,target=$5,origin=$6,
-   charged_code=CASE WHEN $6='history' THEN coalesce(charged_code,normalized) ELSE charged_code END,
-   charged_date=CASE WHEN $6='history' THEN coalesce(charged_date,`+ltxToday+`) ELSE charged_date END,
+   charged_code=CASE WHEN $6 IN ('history','new') THEN coalesce(charged_code,normalized) ELSE charged_code END,
+   charged_date=CASE WHEN $6 IN ('history','new') THEN coalesce(charged_date,`+ltxToday+`) ELSE charged_date END,
    lease=$7,lease_end=now()+interval '6 minutes',checked_links=$8, retry_new_links=false, updated_at=now(),reason='',revision=revision+1
    WHERE resource_id=$1`, e.ID, e.TaskID, e.LinkID, e.Owner, e.Target, e.Origin, lease, e.Checked)
 		if err != nil {

@@ -4,21 +4,33 @@ import "github.com/google/uuid"
 
 // LTXSettings 仅控制入库调度，不影响来源同步和其他业务。
 type LTXSettings struct {
-	AutoNew       bool `json:"auto_new"`
-	AutoHistory   bool `json:"auto_history"`
-	AutoTranslate bool `json:"auto_translate"`
-	Concurrency   int  `json:"concurrency"`
-	Interval      int  `json:"interval_seconds"`
-	WaitMinutes   int  `json:"wait_minutes" binding:"min=1,max=1440"`
-	ReserveGB     int  `json:"reserve_gb"`
+	AutoNew        bool `json:"auto_new"`
+	AutoHistory    bool `json:"auto_history"`
+	AutoTranslate  bool `json:"auto_translate"`
+	Concurrency    int  `json:"concurrency"`
+	Interval       int  `json:"interval_seconds"`
+	WaitMinutes    int  `json:"wait_minutes" binding:"min=1,max=1440"`
+	ReserveGB      int  `json:"reserve_gb"`
+	DailyLimit     int  `json:"daily_limit" binding:"min=0,max=1000000"`
+	MonthlyTotal   int  `json:"monthly_total" binding:"min=0,max=1000000"`
+	QuotaPercent   int  `json:"quota_percent" binding:"min=1,max=100"`
+	ReservePercent int  `json:"reserve_percent" binding:"min=0,max=99"`
+}
+
+// ValidQuota 校验共享额度配置，日上限和备用月总额均允许留为零。
+func (s LTXSettings) ValidQuota() bool {
+	return s.DailyLimit >= 0 && s.DailyLimit <= 1000000 && s.MonthlyTotal >= 0 && s.MonthlyTotal <= 1000000 &&
+		s.QuotaPercent >= 1 && s.QuotaPercent <= 100 && s.ReservePercent >= 0 && s.ReservePercent <= 100-s.QuotaPercent
 }
 
 // LTXOverview 是管理员可见的队列及覆盖情况。
 type LTXOverview struct {
-	Settings LTXSettings      `json:"settings"`
-	Stats    map[string]int64 `json:"stats"`
-	Checking bool             `json:"checking"`
-	Problem  string           `json:"problem"`
+	Settings       LTXSettings      `json:"settings"`
+	Stats          map[string]int64 `json:"stats"`
+	Checking       bool             `json:"checking"`
+	Problem        string           `json:"problem"`
+	QuotaNote      string           `json:"quota_note,omitempty"`
+	WaitingForSync bool             `json:"waiting_for_sync"`
 }
 
 // LTXMatch 保留同号候选的依据，未绑定的资料和文件名只能作为提示。

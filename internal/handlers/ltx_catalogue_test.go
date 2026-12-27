@@ -105,6 +105,16 @@ func TestLTXCatalogueHTTP(t *testing.T) {
 	if !strings.Contains(call("admin", "GET", "overview", "", 0), `"wait_minutes":15`) {
 		t.Fatal("入盘等待上限默认应为 15 分钟")
 	}
+	overview := call("admin", "GET", "overview", "", 0)
+	for _, field := range []string{`"quota_percent":60`, `"reserve_percent":30`, `"daily_limit":0`, `"monthly_total":0`} {
+		if !strings.Contains(overview, field) {
+			t.Fatal("默认配额有误", overview)
+		}
+	}
+	for _, extra := range []string{`"quota_percent":71`, `"quota_percent":0`, `"reserve_percent":-1`, `"monthly_total":1000001`, `"daily_limit":-1`, `"daily_limit":1.2`} {
+		call("admin", "POST", "settings", `{"concurrency":2,"interval_seconds":30,`+extra+`}`, 1)
+	}
+	call("admin", "POST", "settings", `{"concurrency":2,"interval_seconds":30,"daily_limit":12,"monthly_total":800,"quota_percent":50,"reserve_percent":40}`, 0)
 	for _, minutes := range []string{"1", "1440", "4"} {
 		call("admin", "POST", "settings", `{"concurrency":2,"interval_seconds":30,"wait_minutes":`+minutes+`}`, 0)
 	}
@@ -117,7 +127,10 @@ func TestLTXCatalogueHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	call("admin", "POST", "settings", `{"auto_new":true,"auto_history":false,"auto_translate":false,"concurrency":2,"interval_seconds":30}`, 0)
-	if !strings.Contains(call("admin", "GET", "overview", "", 0), `"wait_minutes":4`) {
-		t.Fatal("无效输入或旧版请求更改了等待上限")
+	overview = call("admin", "GET", "overview", "", 0)
+	for _, field := range []string{`"wait_minutes":4`, `"daily_limit":12`, `"monthly_total":800`, `"quota_percent":50`, `"reserve_percent":40`} {
+		if !strings.Contains(overview, field) {
+			t.Fatal("旧版保存丢失等待上限或配额设置", overview)
+		}
 	}
 }

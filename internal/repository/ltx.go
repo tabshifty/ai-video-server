@@ -16,8 +16,10 @@ func (r *VideoRepository) LTXOverview(ctx context.Context) (models.LTXOverview, 
 	var o models.LTXOverview
 	s := &o.Settings
 	err := r.pool.QueryRow(ctx, `SELECT auto_new,auto_history,auto_translate,concurrency,interval_seconds,wait_minutes,reserve_gb,
+ daily_limit,monthly_total,quota_percent,reserve_percent,
  recheck OR EXISTS(SELECT FROM ltx_resources r LEFT JOIN ltx_entries e ON e.resource_id=r.id WHERE r.active AND e.resource_id IS NULL),problem FROM ltx_settings`).Scan(
-		&s.AutoNew, &s.AutoHistory, &s.AutoTranslate, &s.Concurrency, &s.Interval, &s.WaitMinutes, &s.ReserveGB, &o.Checking, &o.Problem)
+		&s.AutoNew, &s.AutoHistory, &s.AutoTranslate, &s.Concurrency, &s.Interval, &s.WaitMinutes, &s.ReserveGB,
+		&s.DailyLimit, &s.MonthlyTotal, &s.QuotaPercent, &s.ReservePercent, &o.Checking, &o.Problem)
 	if err != nil {
 		return o, err
 	}
@@ -27,7 +29,7 @@ func (r *VideoRepository) LTXOverview(ctx context.Context) (models.LTXOverview, 
  ), sizes AS (
  SELECT i.code, max(l.size_bytes) AS bytes FROM items i LEFT JOIN ltx_links l ON l.resource_id=i.id AND l.active AND l.error=''
  WHERE i.state='available' GROUP BY i.code
- ), charges AS (SELECT count(distinct charged_code) AS used FROM ltx_entries WHERE charged_date=`+ltxToday+`)
+ )
  SELECT jsonb_build_object(
  'total',count(*),'distinct_codes',count(distinct code),'task_count',count(distinct task_id),
  'covered_codes',count(distinct code) FILTER(WHERE state IN ('linked','matched')),
@@ -39,23 +41,31 @@ func (r *VideoRepository) LTXOverview(ctx context.Context) (models.LTXOverview, 
  'background_wait',(SELECT count(*) FROM items i JOIN cloud_download_tasks t ON t.id=i.task_id
    WHERE i.state='downloading' AND `+ltxBackgroundWait+`),
  'blocked',count(*) FILTER(WHERE state='blocked'),
- 'history_used',(SELECT used FROM charges),'history_left',greatest(0,30-(SELECT used FROM charges)),
  'new_pending',count(distinct code) FILTER(WHERE (NOT historical AND state='available') OR (origin='new' AND state IN ('queued','blocked'))),
  'history_pending',count(distinct code) FILTER(WHERE (historical AND state='available') OR (origin='history' AND state IN ('queued','blocked'))),
  'estimated_bytes',(SELECT coalesce(sum(bytes),0) FROM sizes),'unknown_sizes',(SELECT count(*) FROM sizes WHERE bytes IS NULL)
  ) FROM items`).Scan(&o.Stats)
+	if err != nil {
+		return o, err
+	}
+	q, err := readLTXQuota(r.pool.QueryRow(ctx, ltxQuotaQuery))
+	if err == nil {
+		q.overview(&o)
+	}
 	return o, err
 }
 
 // SaveLTXSettings 保持目标目录与来源网络配置不变。
 func (r *VideoRepository) SaveLTXSettings(ctx context.Context, s models.LTXSettings, owner uuid.UUID) error {
-	if s.Concurrency < 1 || s.Concurrency > 8 || s.Interval < 1 || s.Interval > 3600 ||
+	if !s.ValidQuota() || s.Concurrency < 1 || s.Concurrency > 8 || s.Interval < 1 || s.Interval > 3600 ||
 		s.WaitMinutes < 1 || s.WaitMinutes > 1440 || s.ReserveGB < 0 || s.ReserveGB > 1000000 {
-		return errors.New("请核对并发、提交间隔、入盘等待上限及空间保护值")
+		return errors.New("请核对配额、并发、提交间隔、入盘等待上限及空间保护值")
 	}
 	tag, err := r.pool.Exec(ctx, `UPDATE ltx_settings SET auto_new=$1,auto_history=$2,auto_translate=$3,concurrency=$4,
- interval_seconds=$5,wait_minutes=$6,reserve_gb=$7,owner_id=$8 WHERE NOT ($1 OR $2) OR coalesce(target->>'id','')<>''`,
-		s.AutoNew, s.AutoHistory, s.AutoTranslate, s.Concurrency, s.Interval, s.WaitMinutes, s.ReserveGB, owner)
+ interval_seconds=$5,wait_minutes=$6,reserve_gb=$7,owner_id=$8,daily_limit=$9,monthly_total=$10,
+ quota_percent=$11,reserve_percent=$12 WHERE NOT ($1 OR $2) OR coalesce(target->>'id','')<>''`,
+		s.AutoNew, s.AutoHistory, s.AutoTranslate, s.Concurrency, s.Interval, s.WaitMinutes, s.ReserveGB, owner,
+		s.DailyLimit, s.MonthlyTotal, s.QuotaPercent, s.ReservePercent)
 	if err == nil && tag.RowsAffected() != 1 {
 		return errors.New("请先设置并确认 115 专用目录")
 	}

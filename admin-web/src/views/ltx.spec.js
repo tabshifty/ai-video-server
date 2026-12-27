@@ -13,13 +13,27 @@ describe('LTX 设置', () => {
   })
 
   it('入盘等待上限按整分钟保存，保留原有开关和按秒设置的提交间隔', () => {
-    const form = { auto_history: true, auto_new: false, auto_translate: true, concurrency: 2, interval_seconds: 30, reserve_gb: 0 }
+    const form = { auto_history: true, auto_new: false, auto_translate: true, concurrency: 2, interval_seconds: 30, reserve_gb: 0,
+      daily_limit: 0, monthly_total: 0, quota_percent: 60, reserve_percent: 30 }
     for (const wait_minutes of [1, 8, 1440]) {
       ltx.saveAutomation(automationPayload({ ...form, wait_minutes }))
       expect(request.post).toHaveBeenLastCalledWith('/admin/ltx/settings', { ...form, wait_minutes })
     }
     for (const wait_minutes of [null, undefined, 0, -1, 1.5, 1441]) {
       expect(() => automationPayload({ ...form, wait_minutes })).toThrow(/入盘等待上限/)
+    }
+  })
+
+  it('新增和历史共用日上限，自动分摊与手动收紧均保留月预算及预留比例', () => {
+    const form = { auto_history: true, auto_new: true, auto_translate: true, concurrency: 2, interval_seconds: 30, reserve_gb: 0,
+      wait_minutes: 15, daily_limit: 0, monthly_total: 0, quota_percent: 60, reserve_percent: 30 }
+    for (const extra of [{}, { daily_limit: 8, monthly_total: 1000 }, { quota_percent: 100, reserve_percent: 0 }]) {
+      ltx.saveAutomation(automationPayload({ ...form, ...extra }))
+      expect(request.post).toHaveBeenLastCalledWith('/admin/ltx/settings', { ...form, ...extra })
+    }
+    for (const extra of [{ daily_limit: -1 }, { daily_limit: null }, { monthly_total: 1.5 }, { monthly_total: 1000001 },
+      { quota_percent: 0 }, { quota_percent: 71 }, { reserve_percent: 40.1 }, { reserve_percent: -1 }]) {
+      expect(() => automationPayload({ ...form, ...extra })).toThrow()
     }
   })
 

@@ -17,8 +17,12 @@ export type Target = { account: string; id: string; path: string; missing?: bool
 export type Automation = {
   auto_new: boolean; auto_history: boolean; auto_translate: boolean
   concurrency: number; interval_seconds: number; wait_minutes: number; reserve_gb: number
+  daily_limit: number; monthly_total: number; quota_percent: number; reserve_percent: number
 }
-export type Overview = { settings: Automation; stats: Record<string, number>; checking: boolean; problem?: string }
+export type Overview = {
+  settings: Automation; stats: Record<string, number>; checking: boolean; problem?: string
+  quota_note?: string; waiting_for_sync: boolean
+}
 export type SyncRun = {
   id: number; status: 'queued'|'running'|'success'|'unchanged'|'failed'; trigger: 'manual'|'daily'
   version: string; baseline: boolean; total: number; added: number; updated: number; removed: number

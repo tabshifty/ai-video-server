@@ -275,12 +275,15 @@ func TestLTXDailyWorkflow(t *testing.T) {
 	target, err := resolveLTXTarget(ctx, d, "56", true)
 	check(err)
 	check(r.SaveLTXTarget(ctx, models.CloudTarget{}, target))
-	settings := models.LTXSettings{AutoNew: true, AutoHistory: true, AutoTranslate: true, Concurrency: 2, Interval: 30, WaitMinutes: 15}
+	settings := models.LTXSettings{AutoNew: true, AutoHistory: true, AutoTranslate: true, Concurrency: 2, Interval: 30, WaitMinutes: 15,
+		DailyLimit: 30, QuotaPercent: 60, ReservePercent: 30}
 	check(r.SaveLTXSettings(ctx, settings, owner))
-	session := &fakeCloudSession{quota: cloud.Quota{SurplusKnown: true, Surplus: 100}, submitResult: cloud.SubmitResult{State: true}}
+	exec("UPDATE ltx_sync_settings SET enabled=false")
+	session := &fakeCloudSession{quota: cloud.Quota{Total: 2000, SurplusKnown: true, Surplus: 2000}, submitResult: cloud.SubmitResult{State: true}}
 	svc := &CloudDownloadService{ensureSession: func(context.Context) (cloudSession, cloud.State, error) {
 		return session, cloud.State{LoggedIn: true, UserID: "56"}, nil
 	}}
+	check(svc.refreshLTXQuota(ctx, r))
 	poll := func(w *repository.LTXWork, want string) {
 		t.Helper()
 		res, err := svc.pollLTX(ctx, r, d, w.Task, w.Code, 0, w.Lease)
@@ -324,7 +327,7 @@ func TestLTXDailyWorkflow(t *testing.T) {
 	}
 	claim(false)
 	stats(map[string]int64{"history_used": 30, "history_left": 0, "history_pending": 2, "failed": 1, "task_count": 30})
-	exec("UPDATE ltx_entries SET charged_date=charged_date-1 WHERE charged_date IS NOT NULL")
+	exec("UPDATE ltx_entries SET charged_date=charged_date-1 WHERE charged_date IS NOT NULL; UPDATE ltx_attempts SET auto_submitted_at=auto_submitted_at-interval '1 day'")
 	updated := strings.Replace(history.String(), "中文", "新标题", 1)
 	for i, added := range []string{time.Now().Format(time.DateOnly), "2020-01-01", ""} {
 		updated += ltxFixtureRow(fmt.Sprintf("DEF-%d", 201+i), 201+i, added)
@@ -338,7 +341,9 @@ func TestLTXDailyWorkflow(t *testing.T) {
 	claim(false)
 	stats(map[string]int64{"blocked": 1, "history_used": 0})
 	exec("UPDATE ltx_resources SET first_seen_at=first_seen_at-interval '1 day' WHERE NOT historical; UPDATE ltx_entries SET updated_at=updated_at-interval '1 day' WHERE state='blocked'")
-	session.quota.Surplus = 42
+	session.quota.Surplus = 1900
+	exec("UPDATE ltx_settings SET quota_checked_at=now()-interval '15 minutes'")
+	check(svc.refreshLTXQuota(ctx, r))
 	syncLTXFixture(t, r, updated)
 	stats(map[string]int64{"today_new": 0, "new_pending": 3, "blocked": 1})
 	advance()
@@ -359,7 +364,7 @@ func TestLTXDailyWorkflow(t *testing.T) {
 		finish(item, false)
 	}
 	claim(false)
-	stats(map[string]int64{"history_used": 2, "history_pending": 0, "new_pending": 0, "task_count": 35})
+	stats(map[string]int64{"history_used": 2, "history_pending": 0, "new_pending": 0, "task_count": 35, "daily_used": 5, "daily_left": 25})
 	if session.submitted != 35 || session.deleteCalls != 0 || session.triggered != 0 {
 		t.Fatal(session)
 	}
@@ -477,7 +482,8 @@ func TestLTXLinkRecoveryAndConcurrency(t *testing.T) {
 	check := func(err error) { t.Helper(); run.check(t, err) }
 	exec := func(sql string) { t.Helper(); _, err := run.db.Exec(ctx, sql); check(err) }
 	// 从有历史基线但还未发起下载的状态开始。
-	exec("UPDATE ltx_entries SET state='available',origin=''; UPDATE ltx_settings SET auto_history=true,owner_id=(SELECT id FROM users LIMIT 1)")
+	exec("UPDATE ltx_entries SET state='available',origin=''; UPDATE ltx_settings SET auto_history=true,owner_id=(SELECT id FROM users LIMIT 1),monthly_total=200")
+	check(run.svc.refreshLTXQuota(ctx, r))
 	syncLTXFixture(t, r, sampleHeader+"ABC-001,原题,中文,甲乙,2025-01-01,片商,,,4.1,2,失效链接,,,导演\n")
 	w, err := r.ClaimLTX(ctx, RecognizeAVCode)
 	check(err)
@@ -536,8 +542,17 @@ func TestLTXLargeIncrement(t *testing.T) {
 		body += ltxFixtureRow(fmt.Sprintf("ABC-%d", i), i, "")
 	}
 	syncLTXFixture(t, r, body)
-	exec(`UPDATE ltx_settings SET auto_new=true,owner_id=gen_random_uuid(),target='{"account":"56","id":"13","path":"云盘链接/daily-ltx"}'`)
+	exec(`UPDATE ltx_settings SET auto_new=true,owner_id=gen_random_uuid(),target='{"account":"56","id":"13","path":"云盘链接/daily-ltx"}',
+ daily_limit=30,quota_total=2000,quota_remaining=2000,quota_checked_at=now()`)
 	for i := 0; i < 112; i++ {
+		if i > 0 && i%30 == 0 {
+			w, err := r.ClaimLTX(ctx, RecognizeAVCode)
+			if err != nil || w != nil {
+				t.Fatal("超出当日共享名额", i, w, err)
+			}
+			// 挪动记账日期模拟跨日，上游清单不变也应继续消化新增。
+			exec("UPDATE ltx_entries SET charged_date=charged_date-1 WHERE charged_date IS NOT NULL")
+		}
 		if i == 58 {
 			syncLTXFixture(t, r, body)
 			r = repository.NewVideoRepository(db)
@@ -557,7 +572,8 @@ func TestLTXLargeIncrement(t *testing.T) {
 		exec("UPDATE ltx_settings SET next_submit=now()")
 	}
 	o, err := r.LTXOverview(ctx)
-	if err != nil || o.Stats["task_count"] != 112 || o.Stats["new_pending"] != 0 || o.Stats["history_used"] != 0 || o.Stats["history_pending"] != 1 {
+	if err != nil || o.Stats["task_count"] != 112 || o.Stats["new_pending"] != 0 || o.Stats["history_used"] != 0 || o.Stats["history_pending"] != 1 ||
+		o.Stats["daily_used"] != 22 || o.Stats["daily_left"] != 8 {
 		t.Fatal(o, err)
 	}
 }
@@ -624,5 +640,98 @@ func TestLTXChooseVersion(t *testing.T) {
 	run.check(t, r.LTXAction(ctx, 1, run.owner, models.LTXAction{Action: "ingest", Revision: e.Revision, LinkID: id}, RecognizeAVCode))
 	if w = run.claim(t); w.Task.DeclaredName != "ABC-001-4K.mp4" {
 		t.Fatal("未采用管理员选择")
+	}
+}
+
+func TestLTXQuotaRefreshAndRetry(t *testing.T) {
+	ctx := context.Background()
+	db := avTestDB(t)
+	r := repository.NewVideoRepository(db)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec := func(sql string) { t.Helper(); _, err := db.Exec(ctx, sql); check(err) }
+	d := &ltxDriveFake{entries: map[string]cloud.DriveFile{}}
+	target, err := resolveLTXTarget(ctx, d, "56", true)
+	check(err)
+	check(r.SaveLTXTarget(ctx, models.CloudTarget{}, target))
+	session := &fakeCloudSession{quota: cloud.Quota{Total: 5000, SurplusKnown: true, Surplus: 3000}, submitResult: cloud.SubmitResult{State: true}}
+	account := "56"
+	calls := 0
+	svc := &CloudDownloadService{ensureSession: func(context.Context) (cloudSession, cloud.State, error) {
+		calls++
+		return session, cloud.State{LoggedIn: true, UserID: account}, nil
+	}}
+	check(svc.refreshLTXQuota(ctx, r))
+	if calls != 0 {
+		t.Fatal("两个自动开关都关闭时不查询 115")
+	}
+	exec(`UPDATE ltx_settings SET auto_new=true,daily_limit=1,owner_id=gen_random_uuid();
+ INSERT INTO ltx_resources(code,historical) VALUES('ABC-111',false);
+ INSERT INTO ltx_links(resource_id,protocol,info_hash,raw_url,file_name)
+ SELECT 1,'ed2k',md5(i::text),'ed2k://|file|ABC-111.mp4|'||(i*1000000000)||'|'||md5(i::text)||'|/','ABC-111.mp4' FROM generate_series(1,2)i`)
+	check(r.CheckLTXLibrary(ctx, RecognizeAVCode))
+	check(svc.refreshLTXQuota(ctx, r))
+	check(svc.refreshLTXQuota(ctx, r))
+	if calls != 1 {
+		t.Fatal("余额未过期时不应重复查询")
+	}
+	exec("UPDATE ltx_settings SET quota_checked_at=now()-interval '6 minutes'")
+	session.quotaErr = context.DeadlineExceeded
+	if svc.refreshLTXQuota(ctx, r) == nil {
+		t.Fatal("查询失败应报告错误")
+	}
+	claim := func(want bool) *repository.LTXWork {
+		t.Helper()
+		exec("UPDATE ltx_settings SET next_submit=now(); UPDATE ltx_entries SET due=now()")
+		w, err := r.ClaimLTX(ctx, RecognizeAVCode)
+		check(err)
+		if (w != nil) != want {
+			t.Fatal("认领结果不符", want, w)
+		}
+		return w
+	}
+	claim(false)
+	session.quotaErr = nil
+	account = "78"
+	check(svc.refreshLTXQuota(ctx, r))
+	claim(false)
+	account = "56"
+	check(svc.refreshLTXQuota(ctx, r))
+	w := claim(true)
+	poll := func(w *repository.LTXWork, state string) {
+		t.Helper()
+		res, err := svc.pollLTX(ctx, r, d, w.Task, w.Code, 0, w.Lease)
+		check(err)
+		if res.State != state {
+			t.Fatal(state, res)
+		}
+		check(r.FinishLTX(ctx, w, res.State, res.Message))
+	}
+	session.quota.Surplus = 1500
+	poll(w, "waiting")
+	if session.submitted != 0 {
+		t.Fatal("不能越过预留线")
+	}
+	claim(false)
+	session.quota.Surplus = 2800
+	exec("UPDATE ltx_settings SET quota_checked_at=now()-interval '6 minutes'")
+	check(svc.refreshLTXQuota(ctx, r))
+	poll(claim(true), "downloading")
+	session.findTask = &cloud.Task{InfoHash: w.Task.InfoHash, WPPathID: target.ID, Status: "failed"}
+	poll(claim(true), "failed")
+	session.findTask = nil
+	retry := claim(true)
+	if retry.Task.ID == w.Task.ID {
+		t.Fatal("应使用备用来源")
+	}
+	poll(retry, "downloading")
+	o, err := r.LTXOverview(ctx)
+	check(err)
+	if session.submitted != 2 || o.Stats["daily_used"] != 1 || o.Stats["monthly_used"] != 2 || o.Stats["daily_left"] != 0 {
+		t.Fatal("备用来源应消耗第二次提交，但仍共用一个番号名额", o)
 	}
 }

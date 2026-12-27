@@ -184,17 +184,39 @@ onMounted(load)
 
     <el-form v-else-if="tab === 'automation' && settings" :disabled="!!busy" label-position="top">
       <div class="switch-row">
-        <span>每日新增<small>全部新增优先排队，配额不足时顺延。</small></span>
+        <span>每日新增<small>优先处理积压和本次新增，超过今日名额的次日继续。</small></span>
         <el-switch v-model="settings.auto_new" aria-label="每日新增自动入库" />
       </div>
       <div class="switch-row">
-        <span>历史补录<small>每天最多启动 30 个不同的未关联番号。</small></span>
+        <span>历史补录<small>与新增共用每日名额。两项都开启时，等待当日清单同步和查重后使用剩余名额。</small></span>
         <el-switch v-model="settings.auto_history" aria-label="历史自动补录" />
       </div>
       <div class="switch-row">
         <span>自动翻译<small>仅翻译 JAVStash 标题和简介，保留手动与锁定字段。</small></span>
         <el-switch v-model="settings.auto_translate" aria-label="自动翻译" />
       </div>
+      <h3>115 云下载额度</h3>
+      <div class="pair">
+        <el-form-item label="LTX 月总额占比（%）">
+          <el-input-number v-model="settings.quota_percent" :min="1" :max="100" :precision="0" />
+        </el-form-item>
+        <el-form-item label="为其他用途预留（%）">
+          <el-input-number v-model="settings.reserve_percent" :min="0" :max="99" :precision="0" />
+        </el-form-item>
+      </div>
+      <small class="quota-help">两个比例都按 115 月总额计算，合计不能超过 100%。取 LTX 剩余预算和扣除预留后的账户余额中较小的一项，按本月剩余天数（含今天）分摊。达到预留线即暂停自动提交。</small>
+      <div class="pair">
+        <el-form-item label="每日共享上限（个番号）">
+          <el-input-number v-model="settings.daily_limit" :min="0" :max="1000000" :precision="0" />
+          <small>0 为自动分摊。正数可进一步限制每天启动的数量。</small>
+        </el-form-item>
+        <el-form-item label="备用月总额（次）">
+          <el-input-number v-model="settings.monthly_total" :min="0" :max="1000000" :precision="0" />
+          <small>仅当 115 只返回余额时使用。0 表示等待自动读取。</small>
+        </el-form-item>
+      </div>
+      <small>同一番号换源不重复占每日名额，每次自动提交都会计入月预算。手动入库仍会消耗 115 额度。</small>
+      <h3>提交与等待</h3>
       <div class="pair">
         <el-form-item label="最大并发数">
           <el-input-number v-model="settings.concurrency" :min="1" :max="8" :precision="0" />
@@ -225,5 +247,5 @@ small { display:block; width:100%; color:var(--text-muted); font-size:var(--text
 .actions .el-button { margin:0; }
 .target { overflow-wrap:anywhere; }
 .summary { margin:20px 0; padding:16px; background:var(--bg-surface-muted); border-radius:var(--radius-sm); display:grid; gap:6px; }
-.el-alert { margin-bottom:14px; }
+.quota-help, .el-alert { margin-bottom:14px; }
 </style>

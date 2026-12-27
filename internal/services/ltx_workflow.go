@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -29,6 +30,7 @@ func RunLTXMatching(ctx context.Context, r *repository.VideoRepository, logger *
 
 // RunLTXDownloads 由任务进程对云端状态短轮询。数据库限制发起间隔和全局在途量。
 func (s *CloudDownloadService) RunLTXDownloads(ctx context.Context, r *repository.VideoRepository, d *cloud.Drive, logger *slog.Logger) {
+	go s.runLTXQuota(ctx, r, logger)
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	slots := make(chan struct{}, 8)
@@ -60,6 +62,42 @@ func (s *CloudDownloadService) RunLTXDownloads(ctx context.Context, r *repositor
 			}
 		}()
 	}
+}
+
+// 额度不足时没有下载可以触发查询。独立刷新以发现跨日、充值和其他入口的消耗，避免阻塞原任务核对。
+func (s *CloudDownloadService) runLTXQuota(ctx context.Context, r *repository.VideoRepository, logger *slog.Logger) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		job, cancel := context.WithTimeout(ctx, 25*time.Second)
+		err := s.refreshLTXQuota(job, r)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			logger.Warn("暂时无法核实 LTX 的 115 云下载额度")
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *CloudDownloadService) refreshLTXQuota(ctx context.Context, r *repository.VideoRepository) error {
+	target, err := r.LTXQuotaTarget(ctx)
+	if err != nil || target.Account == "" || s.ensureSession == nil {
+		return err
+	}
+	session, state, err := s.ensureSession(ctx)
+	if err != nil {
+		return errors.Join(err, r.RecordLTXQuota(ctx, target, cloud.Quota{}))
+	}
+	defer session.Close()
+	if !state.LoggedIn || state.UserID != target.Account {
+		return r.RecordLTXQuota(ctx, target, cloud.Quota{})
+	}
+	_, err = checkLTXQuota(ctx, r, session, target)
+	return err
 }
 
 func (s *CloudDownloadService) handleLTXWork(ctx context.Context, r *repository.VideoRepository, d *cloud.Drive, w *repository.LTXWork) error {

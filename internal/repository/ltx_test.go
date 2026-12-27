@@ -66,7 +66,9 @@ func TestLTXBackfill(t *testing.T) {
 	pool := cloudVideoTestPool(t)
 	ctx := context.Background()
 	r := NewVideoRepository(pool)
-	_, err := pool.Exec(ctx, `UPDATE ltx_settings SET auto_history=true,auto_new=true,concurrency=8,owner_id=gen_random_uuid(), target='{"id":"13","account":"9","path":"云盘链接/daily-ltx"}';
+	_, err := pool.Exec(ctx, `UPDATE ltx_sync_settings SET enabled=false;
+ UPDATE ltx_settings SET daily_limit=30,quota_total=2000,quota_remaining=2000,quota_checked_at=now(),
+ auto_history=true,auto_new=true,concurrency=8,owner_id=gen_random_uuid(), target='{"id":"13","account":"9","path":"云盘链接/daily-ltx"}';
  INSERT INTO ltx_resources(code,historical) SELECT 'ABC-'||i, i<>50 FROM generate_series(11,43)i UNION ALL SELECT 'ABC-50',false;
  INSERT INTO ltx_links(resource_id,protocol,info_hash,raw_url,file_name) SELECT id,'ed2k',md5(code),'ed2k://|file|'||code||'.mp4|1234567890|'||md5(code)||'|/',code||'.mp4' FROM ltx_resources`)
 	if err != nil {
@@ -76,7 +78,7 @@ func TestLTXBackfill(t *testing.T) {
 	if err = r.CheckLTXLibrary(ctx, normalize); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 31; i++ {
+	for i := 0; i < 30; i++ {
 		w, err := r.ClaimLTX(ctx, normalize)
 		if err != nil || w == nil {
 			t.Fatal(i, w, err)
@@ -95,8 +97,15 @@ func TestLTXBackfill(t *testing.T) {
 		t.Fatal(w, err)
 	}
 	o, err := r.LTXOverview(ctx)
-	if err != nil || o.Stats["history_used"] != 30 || o.Stats["history_pending"] != 3 {
+	if err != nil || o.Stats["daily_used"] != 30 || o.Stats["daily_left"] != 0 ||
+		o.Stats["new_used"] != 1 || o.Stats["history_used"] != 29 || o.Stats["history_pending"] != 4 {
 		t.Fatal(o, err)
+	}
+	for scope, want := range map[string]int{"daily_today": 30, "new_today": 1, "history_today": 29} {
+		_, total, _, err := r.LTXCatalogue(ctx, models.LTXCatalogueFilter{Page: 1, PageSize: 10, Scope: scope})
+		if err != nil || total != want {
+			t.Fatal(scope, total, err)
+		}
 	}
 }
 
@@ -146,6 +155,7 @@ func TestLTXLongWait(t *testing.T) {
 				return w
 			}
 			exec(`UPDATE ltx_settings SET auto_history=true,concurrency=1,owner_id=gen_random_uuid(),
+ quota_total=2000,quota_remaining=2000,quota_checked_at=now(),
  target='{"id":"13","account":"9","path":"云盘链接/daily-ltx"}';
  INSERT INTO ltx_resources(code,historical) VALUES('ABC-11',true),('ABC-12',true),('ABC-13',false);
  INSERT INTO ltx_links(resource_id,protocol,info_hash,raw_url,file_name)
@@ -238,7 +248,8 @@ func TestLTXRecoveryAndSourceGuard(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`UPDATE ltx_settings SET auto_history=true,concurrency=1,owner_id=gen_random_uuid(),target='{"id":"13","account":"9","path":"云盘链接/daily-ltx"}';
+	exec(`UPDATE ltx_settings SET auto_history=true,concurrency=1,owner_id=gen_random_uuid(),target='{"id":"13","account":"9","path":"云盘链接/daily-ltx"}',
+ quota_total=2000,quota_remaining=2000,quota_checked_at=now();
  INSERT INTO ltx_resources(code) VALUES('ABC-11');
  INSERT INTO ltx_links(resource_id,protocol,info_hash,raw_url,file_name)
  SELECT 1,'ed2k',md5(i::text),'ed2k://|file|ABC-11.mp4|'||(i*1000000000)||'|'||md5(i::text)||'|/','ABC-11.mp4' FROM generate_series(1,2)i`)
