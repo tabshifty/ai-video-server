@@ -228,10 +228,11 @@ func (d *Drive) selection(owner uuid.UUID, key string) (DriveFile, bool) {
 }
 
 type Playlist struct {
-	quality string
-	Text    string
-	Parts   []string
-	expires time.Time
+	quality      string
+	qualityLabel string
+	Text         string
+	Parts        []string
+	expires      time.Time
 }
 
 var errMedia = errors.New("115 视频暂不可播放，请确认已转码且账号可用")
@@ -286,26 +287,43 @@ func parseMedia(base, text string) (*Playlist, error) {
 	return p, nil
 }
 
+const (
+	maxSegmentBytes  = 32 << 20 // 经 Base64 编码后仍在浏览器连接的 64 MiB 消息限制内。
+	maxPlaylistBytes = 2 << 20
+)
+
+func mediaExpression(raw string, limit int) string {
+	// 已确认超限后不再等待响应体，取消传输失败也不应掩盖超限而触发重新取片。
+	return fmt.Sprintf(`(async()=>{
+ const r=await fetch(%s,{credentials:'include',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(18000)})
+ if(!r.ok||!r.body)return {status:r.status}
+ const limit=%d, reader=r.body.getReader(),chunks=[]
+ const stop=result=>{reader.cancel().catch(()=>{});return result}
+ const size=+(r.headers.get('content-length')||0), encoding=r.headers.get('content-encoding')
+ if(size>limit&&`+safeDriveInteger+`(size)&&(!encoding||encoding.toLowerCase()==='identity'))return stop({oversize:size})
+ let n=0
+ for(;;){const {done,value}=await reader.read();if(done)break
+ n+=value.length;if(n>limit)return stop({oversize:n,atLeast:true})
+ for(let i=0;i<value.length;i+=16384)chunks.push(String.fromCharCode(...value.subarray(i,i+16384)))}
+ return {data:btoa(chunks.join(''))}
+ })()`, jsString(raw), limit)
+}
+
 func fetchMedia(ctx context.Context, s *Session, raw string, part bool) ([]byte, error) {
 	if _, err := mediaURL(raw, raw); err != nil {
 		return nil, err
 	}
+	limit := maxPlaylistBytes
+	if part {
+		limit = maxSegmentBytes
+	}
 	var r struct {
 		Data     []byte
 		Status   int
-		Oversize bool
+		Oversize int64
+		AtLeast  bool
 	}
-	expr := fmt.Sprintf(`(async()=>{
- const r=await fetch(%s,{credentials:'include',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(18000)})
- if(!r.ok||!r.body)return {status:r.status}
- const limit=%d, reader=r.body.getReader(),chunks=[]
- let n=0
- for(;;){const {done,value}=await reader.read();if(done)break
- n+=value.length;if(n>limit){await reader.cancel();return {oversize:true}}
- for(let i=0;i<value.length;i+=16384)chunks.push(String.fromCharCode(...value.subarray(i,i+16384)))}
- return {data:btoa(chunks.join(''))}
- })()`, jsString(raw), map[bool]int{true: 16 << 20, false: 2 << 20}[part])
-	if s.Evaluate(ctx, expr, &r) != nil {
+	if s.Evaluate(ctx, mediaExpression(raw, limit), &r) != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -314,8 +332,18 @@ func fetchMedia(ctx context.Context, s *Session, raw string, part bool) ([]byte,
 	if r.Status != 0 {
 		return nil, mediaStatus(r.Status)
 	}
-	if r.Oversize {
-		return nil, mediaFailure("上游媒体响应过大")
+	if len(r.Data) > limit {
+		r.Oversize = int64(len(r.Data))
+	}
+	if r.Oversize > int64(limit) {
+		if !part {
+			return nil, mediaFailure("上游清单响应过大")
+		}
+		prefix := ""
+		if r.AtLeast {
+			prefix = "至少 "
+		}
+		return nil, &playbackFailure{fmt.Sprintf("上游分片过大，%s%d 字节，上限 %d MiB", prefix, r.Oversize, limit>>20), ErrSegmentTooLarge}
 	}
 	if len(r.Data) == 0 {
 		return nil, mediaFailure("上游媒体响应为空")
@@ -337,7 +365,11 @@ func (d *Drive) ReadPlaybackTrack(ctx context.Context, f DriveFile, index int, q
 	if !validPlaybackStream(quality, track) {
 		return nil, nil, errMedia
 	}
-	return d.read(ctx, f, index, true, quality, track)
+	p, data, err := d.read(ctx, f, index, true, quality, track)
+	if err != nil && index >= 0 {
+		err = segmentFailure(err, index, quality, track, p)
+	}
+	return p, data, err
 }
 
 func (d *Drive) read(ctx context.Context, f DriveFile, index int, playback bool, quality, track string) (*Playlist, []byte, error) {
@@ -399,11 +431,11 @@ func (d *Drive) read(ctx context.Context, f DriveFile, index int, playback bool,
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if attempt == 1 && err != nil {
+			if err != nil && (attempt == 1 || errors.Is(err, ErrSegmentTooLarge)) {
 				return err
 			}
 		}
-		return mediaFailure("分片内容不是有效的 MPEG-TS")
+		return mediaFailure(fmt.Sprintf("分片内容不是有效的 MPEG-TS，%d 字节", len(data)))
 	})
 	return p, data, err
 }

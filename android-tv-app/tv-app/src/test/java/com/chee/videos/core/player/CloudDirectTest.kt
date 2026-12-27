@@ -1,5 +1,7 @@
 package com.chee.videos.core.player
 
+import okhttp3.ResponseBody.Companion.asResponseBody
+import okio.Buffer
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -60,6 +62,48 @@ class CloudDirectTest {
         for (bad in listOf("track=a1", "quality=$quality&track=a2", "quality=$quality&track=../", "quality=bbbbbbbbbbbbbbbb&track=a1")) {
             assertNull(streams.part("0.ts?$bad") { _, _ -> fail("错配分片不得发往直连"); null })
         }
+    }
+
+    @Test fun readsLargeAlignedPartsWithoutRelaxingTransportChecks() {
+        for (size in listOf(17_327_772, 16_843_860, (32 shl 20) / 188 * 188)) {
+            val input = Buffer().writeByte(0x47).write(ByteArray(size - 2)).writeByte(42)
+            val bytes = checkNotNull(readDirectPart(input.asResponseBody(contentLength = size.toLong())))
+            assertEquals(size, bytes.size)
+            assertEquals(42, bytes.last().toInt())
+        }
+        val invalid = Buffer().write(ByteArray(188))
+        for (size in listOf(-1L, 187L, 189L, Long.MIN_VALUE, 188L)) {
+            assertNull(readDirectPart(invalid.asResponseBody(contentLength = size)))
+        }
+        val longer = Buffer().writeByte(0x47).write(ByteArray(188))
+        assertNull(readDirectPart(longer.asResponseBody(contentLength = 188)))
+        val shorter = Buffer().writeByte(0x47).write(ByteArray(186))
+        assertNull(readDirectPart(shorter.asResponseBody(contentLength = 188)))
+    }
+
+    @Test fun oversizedPartDoesNotRefreshTheSignedManifestOrReadTheBody() {
+        var loads = 0
+        val session = DirectSession { manifest((++loads).toString()) }
+        session.start("")
+        val input = Buffer().writeByte(0x47)
+        var attempts = 0
+        assertNull(session.part(0) { _, _ ->
+            attempts++
+            readDirectPart(input.asResponseBody(contentLength = (32L shl 20) + 1))
+        })
+        assertEquals(1, attempts)
+        assertEquals(1, loads)
+        assertEquals(1L, input.size)
+    }
+
+    @Test fun onlyMarkedCloudPartFailuresStopMediaRetries() {
+        val path = "/api/v1/videos/id/cloud/119.ts"
+        val headers = mapOf("x-cloud-error" to listOf("segment_too_large"))
+        assertTrue(isOversizedCloudResponse(path, 502, headers))
+        assertFalse(isOversizedCloudResponse(path, 502, emptyMap()))
+        assertFalse(isOversizedCloudResponse(path, 503, headers))
+        assertFalse(isOversizedCloudResponse("/other/119.ts", 502, headers))
+        assertFalse(isOversizedCloudResponse("/cloud/subtitles.vtt", 502, headers))
     }
 
     @Test fun refreshesOnlyTheSameTimelineAndQuality() {

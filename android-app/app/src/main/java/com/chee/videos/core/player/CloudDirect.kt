@@ -18,6 +18,7 @@ import com.google.gson.annotations.SerializedName
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.ResponseBody
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.TimeUnit
@@ -81,14 +82,21 @@ internal class DirectSession(private val load: (String) -> DirectManifest?) {
     fun part(index: Int, fetch: (String, String) -> ByteArray?): ByteArray? {
         val first = manifest ?: return null
         val url = first.parts.getOrNull(index) ?: return null
-        fetch(url, first.agent)?.let { return it }
-        // Media3 拖动时会中断旧的加载线程，取消不代表地址过期。
-        checkCancellation()
-        val fresh = checked(first.quality)?.takeIf { it.playlist == first.playlist }
-        val data = fresh?.let { fetch(it.parts[index], it.agent) }
-        checkCancellation()
-        manifest = if (data == null) null else fresh
-        return data
+        try {
+            fetch(url, first.agent)?.let { return it }
+            // Media3 拖动时会中断旧的加载线程，取消不代表地址过期。
+            checkCancellation()
+            val fresh = checked(first.quality)?.takeIf { it.playlist == first.playlist }
+            val data = fresh?.let { fetch(it.parts[index], it.agent) }
+            checkCancellation()
+            manifest = if (data == null) null else fresh
+            return data
+        } catch (_: OversizedDirectPart) {
+            // 重新签发不会改变大小，直接交给项目代理确认并记录失败原因。
+            checkCancellation()
+            manifest = null
+            return null
+        }
     }
 }
 
@@ -98,27 +106,51 @@ private val cdn = OkHttpClient.Builder()
     .connectTimeout(4, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS)
     .callTimeout(15, TimeUnit.SECONDS).build()
 
+private const val MAX_SEGMENT_BYTES = 32L shl 20
+private class OversizedDirectPart : Exception()
+
+internal fun readDirectPart(body: ResponseBody): ByteArray? {
+    val size = body.contentLength()
+    if (size > MAX_SEGMENT_BYTES) throw OversizedDirectPart()
+    if (size < 188L || size % 188 != 0L) return null
+    // 先检查长度，再读进唯一的目标数组，避免大分片在内存里保留两份。
+    val bytes = ByteArray(size.toInt())
+    val source = body.source()
+    var offset = 0
+    while (offset < bytes.size) {
+        val n = source.read(bytes, offset, bytes.size - offset)
+        if (n <= 0) return null
+        offset += n
+    }
+    return bytes.takeIf { it[0] == 0x47.toByte() && source.exhausted() }
+}
+
 private fun fetchPart(url: String, agent: String): ByteArray? {
     val request = Request.Builder().url(url).header("User-Agent", agent).header("Accept-Encoding", "identity").build()
     return try {
         cdn.newCall(request).execute().use { response ->
             if (response.code != 200) return null
-            val body = response.body ?: return null
-            val size = body.contentLength()
-            if (size !in 188L..(16L shl 20) || size % 188 != 0L) return null
-            val bytes = body.bytes()
-            bytes.takeIf { it[0] == 0x47.toByte() }
+            response.body?.let(::readDirectPart)
         }
     } catch (_: IOException) {
         null
     }
 }
 
-// 清单或原文件已经由服务端处理过取源失败。保留分片、字幕和网络中断的默认重试。
+private val cloudSegmentPath = Regex("""/cloud/[0-9]+\.ts$""")
+
+internal fun isOversizedCloudResponse(path: String, status: Int, headers: Map<String, List<String>>): Boolean =
+    status == 502 && cloudSegmentPath.containsMatchIn(path) &&
+        headers.any { (name, values) -> name.equals("X-Cloud-Error", ignoreCase = true) && "segment_too_large" in values }
+
+// 超限分片直接触发来源回退。普通分片、字幕和网络中断保留默认重试。
 private object CloudLoadPolicy : DefaultLoadErrorHandlingPolicy() {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
-        val status = (loadErrorInfo.exception as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+        val response = loadErrorInfo.exception as? HttpDataSource.InvalidResponseCodeException
+            ?: return super.getRetryDelayMsFor(loadErrorInfo)
+        val status = response.responseCode
         val path = loadErrorInfo.loadEventInfo.dataSpec.uri.path.orEmpty()
+        if (isOversizedCloudResponse(path, status, response.headerFields)) return C.TIME_UNSET
         if ((status == 401 || status == 403 || status == 404 || status == 502) &&
             (path.endsWith("/cloud/index.m3u8") || path.endsWith("/cloud/original"))
         ) {

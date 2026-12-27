@@ -274,6 +274,7 @@ func loadPlaylist(ctx context.Context, s *Session, f DriveFile, quality, track s
 		if playback {
 			// 即便默认档位随后改变，已发出的清单仍应读取对应档位的分片。
 			p.bindPlayback(item.ID, track)
+			p.qualityLabel = item.Label
 		}
 		return p, nil
 	}

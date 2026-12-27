@@ -62,11 +62,11 @@ func checkLiveParts(t *testing.T, ctx context.Context, d *Drive, f DriveFile, cl
 		if err != nil {
 			t.Fatal("连接失败")
 		}
-		b, err := io.ReadAll(io.LimitReader(res.Body, 16<<20))
+		b, err := io.ReadAll(io.LimitReader(res.Body, maxSegmentBytes+1))
 		res.Body.Close()
 		_, bad := mismatchedAudioClock(b)
 		t.Log("分片", idx, res.StatusCode, res.ContentLength, len(b), "需音频校正", bad)
-		if err != nil || res.StatusCode != 200 || int64(len(b)) != res.ContentLength || len(b) < 188 || len(b)%188 != 0 || b[0] != 0x47 {
+		if err != nil || res.StatusCode != 200 || int64(len(b)) != res.ContentLength || len(b) > maxSegmentBytes || len(b) < 188 || len(b)%188 != 0 || b[0] != 0x47 {
 			t.Fatal("无效分片")
 		}
 		next, err := d.DirectTrack(ctx, f, p.Quality, track)

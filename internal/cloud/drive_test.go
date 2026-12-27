@@ -1,12 +1,57 @@
 package cloud
 
 import (
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 )
+
+func TestMediaExpressionLimits(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("需要 Node.js 执行浏览器脚本")
+	}
+	script := `
+const assert = require('node:assert/strict')
+async function check(length, chunks, expected, playlist=false, encoding=null) {
+ let cancelled=false, reads=0
+ const reader={
+   async cancel(){cancelled=true;throw new Error('传输已关闭')},
+   async read(){
+     const n=chunks[reads++]
+     return n ? {value:new Uint8Array(n).fill(0x47)} : {done:true}
+   }
+ }
+ const fetch=async()=>({ok:true,headers:{get:k=>k==='content-length'?length:encoding},body:{getReader:()=>reader}})
+ const result=await (playlist ? ` + mediaExpression("https://115.com/list", maxPlaylistBytes) + ` : ` + mediaExpression("https://115.com/part", maxSegmentBytes) + `)
+ if (expected) {
+   assert.deepEqual(result,expected)
+   assert.equal(cancelled,true)
+   assert.equal(reads,expected.atLeast?chunks.length:0)
+ } else {
+   const bytes=Buffer.from(result.data,'base64')
+   assert.equal(bytes.length,length)
+   assert.equal(bytes[0],0x47)
+   assert.equal(bytes.at(-1),0x47)
+   assert.equal(cancelled,false)
+ }
+}
+(async()=>{
+ for(const n of [17327772,16843860]) await check(n,[16384,n-16384])
+ await check(33554433,[],{oversize:33554433})
+ await check(40000000,[],{oversize:40000000},false,'identity')
+ await check(40000000,[33554433],{oversize:33554433,atLeast:true},false,'gzip')
+ await check(null,[33554433],{oversize:33554433,atLeast:true})
+ await check(188,[188,33554432],{oversize:33554620,atLeast:true})
+ await check(2097153,[],{oversize:2097153},true)
+})().catch(e=>{console.error(e);process.exitCode=1})`
+	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("分片读取异常 %v: %s", err, out)
+	}
+}
 
 func TestDrivePlaylist(t *testing.T) {
 	base := "https://115.com/a/stream.m3u8"

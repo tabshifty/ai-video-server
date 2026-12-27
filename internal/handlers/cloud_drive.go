@@ -132,6 +132,9 @@ func (a *API) drivePart(c *gin.Context, file cloud.DriveFile) {
 	}
 	p, b, err := a.drive.ReadPlaybackTrack(c.Request.Context(), file, idx, c.Query("quality"), c.Query("track"))
 	if err != nil {
+		if idx >= 0 && errors.Is(err, cloud.ErrSegmentTooLarge) {
+			c.Header("X-Cloud-Error", "segment_too_large")
+		}
 		if c.Param("id") != "" {
 			stage := "CLOUD_SEGMENT"
 			if idx < 0 {

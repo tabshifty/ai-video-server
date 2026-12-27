@@ -143,10 +143,9 @@ func correctAudioClock(ctx context.Context, ts []byte) []byte {
 	if err != nil || cmd.Start() != nil {
 		return ts
 	}
-	const limit = 16 << 20
-	data, err := io.ReadAll(io.LimitReader(out, limit+1))
+	data, err := io.ReadAll(io.LimitReader(out, maxSegmentBytes+1))
 	out.Close()
-	if cmd.Wait() != nil || err != nil || len(data) > limit || len(data) < 188 || len(data)%188 != 0 || data[0] != 0x47 {
+	if cmd.Wait() != nil || err != nil || len(data) > maxSegmentBytes || len(data) < 188 || len(data)%188 != 0 || data[0] != 0x47 {
 		return ts
 	}
 	return data
