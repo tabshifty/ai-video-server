@@ -1,5 +1,34 @@
 # plan.md
 
+## 2026-12-27 21:51 +0800 完成 TV 0.1.179 横排边距、电视剧顶图和分集阅读修复
+- 提交仅包含 android-tv-app/tv-app 的 build.gradle.kts、TvCatalogScreen.kt、TvSeriesCatalog.kt、TvSeriesPolicy.kt、TvCatalogFocusLayoutSpecTest.kt、TvSeriesPolicyTest.kt 及根级 CONTEXT.md、plan.md。保留原有 docs/examples/。
+- 分集获焦自动显示底部介绍。长文可用上下键继续阅读，快速向下先补齐页面位置再滚动正文。读到开头后向上回选季，换集重置阅读位置。真机 0.1.178 复核触控可将页面再向上移动 120 像素，旧版正文仍限三行，检查结束时停在详情页第一集。
+- 定向 9 组 58 项通过。执行 ./gradlew :tv-app:testDebugUnitTest，130 组 652 项全部通过。差异与新增中文编码检查通过。按 TV 工程约定未生成或安装 APK，新版视觉与焦点行为尚未在真机上复验。
+
+## 2026-12-27 21:49 +0800 复现分集介绍三行限制并确定遥控阅读方式
+- TvSeriesPolicyTest.kt 新增介绍展示与方向键回归检查，定向 12 项中仅新用例因三行限制失败。TvSeriesCatalog.kt 计划将分集卡片和常规介绍一起滚入屏幕，更长的介绍在卡片下独立滚动。TvSeriesPolicy.kt 支持按行距和阅读区高度限制步长，向上读到开头后交回原有选季导航。
+
+## 2026-12-27 21:48 +0800 复核顶栏回位并排查 TV 电视剧分集介绍截断
+- TvCatalogScreen.kt 显式清零固定顶栏或顶栏获焦时的偏移。TvSeriesCatalog.kt 仅对待恢复的栏目定位海报。复跑 54 项定向与 650 项全量 TV 单测通过。
+- 真机既有详情页分集卡片获焦后，213 字介绍从纵坐标 1024 开始，只露出 56 像素，连续向下仍无滚动。TvSeriesCatalog.kt 对分集正文另有限制三行。计划让选集自动显示介绍，长文支持上下阅读并保留左右选集与确认播放，切集重置阅读位置。范围包括电视剧详情、滚动策略及测试、根级说明，待定向与全量复验。
+
+## 2026-12-27 21:43 +0800 接入电视剧顶部背景和首页横排的焦点留白
+- TvCatalogScreen.kt 让首页和电视剧分别用自己的列表位置控制同一顶栏。TvSeriesCatalog.kt 将推荐背景向上延伸 64 dp，正文保留原位置，推荐区与顶栏重新获焦时回到顶部，详情返回仍按保存的栏目和剧集恢复。首页横排与设置面板复用带边距的局部焦点滚动策略。
+- TvCatalogFocusLayoutSpecTest.kt 的首页横排与推荐图检查在改动前失败。改动后含 1920 像素宽、七张海报首尾往返，以及首页两端边距修正的八组定向测试共 54 项通过。待全量测试和差异复核。
+
+## 2026-12-27 21:40 +0800 固定电视剧横排边距并核对首页与顶部导航
+- TvSeriesCatalog.kt 已将 44 dp 留白移到滚动区外，标题和卡宽共用边距，保留 14 dp 卡片间隔。TV 版本升至 0.1.179。TvCatalogFocusLayoutSpecTest、TvSeriesPolicyTest、TvBringIntoViewSpecTest、TvHomeNavigationTest 合计 34 项通过。
+- 补充实测首页「最近更新」首张未聚焦时左缘由 96 变成 85 像素，标题仍在 96。TvCatalogScreen.kt 内首页横排计划复用设置页为焦点放大预留的滚动距离，保留既有页面宽度和缩放。
+- 电视剧推荐背景从顶栏下方 128 像素处起画。按用户补充问题，让背景延伸至导航栏下，保留正文与按钮安全区，并验证浏览、返回顶部和详情返回时的焦点行为。涉及 TvCatalogScreen.kt、TvSeriesCatalog.kt、焦点滚动和布局测试，待定向与全量复验。
+
+## 2026-12-27 21:35 +0800 确认 TV 电视剧两侧边距随列表滚动丢失
+- 在 1920×1080、密度 320 的旧版 TV 上，方向键实测「最近更新」和「最近入库」第七张右缘均到 1920，左移回首张后左缘均为 0，标题仍从 88 开始。「继续追剧」「我的收藏」复用同一行实现。电影和短剧目录采用纵向网格。
+- TvCatalogFocusLayoutSpecTest.kt 新增双侧固定留白检查，定向执行 5 项中仅新增用例失败。TvSeriesCatalog.kt 将以同一 44 dp 页边距约束两端、标题与卡宽，不接管方向键或修改全局焦点策略。
+
+## 2026-12-27 21:32 +0800 排查 TV 电视剧「最近更新」回到首张后丢失左边距
+- 在 0.1.178 真机上核对方向键焦点与首尾卡片边界。计划将 TvSeriesCatalog.kt 中电视剧列表的横向页边距固定在滚动区域外，保持现有列数、海报间距、焦点恢复及其他页面行为。
+- 范围为 android-tv-app/tv-app 的电视剧目录、布局回归测试、版本文件及根级 CONTEXT.md、plan.md。先复现再跑定向与全量 TV 单测，按 TV 模块约定跳过安装包构建和发布。
+
 ## 2026-12-27 20:29 +0800 完成 LTX 候补刮削与横竖海报回归
 - 提交仅包含 internal/services 的 LTX 刮削、海报、翻译、站点解析及测试，internal/repository/ltx_translation.go 的注释，admin-web/src 的 LTX 提示及测试说明，以及根级 CONTEXT.md 与本任务的 plan.md 记录。保留原有 docs/examples/。
 - 本机隔离 PostgreSQL 执行 go test -p 1 -count=1 -json ./...，20 个有测试的包通过，含子测试 1965 项通过，17 项真实站点、硬件或外部样本测试跳过。定向测试加 -race 通过，ltx_scrape.go 语句覆盖率约 90%。go vet ./...、go build ./...、golangci-lint 增量检查、管理端全量测试及生产构建通过。

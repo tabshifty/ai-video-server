@@ -79,6 +79,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -269,15 +270,20 @@ fun TvCatalogScreen(
     }
 
     val home = uiState.selectedMenu == TvHomeMenuItem.Home
-    LaunchedEffect(menuHasFocus, home) {
-        if (home && menuHasFocus && homeList.canScrollBackward) homeList.scrollToItem(0)
+    val seriesList = if (uiState.selectedMenu == TvHomeMenuItem.Series) {
+        key(seriesAccount) { rememberLazyListState() }
+    } else null
+    val headerList = if (home) homeList else seriesList
+    LaunchedEffect(menuHasFocus, headerList) {
+        if (menuHasFocus && headerList?.canScrollBackward == true) headerList.scrollToItem(0)
     }
     Box(modifier = Modifier.fillMaxSize().background(AppChrome.Canvas).statusBarsPadding()) {
         TvHomeTopBar(
             modifier = Modifier.zIndex(2f).graphicsLayer {
-                if (home && !menuHasFocus) {
-                    translationY = if (homeList.firstVisibleItemIndex > 0) -size.height
-                        else -homeList.firstVisibleItemScrollOffset.toFloat().coerceAtMost(size.height)
+                translationY = when {
+                    headerList == null || menuHasFocus -> 0f
+                    headerList.firstVisibleItemIndex > 0 -> -size.height
+                    else -> -headerList.firstVisibleItemScrollOffset.toFloat().coerceAtMost(size.height)
                 }
             },
             baseUrl = baseUrl,
@@ -301,15 +307,16 @@ fun TvCatalogScreen(
             onFocusChanged = { menuHasFocus = it },
             onEnterContent = ::enterContent,
         )
-        val immersive = home || uiState.selectedMenu == TvHomeMenuItem.Drama
+        val immersive = headerList != null || uiState.selectedMenu == TvHomeMenuItem.Drama
         Box(Modifier.fillMaxSize().padding(top = if (immersive) 0.dp else TvHeaderHeight)) {
             if (uiState.loading) {
                 TvPageLoadingState(message = "正在加载${uiState.selectedMenu.label}")
                 return
             }
-            if (uiState.selectedMenu == TvHomeMenuItem.Series) {
-                androidx.compose.runtime.key(seriesAccount) {
-                    TvSeriesCatalogScreen(baseUrl, seriesAccount, dramaFocusRequester, menuFocusRequester, onSeries, onResumeSeries)
+            if (seriesList != null) {
+                key(seriesAccount) {
+                    TvSeriesCatalogScreen(baseUrl, seriesAccount, dramaFocusRequester, menuFocusRequester,
+                        onSeries, onResumeSeries, list = seriesList)
                 }
                 return
             }
@@ -744,6 +751,23 @@ private fun TvHomeTopBarButton(
 }
 
 @OptIn(ExperimentalFoundationApi::class)
+internal class TvFocusInsetBringIntoViewSpec(private val insetPx: Float) : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
+        calculateTvMinimalBringIntoViewScrollDistance(
+            offset = offset - insetPx,
+            size = size + insetPx * 2,
+            containerSize = containerSize,
+        )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun WithTvFocusInset(inset: Dp, content: @Composable () -> Unit) {
+    val pixels = with(LocalDensity.current) { inset.toPx() }
+    val spec = remember(pixels) { TvFocusInsetBringIntoViewSpec(pixels) }
+    CompositionLocalProvider(LocalBringIntoViewSpec provides spec, content = content)
+}
+
 @Composable
 internal fun TvHomeSettingsPanel(
     tvSeekStepSeconds: Int,
@@ -758,19 +782,8 @@ internal fun TvHomeSettingsPanel(
     firstActionFocusRequester: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
-    val focusInset = with(LocalDensity.current) { 8.dp.toPx() }
-    val bringIntoViewSpec = remember(focusInset) {
-        object : BringIntoViewSpec {
-            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
-                calculateTvMinimalBringIntoViewScrollDistance(
-                    offset = offset - focusInset,
-                    size = size + focusInset * 2,
-                    containerSize = containerSize,
-                )
-        }
-    }
     // 除屏幕安全区外，焦点滚动还须在视口内为放大后的边框留出余量。
-    CompositionLocalProvider(LocalBringIntoViewSpec provides bringIntoViewSpec) {
+    WithTvFocusInset(8.dp) {
         Column(
             modifier = modifier
                 // 视口外留白：自动滚入焦点时也不能贴屏幕底边。
@@ -1261,17 +1274,20 @@ private fun TvHomeShelf(
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val columns = if (wide) 5 else 6
             val width = (maxWidth - inset * 2 - spacing * (columns - 1)) / columns
-            LazyRow(
-                modifier = Modifier.padding(horizontal = inset - TvCatalogFocusLayoutSpec.shelfHorizontalPaddingDp.dp),
-                horizontalArrangement = Arrangement.spacedBy(spacing),
-                contentPadding = PaddingValues(
-                    horizontal = TvCatalogFocusLayoutSpec.shelfHorizontalPaddingDp.dp,
-                    vertical = TvCatalogFocusLayoutSpec.shelfVerticalPaddingDp.dp,
-                ),
-            ) {
-                itemsIndexed(items, key = { _, item -> item.playbackId }) { index, item ->
-                    val focus = if (index == 0 && firstItemFocusRequester != null) Modifier.focusRequester(firstItemFocusRequester) else Modifier
-                    TvHomeShelfCard(baseUrl, item, wide, focus.width(width)) { onClick(item) }
+            val edge = TvCatalogFocusLayoutSpec.shelfHorizontalPaddingDp.dp
+            WithTvFocusInset(edge) {
+                LazyRow(
+                    modifier = Modifier.padding(horizontal = inset - edge),
+                    horizontalArrangement = Arrangement.spacedBy(spacing),
+                    contentPadding = PaddingValues(
+                        horizontal = edge,
+                        vertical = TvCatalogFocusLayoutSpec.shelfVerticalPaddingDp.dp,
+                    ),
+                ) {
+                    itemsIndexed(items, key = { _, item -> item.playbackId }) { index, item ->
+                        val focus = if (index == 0 && firstItemFocusRequester != null) Modifier.focusRequester(firstItemFocusRequester) else Modifier
+                        TvHomeShelfCard(baseUrl, item, wide, focus.width(width)) { onClick(item) }
+                    }
                 }
             }
         }

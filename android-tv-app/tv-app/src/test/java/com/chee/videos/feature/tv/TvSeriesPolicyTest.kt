@@ -10,6 +10,35 @@ class TvSeriesPolicyTest {
         id = "$season-$number", videoId = "v$season-$number", season = season, number = number, playable = true,
     )
 
+    @Test fun selectedEpisodeDescriptionIsNotTruncatedAndSupportsRemoteReading() {
+        val detail = java.io.File("src/main/java/com/chee/videos/feature/tv/TvSeriesCatalog.kt").readText()
+            .substringAfter("internal fun TvSeriesDetailScreen(")
+        val description = detail.substringAfter("Text(target.description,")
+        assertFalse("分集介绍不能限制行数", description.contains("maxLines"))
+        assertTrue("选集时页面要滚至介绍区域", detail.contains("pageScroll.animateScrollTo"))
+        assertTrue("向下先露出介绍开头再翻动长文",
+            detail.contains("pageScroll.scrollTo(pageEnd)") &&
+                detail.indexOf("pageScroll.scrollTo(pageEnd)") < detail.indexOf("descriptionScroll.dispatchRawDelta"))
+        assertTrue("换集从介绍第一行开始", detail.contains("key(target.id) { rememberScrollState() }"))
+        assertTrue("超过可用高度的介绍仍能读完", description.contains(".verticalScroll(descriptionScroll)"))
+        assertTrue("方向键只在选集行处理阅读", detail.contains("descriptionScroll.dispatchRawDelta"))
+    }
+
+    @Test fun longDescriptionsScrollInBothDirectionsAndReleaseUpAtTheStart() {
+        fun move(offset: Int, down: Boolean, viewport: Int = 360, end: Int = 200) =
+            tvEpisodeDescriptionDelta(down, offset, end, viewport, lineHeight = 40f)
+
+        assertEquals(80f, move(0, true), 0f)
+        assertEquals(40f, move(160, true), 0f)
+        assertEquals(0f, move(200, true), 0f)
+        assertEquals(-80f, move(200, false), 0f)
+        assertEquals(-15f, move(15, false), 0f)
+        assertEquals(0f, move(0, false), 0f)
+        assertEquals(40f, move(0, true, viewport = 50), 0f)
+        assertEquals(0f, move(0, true, end = 0), 0f)
+        assertEquals(0f, move(0, true, end = Int.MAX_VALUE), 0f)
+    }
+
     @Test fun gapsAndUnconfirmedSeasonsCannotAdvance() {
         val nine = episode(9)
         val nextSeason = episode(1, 3)

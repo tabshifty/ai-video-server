@@ -56,6 +56,15 @@ internal fun TvSeries.ending(current: TvSeriesEpisode): String {
 internal fun tvSeriesCountdown(remainingMs: Long): Int? =
     remainingMs.takeIf { it in 1..10_000 }?.let { ((it + 999L) / 1000L).toInt() }
 
+// 每次最多移动两行，小视口留出上下文。零位移时由原有的选季、选集导航接手。
+internal fun tvEpisodeDescriptionDelta(
+    down: Boolean, offset: Int, end: Int, viewport: Int, lineHeight: Float,
+): Float {
+    if (end !in 1 until Int.MAX_VALUE || viewport <= 0) return 0f
+    val step = minOf(lineHeight * 2, viewport * .8f)
+    return if (down) minOf(step, (end - offset).toFloat()) else -minOf(step, offset.toFloat())
+}
+
 internal fun allowSeriesAdvance(mode: TvLongFormInteractionMode, paused: Boolean) =
     !paused && (mode == TvLongFormInteractionMode.Hidden || mode == TvLongFormInteractionMode.Controls)
 
