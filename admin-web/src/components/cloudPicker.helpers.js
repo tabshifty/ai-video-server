@@ -1,3 +1,5 @@
+import { buildEd2kIngestPayload, cleanEd2kIngestTitle } from '../views/ed2kIngest.helpers'
+
 const folder = { label: '', selectable: false }
 const other = { label: '其他文件', selectable: false, type: 'info' }
 const unlinked = { label: '未关联', selectable: true, type: 'info' }
@@ -25,6 +27,28 @@ export function reconcileDriveSelection(selected, rows) {
     if (!current) return [file]
     return driveStatus(current).selectable ? [current] : []
   })
+}
+
+// 文件编号跨搜索和目录保持稳定，回到同一文件时改用新的短期令牌。
+export function selectDrivePage(selected, rows, checked) {
+  const files = new Map(selected.map(file => [file.id, file]))
+  for (const row of rows) {
+    if (!row.token || !driveStatus(row).selectable) continue
+    if (!checked) files.delete(row.id)
+    else if (files.has(row.id) || files.size < 50) files.set(row.id, row)
+  }
+  return [...files.values()]
+}
+
+export function driveIngestItems(files) {
+  return files.map(({ token, name }) => ({ token, label: name, title: cleanEd2kIngestTitle(name) }))
+}
+
+export function buildDriveIngestPayload(items, form) {
+  const { links, ...preset } = buildEd2kIngestPayload({
+    form: { ...form, videoType: 'short', cloudOnly: false }, links: items
+  })
+  return { ...preset, files: links.map(({ title }, index) => ({ token: items[index].token, title })) }
 }
 
 // 未知状态、同内容副本和文件夹均不能从选择器回收。

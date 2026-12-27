@@ -1,6 +1,7 @@
 package models
 
 import (
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -98,7 +99,10 @@ type CloudDownloadFilter struct {
 	Archived      bool
 }
 
-// CloudDownloadTask is one ed2k/magnet link tracked through 115 cloud download.
+// CloudProtocolDrive 表示文件已经在网盘，只需拉取到本地。
+const CloudProtocolDrive = "drive"
+
+// CloudDownloadTask tracks an external link or a selected 115 file.
 type CloudDownloadTask struct {
 	MagnetState   string      `json:"magnet_state,omitempty"`
 	MagnetNote    string      `json:"magnet_note,omitempty"`
@@ -125,6 +129,7 @@ type CloudDownloadTask struct {
 	// is its wp_path_id. They are deliberately separate from the 115 task's
 	// file_id, which can be the parent cloud-download directory.
 	CloudFileID       string     `json:"-"`
+	DriveSHA1         string     `json:"-"`
 	CloudParentID     string     `json:"-"`
 	CloudUserID       string     `json:"-"`
 	CloudFileCategory int        `json:"-"`
@@ -163,6 +168,15 @@ type CloudDownloadTask struct {
 	DramaImport *CloudDownloadDramaImportSummary `json:"drama_import,omitempty"`
 	// FileDeletion is the optional 115 recycle-bin cleanup summary.
 	FileDeletion *CloudDownloadFileDeletionSummary `json:"file_deletion,omitempty"`
+}
+
+// MarshalJSON 保持旧任务的管理接口，网盘选择产生的提取码仅用于后台下载。
+func (t CloudDownloadTask) MarshalJSON() ([]byte, error) {
+	type task CloudDownloadTask
+	if t.Protocol == CloudProtocolDrive {
+		t.PickCode = ""
+	}
+	return json.Marshal(task(t))
 }
 
 // CloudDownloadStatus is the compact per-hash view used by the forum list.

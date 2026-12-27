@@ -171,7 +171,7 @@ func (a *API) driveImport(c *gin.Context) {
 	f, found := a.drive.Selected(owner, in.Token)
 	if in.Task > 0 {
 		t, err := a.driveTasks.GetByID(ctx, in.Task)
-		if err != nil || t.Status != models.CloudDownloadCompleted || t.CloudFileCategory != 1 || (t.CloudOnly && !t.DriveMagnet()) {
+		if err != nil || t.Protocol == models.CloudProtocolDrive || t.Status != models.CloudDownloadCompleted || t.CloudFileCategory != 1 || (t.CloudOnly && !t.DriveMagnet()) {
 			bad(c, "请选择已完成且仍有云端源的单文件任务")
 			return
 		}
@@ -192,6 +192,47 @@ func (a *API) driveImport(c *gin.Context) {
 		return
 	}
 	ok(c, gin.H{"id": id, "duplicate": dup})
+}
+
+func (a *API) driveShortIngest(c *gin.Context) {
+	if !a.requireDrive(c) || !a.requireCloudDownload(c) {
+		return
+	}
+	owner, ok := middleware.UserIDFromContext(c)
+	if !ok || owner == uuid.Nil {
+		response.Error(c, 401, "请重新登录")
+		return
+	}
+	var in struct {
+		models.CloudIngestBatchInput
+		Files []struct {
+			Token string `json:"token"`
+			Title string `json:"title"`
+		} `json:"files"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
+	if c.ShouldBindJSON(&in) != nil || len(in.Links) != 0 || len(in.Files) == 0 || len(in.Files) > models.CloudDownloadBatchLimit {
+		bad(c, "请从 115 网盘选择 1 至 50 个视频")
+		return
+	}
+	// 每个文件仅接收标题和选择令牌。失效的令牌按原位置返回失败，其他文件仍可入队。
+	files := make([]cloud.DriveFile, len(in.Files))
+	for i, item := range in.Files {
+		if file, found := a.drive.Selected(owner, item.Token); found {
+			files[i] = file
+		}
+		in.Links = append(in.Links, models.CloudIngestBatchLink{Title: item.Title})
+	}
+	batch, result, err := a.cloudDownload.SubmitDriveIngestBatch(c.Request.Context(), in.CloudIngestBatchInput, files, owner)
+	if errors.Is(err, models.ErrCloudIngestBatchInvalidInput) {
+		bad(c, err.Error())
+		return
+	}
+	if err != nil {
+		response.Error(c, 500, "创建本地入库批失败，请核对入库资料和任务列表")
+		return
+	}
+	writeIngestBatch(c, batch, result)
 }
 
 func (a *API) driveBind(c *gin.Context) {

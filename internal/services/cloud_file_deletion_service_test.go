@@ -315,6 +315,18 @@ func TestCloudFileDeletionAllowsTerminalImportWithoutLocalFile(t *testing.T) {
 	}
 }
 
+func TestDriveDeletionDoesNotResolveOfflineTask(t *testing.T) {
+	task := completedCloudDeletionTask()
+	task.Protocol = models.CloudProtocolDrive
+	task.CloudParentID = ""
+	session := &fakeCloudFileDeletionSession{userID: task.CloudUserID}
+	svc, _, _ := newCloudFileDeletionTestService(t, task, session, nil)
+	_, err := svc.DeleteCloudFile(context.Background(), task.ID, nil)
+	if !errors.Is(err, models.ErrCloudFileDeleteUnavailable) || session.findCalls != 0 || session.deleteCalls != 0 {
+		t.Fatal("网盘选择没有离线任务，父目录缺失时应直接拒绝回收")
+	}
+}
+
 func TestCloudFileDeletionHistoricalLazyResolveUsesActualIDs(t *testing.T) {
 	task := completedCloudDeletionTask()
 	task.CloudFileID = ""

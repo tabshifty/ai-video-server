@@ -4,6 +4,7 @@ import { canStartDramaImport, dramaImportLabel, dramaImportStatusMeta } from './
 describe('115 短剧导入入口', () => {
   it('已完成且未导入的任务才提供入口', () => {
     expect(canStartDramaImport({ status: 'completed' })).toBe(true)
+    expect(canStartDramaImport({ status: 'completed', protocol: 'drive' })).toBe(false)
     expect(canStartDramaImport({ status: 'downloading' })).toBe(false)
     expect(canStartDramaImport({ status: 'completed', local_file_deleted_at: '2026-11-25' })).toBe(false)
   })

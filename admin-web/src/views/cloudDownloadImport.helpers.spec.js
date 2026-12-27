@@ -29,6 +29,11 @@ const VIDEO_COLLECTION_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 const IMAGE_COLLECTION_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 
 describe('115 云下载导入表单 helpers', () => {
+  it('重试网盘短视频优先保留入库标题，不带本地暂存前缀', () => {
+    const task = { protocol: 'drive', declared_name: '海边.mp4', local_path: '/tmp/115-42-海边.mp4' }
+    expect(resolveCloudImportDefaultTitle(task)).toBe('海边')
+    expect(resolveCloudImportDefaultTitle({ ...task, ingest_title: '海边日落' })).toBe('海边日落')
+  })
   it('标签统一小写、合并空白并稳定去重', () => {
     expect(
       normalizeImportTags([' 动作 ', '动作', 'Sci-Fi', ' sci-fi ', '  ', null, 'A  B'])

@@ -447,10 +447,11 @@ func (d *Drive) Check(ctx context.Context, f DriveFile) error {
 
 // InspectVideo 补齐单文件任务缺少的内容标识，供批量入库判重。
 func (d *Drive) InspectVideo(ctx context.Context, f *DriveFile) error {
-	return d.session(ctx, f.Account, func(s *Session, _ string) error { return checkDriveFile(ctx, s, f) })
+	return d.session(ctx, f.Account, func(s *Session, _ string) error { return s.CheckDriveFile(ctx, f) })
 }
 
-func checkDriveFile(ctx context.Context, s *Session, f *DriveFile) error {
+// CheckDriveFile 在已核对账号的会话里复核文件，供播放、回收和本地下载共用。
+func (s *Session) CheckDriveFile(ctx context.Context, f *DriveFile) error {
 	var attrs struct {
 		OK                    bool
 		ID, Pick, SHA, Parent string
@@ -489,7 +490,7 @@ func (d *Drive) Recycle(ctx context.Context, f DriveFile) (*DeleteFileResult, er
 		return result, errors.New("无法确认文件或父目录")
 	}
 	err := d.session(ctx, f.Account, func(s *Session, _ string) error {
-		if err := checkDriveFile(ctx, s, &f); err != nil {
+		if err := s.CheckDriveFile(ctx, &f); err != nil {
 			return err
 		}
 		res, err := DeleteFile(ctx, s, f.Parent, f.ID)

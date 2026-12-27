@@ -76,6 +76,7 @@ export function basenameWithoutExtension(filePath) {
 }
 
 export function resolveCloudImportDefaultTitle(task, preview) {
+  if (task?.protocol === 'drive') return task.ingest_title || basenameWithoutExtension(task.declared_name)
   return basenameWithoutExtension(task?.local_path || preview?.name || task?.declared_name || '')
 }
 

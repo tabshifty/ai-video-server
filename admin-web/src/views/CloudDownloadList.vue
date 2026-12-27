@@ -368,6 +368,15 @@ function applyIngestBatchFilter(value) {
   applyStatusFilter()
 }
 
+function showDriveBatch(batchId) {
+  query.archived = false
+  query.status = ''
+  batchArchiveMode.value = false
+  applyIngestBatchFilter(batchId)
+  loadIngestBatchOptions()
+  router.replace({ path: '/cloud-downloads', query: { ingest_batch_id: batchId || undefined } })
+}
+
 function onIngestBatchDropdown(visible) {
   // 每次展开都刷新：工具箱那边可能刚建了新批。
   if (visible) {
@@ -721,7 +730,7 @@ function canDeleteLocalFileRow(row) {
 }
 
 function canForceRetry(row) {
-  return row.status === 'failed' || row.status === 'blocked'
+  return row.protocol !== 'drive' && (row.status === 'failed' || row.status === 'blocked')
 }
 
 async function redownloadTask(row) {
@@ -729,7 +738,9 @@ async function redownloadTask(row) {
   const nextStep = redownloadNextStep(row)
   try {
     await ElMessageBox.confirm(
-      `仅在本地文件缺失时重新下载。优先复用 115 云端任务，重新提交链接可能消耗配额。${nextStep}`,
+      row.protocol === 'drive'
+        ? `仅在本地文件缺失时从 115 网盘原件重新下载。${nextStep}`
+        : `仅在本地文件缺失时重新下载。优先复用 115 云端任务，重新提交链接可能消耗配额。${nextStep}`,
       '重新下载到本地',
       { type: 'warning', confirmButtonText: '重新下载', cancelButtonText: '取消' }
     )
@@ -1028,7 +1039,7 @@ onUnmounted(() => {
 <template>
   <Layout>
     <MagnetBatchDialog ref="magnetBatch" @changed="load()" />
-    <CloudPicker ref="cloudPicker" @completed="load()" />
+    <CloudPicker ref="cloudPicker" @completed="load()" @short-submitted="showDriveBatch" />
     <template #header-actions>
       <el-button class="cloud-refresh" :loading="loading" @click="refreshAll">立即刷新</el-button>
     </template>
@@ -1123,6 +1134,7 @@ onUnmounted(() => {
             </el-select>
           </template>
           <template #actions>
+            <el-button type="primary" @click="cloudPicker.openShort()">从 115 导入短视频</el-button>
             <el-button
               v-if="!query.archived && (list.length || batchArchiveMode)"
               :type="batchArchiveMode ? 'primary' : 'default'"
@@ -1147,7 +1159,7 @@ onUnmounted(() => {
         <EmptyState
           v-if="list.length === 0"
           :title="hasStatusFilter ? '当前筛选无结果' : query.archived ? '暂无已归档任务' : '暂无云下载任务'"
-          :description="hasStatusFilter ? '清除筛选后查看全部任务' : query.archived ? '归档后的任务会显示在这里' : '从论坛资源页发送 ED2K 链接后会显示在这里'"
+          :description="hasStatusFilter ? '清除筛选后查看全部任务' : query.archived ? '归档后的任务会显示在这里' : '可以从 115 网盘选择短视频，或从论坛和工具箱提交下载链接'"
         >
           <template v-if="hasStatusFilter" #action>
             <el-button @click="clearStatusFilter">清除筛选</el-button>
@@ -1186,7 +1198,7 @@ onUnmounted(() => {
                       <dt>本地文件</dt>
                       <dd>{{ row.local_file_deleted_at ? `已删除 ${formatDateTime(row.local_file_deleted_at)}` : '--' }}</dd>
                     </div>
-                    <div class="cloud-detail__item">
+                    <div v-if="row.protocol !== 'drive'" class="cloud-detail__item">
                       <dt>pick_code</dt>
                       <dd>{{ row.pick_code || '--' }}</dd>
                     </div>
@@ -1226,7 +1238,8 @@ onUnmounted(() => {
               </el-table-column>
               <el-table-column label="来源" min-width="130" show-overflow-tooltip>
                 <template #default="{ row }">
-                  <el-tag v-if="row.source === 'toolbox'" size="small" effect="plain">工具箱</el-tag>
+                  <el-tag v-if="row.protocol === 'drive'" size="small" effect="plain">115 网盘</el-tag>
+                  <el-tag v-else-if="row.source === 'toolbox'" size="small" effect="plain">工具箱</el-tag>
                   <el-tag v-else-if="row.source === 'manual'" size="small" effect="plain" type="info">手动</el-tag>
                   <span v-else>{{ row.post_title || '原帖已删除' }}</span>
                 </template>

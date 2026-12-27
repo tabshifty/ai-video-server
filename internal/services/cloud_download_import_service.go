@@ -143,21 +143,28 @@ func (s *CloudDownloadImportService) GetImportTask(ctx context.Context, taskID i
 
 // Preview inspects the actual downloaded file. It does not create anything.
 func (s *CloudDownloadImportService) Preview(ctx context.Context, taskID int64) (models.CloudDownloadImportPreview, error) {
-	_, sourcePath, info, err := s.loadCompletedSource(ctx, taskID)
+	task, sourcePath, info, err := s.loadCompletedSource(ctx, taskID)
 	if err != nil {
 		return models.CloudDownloadImportPreview{}, err
 	}
-	name := filepath.Base(sourcePath)
 	kind, mime, err := s.classifyCloudImportFile(ctx, sourcePath)
 	if err != nil {
 		return models.CloudDownloadImportPreview{}, err
 	}
 	return models.CloudDownloadImportPreview{
 		Kind: kind,
-		Name: name,
+		Name: cloudImportFilename(task, sourcePath),
 		Size: info.Size(),
 		Mime: mime,
 	}, nil
+}
+
+func cloudImportFilename(task models.CloudDownloadTask, sourcePath string) string {
+	// 网盘短视频的暂存名包含任务编号，原始文件名和缺省标题仍取自选择时的快照。
+	if task.Protocol == models.CloudProtocolDrive {
+		return task.DeclaredName
+	}
+	return filepath.Base(sourcePath)
 }
 
 // classifyCloudImportFile decides the actual kind from file content, not from
@@ -192,6 +199,9 @@ func (s *CloudDownloadImportService) Create(ctx context.Context, taskID int64, i
 	task, err := s.loadCompletedTask(ctx, taskID)
 	if err != nil {
 		return models.CloudDownloadImport{}, err
+	}
+	if task.Protocol == models.CloudProtocolDrive && (input.Kind != models.CloudImportKindVideo || input.Type != "short") {
+		return models.CloudDownloadImport{}, fmt.Errorf("%w: 网盘本地入库只支持短视频", models.ErrCloudImportInvalidInput)
 	}
 
 	existing, getErr := s.repo.GetByTaskID(ctx, taskID)
@@ -435,6 +445,7 @@ func (s *CloudDownloadImportService) processVideoImport(
 		return s.resumeVideoImport(ctx, record, videoID, sourcePath)
 	}
 
+	filename := cloudImportFilename(task, sourcePath)
 	targetID := uuid.Nil
 	if record.VideoID != nil {
 		targetID = *record.VideoID
@@ -445,7 +456,7 @@ func (s *CloudDownloadImportService) processVideoImport(
 		preview, previewErr := s.upload.PreviewUploadedFile(ctx, LocalUploadInput{
 			UserID:            cloudImportUserID(record.CreatedBy),
 			FilePath:          sourcePath,
-			Filename:          filepath.Base(sourcePath),
+			Filename:          filename,
 			FileSize:          size,
 			Title:             strings.TrimSpace(input.Title),
 			Desc:              strings.TrimSpace(input.Description),
@@ -488,7 +499,7 @@ func (s *CloudDownloadImportService) processVideoImport(
 		result, saveErr := s.upload.SaveImportedFile(ctx, LocalUploadInput{
 			UserID:            cloudImportUserID(record.CreatedBy),
 			FilePath:          targetPath,
-			Filename:          filepath.Base(sourcePath),
+			Filename:          filename,
 			FileSize:          size,
 			Title:             strings.TrimSpace(input.Title),
 			Desc:              strings.TrimSpace(input.Description),
@@ -529,7 +540,7 @@ func (s *CloudDownloadImportService) processVideoImport(
 		}
 	}
 
-	if err := s.enqueueImportedVideo(targetID, targetPath, filepath.Base(sourcePath), videoType); err != nil {
+	if err := s.enqueueImportedVideo(targetID, targetPath, filename, videoType); err != nil {
 		return s.failImport(ctx, record.ID, fmt.Sprintf("视频入队失败: %v", err))
 	}
 	if err := s.finish(ctx, record.ID, models.CloudImportImported, &targetID, nil); err != nil {

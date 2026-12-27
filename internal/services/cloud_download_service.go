@@ -60,6 +60,7 @@ type cloudSession interface {
 	SubmitURLs(ctx context.Context, links []string, wpPathID string) (cloud.SubmitResult, error)
 	FindTask(ctx context.Context, infoHash string) (*cloud.Task, error)
 	WaitForTask(ctx context.Context, infoHash string, interval time.Duration, onProgress func(cloud.Task)) (*cloud.Task, error)
+	CheckDriveFile(context.Context, *cloud.DriveFile) error
 	CreateDownloadTask(ctx context.Context, name, pickCode string) error
 	FindUniqueTask(ctx context.Context, infoHash string) (*cloud.Task, error)
 	DeleteTaskByHash(ctx context.Context, infoHash string) error
@@ -77,6 +78,7 @@ type cloudDownloadImportSummaryRepository interface {
 // cloudIngestBatchRepository persists batch ingest presets and binds tasks to
 // them. *repository.CloudIngestBatchRepository implements it.
 type cloudIngestBatchRepository interface {
+	CreateDriveTask(context.Context, models.CloudIngestBatch, cloud.DriveFile, string) (models.CloudDownloadTask, bool, error)
 	CreatePreIngest(ctx context.Context, batch models.CloudIngestBatch, task models.CloudDownloadTask) (models.CloudDownloadTask, bool, error)
 	Create(ctx context.Context, batch models.CloudIngestBatch) (models.CloudIngestBatch, error)
 	AttachTask(ctx context.Context, taskID int64, batchID uuid.UUID, title string, forced bool) (bool, error)
@@ -549,7 +551,7 @@ func (s *CloudDownloadService) ForceRetry(ctx context.Context, id int64) (models
 		}
 		return models.CloudDownloadTask{}, err
 	}
-	if task.Source == models.CloudDownloadSourceLTX || task.Status != models.CloudDownloadFailed && task.Status != models.CloudDownloadBlocked {
+	if task.Protocol == models.CloudProtocolDrive || task.Source == models.CloudDownloadSourceLTX || task.Status != models.CloudDownloadFailed && task.Status != models.CloudDownloadBlocked {
 		return task, fmt.Errorf("%w: %s", models.ErrCloudDownloadNotRetryable, task.Status)
 	}
 	session, _, err := s.ensureSession(ctx)
@@ -858,6 +860,10 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 	}
 	defer session.Close()
 
+	// 复投、重试和重新下载同样走文件身份，绝不把网盘文件当作外部链接提交。
+	if task.Protocol == models.CloudProtocolDrive {
+		return s.downloadDriveFile(ctx, task, session, state.UserID)
+	}
 	if task.Target.ID != "" && task.Target.Account != state.UserID {
 		return s.fail(ctx, id, "115 保存目录所属账号与当前账号不一致，请切回原账号后重试")
 	}
@@ -1022,6 +1028,11 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 		strictSize: cloudTask.Size > 0,
 		exactName:  task.LocalPath != "",
 	}
+	return s.downloadToLocal(ctx, task, session, cloudTask.PickCode, target)
+}
+
+func (s *CloudDownloadService) downloadToLocal(ctx context.Context, task models.CloudDownloadTask, session cloudSession, pick string, target localDownloadTarget) error {
+	id := task.ID
 	claimed, err := s.claimLocalDownload(ctx, task, target)
 	if err != nil {
 		return err
@@ -1033,7 +1044,7 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 	if claimed {
 		// The native bridge may accept the request and lose the CDP response.
 		// Let the file start deadline decide before reporting failure.
-		triggerErr = session.CreateDownloadTask(ctx, name, cloudTask.PickCode)
+		triggerErr = session.CreateDownloadTask(ctx, target.name, pick)
 		if triggerErr != nil {
 			s.logWarn("cloud download trigger response lost", "task_id", id, "error", triggerErr)
 		}
@@ -1791,6 +1802,10 @@ func (l liveCloudSession) FindTask(ctx context.Context, infoHash string) (*cloud
 
 func (l liveCloudSession) WaitForTask(ctx context.Context, infoHash string, interval time.Duration, onProgress func(cloud.Task)) (*cloud.Task, error) {
 	return cloud.WaitForTask(ctx, l.session, infoHash, interval, onProgress)
+}
+
+func (l liveCloudSession) CheckDriveFile(ctx context.Context, file *cloud.DriveFile) error {
+	return l.session.CheckDriveFile(ctx, file)
 }
 
 func (l liveCloudSession) CreateDownloadTask(ctx context.Context, name, pickCode string) error {

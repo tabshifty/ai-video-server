@@ -134,6 +134,11 @@ func (s *CloudFileDeletionService) DeleteCloudFile(ctx context.Context, taskID i
 	if task.CloudPlaybackLinked {
 		return models.CloudDownloadTask{}, models.ErrCloudFileDeleteReferenced
 	}
+	// 网盘选择没有可回查的离线任务，缺少单文件身份时不能通过任务哈希推断回收目标。
+	if task.Protocol == models.CloudProtocolDrive && (task.CloudUserID == "" || task.CloudFileCategory != 1 ||
+		!isNumeric115ID(task.CloudFileID) || !isNumeric115ID(task.CloudParentID) || task.CloudFileID == task.CloudParentID) {
+		return models.CloudDownloadTask{}, models.ErrCloudFileDeleteUnavailable
+	}
 	if !s.localSourceOrImported(opCtx, task) {
 		return models.CloudDownloadTask{}, models.ErrCloudFileDeleteLocalMissing
 	}

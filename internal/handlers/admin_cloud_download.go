@@ -23,6 +23,7 @@ type cloudDownloadService interface {
 	Submit(ctx context.Context, postID *uuid.UUID, rawLink string, createdBy *uuid.UUID, source string) (models.CloudDownloadTask, bool, error)
 	SubmitBatch(ctx context.Context, links []string, createdBy *uuid.UUID) (models.CloudDownloadBatchResult, error)
 	SubmitIngestBatch(ctx context.Context, input models.CloudIngestBatchInput, createdBy *uuid.UUID) (models.CloudIngestBatch, models.CloudDownloadBatchResult, error)
+	SubmitDriveIngestBatch(context.Context, models.CloudIngestBatchInput, []cloud.DriveFile, uuid.UUID) (models.CloudIngestBatch, models.CloudDownloadBatchResult, error)
 	Retry(ctx context.Context, id int64) (models.CloudDownloadTask, error)
 	Redownload(ctx context.Context, id int64) (models.CloudDownloadTask, error)
 	ForceRetry(ctx context.Context, id int64) (models.CloudDownloadTask, error)
@@ -370,6 +371,10 @@ func (a *API) createIngestBatch(c *gin.Context, magnet bool) {
 		response.Error(c, 500, err.Error())
 		return
 	}
+	writeIngestBatch(c, batch, result)
+}
+
+func writeIngestBatch(c *gin.Context, batch models.CloudIngestBatch, result models.CloudDownloadBatchResult) {
 	payload := gin.H{"items": result.Items, "summary": result.Summary}
 	// 全部链接无效时不会落批行，此时不返回 batch，避免前端按空 id 跳转。
 	if batch.ID != uuid.Nil {

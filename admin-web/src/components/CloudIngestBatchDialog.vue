@@ -7,6 +7,7 @@ import {
   cloudDownloadStatuses,
   createAdminCollection,
   createCloudIngestBatch,
+  createDriveShortIngestBatch,
   getAdminActors,
   getAdminCollections,
   getAdminImageCollections,
@@ -23,8 +24,10 @@ import {
   validateEd2kIngestForm
 } from '../views/ed2kIngest.helpers'
 import { extractApiErrorMessage } from '../views/toolbox.helpers'
+import { buildDriveIngestPayload, driveIngestItems } from './cloudPicker.helpers'
 
 const props = defineProps({
+  driveFiles: { type: Array, default: null },
   forum: { type: Object, default: null },
   modelValue: { type: Boolean, default: false },
   plan: { type: Object, default: () => ({ videos: [], notVideos: [], unknown: [] }) },
@@ -61,6 +64,7 @@ const loading = ref(false)
 const submitting = ref(false)
 const errorMessage = ref('')
 const previewPage = ref(1)
+const driveResult = ref(null)
 
 const isShortType = computed(() => form.videoType === 'short')
 const isAVType = computed(() => form.videoType === 'av')
@@ -69,7 +73,7 @@ const countExcluded = computed(() => props.plan.notVideos.length)
 const countVideos = computed(() => props.plan.videos.length)
 const countSelected = computed(() => countVideos.value + countExcluded.value + countUnknown.value)
 
-const items = computed(() => buildEd2kIngestLinks(props.plan, {
+const items = computed(() => props.driveFiles ? driveIngestItems(props.driveFiles) : buildEd2kIngestLinks(props.plan, {
   forcedKeys: props.forum ? new Set(props.plan.unknown.map(ed2kIngestKey)) : forcedKeys.value
 }))
 const totalPages = computed(() => Math.max(1, Math.ceil(items.value.length / PREVIEW_PAGE_SIZE)))
@@ -124,6 +128,7 @@ function clearForce() {
 }
 
 function resetForm() {
+  driveResult.value = null
   form.cloudOnly = false
   form.preIngest = false
   form.avScrape = false
@@ -244,7 +249,7 @@ async function onOpen() {
   }
   loading.value = true
   try {
-    if (props.forum) await loadOptions()
+    if (props.forum || props.driveFiles) await loadOptions()
     else await Promise.all([loadOptions(), loadStatuses()])
   } finally {
     loading.value = false
@@ -307,6 +312,25 @@ async function createCollection() {
   }
 }
 
+function showDriveTasks(result) {
+  emit('submitted', { batchId: result.batch?.id || '', result })
+  closeDialog()
+}
+
+async function submitDrive() {
+  const data = await createDriveShortIngestBatch(buildDriveIngestPayload(items.value, form))
+  if (!data?.summary || !Array.isArray(data.items) || data.items.length !== items.value.length) {
+    throw new Error('无法确认提交结果，请到 115 云下载任务中核对')
+  }
+  if (data.batch?.id && data.items.every(item => item.attached && !item.message)) {
+    ElMessage.success(`已提交 ${items.value.length} 个短视频，下载完成后自动入库`)
+    showDriveTasks(data)
+    return
+  }
+  // 保留逐项结果，避免跳入新批次后看不到被跳过的旧任务或已过期的文件。
+  driveResult.value = data
+}
+
 async function submit() {
   if (submitting.value || loading.value) return
   if (items.value.length === 0) {
@@ -321,6 +345,10 @@ async function submit() {
   submitting.value = true
   errorMessage.value = ''
   try {
+    if (props.driveFiles) {
+      await submitDrive()
+      return
+    }
     const payload = buildEd2kIngestPayload({ links: items.value, form })
     if (props.forum) payload.post_id = props.forum.id
     const remember = form.rememberFolder
@@ -370,19 +398,34 @@ async function submit() {
   <el-dialog
     :model-value="modelValue"
     :width="'min(94vw, 900px)'"
-    :top="forum ? '4vh' : undefined"
-    :class="{ 'forum-batch-dialog': forum }"
+    :top="forum || driveFiles ? '4vh' : undefined"
+    :class="{ 'forum-batch-dialog': forum || driveFiles }"
+    :append-to-body="!!driveFiles"
     data-density="form"
-    title="批量入库到媒体库"
+    :title="driveFiles ? '短视频入本地库' : '批量入库到媒体库'"
     :close-on-click-modal="false"
     :before-close="handleBeforeClose"
     @update:model-value="emit('update:modelValue', $event)"
     @open="onOpen"
     @closed="resetForm(); emit('closed')"
   >
-    <div class="ingest-dialog">
+    <div v-if="driveResult" class="ingest-dialog">
+      <strong role="status">新建 {{ driveResult.summary.submitted }} 个下载任务，重试 {{ driveResult.summary.retried }} 个</strong>
+      <ul class="ingest-list">
+        <li v-for="(item, index) in driveResult.items" :key="index">
+          <span class="ingest-list__name">{{ items[index]?.label }}</span>
+          <span class="ingest-list__reason">{{ item.message || (item.attached ? '已提交' : '未提交') }}{{ item.task_id ? ' · #' + item.task_id : '' }}</span>
+        </li>
+      </ul>
+    </div>
+    <div v-else class="ingest-dialog">
       <slot name="selection" :submitting="submitting" />
-      <div class="ingest-stats" aria-label="本批统计">
+      <div v-if="driveFiles" class="ingest-stats" role="status">
+        <strong>已选 {{ items.length }} 个视频</strong>
+        <span>从 115 直接下载到本地，完成后自动入库，网盘原件保留。</span>
+        <span v-if="items.length > 20" class="ingest-stats__warn">本批文件较多，可能需要排队下载。</span>
+      </div>
+      <div v-else class="ingest-stats" aria-label="本批统计">
         <span v-if="!forum">共选 {{ countSelected }}</span>
         <span>视频 {{ countVideos }}</span>
         <span v-if="!forum">排除 {{ countExcluded }}</span>
@@ -434,7 +477,7 @@ async function submit() {
       </section>
 
       <el-form v-if="!forum || forum.hasCandidates" label-width="96px" class="ingest-form" :disabled="submitting">
-        <el-form-item label="视频类型">
+        <el-form-item v-if="!driveFiles" label="视频类型">
           <el-select v-model="form.videoType" aria-label="视频类型">
             <el-option
               v-for="option in CLOUD_INGEST_VIDEO_TYPES"
@@ -574,7 +617,7 @@ async function submit() {
         </header>
         <div class="table-wrap">
           <el-table :data="pagedItems" size="small" empty-text="没有可提交的链接">
-            <el-table-column label="声明文件名" min-width="160" show-overflow-tooltip>
+            <el-table-column :label="driveFiles ? '网盘文件名' : '声明文件名'" min-width="160" show-overflow-tooltip>
               <template #default="{ row }">{{ row.label }}</template>
             </el-table-column>
             <el-table-column label="最终标题" min-width="180">
@@ -584,13 +627,13 @@ async function submit() {
                 </span>
               </template>
             </el-table-column>
-            <el-table-column label="类型" width="90">
+            <el-table-column v-if="!driveFiles" label="类型" width="90">
               <template #default="{ row }">
                 <el-tag v-if="row.forced" size="small" type="warning" effect="plain">强制</el-tag>
                 <el-tag v-else size="small" effect="plain">视频</el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="核对" width="120">
+            <el-table-column v-if="!driveFiles" label="核对" width="120">
               <template #default="{ row }">{{ statusLabel(row) }}</template>
             </el-table-column>
           </el-table>
@@ -608,8 +651,11 @@ async function submit() {
     </div>
 
     <template #footer>
-      <el-button :disabled="submitting" @click="closeDialog">取消</el-button>
-      <el-button type="primary" :loading="submitting" :disabled="loading || items.length === 0" @click="submit">
+      <el-button :disabled="submitting" @click="closeDialog">{{ driveFiles ? '返回选择' : '取消' }}</el-button>
+      <el-button v-if="driveResult" type="primary" @click="showDriveTasks(driveResult)">
+        {{ driveResult.batch?.id ? '查看本批进度' : '查看下载任务' }}
+      </el-button>
+      <el-button v-else type="primary" :loading="submitting" :disabled="loading || items.length === 0" @click="submit">
         提交入库
       </el-button>
     </template>

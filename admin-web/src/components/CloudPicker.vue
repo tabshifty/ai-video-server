@@ -1,22 +1,25 @@
 <script setup>
 import { computed, h, ref, reactive, watch } from 'vue'
 import { Folder } from '@element-plus/icons-vue'
-import { canRecycle, driveRecycleTargets, driveStatus, filterDriveRows, reconcileDriveSelection, recycleDriveFiles } from './cloudPicker.helpers'
+import { canRecycle, driveRecycleTargets, driveStatus, filterDriveRows, reconcileDriveSelection, recycleDriveFiles, selectDrivePage } from './cloudPicker.helpers'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '../api/request'
 import { getAdminCollections, getAdminImageCollections, getAdminImages, getAdminVideoDetail } from '../api/admin'
 import AVCategorySelect from './AVCategorySelect.vue'
 import { categoryForFile } from '../views/fc2Category'
 import CloudPlayer from './CloudPlayer.vue'
+import CloudIngestBatchDialog from './CloudIngestBatchDialog.vue'
 
 const props = defineProps({ selectionOnly: Boolean, single: Boolean })
-const emit = defineEmits(['completed', 'selected'])
+const emit = defineEmits(['completed', 'selected', 'short-submitted'])
 function chooseFiles() {
   if (busy.value || !selected.value.length || (props.single && selected.value.length !== 1)) return
   emit('selected', selected.value.map(({ token, name }) => ({ token, name })))
   visible.value = false
 }
 const visible = ref(false)
+const shortOnly = ref(false)
+const shortDialog = ref(false)
 const task = ref(null)
 const binding = ref(null)
 const magnet = ref(null)
@@ -46,6 +49,8 @@ const ready = computed(() => selected.value.filter(f => !f.done))
 const unlinkedOnly = ref(false)
 const includeOthers = ref(false)
 const visibleRows = computed(() => filterDriveRows(rows.value, unlinkedOnly.value))
+const selectablePage = computed(() => visibleRows.value.filter(row => row.token && driveStatus(row).selectable))
+const selectedOnPage = computed(() => selectablePage.value.filter(row => selected.value.some(f => f.id === row.id)).length)
 const recyclable = computed(() => driveRecycleTargets(visibleRows.value))
 const recycleSelection = computed(() => driveRecycleTargets(recyclable.value, recycleTokens.value))
 const unlinkedCount = computed(() => rows.value.filter(row => driveStatus(row).selectable).length)
@@ -111,6 +116,8 @@ function navigate(path) {
 }
 function open(item = null, folder = null) {
   setRecycleMode(false)
+  shortOnly.value = false
+  shortDialog.value = false
   magnet.value = folder
   unlinkedOnly.value = false
   includeOthers.value = false
@@ -142,7 +149,21 @@ async function openMagnet(row) {
     ElMessage.error(e.message)
   }
 }
-defineExpose({ open, openBinding, openMagnet })
+function openShort() {
+  open()
+  shortOnly.value = true
+}
+function onShortSubmitted({ batchId }) {
+  visible.value = false
+  emit('short-submitted', batchId)
+}
+defineExpose({ open, openShort, openBinding, openMagnet })
+
+function toggleVideoPage(checked) {
+  const exceedsLimit = checked && selected.value.length + selectablePage.value.length - selectedOnPage.value > 50
+  selected.value = selectDrivePage(selected.value, selectablePage.value, checked)
+  if (exceedsLimit) ElMessage.warning('每批最多选择 50 个视频，已保留之前的选择并按本页顺序补足')
+}
 
 function setRecycleMode(enabled) {
   recycleMode.value = enabled
@@ -255,8 +276,8 @@ async function submit() {
 }
 </script>
 <template>
-  <el-dialog v-model="visible" append-to-body destroy-on-close width="min(860px, 96vw)"
-    :title="recycleMode ? '批量移入 115 回收站' : binding ? '手动关联 115 播放源' : configuring ? '115 云端入库' : '从 115 网盘选择视频'"
+  <el-dialog v-model="visible" append-to-body destroy-on-close width="min(860px, 96vw)" class="drive-picker"
+    :title="shortOnly ? '从 115 网盘导入短视频' : recycleMode ? '批量移入 115 回收站' : binding ? '手动关联 115 播放源' : configuring ? '115 云端入库' : '从 115 网盘选择视频'"
     :close-on-click-modal="false" :show-close="!saving" :close-on-press-escape="!saving"
     style="--el-dialog-padding-primary: 0px" top="6vh" @closed="preview = ''; selected = []; busy = false; sequence++">
     <template v-if="!configuring">
@@ -265,7 +286,7 @@ async function submit() {
         <el-alert v-if="magnet" type="info" :closable="false" title="可进入子目录，跨目录勾选视频。每个视频单独入库，其他文件保留在 115。" />
         <div class="drive-bar">
           <el-button v-if="magnet" @click="magnet = null; navigate([{ name: '我的网盘', id: '0' }])">浏览全部网盘</el-button>
-          <el-input v-model="keyword" aria-label="搜索文件名或番号" placeholder="搜索文件名或番号" clearable @keyup.enter="browse()" @clear="browse()" />
+          <el-input v-model="keyword" aria-label="搜索文件名或番号" placeholder="在当前目录搜索文件名或番号" clearable @keyup.enter="browse()" @clear="browse()" />
           <el-button type="primary" @click="browse()">搜索</el-button>
         </div>
         <nav class="drive-path" aria-label="网盘目录">
@@ -277,11 +298,19 @@ async function submit() {
         <div class="drive-filter">
           <div>
             <el-checkbox v-model="unlinkedOnly">仅看未关联</el-checkbox>
-            <el-checkbox v-if="!binding" v-model="includeOthers" @change="browse()">显示其他文件</el-checkbox>
+            <el-checkbox v-if="!binding && !shortOnly" v-model="includeOthers" @change="browse()">显示其他文件</el-checkbox>
           </div>
           <span v-if="!recycleMode" role="status">本页 {{ unlinkedCount }} 个未关联视频 · {{ linkedCount }} 个已关联或重复</span>
-          <el-button v-if="!selectionOnly && !binding && !magnet && !recycleMode" type="danger" plain size="small"
+          <el-button v-if="!shortOnly && !selectionOnly && !binding && !magnet && !recycleMode" type="danger" plain size="small"
             :disabled="busy || saving" @click="setRecycleMode(true)">批量移入回收站</el-button>
+        </div>
+        <div v-if="!selectionOnly && !binding && !recycleMode" class="drive-filter drive-selection">
+          <el-checkbox :disabled="busy || !selectablePage.length"
+            :model-value="!!selectablePage.length && selectedOnPage === selectablePage.length"
+            :indeterminate="selectedOnPage > 0 && selectedOnPage < selectablePage.length"
+            @change="toggleVideoPage">全选本页视频</el-checkbox>
+          <span role="status">已选 {{ selected.length }} / 50<span class="selection-hint"> · 搜索、翻页和切换目录保留选择</span></span>
+          <el-button link :disabled="!selected.length" @click="selected = []">清空选择</el-button>
         </div>
         <div v-if="recycleMode" class="drive-filter recycle-bar">
           <el-checkbox :disabled="busy || saving || !recyclable.length"
@@ -302,7 +331,7 @@ async function submit() {
             </el-button>
             <template v-else>
               <el-checkbox
-                :disabled="saving || (recycleMode ? !canRecycle(row) : !driveStatus(row).selectable)"
+                :disabled="saving || !row.token || (recycleMode ? !canRecycle(row) : !driveStatus(row).selectable)"
                 :aria-label="row.name" :model-value="recycleMode ? recycleTokens.has(row.token) : selected.some(f => f.id === row.id)"
                 @change="toggle(row)"
               />
@@ -316,7 +345,7 @@ async function submit() {
               </div>
               <div class="file-actions">
                 <el-button link type="primary" v-if="!row.other" class="file-preview" @click="preview = '/admin/cloud-drive/preview/' + row.token + '/index.m3u8'">预览</el-button>
-                <el-button v-if="!selectionOnly && !recycleMode" link type="danger" :disabled="saving || !canRecycle(row)" :title="row.link ? '已关联或内容重复，不能移入回收站' : ''"
+                <el-button v-if="!shortOnly && !selectionOnly && !recycleMode" link type="danger" :disabled="saving || !canRecycle(row)" :title="row.link ? '已关联或内容重复，不能移入回收站' : ''"
                   @click="recycle(row)">移入回收站</el-button>
               </div>
             </template>
@@ -351,9 +380,9 @@ async function submit() {
       </el-table>
     </template>
     <template #footer>
-      <div class="drive-footer">
+      <div class="drive-footer" :class="{ 'drive-destinations': !shortOnly && !selectionOnly && !binding && !recycleMode && !configuring }">
         <span v-if="binding && selected.length" class="binding-name" :title="selected[0].name">已选文件「{{ selected[0].name }}」</span>
-        <el-button v-if="!recycleMode" :disabled="saving" @click="visible = false">关闭</el-button>
+        <el-button v-if="!recycleMode" class="drive-close" :disabled="saving" @click="visible = false">关闭</el-button>
         <template v-if="recycleMode">
           <el-button :disabled="saving" @click="setRecycleMode(false)">退出批量回收</el-button>
           <el-button type="danger" :loading="saving" :disabled="busy || !recycleSelection.length"
@@ -363,7 +392,10 @@ async function submit() {
         <template v-else-if="binding">
           <el-button type="primary" :loading="saving" :disabled="busy || selected.length !== 1" @click="bindSelected">确认关联</el-button>
         </template>
-        <el-button v-else-if="!configuring" type="primary" :disabled="busy || !selected.length" @click="configure">确认选择（{{ selected.length }}）</el-button>
+        <template v-else-if="!configuring">
+          <el-button v-if="!shortOnly" type="primary" plain :disabled="busy || !selected.length" @click="configure">电影 / AV 云端入库</el-button>
+          <el-button type="primary" :disabled="busy || !selected.length" @click="shortDialog = true">短视频入本地库（{{ selected.length }}）</el-button>
+        </template>
         <template v-else>
           <el-button v-if="!task && !selected.some(f => f.result)" :disabled="saving" @click="configuring = false">重新选择</el-button>
           <el-button v-if="ready.length" type="primary" :loading="saving" @click="submit">{{ selected.some(f => f.result) ? '重试失败项' : '确认云端入库' }}</el-button>
@@ -387,9 +419,22 @@ async function submit() {
       </dl>
     </div>
   </el-dialog>
+  <CloudIngestBatchDialog v-if="!selectionOnly" v-model="shortDialog" :drive-files="selected" @submitted="onShortSubmitted" />
   <CloudPlayer v-if="preview" :path="preview" @close="preview = ''" />
 </template>
 <style scoped>
+:global(.drive-picker.el-dialog) {
+  display: flex;
+  flex-direction: column;
+  max-height: 88dvh;
+  margin-bottom: 6vh;
+}
+
+:global(.drive-picker .el-dialog__body) {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 .drive-browser {
   container-type: inline-size;
 }
@@ -573,6 +618,14 @@ async function submit() {
 }
 
 @container (max-width: 520px) {
+  .drive-selection .el-checkbox {
+    margin: 0;
+  }
+
+  .selection-hint {
+    display: none;
+  }
+
   .drive-row {
     grid-template-columns: 20px minmax(0, 1fr) auto;
     gap: var(--space-1) var(--space-2);
@@ -594,6 +647,23 @@ async function submit() {
 
   .drive-filter {
     gap: 0 var(--space-2);
+  }
+}
+
+@media (max-width: 560px) {
+  :global(.drive-picker .el-dialog__body),
+  :global(.drive-picker .el-dialog__footer) {
+    padding: var(--space-3);
+  }
+
+  .drive-destinations .drive-close {
+    display: none;
+  }
+
+  .drive-destinations .el-button {
+    flex: 1 1 auto;
+    min-height: 44px;
+    padding-inline: var(--space-2);
   }
 }
 </style>

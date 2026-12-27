@@ -72,6 +72,10 @@ func (f *fakeBatchCloudDownloadService) SubmitIngestBatch(_ context.Context, inp
 	return f.ingestBatch, f.ingestResult, f.ingestErr
 }
 
+func (f *fakeBatchCloudDownloadService) SubmitDriveIngestBatch(ctx context.Context, input models.CloudIngestBatchInput, files []cloud.DriveFile, owner uuid.UUID) (models.CloudIngestBatch, models.CloudDownloadBatchResult, error) {
+	return f.SubmitIngestBatch(ctx, input, &owner)
+}
+
 func (f *fakeBatchCloudDownloadService) StatusByHashes(context.Context, []string) (map[string]models.CloudDownloadStatus, error) {
 	return map[string]models.CloudDownloadStatus{}, nil
 }

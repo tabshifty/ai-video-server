@@ -1,5 +1,33 @@
 # plan.md
 
+## 2026-12-28 00:04 +0800 完成 115 网盘搜索批选与本地短视频入库验证
+- 在隔离 PostgreSQL 16 配置网盘与入库批测试库，`go test -p 1 ./... -count=1`、`go vet ./...` 和 handlers、repository、services、cloud 四包定向 `-race` 通过。管理端 `npm test` 通过 97 个文件共 1181 项，`npm run build` 通过，保留已有大包提示。
+- Chrome 模拟 115 接口验证两个入口的搜索、跨目录和翻页批选、返回编辑、部分失败及进度跳转，兼测原电影云端入库。未登录真实 115、未操作线上数据、未部署。
+- 提交仅含 admin-web/src 相关页面和测试、internal 下网盘与入库逻辑和测试、迁移 0085、CONTEXT.md、plan.md。差异、Go 格式与中文编码检查通过，原有未跟踪的 docs/examples/ 保持不动。
+
+## 2026-12-28 00:03 +0800 复核重复选择、原始文件名和网盘回收边界
+- internal/handlers/drive_ingest_test.go 在隔离 PostgreSQL 验证搜索令牌、身份隔离、部分失败、重复提交和重试保留原预设。用 FFmpeg 生成测试视频，实际探测并保存短视频，核对标签、合集及一次转码投递。测试发现原名带上暂存编号，internal/services/cloud_download_import_service.go 已改用所选文件原名。
+- 新增回收用例复现父目录缺失时旧逻辑查询离线任务，internal/services/cloud_file_deletion_service.go 和相应测试已改为拒绝。管理端调整窄屏选择栏和任务页入口，桌面与手机宽度的两个入口及原电影云端入库均在模拟接口下通过。CONTEXT.md 记录接口、任务身份及回滚约束。
+- 初次并行运行临时库测试时多个包同时创建 pgcrypto 出现冲突，改为按包串行执行。四个相关包的定向竞态检测已通过，待完整回归结束及暂存检查。
+
+## 2026-12-27 23:55 +0800 接入管理端搜索选片与短视频本地入库
+- admin-web/src/components/CloudPicker.vue 与 cloudPicker.helpers.js 在视频管理提供短视频本地入库、当前页批选和跨搜索结果保留。CloudIngestBatchDialog.vue 复用原预设及标题清洗，提交时仅携带文件令牌与标题。api/admin.js、VideoList.vue、CloudDownloadList.vue 增加专用接口、任务页直达入口与批次筛选，部分失败逐项展示。
+- CloudDownloadImportDialog.vue、cloudDownloadImport、cloudDramaImport 辅助函数和 Go 导入服务限制本入口的重试类型。管理端定向 7 组 141 项及生产构建通过。模拟接口下 Chrome 在桌面和 390 像素宽度从两个入口各选 5 项，检验翻页、跨目录、搜索、全选、返回、统一标题或文件名、部分失败及跳转。窄屏头部和选择栏尚需优化。
+
+## 2026-12-27 23:51 +0800 打通网盘短视频入库批与本地下载任务
+- internal/handlers、models、services、cloud 增加管理员 POST /admin/cloud-drive/short-ingest-batches。服务端仅用当前管理员短期令牌解析单文件，复用 ED2K 的短视频预设校验。后台用原账号、文件编号、提取码与可用的 SHA-1 复核，下载到按任务编号区分的暂存文件，完成后复用自动导入。禁止按外链强制重提。
+- migrations/0085_drive_short_ingest 与 internal/repository 为文件选择增加 drive 协议和内容摘要，复用任务唯一索引、文件锁及两个入口的回收保护。已有记录时禁止向下迁移丢失文件身份。
+- 新增仓储用例起初因未实现 CreateDriveTask 编译失败。隔离 PostgreSQL 现已通过迁移往返、重复与跨账号、关联和回收保护测试。Go 定向下载、恢复、预设、归档与原有网盘操作通过，待接口和管理端联调。
+
+## 2026-12-27 23:47 +0800 补齐网盘批选和本地下载回归用例
+- internal/services/drive_ingest_test.go 首次、重试、恢复、换号与文件变更 5 项在原实现均进入 115 离线流程。admin-web/src/components/cloudPicker.spec.js 的 2 项新增测试因缺少本页批选和短视频参数构造而失败，原 8 项通过。
+- 本机另启隔离 PostgreSQL 16。2026-12-27 尝试核对 115 开放平台[文件列表](https://www.yuque.com/115yun/open/kz9ft9a7s57ep868)、[文件搜索](https://www.yuque.com/115yun/open/ft2yelxzopusus38)和[文件详情](https://www.yuque.com/115yun/open/rl8zrhe2nag21dfw)，语雀未能访问。本功能沿用现有 115 浏览器登录会话、网盘选择和本地下载接口，不新增开放平台请求或凭证。
+
+## 2026-12-27 23:43 +0800 计划支持从 115 网盘搜索并批量导入本地短视频
+- 在视频管理的 115 选择器保留按文件名搜索、跨目录和翻页勾选、预览与关联保护，增加本页批选和短视频本地入库。复用 ED2K 批量入库表单、每批 50 条上限、下载列表与自动导入，保持电影、AV 云端关联和电视剧选片原流程。
+- 服务端按管理员短期令牌解析单视频，保存账号与文件身份，队列直接拉取本地文件。正常处理、重试及任务恢复都跳过 115 离线任务和配额检查，原件留在网盘。涉及 admin-web、internal/cloud、handlers、models、services、repository、migrations、CONTEXT.md 和 plan.md。
+- 待验证选择有效性、搜索与批选、同名与重复、重试、实际迁移和入库，执行 Go 定向与全量、管理端测试和构建、浏览器模拟及差异检查。
+
 ## 2026-12-27 22:34 +0800 完成 TV 0.1.180 选集联动和电影末行修复
 - 提交仅包含 android-tv-app/tv-app 的 build.gradle.kts、TvSeriesCatalog.kt、TvCatalogScreen.kt、TvPosterWallScreen.kt、TvSeriesPolicyTest.kt、TvPosterWallFocusLayoutSpecTest.kt 及根级 CONTEXT.md、plan.md。未纳入已有 docs/examples/。
 - 复核 tv-app:testDebugUnitTest 的 130 组 656 项全部通过，无跳过。差异和新增中文编码检查通过。0.1.179 真机已复现两个问题，返回全部电影后手动滚到底，末行海报底部位于 952 像素。依 TV 模块约定未生成或安装 APK，0.1.180 尚未实机复测。

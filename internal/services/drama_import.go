@@ -79,6 +79,9 @@ func (s *DramaImportService) Preview(ctx context.Context, taskID int64) (models.
 	if err != nil {
 		return models.DramaImportPreview{}, fmt.Errorf("读取 115 任务失败: %w", err)
 	}
+	if task.Protocol == models.CloudProtocolDrive {
+		return models.DramaImportPreview{}, fmt.Errorf("%w: 网盘本地入库只支持短视频", ErrDramaImportTaskInvalid)
+	}
 	sourcePath := strings.TrimSpace(task.LocalPath)
 	if sourcePath == "" {
 		return models.DramaImportPreview{}, fmt.Errorf("%w: 本地文件路径为空", ErrDramaImportTaskInvalid)
@@ -173,6 +176,9 @@ func (s *DramaImportService) Create(ctx context.Context, taskID int64, in models
 	task, err := s.cloudTasks.GetByID(ctx, taskID)
 	if err != nil {
 		return models.DramaImportBatch{}, false, fmt.Errorf("读取 115 任务失败: %w", err)
+	}
+	if task.Protocol == models.CloudProtocolDrive {
+		return models.DramaImportBatch{}, false, fmt.Errorf("%w: 网盘本地入库只支持短视频", ErrDramaImportTaskInvalid)
 	}
 	if strings.ToLower(strings.TrimSpace(task.Status)) != models.CloudDownloadCompleted {
 		return models.DramaImportBatch{}, false, fmt.Errorf("%w: 任务尚未完成", ErrDramaImportTaskInvalid)

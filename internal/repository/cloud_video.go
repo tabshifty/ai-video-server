@@ -271,7 +271,9 @@ func (r *CloudDownloadFileDeletionRepository) Referenced(ctx context.Context, ac
 	// 转本地后不再依赖云盘播放，但视频管理可能已为同一文件提交回收。
 	var used, recycling bool
 	err = tx.QueryRow(ctx, `SELECT
- EXISTS(SELECT FROM video_cloud_sources WHERE account_id=$1 AND file_id=$2 AND NOT localized),
+ EXISTS(SELECT FROM video_cloud_sources WHERE account_id=$1 AND file_id=$2 AND NOT localized)
+ OR EXISTS(SELECT FROM cloud_download_tasks WHERE protocol='drive' AND cloud_user_id=$1
+           AND cloud_file_id=$2 AND status NOT IN ('completed','failed','blocked')),
  EXISTS(SELECT FROM cloud_drive_recycle WHERE account_id=$1 AND file_id=$2
         AND status<>'failed' AND requested_at > now()-interval '5 minutes')`, account, file).Scan(&used, &recycling)
 	if err != nil {

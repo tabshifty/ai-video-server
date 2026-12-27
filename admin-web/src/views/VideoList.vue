@@ -1731,7 +1731,8 @@ onBeforeUnmount(() => {
       </div>
     </template>
 
-    <CloudPicker ref="cloudPicker" @completed="load()" />
+    <CloudPicker ref="cloudPicker" @completed="load()"
+      @short-submitted="batchId => router.push({ path: '/cloud-downloads', query: { ingest_batch_id: batchId || undefined } })" />
     <DriveMagnetDialog ref="magnetDialog" @batch="magnetBatch.open($event)" />
     <MagnetBatchDialog ref="magnetBatch" @changed="load()" />
     <div class="page-shell video-list-page" data-density="compact" ref="videoPageRef">

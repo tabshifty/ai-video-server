@@ -53,6 +53,8 @@ WHERE ($7::uuid IS NULL OR EXISTS (
       AND (s.sha1='' OR s.sha1=$5) AND v.type IN ('movie','av')))
   AND NOT EXISTS (SELECT FROM video_cloud_sources
     WHERE account_id=$1 AND (file_id=$2 OR ($5<>'' AND sha1=$5)) AND video_id IS DISTINCT FROM $7::uuid)
+  AND NOT EXISTS (SELECT FROM cloud_download_tasks WHERE protocol='drive' AND cloud_user_id=$1
+    AND cloud_file_id=$2 AND status NOT IN ('completed','failed','blocked'))
   AND NOT EXISTS (SELECT FROM cloud_download_file_deletions WHERE file_id=$2 AND status IN ('deleting','deleted'))
 ON CONFLICT (account_id,file_id) DO UPDATE SET parent_id=$3, requested_by=$4,
     requested_at=now(), status='deleting', finished_at=NULL

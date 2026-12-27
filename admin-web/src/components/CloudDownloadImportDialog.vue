@@ -448,7 +448,7 @@ async function submitImport() {
 
       <el-form v-if="kind === 'video'" label-width="104px" class="cloud-import-form">
         <el-form-item label="类型">
-          <el-select v-model="videoForm.type" class="cloud-import-control">
+          <el-select v-model="videoForm.type" class="cloud-import-control" :disabled="task?.protocol === 'drive'">
             <el-option
               v-for="item in videoTypeOptions"
               :key="item.value"

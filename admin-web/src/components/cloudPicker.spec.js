@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canRecycle, driveRecycleTargets, recycleDriveFiles, driveStatus, filterDriveRows, reconcileDriveSelection } from './cloudPicker.helpers'
+import { selectDrivePage, driveIngestItems, buildDriveIngestPayload, canRecycle, driveRecycleTargets, recycleDriveFiles, driveStatus, filterDriveRows, reconcileDriveSelection } from './cloudPicker.helpers'
 
 const folder = { id: '1', folder: true }
 const fresh = { id: '2', token: 'new', link: null }
@@ -68,5 +68,32 @@ describe('115 批量回收', () => {
     expect(events).toEqual(['new', '完成 new', 'pending', '完成 pending', 'sub', '完成 sub'])
     expect(result.moved).toEqual([attachment.id])
     expect(result.failures).toEqual(['视频.mp4 · 文件已关联', '待确认.mp4 · 请核对 115 回收站'])
+  })
+})
+
+describe('115 短视频本地批量入库', () => {
+  it('跨搜索和分页全选只增减本页可选视频，排除文件夹、附件、已关联及无令牌的文件', () => {
+    const earlier = { id: '8', token: 'earlier', link: null }
+    const page = [...rows, fresh, { id: '6', token: 'sidecar', other: true, link: null }, { id: '7', link: null }]
+    expect(selectDrivePage([earlier], page, true)).toEqual([earlier, fresh])
+    expect(selectDrivePage([earlier, fresh], page, false)).toEqual([earlier])
+    const full = Array.from({ length: 50 }, (_, i) => ({ id: 'old' + i }))
+    expect(selectDrivePage(full, page, true)).toEqual(full)
+  })
+
+  it('文件名按 ED2K 规则清洗，短视频预设仅发送令牌与标题，不允许携带其他入库方式', () => {
+    const files = [{ ...fresh, name: 'www.98t.la@海边_日落.mp4' }, { id: '9', token: 'other', name: '清晨.mkv' }]
+    const items = driveIngestItems(files)
+    const form = { videoType: 'movie', cloudOnly: true, preIngest: true, tags: [' 海边 '], collectionIDs: ['group'], actorNames: ['演员'], imageCollectionID: 'album', target: {id: '1'} }
+    expect(items[0].label).toBe(files[0].name)
+    const result = buildDriveIngestPayload(items, form)
+    expect(result).toEqual({
+      title_mode: 'filename', uniform_title: '', video_type: 'short', site_category: '', description: '', tags: ['海边'],
+      actor_ids: [], actor_names: ['演员'], collection_ids: ['group'], image_collection_id: 'album',
+      files: [{ token: 'new', title: '海边 日落' }, { token: 'other', title: '清晨' }]
+    })
+    const uniform = buildDriveIngestPayload(items, { ...form, titleMode: 'uniform', uniformTitle: ' 旅行 ' })
+    expect(uniform.uniform_title).toBe('旅行')
+    expect(uniform.files[0]).toEqual({ token: 'new', title: '' })
   })
 })
