@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"os/exec"
 	"strconv"
@@ -46,6 +47,12 @@ func VerifyDisplayTimeline(ctx context.Context, input, dst string, src, out Vide
 	for {
 		x, moreA := a.next()
 		y, moreB := b.next()
+		if a.damage != nil {
+			return 0, fmt.Errorf("源文件%w，请换用完整原件重新上传", a.damage)
+		}
+		if b.damage != nil {
+			return 0, fmt.Errorf("成片%w", b.damage)
+		}
 		// 复核命令失败不能当成一个确定的帧数差，须保留队列的重试机会。
 		for i := range streams {
 			if streams[i].eof {
@@ -75,12 +82,21 @@ type displayTimeline struct {
 	packets, visible, frames int64
 	first, last              float64
 	eof                      bool
+	damage                   error
 }
 
 func (d *displayTimeline) next() (float64, bool) {
 	for d.lines.Scan() {
 		kind, field, ok := strings.Cut(strings.TrimRight(d.lines.Text(), "|"), "|")
 		if !ok {
+			// 解码器可能先报告切片异常，随后才报告损坏的帧头。只补读有限记录
+			// 用于诊断，遇到首条异常后绝不能再按正常时间轴放行。
+			for i := 0; i < 16; i++ {
+				d.damage = mediaDamage(d.lines.Text())
+				if d.damage != nil || i == 15 || !d.lines.Scan() {
+					break
+				}
+			}
 			return 0, false
 		}
 		switch kind {

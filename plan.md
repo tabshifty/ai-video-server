@@ -1,5 +1,21 @@
 # plan.md
 
+## 2026-12-27 18:25 +0800 完成媒体损坏分类与队列回归
+- 仅提交 pkg/ffmpeg 中的 ffmpeg.go、check.go、timeline.go 和 check_test.go，internal/services/compression.go、internal/queue 中的 tasks.go 和测试、CONTEXT.md、plan.md，未纳入 docs/examples/。
+- 真实原件隔离复验识别 19270 帧头损坏、18479 视频数据块长度异常和 40091 缺少 moov。隔离 PostgreSQL 全量 go test ./... -count=1、go vet ./...、定向竞态、格式与差异检查通过。
+
+## 2026-12-27 18:25 +0800 区分损坏证据与探测故障并复验实际原件
+- pkg/ffmpeg 仅认可明确的数据块长度、帧头与 moov 错误。internal/services 区分错误来自原件或成片，internal/queue 在重复确认无有效媒体参数、抽查无帧时使用相同的提前结束规则。
+- 初次样片验证中 19270 先输出切片异常再报告坏帧头，多行诊断测试按预期失败。timeline.go 现遇到异常后最多读取 16 条记录辅助定位，异常时间轴始终不能放行。待复跑定向、全量及部署机隔离验证。
+
+## 2026-12-27 18:23 +0800 复现损坏原件与执行故障提示相同
+- pkg/ffmpeg/check_test.go 模拟命令返回成功但出现帧头和数据块损坏、缺少 moov 索引、权限和读写失败。TestProbeMediaFailureClassification 中 3 种明确的媒体错误未能正确分类。
+- 仅按解码器明确诊断分类，待验证源与成片区分、失败状态、隐私路径和自动重试。
+
+## 2026-12-27 18:22 +0800 计划识别复核时明确报告的媒体损坏
+- 部署后重试发现，部分原件存在视频数据块或帧头损坏、缺失 moov、无有效正片时长等情况。通用的探测失败信息不能区分这些确定性错误与进程故障，导致重复执行。
+- 拟在 pkg/ffmpeg、internal/services 和 internal/queue 复用无效媒体与校验失败分类，标明出错侧并保留临时故障重试。待用脱敏诊断和真实样片验证，队列空闲后部署。
+
 ## 2026-12-27 18:14 +0800 完成转码帧率复核与重复失败处理
 - 仅提交 internal/queue 的 tasks.go 和测试、internal/services 的 compression.go 和测试、pkg/ffmpeg 的 check.go、check_test.go、timeline.go、CONTEXT.md 和 plan.md，保留原有 docs/examples/。
 - 隔离 PostgreSQL 下 go test ./... -count=1、go vet ./...、转码与队列定向竞态、格式及差异检查通过。部署机临时目录实测 44511 和 45876 完整解码通过。当前未安装 golangci-lint。

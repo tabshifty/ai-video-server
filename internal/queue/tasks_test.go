@@ -41,6 +41,13 @@ func TestRepeatedPlaybackFailure(t *testing.T) {
 			t.Errorf("%s 的停止重试判定为 %t", tc.name, got)
 		}
 	}
+	for _, cause := range []error{ffmpegpkg.ErrInvalidMediaData, ffmpegpkg.ErrNoVideoFrames, ffmpegpkg.ErrNoAudioFrames} {
+		previous := v
+		previous.Metadata, _ = json.Marshal(map[string]string{"error": cause.Error()})
+		if repeatedPlaybackFailure(previous, path, 0, cause) || !repeatedPlaybackFailure(previous, path, 1, cause) {
+			t.Errorf("媒体异常应在重复确认后停止自动重试，%v", cause)
+		}
+	}
 	v.UpdatedAt = time.Time{}
 	if repeatedPlaybackFailure(v, path, 1, mismatch) {
 		t.Error("原件有更新时应保留重试")

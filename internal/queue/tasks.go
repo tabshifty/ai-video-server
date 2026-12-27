@@ -169,7 +169,8 @@ func repeatedPlaybackFailure(v models.Video, input string, retries int, cause er
 		return false
 	}
 	var mismatch services.PlaybackValidationError
-	if !errors.As(cause, &mismatch) && !errors.Is(cause, ffmpegpkg.ErrInvalidMediaData) {
+	if !errors.As(cause, &mismatch) && !errors.Is(cause, ffmpegpkg.ErrInvalidMediaData) &&
+		!errors.Is(cause, ffmpegpkg.ErrNoVideoFrames) && !errors.Is(cause, ffmpegpkg.ErrNoAudioFrames) {
 		return false
 	}
 	if decodeMetadataMap(v.Metadata)["error"] != cause.Error() {

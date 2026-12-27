@@ -117,8 +117,28 @@ func videoCheckPoints(p VideoProbe) []float64 {
 	return []float64{start, start + duration/2, start + duration - 1}
 }
 
-// ErrInvalidMediaData 表示严格解码时 FFmpeg 明确报告了无效的音视频数据。
+// ErrInvalidMediaData 表示探测或严格解码时明确报告了无效的音视频数据。
 var ErrInvalidMediaData = errors.New("音视频数据无效")
+
+var ErrNoVideoFrames = errors.New("没有视频帧")
+var ErrNoAudioFrames = errors.New("播放文件没有可解码的音频帧")
+
+// 仅识别解码器的诊断行，避免文件名、权限错误和退出码触发错误分类。
+func mediaDamage(line string) error {
+	prefix, message, ok := strings.Cut(line, "] ")
+	if !ok || !strings.HasPrefix(prefix, "[") || !strings.Contains(prefix, " @ ") {
+		return nil
+	}
+	switch {
+	case strings.HasPrefix(message, "Invalid NAL unit size"):
+		return fmt.Errorf("%w，视频数据块长度异常", ErrInvalidMediaData)
+	case message == "header damaged":
+		return fmt.Errorf("%w，视频帧头损坏", ErrInvalidMediaData)
+	case message == "moov atom not found":
+		return fmt.Errorf("%w，缺少 moov 索引", ErrInvalidMediaData)
+	}
+	return nil
+}
 
 func decodeOutput(ctx context.Context, args ...string) ([]byte, error) {
 	data, err := exec.CommandContext(ctx, "ffmpeg", args...).Output()
@@ -170,7 +190,7 @@ func CheckSegmentsWithReference(ctx context.Context, path string, p VideoProbe, 
 			if i == 1 && reference != "" && matchingPause(ctx, reference, path, at) {
 				continue
 			}
-			return fmt.Errorf("播放文件 %.2f 秒处没有视频帧", at)
+			return fmt.Errorf("播放文件 %.2f 秒处%w", at, ErrNoVideoFrames)
 		}
 		if p.AudioTrackCount > 0 && i == 0 && !strings.Contains(frames, "\n1,") {
 			// 有些录制文件在画面出现数秒后才开始录音。按实际音轨起点单独验证。
@@ -184,7 +204,7 @@ func CheckSegmentsWithReference(ctx context.Context, path string, p VideoProbe, 
 					continue
 				}
 			}
-			return fmt.Errorf("播放文件没有可解码的音频帧")
+			return ErrNoAudioFrames
 		}
 	}
 	return nil

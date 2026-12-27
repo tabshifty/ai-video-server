@@ -456,6 +456,17 @@ func probeMedia(ctx context.Context, inputPath string, countPackets bool) (Video
 	cmd := exec.CommandContext(ctx, "ffprobe", append(args, inputPath)...)
 	out, err := cmd.Output()
 	if err != nil {
+		if ctx.Err() != nil {
+			return VideoProbe{}, ctx.Err()
+		}
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			for _, line := range strings.Split(string(exit.Stderr), "\n") {
+				if damage := mediaDamage(strings.TrimSpace(line)); damage != nil {
+					return VideoProbe{}, damage
+				}
+			}
+		}
 		return VideoProbe{}, fmt.Errorf("ffprobe failed: %w", err)
 	}
 	return parseProbeOutput(out)

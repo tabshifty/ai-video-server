@@ -3,6 +3,7 @@ package ffmpeg
 import (
 	"bufio"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -215,5 +216,49 @@ func TestDisplayTimeline(t *testing.T) {
 				t.Fatalf("未正确验证包与画面，%+v", d)
 			}
 		})
+	}
+}
+
+func TestProbeMediaFailureClassification(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	script := `#!/bin/sh
+for file do :; done
+if [ "$file" = "valid" ]; then
+  printf 'packet|K__\nframe|0.0\n'
+  exit 0
+fi
+echo "$DIAGNOSTIC" >&2
+echo '/private/input.mp4: unavailable' >&2
+exit "$EXIT"
+`
+	if err := os.WriteFile(filepath.Join(root, "ffprobe"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, tc := range []struct{ diagnostic, side, want string }{
+		{"[h264 @ 0x100] Invalid NAL unit size (100 > 1).", "源文件", "视频数据块"},
+		{"[mpeg4 @ 0x200] slice end not reached\n[mpeg4 @ 0x200] header damaged", "成片", "帧头"},
+		{"[mov,mp4,m4a @ 0x300] moov atom not found", "探测", "moov"},
+		{"Permission denied", "探测", ""},
+		{"Input/output error", "源文件", ""},
+	} {
+		t.Setenv("DIAGNOSTIC", tc.diagnostic)
+		var err error
+		p := VideoProbe{VideoFrames: 1}
+		if tc.side == "探测" {
+			t.Setenv("EXIT", "1")
+			_, err = Probe(ctx, "invalid")
+		} else {
+			t.Setenv("EXIT", "0")
+			src, dst := "invalid", "valid"
+			if tc.side == "成片" {
+				src, dst = dst, src
+			}
+			_, err = VerifyDisplayTimeline(ctx, src, dst, p, p)
+		}
+		if err == nil || errors.Is(err, ErrInvalidMediaData) != (tc.want != "") || strings.Contains(err.Error(), "/private/") || !strings.Contains(err.Error(), tc.want) || tc.want != "" && tc.side != "探测" && !strings.Contains(err.Error(), tc.side) {
+			t.Errorf("%s %s 的诊断不符，%v", tc.side, tc.diagnostic, err)
+		}
 	}
 }

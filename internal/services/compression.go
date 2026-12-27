@@ -23,7 +23,7 @@ func frameRateChanged(src, out float64) bool {
 	return src > 0 && out > 0 && math.Abs(out-src) > math.Max(1, src*.05)
 }
 
-// PlaybackValidationError 仅标识探测成功后明确不符合播放要求的成片。
+// PlaybackValidationError 仅标识探测成功后明确不符合要求的媒体参数。
 type PlaybackValidationError string
 
 func (e PlaybackValidationError) Error() string { return string(e) }
@@ -341,6 +341,9 @@ func (s *TranscodeService) prepare(ctx context.Context, id uuid.UUID, input, typ
 	}
 	src, err := ffmpeg.Probe(ctx, input)
 	if err != nil {
+		if errors.Is(err, ffmpeg.ErrInvalidMediaData) {
+			return result, fmt.Errorf("源文件%w，请换用完整原件重新上传", err)
+		}
 		return result, err
 	}
 	if src.AudioTrackCount > 0 && src.AudioStreamIndex == nil {
@@ -350,7 +353,7 @@ func (s *TranscodeService) prepare(ctx context.Context, id uuid.UUID, input, typ
 		return result, fmt.Errorf("未验证的旋转角度，保留输入")
 	}
 	if src.Width <= 0 || src.Height <= 0 || src.Codec == "" || src.Duration <= 0 || src.Compatibility.PixelFormat == "" {
-		return result, fmt.Errorf("无法确认正片尺寸、时长或像素格式")
+		return result, PlaybackValidationError("无法确认正片尺寸、时长或像素格式")
 	}
 	size, err := RequiredRegularFileSize(input)
 	if err != nil {
@@ -427,6 +430,9 @@ func (s *TranscodeService) prepare(ctx context.Context, id uuid.UUID, input, typ
 		}
 		if err == nil {
 			out, err = ffmpeg.Probe(ctx, dst)
+			if errors.Is(err, ffmpeg.ErrInvalidMediaData) {
+				err = fmt.Errorf("成片%w", err)
+			}
 		}
 		if err == nil && d.opts.CopyVideo && src.Rotation != out.Rotation {
 			err = fmt.Errorf("复用的视频方向发生变化")
