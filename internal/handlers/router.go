@@ -308,6 +308,8 @@ func (a *API) Register(r *gin.Engine) {
 			admin.GET("/tv/series", a.adminSeriesList)
 			admin.POST("/tv/series", a.adminCreateSeries)
 			admin.GET("/tv/series/:id", a.adminSeriesDetail)
+			admin.GET("/tv/series/:id/skip", a.adminTVSkip)
+			admin.POST("/tv/series/:id/skip", a.adminChangeTVSkip)
 			admin.POST("/tv/series/:id/episodes", a.adminSaveEpisode)
 			a.registerTVImports(admin)
 			admin.GET("/dramas", a.AdminListDramas)

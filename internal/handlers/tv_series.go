@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"errors"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -58,6 +59,38 @@ func (a *API) adminSeriesDetail(c *gin.Context) {
 		return
 	}
 	ok(c, s)
+}
+
+func (a *API) adminTVSkip(c *gin.Context) {
+	id, valid := parseUUID(c.Param("id"))
+	season, err := strconv.Atoi(c.Query("season"))
+	if !valid || err != nil || season < 1 || season > 999 {
+		bad(c, "请选择有效的电视剧和季号")
+		return
+	}
+	out, err := a.repo.TVSkipStatus(c.Request.Context(), id, season)
+	if err != nil {
+		seriesError(c, err)
+		return
+	}
+	ok(c, out)
+}
+
+func (a *API) adminChangeTVSkip(c *gin.Context) {
+	id, valid := parseUUID(c.Param("id"))
+	var in repository.TVSkipChange
+	if !valid || c.ShouldBindJSON(&in) != nil || in.Season < 1 || in.Season > 999 {
+		bad(c, "请检查季号和跳过设置")
+		return
+	}
+	if (in.Action == "enable" || in.Action == "retry") && !a.requireDrive(c) {
+		return
+	}
+	if err := a.repo.ChangeTVSkip(c.Request.Context(), id, in); err != nil {
+		seriesError(c, err)
+		return
+	}
+	ok(c, gin.H{"saved": true})
 }
 
 func (a *API) adminSaveEpisode(c *gin.Context) {

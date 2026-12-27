@@ -6,6 +6,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"video-server/internal/tvskip"
 )
 
 // ViewerSeries 是观众专用的整剧投影。没有续播时不返回目标视频。
@@ -32,20 +34,22 @@ type ViewerSeries struct {
 }
 
 type ViewerEpisode struct {
-	ID           uuid.UUID  `json:"id"`
-	VideoID      *uuid.UUID `json:"video_id,omitempty"`
-	Season       int        `json:"season"`
-	Number       int        `json:"number"`
-	Title        string     `json:"title"`
-	Description  string     `json:"description"`
-	Still        string     `json:"still"`
-	Playable     bool       `json:"playable"`
-	SeasonEnd    bool       `json:"season_end"`
-	Seconds      int        `json:"seconds"`
-	Duration     int        `json:"duration"`
-	Completed    bool       `json:"completed"`
-	WatchedAt    *time.Time `json:"watched_at,omitempty"`
-	WatchedOrder int64      `json:"watched_order"`
+	ID           uuid.UUID        `json:"id"`
+	Revision     int              `json:"revision"`
+	VideoID      *uuid.UUID       `json:"video_id,omitempty"`
+	Season       int              `json:"season"`
+	Number       int              `json:"number"`
+	Title        string           `json:"title"`
+	Description  string           `json:"description"`
+	Still        string           `json:"still"`
+	Playable     bool             `json:"playable"`
+	SeasonEnd    bool             `json:"season_end"`
+	Seconds      int              `json:"seconds"`
+	Duration     int              `json:"duration"`
+	Completed    bool             `json:"completed"`
+	WatchedAt    *time.Time       `json:"watched_at,omitempty"`
+	WatchedOrder int64            `json:"watched_order"`
+	SkipSegments []tvskip.Segment `json:"skip_segments,omitempty"`
 }
 
 // 整剧续播和片尾连播共用季终条件，目录中最后一集不自动等于季终。
@@ -102,10 +106,10 @@ func (r *VideoRepository) ViewerDetail(ctx context.Context, user, id uuid.UUID) 
 	}
 	s := list[0]
 	rows, err := r.pool.Query(ctx, `WITH ready AS (`+viewerReady+` AND e.series_id=$2)
- SELECT e.id,r.video_id,e.season,e.number,e.title,e.description,e.still,r.id IS NOT NULL,`+viewerEnd+`,
- COALESCE(p.seconds,0),COALESCE(NULLIF(r.duration_seconds,0),p.duration,0),COALESCE(p.completed,false),p.watched_at,COALESCE(p.watched_order,0)
+ SELECT e.id,e.revision,r.video_id,e.season,e.number,e.title,e.description,e.still,r.id IS NOT NULL,`+viewerEnd+`,
+ COALESCE(p.seconds,0),COALESCE((NULLIF(s.duration_ms,0)+500)/1000,NULLIF(r.duration_seconds,0),p.duration,0),COALESCE(p.completed,false),p.watched_at,COALESCE(p.watched_order,0),`+tvSkipEffective+`
  FROM tv_episodes e JOIN tv_seasons t USING(series_id,season)
- LEFT JOIN ready r ON e.id=r.id
+ LEFT JOIN ready r ON e.id=r.id `+tvSkipJoin+` AND q.series_id=$2
  LEFT JOIN tv_episode_progress p ON p.episode_id=e.id AND p.user_id=$1
  WHERE e.series_id=$2 ORDER BY e.season,e.number`, user, id)
 	if err != nil {
@@ -113,7 +117,7 @@ func (r *VideoRepository) ViewerDetail(ctx context.Context, user, id uuid.UUID) 
 	}
 	s.Episodes, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (ViewerEpisode, error) {
 		var e ViewerEpisode
-		err := row.Scan(&e.ID, &e.VideoID, &e.Season, &e.Number, &e.Title, &e.Description, &e.Still, &e.Playable, &e.SeasonEnd, &e.Seconds, &e.Duration, &e.Completed, &e.WatchedAt, &e.WatchedOrder)
+		err := row.Scan(&e.ID, &e.Revision, &e.VideoID, &e.Season, &e.Number, &e.Title, &e.Description, &e.Still, &e.Playable, &e.SeasonEnd, &e.Seconds, &e.Duration, &e.Completed, &e.WatchedAt, &e.WatchedOrder, &e.SkipSegments)
 		return e, err
 	})
 	return s, err
@@ -135,12 +139,17 @@ func (r *VideoRepository) ViewerFavorite(ctx context.Context, user, id uuid.UUID
 
 // ViewerStart 使用服务端分配的顺序，跨设备不依赖电视时钟。
 func (r *VideoRepository) ViewerStart(ctx context.Context, user, id, episode, video uuid.UUID) (uuid.UUID, error) {
+	return r.ViewerStartAtRevision(ctx, user, id, episode, video, 0)
+}
+
+// 旧电视没有分集版本。新客户端拒绝在详情读取和开播之间已经换绑或编辑的分集。
+func (r *VideoRepository) ViewerStartAtRevision(ctx context.Context, user, id, episode, video uuid.UUID, revision int) (uuid.UUID, error) {
 	var session uuid.UUID
 	err := r.pool.QueryRow(ctx, `INSERT INTO tv_episode_progress(user_id,episode_id)
- SELECT $1,$3::uuid WHERE EXISTS(`+viewerReady+` AND e.series_id=$2 AND e.id=$3 AND e.video_id=$4)
+ SELECT $1,$3::uuid WHERE EXISTS(`+viewerReady+` AND e.series_id=$2 AND e.id=$3 AND e.video_id=$4 AND ($5::int=0 OR e.revision=$5) FOR SHARE OF e)
  ON CONFLICT(user_id,episode_id) DO UPDATE SET session_id=excluded.session_id,opened_order=excluded.opened_order,sequence=0
  WHERE tv_episode_progress.opened_order < excluded.opened_order
- RETURNING session_id`, user, id, episode, video).Scan(&session)
+ RETURNING session_id`, user, id, episode, video, revision).Scan(&session)
 	return session, err
 }
 

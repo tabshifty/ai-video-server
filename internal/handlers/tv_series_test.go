@@ -74,6 +74,8 @@ func TestSeriesHTTP(t *testing.T) {
 	group := r.Group("/admin/tv/series", middleware.AdminRequired())
 	group.POST("", api.adminCreateSeries)
 	group.GET("/:id", api.adminSeriesDetail)
+	group.GET("/:id/skip", api.adminTVSkip)
+	group.POST("/:id/skip", api.adminChangeTVSkip)
 	group.POST("/:id/episodes", api.adminSaveEpisode)
 	r.GET("/videos/:id/cloud/:part", api.cloudVideoPart)
 	call := func(method, path, role string, body any, want int) json.RawMessage {
@@ -107,6 +109,22 @@ func TestSeriesHTTP(t *testing.T) {
 	if len(detail.Episodes) != 1 || detail.Episodes[0].Playable {
 		t.Fatal("未保留空位")
 	}
+	skip := path + "/skip"
+	enable := gin.H{"action": "enable", "season": 1}
+	call("GET", skip+"?season=1", "user", nil, 403)
+	call("POST", skip, "user", enable, 403)
+	call("GET", skip+"?season=abc", "admin", nil, 1)
+	call("POST", skip, "admin", enable, 503)
+	api.SetDrive(cloud.NewDrive(nil), repository.NewCloudDownloadRepository(db))
+	call("POST", skip, "admin", enable, 0)
+	call("POST", skip, "admin", gin.H{"season": 1, "action": "set", "episode_id": detail.Episodes[0].ID, "skip_segments": []any{}}, 409)
+	var status repository.TVSkipSeason
+	check(json.Unmarshal(call("GET", skip+"?season=1", "admin", nil, 0), &status))
+	if !status.Enabled || len(status.Items) != 0 {
+		t.Fatal("空位不应加入分析")
+	}
+	call("POST", skip, "admin", gin.H{"action": "pause", "season": 1}, 0)
+	call("POST", skip, "admin", gin.H{"action": "retry", "season": 1}, 409)
 	// 可选的真实样本只读取测试目录中的一个文件，仅写入上面创建的隔离库。
 	base := os.Getenv("DRIVE_TEST_CDP")
 	if base == "" || os.Getenv("TV_SERIES_READ_SAMPLE") != "1" {

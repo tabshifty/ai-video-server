@@ -505,6 +505,7 @@ func runWorker(cfg config.Config, repo *repository.VideoRepository, transSvc *se
 		drive := cloud.NewDrive(cloudClient)
 		scrapeSvc.SetAVDrive(drive)
 		go services.RunMagnetScans(workspaceCtx, repo, cloudRepo, drive, logger)
+		go services.RunTVSkip(workspaceCtx, repo, drive, logger)
 		go cloudSvc.RunLTXDownloads(workspaceCtx, repo, drive, logger)
 		go services.RunCloudLocalizer(workspaceCtx, repo, drive, cfg.StorageRoot, logger)
 		processor.SetCloudDownloadImportService(cloudImportSvc)

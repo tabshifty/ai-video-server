@@ -74,14 +74,15 @@ func (a *API) viewerStart(c *gin.Context) {
 		return
 	}
 	var in struct {
-		Episode uuid.UUID `json:"episode_id"`
-		Video   uuid.UUID `json:"video_id"`
+		Episode  uuid.UUID `json:"episode_id"`
+		Video    uuid.UUID `json:"video_id"`
+		Revision int       `json:"revision"`
 	}
 	if c.ShouldBindJSON(&in) != nil || in.Episode == uuid.Nil || in.Video == uuid.Nil {
 		bad(c, "请指定可播放的分集")
 		return
 	}
-	session, err := a.repo.ViewerStart(c.Request.Context(), user, id, in.Episode, in.Video)
+	session, err := a.repo.ViewerStartAtRevision(c.Request.Context(), user, id, in.Episode, in.Video, in.Revision)
 	if err != nil {
 		seriesError(c, err)
 		return
