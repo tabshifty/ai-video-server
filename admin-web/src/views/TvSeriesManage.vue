@@ -10,6 +10,7 @@ import SubtitleBadges from '../components/SubtitleBadges.vue'
 import CloudSubtitles from '../components/CloudSubtitles.vue'
 import CloudPicker from '../components/CloudPicker.vue'
 import CloudPlayer from '../components/CloudPlayer.vue'
+import TvSkipDialog from '../components/TvSkipDialog.vue'
 import TvBatchDialog from './TvBatchDialog.vue'
 import TvMetadataDialog from './TvMetadataDialog.vue'
 import { cloudSubtitle, createAdminTvSeries, getAdminTvSeries, listAdminTvSeries, saveAdminTvEpisode } from '../api/admin'
@@ -65,6 +66,7 @@ const creating = ref(false)
 const adding = ref(false)
 const draft = ref<Info>()
 const season = ref(1)
+const skipOpen = ref(false)
 const file = ref<Choice>()
 const picker = ref()
 const batch = ref()
@@ -110,6 +112,10 @@ async function load(id = detail.value?.id, preferred = season.value) {
   } finally {
     if (version === generation) loading.value = false
   }
+}
+function closeSkip(episodesChanged: boolean) {
+  skipOpen.value = false
+  if (episodesChanged) void load()
 }
 async function mutate(change: () => Promise<void>) {
   if (saving.value) return
@@ -270,6 +276,7 @@ onMounted(() => load())
               <el-radio-button v-for="s in seasons" :key="s" :value="s">第 {{ s }} 季</el-radio-button>
             </el-radio-group>
             <el-button v-if="selectedSeason" link type="primary" :disabled="saving" @click="toggleEnd">{{ selectedSeason.completed ? '撤销季终' : '确认季终' }}</el-button>
+            <el-button :disabled="loading || saving" @click="skipOpen = true">片头片尾与回放</el-button>
           </div>
           <small v-if="selectedSeason">{{ selectedSeason.title || '第 ' + season + ' 季' }} · {{ selectedSeason.episode_count ? '预计 ' + selectedSeason.episode_count + ' 集' : '总集数待定' }} · {{ selectedSeason.completed ? '已季终' : '未确认季终' }}</small>
           <div v-if="coverage.total" class="toolbar subtitle-tools">
@@ -354,6 +361,8 @@ onMounted(() => load())
       :title="'第 ' + subtitleEpisode?.season + ' 季第 ' + subtitleEpisode?.number + ' 集 · 字幕管理'" @close="subtitleEpisode = undefined">
       <CloudSubtitles v-if="subtitleEpisode?.video_id" :key="subtitleEpisode.video_id" :video-id="subtitleEpisode.video_id" manage @changed="updateSubtitleStatus" />
     </el-dialog>
+    <TvSkipDialog v-if="skipOpen && detail" :key="detail.id + ':' + season"
+      :series-id="detail.id" :title="detail.title" :season="season" @close="closeSkip" />
     <TvBatchDialog ref="batch" @changed="load()" />
     <TvMetadataDialog ref="metadata" @changed="load" />
     <CloudPicker ref="picker" selection-only single @selected="files => file=files[0]" />
@@ -389,6 +398,7 @@ small { display:block; margin-top:6px; color:var(--text-secondary); font-size:va
 .numbers { display:flex; flex-wrap:wrap; gap:12px }
 .filename { overflow-wrap:anywhere }
 .seasons { gap:6px 0 }
+.season-bar .seasons { margin-right:auto }
 @media(max-width:520px) { .create-label,.refresh-series,.batch-label,.still { display:none } .episode { gap:6px } .cover { width:66px; height:98px } }
 @media(max-width:780px) { .workspace { grid-template-columns:1fr } .series-list { max-height:28vh } }
 </style>
