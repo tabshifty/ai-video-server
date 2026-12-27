@@ -192,7 +192,7 @@ onMounted(load)
         <el-switch v-model="settings.auto_history" aria-label="历史自动补录" />
       </div>
       <div class="switch-row">
-        <span>自动翻译<small>仅翻译 JAVStash 标题和简介，保留手动与锁定字段。</small></span>
+        <span>自动翻译<small>翻译刮削得到的标题和简介，保留手动与锁定字段。</small></span>
         <el-switch v-model="settings.auto_translate" aria-label="自动翻译" />
       </div>
       <h3>115 云下载额度</h3>

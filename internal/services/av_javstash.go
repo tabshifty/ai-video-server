@@ -107,17 +107,17 @@ func javStashURL(id string) string {
 	return javStashBase + "/scenes/" + id
 }
 
-func (d javStashScene) candidate() (avScrapeCandidate, error) {
-	return d.stashCandidate("javstash", javStashBase)
+func (d javStashScene) stashCandidate(site, base string) (avScrapeCandidate, error) {
+	return d.parseStashCandidate(site, base, false)
 }
 
-func (d javStashScene) stashCandidate(site, base string) (avScrapeCandidate, error) {
+func (d javStashScene) parseStashCandidate(site, base string, allowMissingTitle bool) (avScrapeCandidate, error) {
 	if javStashURL(d.ID) == "" {
 		return avScrapeCandidate{}, errAVParse
 	}
 	detail := base + "/scenes/" + d.ID
 	title := stripHTMLText(d.Title)
-	if title == "" || d.Code == "" {
+	if d.Code == "" || title == "" && !allowMissingTitle {
 		return avScrapeCandidate{}, errAVParse
 	}
 	var actors, tags []string
@@ -138,7 +138,11 @@ func (d javStashScene) stashCandidate(site, base string) (avScrapeCandidate, err
 			break
 		}
 	}
-	return avScrapeCandidate{Source: site, ExternalID: d.ID, DetailURL: detail, Code: d.Code, Title: title, Overview: stripHTMLText(d.Details), Actors: actors, PosterURL: poster, ReleaseDate: d.Date, Raw: raw}, nil
+	overview := stripHTMLText(d.Details)
+	if title == "" && cleanAVField("overview", overview) == "" && len(filterActorNames(actors)) == 0 && cleanAVField("poster_url", poster) == "" {
+		return avScrapeCandidate{}, errAVParse
+	}
+	return avScrapeCandidate{Source: site, ExternalID: d.ID, DetailURL: detail, Code: d.Code, Title: title, Overview: overview, Actors: actors, PosterURL: poster, ReleaseDate: d.Date, Raw: raw}, nil
 }
 
 func (c *javStashCrawler) SearchCandidates(ctx context.Context, run *avScrapeRunContext, query string, limit int) ([]avScrapeCandidate, error) {
@@ -162,7 +166,7 @@ func (c *javStashCrawler) SearchCandidates(ctx context.Context, run *avScrapeRun
 		if avNumberMatch(d.Code, query) != avMatchExact {
 			continue
 		}
-		hit, e := d.candidate()
+		hit, e := d.parseStashCandidate(c.Name(), javStashBase, run != nil && run.allowMissingTitle)
 		if e != nil {
 			return nil, e
 		}
@@ -188,5 +192,5 @@ func (c *javStashCrawler) FetchByDetailURL(ctx context.Context, run *avScrapeRun
 	if data.FindScene == nil || data.FindScene.ID != id {
 		return avScrapeCandidate{}, errAVParse
 	}
-	return data.FindScene.candidate()
+	return data.FindScene.stashCandidate(c.Name(), javStashBase)
 }

@@ -47,7 +47,7 @@ type LTXTranslation struct {
 	Fields                map[string]models.LTXText
 }
 
-// ClaimLTXTranslation 自动任务只跟随该次已成功落库的单站结果。显式补译不要求打开自动化。
+// ClaimLTXTranslation 自动任务只跟随已成功落库的 LTX 任务。site 保留原队列标识，字段来源记录在发行资料中。
 func (r *VideoRepository) ClaimLTXTranslation(ctx context.Context) (*LTXTranslation, error) {
 	j := &LTXTranslation{Lease: uuid.New()}
 	err := r.pool.QueryRow(ctx, `UPDATE ltx_entries e SET translate_lease=$1,translate_until=now()+interval '8 minutes'

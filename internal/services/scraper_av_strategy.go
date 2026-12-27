@@ -44,6 +44,7 @@ type MoviePreviewOptions struct {
 
 type avSearchPlan struct {
 	RawOnly           bool
+	AllowMissingTitle bool
 	RequireEvidence   bool
 	SiteCategory      string
 	RecommendedSource string

@@ -43,16 +43,12 @@ func (s *ScraperService) AVCacheMedia(ctx context.Context, p models.AVProfile, s
 func (s *ScraperService) AVProfileMedia(ctx context.Context, p models.AVProfile, site, field string, index int, crop bool, key string) ([]models.AVArtwork, error) {
 	var original models.AVArtwork
 	art, err := s.cacheAVMedia(ctx, p, site, field, index, crop, key, &original)
-	var added []models.AVArtwork
-	if original.ID != uuid.Nil && !slices.Contains(p.Artwork, original) {
-		if err != nil {
-			os.Remove(s.AVImagePath(original.ID))
-		} else {
-			added = append(added, original)
-		}
-	}
 	if err != nil {
 		return nil, err
+	}
+	var added []models.AVArtwork
+	if original.ID != uuid.Nil && !slices.Contains(p.Artwork, original) {
+		added = append(added, original)
 	}
 	if !slices.Contains(p.Artwork, art) {
 		added = append(added, art)
@@ -79,28 +75,44 @@ func (s *ScraperService) cacheAVMedia(ctx context.Context, p models.AVProfile, s
 	if err != nil {
 		return art, err
 	}
-	kind, originalID := "poster", ""
+	kind := "poster"
 	wide := src.Bounds().Dx() > src.Bounds().Dy()
 	if field == "extrafanart" {
 		kind = "still"
+	} else if crop && wide && original != nil {
+		*original, art, err = s.storeAVCoverPair(p, site, src)
+		return art, err
 	} else if crop {
 		portrait, err := avPortraitImage(src)
 		if err != nil {
 			return art, err
 		}
-		if original != nil && wide {
-			cover, err := s.storeAVImage(p, site, "cover", "", src)
-			if err != nil {
-				return art, err
-			}
-			*original = cover
-			originalID = cover.ID.String()
-		}
 		src = portrait
 	} else if wide {
 		kind = "cover"
 	}
-	return s.storeAVImage(p, site, kind, originalID, src)
+	return s.storeAVImage(p, site, kind, "", src)
+}
+
+// 从同一次解码的横图保存完整封套和正面。裁剪失败时不能删除已在用的横图。
+func (s *ScraperService) storeAVCoverPair(p models.AVProfile, site string, src image.Image) (models.AVArtwork, models.AVArtwork, error) {
+	cover, err := s.storeAVImage(p, site, "cover", "", src)
+	if err != nil {
+		return models.AVArtwork{}, models.AVArtwork{}, err
+	}
+	poster, err := s.storeAVFront(p, cover, src)
+	if err != nil && !slices.Contains(p.Artwork, cover) {
+		os.Remove(s.AVImagePath(cover.ID))
+	}
+	return cover, poster, err
+}
+
+func (s *ScraperService) storeAVFront(p models.AVProfile, cover models.AVArtwork, src image.Image) (models.AVArtwork, error) {
+	portrait, err := avPortraitImage(src)
+	if err != nil {
+		return models.AVArtwork{}, err
+	}
+	return s.storeAVImage(p, cover.Site, "poster", cover.ID.String(), portrait)
 }
 
 func avPortraitImage(src image.Image) (image.Image, error) {

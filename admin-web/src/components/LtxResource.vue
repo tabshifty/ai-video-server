@@ -198,10 +198,11 @@ onBeforeUnmount(() => window.clearInterval(timer))
 
       <section v-if="state === 'linked' && workflow">
         <div class="line">
-          <h3>JAVStash 刮削</h3>
+          <h3>发行资料刮削</h3>
           <span>{{ workflow.scrape_state || '待刮削' }}</span>
-          <el-button :disabled="!!busy || metadataBusy(workflow)" @click="act({ action: 'scrape' })">补刮 JAVStash</el-button>
+          <el-button :disabled="!!busy || metadataBusy(workflow)" @click="act({ action: 'scrape' })">补刮发行资料</el-button>
         </div>
+        <p>优先查询 JAVStash，缺少标题、简介、演员或海报时依次查询已启用的 JavDB、Jav321。横版海报会保留原图并生成竖版。</p>
         <p v-if="workflow.scrape_note">{{ workflow.scrape_note }}</p>
         <div class="line">
           <b>中文翻译</b>
@@ -254,7 +255,7 @@ onBeforeUnmount(() => window.clearInterval(timer))
   </el-drawer>
   <el-drawer v-if="state === 'linked' && workflow?.video_id" v-model="profileOpen" size="min(860px, 100%)" append-to-body destroy-on-close
     :close-on-click-modal="false" title="发行资料与冲突核对" @closed="refresh">
-    <AVProfile :id="workflow.video_id" review-only @recapture="act({ action: 'scrape' }, '将单独补刮 JAVStash。确认继续？')" />
+    <AVProfile :id="workflow.video_id" review-only @recapture="act({ action: 'scrape' }, '将重新刮削发行资料，保留手动和锁定字段。确认继续？')" />
   </el-drawer>
   <CloudPlayer v-if="preview" :path="preview" @close="preview = ''" />
 </template>

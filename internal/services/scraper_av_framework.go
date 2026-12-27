@@ -128,7 +128,8 @@ type avScrapeTrace struct {
 }
 
 type avScrapeRunContext struct {
-	trace avScrapeTrace
+	trace             avScrapeTrace
+	allowMissingTitle bool
 }
 
 func newAVScrapeRunContext(keyword, targetCode string) *avScrapeRunContext {
@@ -367,6 +368,7 @@ func (s *ScraperService) searchAVCandidatesWithTrace(ctx context.Context, keywor
 			defer cancel()
 		}
 		siteRun := newAVScrapeRunContext(normalizedKeyword, targetCode)
+		siteRun.allowMissingTitle = plan.AllowMissingTitle
 		siteRun.setSource(crawler.Name())
 		hits, err := s.searchAVSource(siteCtx, crawler, siteRun, keyword, queries, limit, plan)
 		return avSourceSearch{run: siteRun, hits: hits, err: err}

@@ -104,7 +104,7 @@ func (s *ScraperService) translateLTXField(ctx context.Context, r *repository.Vi
 	if p.Locks[field] || source == "手动" {
 		return models.LTXText{State: "保留人工资料"}
 	}
-	if value == "" || source != "javstash" && source != avTitleFallback {
+	if value == "" || !ltxTranslationSource(source) {
 		return models.LTXText{State: "无可用原文"}
 	}
 	if old, ok := p.Adopted[field]; ok && old.Translated != "" && value == old.Translated {

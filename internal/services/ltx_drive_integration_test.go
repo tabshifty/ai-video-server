@@ -441,12 +441,24 @@ func CheckLTXDrivePlayback(t *testing.T, register func(*pgxpool.Pool, *CloudDown
 	t.Setenv("JAVSTASH_API_KEY", "mock-stash")
 	run.check(t, run.r.UpsertAVScraperConfig(ctx, models.AVScraperSiteConfig{EnabledSites: []string{"javdb", "javstash"}}))
 	svc := NewScraperService(run.r, "", "", t.TempDir(), "", time.Second)
+	jacket := testJPEGLandscapeBytes(t)
+	images := 0
 	svc.avHTTPClient.Transport = ltxRoute(func(req *http.Request) (*http.Response, error) {
+		if req.URL.String() == "https://javstash.org/images/jacket.jpg" {
+			images++
+			if req.Header.Get("ApiKey") != "" {
+				t.Error("图片请求不应携带站点密钥")
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(jacket))}, nil
+		}
+		if req.Body == nil {
+			t.Fatalf("资料齐全时不应访问候补站 %s", req.URL.Host)
+		}
 		body, _ := io.ReadAll(req.Body)
 		if req.URL.String() != "https://javstash.org/graphql" || req.Header.Get("ApiKey") != "mock-stash" || !strings.Contains(string(body), "ABC-001") || strings.Contains(string(body), "magnet:") {
 			t.Error("站点、检索番号或请求范围错误")
 		}
-		const raw = `{"data":{"searchScene":[{"id":"0a1cd032-1760-4131-a8f3-d9bf9f6befc3","code":"ABC-001","title":"ABC-001 こんにちは","details":"二人の旅です","performers":[{"performer":{"name":"演员甲"}}]}]}}`
+		const raw = `{"data":{"searchScene":[{"id":"0a1cd032-1760-4131-a8f3-d9bf9f6befc3","code":"ABC-001","title":"ABC-001 こんにちは","details":"二人の旅です","performers":[{"performer":{"name":"演员甲"}}],"images":[{"url":"https://javstash.org/images/jacket.jpg"}]}]}}`
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(raw))}, nil
 	})
 	translator := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -466,6 +478,11 @@ func CheckLTXDrivePlayback(t *testing.T, register func(*pgxpool.Pool, *CloudDown
 	}
 	run.check(t, run.r.FinishAV(ctx, j, state, note))
 	run.check(t, svc.translateLTX(ctx, run.r))
+	p, err := run.r.AVProfile(ctx, id)
+	run.check(t, err)
+	if images != 1 || len(p.History) != 1 || len(p.Artwork) != 2 || p.Artwork[1].OriginalID != p.Artwork[0].ID.String() || p.Fields["cover"] != p.Artwork[1].ID.String() {
+		t.Fatal("主站横图应一次下载并配对，资料齐全无需再查候补站", images, p.Artwork, note)
+	}
 	call("admin", "POST", base+"settings", `{"auto_new":false,"auto_history":false,"auto_translate":false,"concurrency":2,"interval_seconds":30}`, 0)
 	var detail models.VideoDetail
 	run.check(t, json.Unmarshal(call("user", "GET", video, "", 0), &detail))

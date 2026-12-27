@@ -142,7 +142,7 @@ describe('LTX 浏览、查重和入库', () => {
     expect(check('failed', { attempts: [{ link_id: 1 }] })).toBe(true)
   })
 
-  it('补译要求已有 JAVStash 原文，待确认及工作中的任务不能重复提交', () => {
+  it('补译要求刮削成功或部分成功，待确认及工作中的任务不能重复提交', () => {
     const ok = { state: 'linked', scrape_state: '成功', translation_state: '部分成功' }
     expect(canTranslate(ok)).toBe(true)
     expect(canTranslate({ ...ok, scrape_state: '部分成功' })).toBe(true)

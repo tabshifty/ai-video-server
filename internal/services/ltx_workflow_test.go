@@ -86,14 +86,9 @@ func TestLTXPublicationAndTranslation(t *testing.T) {
 	if _, sites, err := svc.AVPlan(ctx, r, id, "refresh", "javdb"); err == nil && len(sites) > 0 {
 		t.Fatal("通用重试不能转交其他站点")
 	}
-	t.Setenv("JAVSTASH_API_KEY", "")
-	if state, msg := svc.processAV(ctx, r, job); state != "失败" || !strings.Contains(msg, "密钥") || crawler.searchCalls != 0 {
-		t.Fatal(state, msg)
-	}
-	t.Setenv("JAVSTASH_API_KEY", "test")
 	state, msg := svc.processAV(ctx, r, job)
-	if !strings.Contains(state, "成功") || other.searchCalls != 0 || crawler.searchCalls == 0 || crawler.searchQueries[0] != "ABC-001" {
-		t.Fatal(state, msg, crawler.searchQueries)
+	if state != "部分成功" || other.searchCalls == 0 || crawler.searchCalls == 0 || crawler.searchQueries[0] != "ABC-001" || other.searchQueries[0] != "ABC-001" {
+		t.Fatal("缺海报应按原号补查已启用的 JavDB", state, msg, crawler.searchQueries, other.searchQueries)
 	}
 	check(r.FinishAV(ctx, job, state, msg))
 	translator := &fakeContentTranslator{result: TranslationResult{Title: "ABC-001 你好"}}
@@ -615,8 +610,8 @@ func TestLTXJAVStashReview(t *testing.T) {
 	}
 	crawler.searchResult = crawler.searchResult[:1]
 	state, msg = svc.processAV(ctx, r, retry)
-	if !strings.Contains(state, "成功") || other.searchCalls != 0 {
-		t.Fatal(state, msg)
+	if !strings.Contains(state, "成功") || other.searchCalls == 0 {
+		t.Fatal("解决歧义后仍缺字段，应查询候补站", state, msg)
 	}
 	run.check(t, r.FinishAV(ctx, retry, state, msg))
 	run.check(t, svc.translateLTX(ctx, r))
