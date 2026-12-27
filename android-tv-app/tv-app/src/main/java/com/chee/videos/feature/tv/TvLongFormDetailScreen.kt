@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -74,7 +75,8 @@ private val TvLongFormBackdropFallbackBrush = Brush.horizontalGradient(
 private val TvLongFormActorFallbackColor = AppChrome.SurfaceStrong
 
 @Composable
-fun TvLongFormDetailScreen(
+internal fun TvLongFormDetailScreen(
+    returnedProgress: TvWatchProgress? = null,
     onRelated: (String) -> Unit = {},
     onBack: () -> Unit,
     onPlay: (String, String, Boolean) -> Unit,
@@ -146,6 +148,9 @@ fun TvLongFormDetailScreen(
                     }
                 }
                 val movie = normalizeTvLongFormVideoType(uiState.videoType) == "movie"
+                val progress = if (movie) {
+                    returnedProgress ?: TvWatchProgress(detail.userState.watchSeconds, detail.duration)
+                } else null
                 TvLongFormDetailBackground(hero = hero, cover = cover)
                 if (movie) {
                     TvDetailBackdropShade()
@@ -231,29 +236,32 @@ fun TvLongFormDetailScreen(
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
+                        if (canPlay && progress != null) TvWatchStatus(progress)
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            val hasResume = shouldOfferTvLongFormContinuePlayback(
-                                watchSeconds = detail.userState.watchSeconds,
-                                durationSeconds = detail.duration,
-                            )
-                            TvActionButton(
-                                text = if (!canPlay) "暂无片源" else if (hasResume) "继续播放" else hero.primaryActionLabel,
-                                icon = Icons.Filled.PlayArrow,
-                                modifier = Modifier.focusRequester(playFocusRequester),
-                                enabled = canPlay,
-                                onClick = {
-                                    if (canPlay) {
-                                        onPlay(detail.id, uiState.videoType, false)
-                                    }
-                                },
-                            )
-                            if (canPlay && hasResume) {
-                                TvActionButton(
-                                    text = "从头播放",
-                                    icon = Icons.Filled.Refresh,
-                                    tone = TvActionButtonTone.Secondary,
-                                    onClick = { onPlay(detail.id, uiState.videoType, true) },
+                            if (canPlay && progress != null) {
+                                TvWatchActions(progress, playFocusRequester) { restart ->
+                                    onPlay(detail.id, uiState.videoType, restart)
+                                }
+                            } else {
+                                val hasResume = canPlay && shouldOfferTvLongFormContinuePlayback(
+                                    watchSeconds = detail.userState.watchSeconds,
+                                    durationSeconds = detail.duration,
                                 )
+                                TvActionButton(
+                                    text = if (!canPlay) "暂无片源" else if (hasResume) "继续播放" else hero.primaryActionLabel,
+                                    icon = Icons.Filled.PlayArrow,
+                                    modifier = Modifier.focusRequester(playFocusRequester),
+                                    enabled = canPlay,
+                                    onClick = { if (canPlay) onPlay(detail.id, uiState.videoType, false) },
+                                )
+                                if (hasResume) {
+                                    TvActionButton(
+                                        text = "从头播放",
+                                        icon = Icons.Filled.Refresh,
+                                        tone = TvActionButtonTone.Secondary,
+                                        onClick = { onPlay(detail.id, uiState.videoType, true) },
+                                    )
+                                }
                             }
                             TvActionButton(
                                 text = hero.secondaryActionLabel,
@@ -273,6 +281,48 @@ fun TvLongFormDetailScreen(
                 } else {
                     TvDetailGlassPanel(modifier = Modifier.align(Alignment.BottomCenter), content = information)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TvWatchActions(
+    progress: TvWatchProgress,
+    primaryFocus: FocusRequester,
+    onPlay: (fromBeginning: Boolean) -> Unit,
+) {
+    TvActionButton(
+        text = progress.primaryLabel,
+        icon = if (progress.restartByDefault) Icons.Filled.Refresh else Icons.Filled.PlayArrow,
+        modifier = Modifier.focusRequester(primaryFocus),
+        onClick = { onPlay(progress.restartByDefault) },
+    )
+    if (progress.offerContinueAtEnd) {
+        TvActionButton(
+            text = "继续观看",
+            icon = Icons.Filled.PlayArrow,
+            tone = TvActionButtonTone.Secondary,
+            onClick = { onPlay(false) },
+        )
+    }
+}
+
+@Composable
+internal fun TvWatchStatus(progress: TvWatchProgress, episode: String? = null) {
+    val label = listOfNotNull(episode, progress.statusText).joinToString("   ·   ")
+    if (label.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = label,
+            color = if (progress.restartByDefault) AppChrome.Accent else AppChrome.TextSecondary,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        if (progress.durationSeconds > 0 && progress.statusText != null) {
+            val fraction = (progress.watchSeconds.toFloat() / progress.durationSeconds).coerceIn(0f, 1f)
+            Box(Modifier.width(280.dp).height(4.dp).background(AppChrome.Divider, AppChrome.PillShape)) {
+                Box(Modifier.fillMaxWidth(fraction).height(4.dp).background(AppChrome.Accent, AppChrome.PillShape))
             }
         }
     }

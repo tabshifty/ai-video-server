@@ -4,7 +4,9 @@ import com.chee.videos.core.model.TvHomePayload
 import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.readText
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -19,6 +21,32 @@ import org.junit.Test
 class TvHomeNavigationTest {
     @get:Rule
     val mainDispatcherRule = MainDispatcherRule()
+
+    @Test
+    fun movieExitWaitsForEarlierWritesBeforeRefreshingResumeCards() = runTest {
+        val release = CompletableDeferred<Unit>()
+        val events = mutableListOf<String>()
+        val repository = object : TvRepository by FakeTvRepository() {
+            override suspend fun reportHistory(videoId: String, watchSeconds: Int, completed: Boolean) {
+                if (watchSeconds == 120) release.await()
+                events.add("$videoId/$watchSeconds/$completed")
+            }
+
+            override suspend fun fetchHomeHistory(): List<com.chee.videos.core.model.HistoryItemDto> {
+                events.add("读取")
+                return emptyList()
+            }
+        }
+        val catalog = TvCatalogViewModel(repository)
+        catalog.reportMovieProgress("m", TvWatchProgress(120, 10_140))
+        catalog.reportMovieProgress("m", TvWatchProgress(9_940, 10_140))
+        val cards = async { catalog.resumeMovies() }
+        runCurrent()
+        assertTrue(events.isEmpty())
+        release.complete(Unit)
+        cards.await()
+        assertEquals(listOf("m/120/false", "m/9940/true", "读取"), events)
+    }
 
     @Test
     fun menuDefaultsToHomeWithFixedOrderAndAvLabel() {

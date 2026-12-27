@@ -49,7 +49,21 @@ class TvCatalogViewModel @Inject constructor(
 
     internal suspend fun toggleMovieFavorite(id: String) = repository.toggleVideoFavorite(id)
 
-    internal suspend fun resumeMovies() = repository.fetchHomeHistory()?.let(::movieResumeCards)
+    // 首页比播放器存活更久。串行上报，避免退出时的进度被较早的周期上报覆盖。
+    private var movieWrite: Job? = null
+
+    internal fun reportMovieProgress(id: String, progress: TvWatchProgress) {
+        val previous = movieWrite
+        movieWrite = viewModelScope.launch {
+            previous?.join()
+            repository.reportHistory(id, progress.watchSeconds, progress.inCompletionWindow)
+        }
+    }
+
+    internal suspend fun resumeMovies(): List<TvHomeShelfItemUiModel>? {
+        movieWrite?.join()
+        return repository.fetchHomeHistory()?.let(::movieResumeCards)
+    }
 
     internal suspend fun enrichMovie(movie: TvHomeShelfItemUiModel) =
         repository.fetchHomeDetail(movie.playbackId)?.let(movie::withMovieDetail) ?: movie

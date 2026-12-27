@@ -28,10 +28,64 @@ class TvSeriesPolicyTest {
         val show = TvSeries(episodes = listOf(first, episode(8), previous))
         assertEquals(previous, show.preferred())
         assertEquals(episode(8), show.preferred("2-8"))
-        assertEquals(754, previous.resumeSeconds)
-        assertEquals(0, previous.copy(duration = 720).resumeSeconds)
-        assertEquals(0, previous.copy(completed = true).resumeSeconds)
+        assertEquals(754_000L, previous.watchProgress.initialPositionMs(false))
+        assertEquals(0L, previous.copy(duration = 720).watchProgress.initialPositionMs(false))
+        assertEquals(0L, previous.copy(completed = true, seconds = 1200).watchProgress.initialPositionMs(false))
         assertEquals(episode(8), show.copy(episodes = listOf(first, episode(8), previous.copy(playable = false))).preferred())
+    }
+
+    @Test fun episodeChoicesAreScopedToTheSelectedEpisodeEvenWithLegacyCompletionFlags() {
+        val middle = episode(8).copy(seconds = 754, duration = 2_000)
+        val credits = episode(9).copy(seconds = 1_900, duration = 2_000, completed = true, watchedOrder = 3)
+        val show = TvSeries(episodes = listOf(middle, credits, episode(10)))
+        val choice = show.preferred()!!.watchProgress
+        assertEquals("从头播放", choice.primaryLabel)
+        assertTrue(choice.offerContinueAtEnd)
+        assertEquals(0L, choice.initialPositionMs(true))
+        assertEquals(1_900_000L, choice.initialPositionMs(false))
+        assertFalse(choice.showTailNotice(quickPlay = false, fromBeginning = false))
+        assertTrue(choice.showTailNotice(quickPlay = true, fromBeginning = false))
+        val selected = show.preferred(middle.id)!!.watchProgress
+        assertEquals("继续观看", selected.primaryLabel)
+        assertFalse(selected.restartByDefault)
+        assertFalse(selected.showTailNotice(quickPlay = true, fromBeginning = false))
+        assertEquals(754_000L, selected.initialPositionMs(false))
+        assertEquals("播放", show.preferred("2-10")!!.watchProgress.primaryLabel)
+        val ended = credits.copy(seconds = 2_000).watchProgress
+        assertEquals("已看完", ended.statusText)
+        assertFalse(ended.offerContinueAtEnd)
+        assertEquals(0L, ended.initialPositionMs(false))
+        val drawer = show.episodeOptions(middle).single().episodes
+        assertEquals("看到片尾", drawer[1].status)
+        assertEquals(95, drawer[1].progressPercent)
+    }
+
+    @Test fun aPreviousCompletionCannotEraseNewProgressOrMakeAnOldEndFrameResumable() {
+        val seen = episode(9).copy(seconds = 754, duration = 2_000, completed = true)
+        assertEquals("继续观看", seen.watchProgress.primaryLabel)
+        assertEquals(754_000L, seen.watchProgress.initialPositionMs(false))
+        assertFalse(seen.watchProgress.restartByDefault)
+        val oldEnd = seen.copy(seconds = 1_999)
+        assertEquals("已看完", oldEnd.watchLabel)
+        assertFalse(oldEnd.watchProgress.canResume)
+        assertTrue(oldEnd.copy(completed = false).watchProgress.canResume)
+    }
+
+    @Test fun leavingDuringCreditsKeepsThisEpisodeResumableAndEndingAdvancesOnlyAfterPlayback() {
+        val reports = mutableListOf<com.chee.videos.core.model.TvSeriesReport>()
+        val active = TvSeriesSession("9", reports::add)
+        active.capture(TvMedia3PlaybackSnapshot(1_970_000L, 2_000_000L))
+        active.beforeSwitch()
+        assertEquals(1_970, reports.single().seconds)
+        assertFalse(reports.single().completed)
+        val resumed = TvSeriesSession("9b", reports::add)
+        resumed.report(TvMedia3PlaybackSnapshot(1_999_900L, 2_000_000L), ended = true)
+        assertEquals(2_000, reports.last().seconds)
+        assertTrue(reports.last().completed)
+        val replay = TvSeriesSession("9c", reports::add)
+        replay.capture(TvMedia3PlaybackSnapshot(8_000L, 2_000_000L))
+        replay.beforeSwitch()
+        assertEquals(2, reports.size)
     }
 
     @Test fun countdownFreezesDuringInteractionAndOnlyAdvancesOnce() {
@@ -65,7 +119,7 @@ class TvSeriesPolicyTest {
         stale.report(TvMedia3PlaybackSnapshot(60_000, 60_000), ended = true)
         assertEquals(listOf("9", "9", "8"), reports.map { it.session })
         assertEquals(listOf(1, 2, 1), reports.map { it.sequence })
-        assertEquals(listOf(30, 754, 59), reports.map { it.seconds })
+        assertEquals(listOf(30, 754, 60), reports.map { it.seconds })
         assertEquals(listOf(false, false, true), reports.map { it.completed })
     }
 
@@ -92,7 +146,7 @@ class TvSeriesPolicyTest {
         val reports = mutableListOf<com.chee.videos.core.model.TvSeriesReport>()
         val session = TvSeriesSession("9", reports::add)
         session.capture(TvMedia3PlaybackSnapshot(754_000, 2_000_000))
-        assertEquals(754, session.current(episode(9)).resumeSeconds)
+        assertEquals(754_000L, session.current(episode(9)).watchProgress.initialPositionMs(false))
         session.beforeSwitch()
         session.report(TvMedia3PlaybackSnapshot(2_000_000, 2_000_000), ended = true)
         assertEquals(754, reports.single().seconds)

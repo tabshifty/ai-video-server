@@ -40,14 +40,6 @@ data class TvSeriesEpisode(
     @SerializedName("season_end") val seasonEnd: Boolean = false,
     @SerializedName("watched_order") val watchedOrder: Long = 0L,
 ) {
-    val resumeSeconds: Int
-        get() = if (completed || seconds < 30 || duration in 1..seconds) 0 else seconds
-    val progress: Int
-        get() = when {
-            completed -> 100
-            seconds > 0 && duration > 0 -> (seconds * 100L / duration).coerceIn(1, 99).toInt()
-            else -> 0
-        }
     val label get() = "第 $season 季 · 第 $number 集"
 }
 

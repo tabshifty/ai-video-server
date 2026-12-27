@@ -245,7 +245,7 @@ internal fun TvSeriesDetailScreen(
     base: String,
     account: String,
     id: String,
-    onPlay: (String, String, Boolean) -> Unit,
+    onPlay: (seriesId: String, videoId: String, restart: Boolean, quickPlay: Boolean) -> Unit,
     onBack: () -> Unit,
     model: TvSeriesViewModel = hiltViewModel(),
 ) {
@@ -272,6 +272,8 @@ internal fun TvSeriesDetailScreen(
             season = null
             selectedOrder = series.watchedOrder
         }
+        // 从片尾返回时让确定键直接重播本集。普通选集返回仍停在原分集卡片。
+        if (series?.preferred(selected, season)?.watchProgress?.restartByDefault == true) restoreEpisodes = false
         show = series
         error = series?.preferred() == null
     }
@@ -286,6 +288,7 @@ internal fun TvSeriesDetailScreen(
         return
     }
     val target = series.preferred(selected, season) ?: return
+    val progress = target.watchProgress
     val list = series.episodes.filter { it.season == target.season }
     val seasons = series.episodes.map { it.season }.distinct()
     val index = list.indexOf(target)
@@ -303,7 +306,7 @@ internal fun TvSeriesDetailScreen(
         selected = ep.id
         season = ep.season
         restoreEpisodes = fromEpisode
-        onPlay(series.id, requireNotNull(ep.videoId), restart)
+        onPlay(series.id, requireNotNull(ep.videoId), restart, fromEpisode)
     }
     Banner(base, series) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 40.dp, vertical = 28.dp),
@@ -314,11 +317,9 @@ internal fun TvSeriesDetailScreen(
                 maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(.72f))
             if (series.actors.isNotEmpty()) Text("主演   " + series.actors.take(8).joinToString("  /  "),
                 color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            TvWatchStatus(progress, target.label)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                val seconds = target.resumeSeconds
-                val start = if (seconds > 0) "继续第 ${target.number} 集 · ${formatTvLongFormTime(seconds * 1000L)}" else "开始播放"
-                TvActionButton(start, { play(target, false) }, Modifier.focusRequester(actionFocus))
-                TvActionButton("从头播放", { play(target, true) }, tone = TvActionButtonTone.Secondary)
+                TvWatchActions(progress, actionFocus) { restart -> play(target, restart) }
                 TvActionButton(if (series.favorite) "取消收藏" else "收藏整剧", {
                     if (!saving) scope.launch {
                         saving = true
@@ -350,15 +351,10 @@ internal fun TvSeriesDetailScreen(
                         .clickable(enabled = ep.playable) { play(ep, false, true) }) {
                         Art(base, ep.still.ifBlank { series.backdrop.ifBlank { series.poster } }, "第 ${ep.number} 集",
                             Modifier.fillMaxWidth().aspectRatio(1.78f)
-                                .then(if (focused) Modifier.border(2.dp, AppChrome.Accent, PosterShape) else Modifier), ep.progress)
+                                .then(if (focused) Modifier.border(2.dp, AppChrome.Accent, PosterShape) else Modifier), ep.watchProgress.percent)
                         Text("第 ${ep.number} 集  ${ep.title}", maxLines = 1, overflow = TextOverflow.Ellipsis,
                             color = if (ep.id == target.id) AppChrome.Accent else if (ep.playable) Color.White else AppChrome.TextMuted)
-                        Text(when {
-                            !ep.playable -> "缺集"
-                            ep.completed -> "已看完"
-                            ep.resumeSeconds > 0 -> "已看 ${formatTvLongFormTime(ep.resumeSeconds * 1000L)}"
-                            else -> "未观看"
-                        }, color = AppChrome.TextSecondary, fontSize = 13.sp)
+                        Text(ep.watchLabel, color = AppChrome.TextSecondary, fontSize = 13.sp)
                     }
                 }
             }

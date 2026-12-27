@@ -33,6 +33,19 @@ class TvCinemaHomeTest {
         assertEquals(16, results.first().progressPercent)
     }
 
+    @Test fun unfinishedCreditsStayOnTheExplicitResumeRailWithoutChangingQuickPlay() {
+        fun film(id: String, seconds: Int) =
+            HistoryItemDto(id, id, "movie", duration = 10_140, watchSeconds = seconds)
+        val cards = movieResumeCards(listOf(
+            film("finished", 10_140), film("credits", 9_940), film("middle", 4_356), film("trial", 29),
+        ))
+        assertEquals(listOf("credits", "middle"), cards.map { it.playbackId })
+        assertEquals(200, cards.first().remainingSeconds)
+        assertTrue(cards.first().nearMovieEnd)
+        assertFalse(cards.last().nearMovieEnd)
+        assertFalse(cards.first().startFromBeginning)
+    }
+
     @Test fun resumeRailKeepsEachPlaybackRouteAndSkipsUnavailableOrPrivateItems() {
         val shows = listOf(TvSeries(id = "s", resumeVideo = "episode", resumeSeason = 2, resumeNumber = 4, resumeSeconds = 12),
             TvSeries(id = "empty"), TvSeries(id = "next", resumeVideo = "episode-2"))
@@ -42,6 +55,18 @@ class TvCinemaHomeTest {
         assertEquals("第 2 季 · 第 4 集", cards[1].episodeLabel)
         assertFalse(cards[1].startFromBeginning)
         assertTrue(cards.last().startFromBeginning)
+    }
+
+    @Test fun legacyHomeKeepsTheSameCreditsAndTrialRulesWhenTimesAreAvailable() {
+        fun cards(seconds: Int) = TvCatalogUiState(
+            recentWatching = listOf(film("1")),
+            continueWatching = TvContinueWatchingUiModel("movie", "影片", "play-1",
+                watchSeconds = seconds, progressPercent = 98, durationSeconds = 10_140),
+        ).resumeFallback()
+        assertTrue(cards(29).isEmpty())
+        assertFalse(cards(4_356).single().nearMovieEnd)
+        assertTrue(cards(9_940).single().nearMovieEnd)
+        assertTrue(cards(10_140).isEmpty())
     }
 
     @Test fun legacyHomeUsesSingleResumeAndNeverTreatsTitleAsId() {

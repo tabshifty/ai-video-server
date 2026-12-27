@@ -170,6 +170,7 @@ internal object TvCatalogFocusLayoutSpec {
 fun TvCatalogScreen(
     onOpenLongForm: (String, String) -> Unit,
     onPlayLongForm: (String, String) -> Unit,
+    onQuickPlayMovie: (String) -> Unit,
     onOpenCatalogWall: (String, String) -> Unit = { _, _ -> },
     onOpenShorts: () -> Unit = {},
     onPlayDrama: (String, String?) -> Unit = { _, _ -> },
@@ -421,6 +422,7 @@ fun TvCatalogScreen(
                 continueFocus = continueFocusRequester,
                 movieFocus = movieFocusRequester,
                 onPlay = onPlayLongForm,
+                onQuickPlayMovie = onQuickPlayMovie,
                 onDetails = onOpenLongForm,
                 onWall = onOpenCatalogWall,
             )
@@ -450,6 +452,7 @@ internal fun TvCinemaHome(
     onPlay: (String, String) -> Unit,
     onDetails: (String, String) -> Unit,
     onWall: (String, String) -> Unit,
+    onQuickPlayMovie: (String) -> Unit = { onPlay(it, "movie") },
 ) {
     var currentId by rememberSaveable { mutableStateOf<String?>(null) }
     val index = recommendations.indexOfFirst { it.playbackId == currentId }.coerceAtLeast(0)
@@ -483,10 +486,11 @@ internal fun TvCinemaHome(
         ) {
             featured?.let { movie ->
                 item(key = "featured", contentType = "hero") {
+                    val resume = watching.any { it.playbackId == movie.playbackId && !it.nearMovieEnd }
                     TvFeaturedHero(
                         baseUrl = baseUrl, data = movie, height = heroHeight, inset = inset,
                         primaryModifier = Modifier.focusRequester(primaryFocus).focusProperties { up = menuFocus },
-                        resume = watching.any { it.playbackId == movie.playbackId },
+                        resume = resume,
                         index = index, count = recommendations.size,
                         onChange = { offset ->
                             val next = (index + offset + recommendations.size) % recommendations.size
@@ -495,7 +499,9 @@ internal fun TvCinemaHome(
                         onFocus = {
                             if (list.firstVisibleItemScrollOffset > 0) scope.launch { list.scrollToItem(0) }
                         },
-                        onPrimaryAction = { onPlay(movie.playbackId, movie.type) },
+                        onPrimaryAction = {
+                            if (resume) onPlay(movie.playbackId, movie.type) else onQuickPlayMovie(movie.playbackId)
+                        },
                         onSecondaryAction = { onDetails(movie.playbackId, movie.type) },
                         saving = saving,
                         onToggleWatchlist = {

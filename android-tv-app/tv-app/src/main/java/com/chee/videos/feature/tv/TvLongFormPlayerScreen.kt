@@ -41,6 +41,7 @@ import kotlinx.coroutines.delay
 
 @Composable
 internal fun TvLongFormPlayerScreen(
+    movie: TvMoviePlayback? = null,
     collection: TvAvCatalogViewModel? = null,
     series: SeriesPlayback? = null,
     onBack: () -> Unit,
@@ -49,15 +50,16 @@ internal fun TvLongFormPlayerScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var shuffle by rememberSaveable { mutableStateOf(false) }
     androidx.compose.runtime.key(uiState.detail?.id) {
-        LongFormContent(onBack, viewModel, uiState, collection, series, shuffle) { shuffle = it }
+        LongFormContent(onBack, viewModel, uiState, movie, collection, series, shuffle) { shuffle = it }
     }
 }
 
 @Composable
 private fun LongFormContent(
-    onBack: () -> Unit,
+    navigateBack: () -> Unit,
     viewModel: DetailViewModel,
     uiState: com.chee.videos.feature.detail.DetailUiState,
+    movie: TvMoviePlayback?,
     collection: TvAvCatalogViewModel?,
     series: SeriesPlayback?,
     shuffle: Boolean,
@@ -70,7 +72,7 @@ private fun LongFormContent(
 
     var playbackRetries by remember(viewModel.videoId) { mutableStateOf(0) }
     if (uiState.loading) {
-        BackHandler(onBack = onBack)
+        BackHandler(onBack = navigateBack)
         TvLongFormStartupLoadingCanvas()
         return
     }
@@ -81,7 +83,7 @@ private fun LongFormContent(
         LaunchedEffect(viewModel.videoId) {
             report(tvFailure(viewModel.videoId, "long", 0, playbackRetries, "DETAIL_FAILED"))
         }
-        BackHandler(onBack = onBack)
+        BackHandler(onBack = navigateBack)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -93,7 +95,7 @@ private fun LongFormContent(
                 secondaryActionLabel = series?.let { "选集" },
                 onSecondaryAction = series?.openDrawer,
                 tertiaryActionLabel = series?.let { "返回" },
-                onTertiaryAction = onBack,
+                onTertiaryAction = navigateBack,
                 onAction = {
                     playbackRetries += 1
                     viewModel.load()
@@ -105,8 +107,14 @@ private fun LongFormContent(
 
     val mediaTitle = series?.title ?: detail.title
     val fromBeginning = series?.restart ?: uiState.startFromBeginning
-    val historyMs = if (fromBeginning) 0L else
-        (series?.episode?.resumeSeconds ?: detail.userState.watchSeconds.coerceAtLeast(0)) * 1000L
+    val quickPlay = series?.quickPlay ?: (movie?.quickPlay == true)
+    val progress = remember(movie, series?.episode, detail) {
+        series?.episode?.watchProgress ?: movie?.let {
+            it.returnedProgress ?: TvWatchProgress(detail.userState.watchSeconds, detail.duration)
+        }
+    }
+    val historyMs = progress?.initialPositionMs(fromBeginning)
+        ?: if (fromBeginning) 0L else detail.userState.watchSeconds.coerceAtLeast(0) * 1000L
     LaunchedEffect(detail.id) {
         showDolbyVisionDiagnostics = false
     }
@@ -237,6 +245,14 @@ private fun LongFormContent(
         isPausedByUser = false
     }
 
+    val onBack: () -> Unit = {
+        if (movie != null && progress != null) {
+            movie.exit(progress, media3Snapshot, completionVisible)
+        } else {
+            navigateBack()
+        }
+    }
+
     BackHandler(enabled = !showDolbyVisionDiagnostics && (!canPlay || playerErrorMessage != null), onBack = onBack)
     BackHandler(enabled = showDolbyVisionDiagnostics) {
         closeDiagnosticsPanel()
@@ -249,7 +265,9 @@ private fun LongFormContent(
     }
 
     fun saveProgress(snapshot: TvMedia3PlaybackSnapshot, ended: Boolean = false) {
-        if (series != null) {
+        if (movie != null) {
+            if (!completionVisible || ended) movie.report(snapshot, detail.duration, ended)
+        } else if (series != null) {
             if (resumedFromHistoryVideoId == detail.id || ended) series.history.report(snapshot, ended)
         } else {
             if (ended) reportTvLongFormMedia3History(viewModel, detail.id, snapshot, completedOverride = true)
@@ -258,7 +276,11 @@ private fun LongFormContent(
     }
 
     fun updatePlaybackSession(nextSession: LongFormPlaybackSession) {
-        if (series != null && nextSession.isPausedByUser && !isPausedByUser) saveProgress(latestMedia3Snapshot)
+        if (progress != null && nextSession.isPausedByUser && !isPausedByUser) {
+            // 遥控器的独立暂停键不会总是打开控制栏。
+            resumePromptDismissed = true
+            saveProgress(media3Snapshot)
+        }
         hasStartedPlayback = nextSession.hasStartedPlayback
         isPausedByUser = nextSession.isPausedByUser
     }
@@ -318,8 +340,8 @@ private fun LongFormContent(
         }
     }
 
-    LaunchedEffect(playerErrorMessage) {
-        if (playerErrorMessage != null) {
+    LaunchedEffect(playerErrorMessage, series?.drawer) {
+        if (playerErrorMessage != null || series?.drawer == true) {
             resumePromptDismissed = true
         }
     }
@@ -358,7 +380,7 @@ private fun LongFormContent(
 
     LaunchedEffect(detail.id, resumePromptLastPositionMs, resumePromptDismissed) {
         if (resumePromptLastPositionMs <= 0L || resumePromptDismissed) return@LaunchedEffect
-        delay(3_000L)
+        delay(if (progress != null) TvResumePromptTokens.CountdownDurationMs else 3_000L)
         resumePromptDismissed = true
     }
 
@@ -498,7 +520,10 @@ private fun LongFormContent(
                             if (detail.id.isNotBlank() && resumedFromHistoryVideoId != detail.id) {
                                 val resumePositionMs = historyMs
                                 resumedFromHistoryVideoId = detail.id
-                                if (shouldTriggerResumePrompt(resumePositionMs)) {
+                                val showNotice = if (progress != null) {
+                                    progress.showTailNotice(quickPlay, fromBeginning) && !resumePromptDismissed
+                                } else shouldTriggerResumePrompt(resumePositionMs)
+                                if (showNotice) {
                                     resumePromptLastPositionMs = resumePositionMs
                                     resumePromptDismissed = false
                                 }
@@ -531,6 +556,7 @@ private fun LongFormContent(
                 },
                 onEnded = { eventIdentity ->
                     if (eventIdentity == currentPlaybackIdentity && !ended) {
+                        resumePromptDismissed = true
                         saveProgress(latestMedia3Snapshot, ended = true)
                         updatePlaybackSession(playbackSession.copy(hasStartedPlayback = false))
                         drawer = false
@@ -621,6 +647,7 @@ private fun LongFormContent(
                     updatePlaybackSession(playbackSession.setPlayIntent(shouldPlay = shouldPlay, canPlay = canPlay))
                 },
                 onSeekTo = { targetMs ->
+                    if (progress != null) resumePromptDismissed = true
                     media3SeekPositionMs = targetMs
                     media3SeekRequestKey += 1
                 },
@@ -644,16 +671,23 @@ private fun LongFormContent(
                 onSelectEpisode = {},
                 onPlayNextEpisode = playNext,
                 onExitPlayback = onBack,
-                resumeNoticeText = if (!resumePromptDismissed && resumePromptLastPositionMs > 0L) {
-                    "已从 ${formatTvLongFormTime(resumePromptLastPositionMs)} 继续播放"
-                } else null,
+                showCurrentPositionInBookmarks = progress != null,
+                resumeNoticeText = when {
+                    resumePromptDismissed || resumePromptLastPositionMs <= 0L -> null
+                    series?.drawer == true || (countdown != null && automatic) -> null
+                    progress != null -> "上次看到片尾　按返回键到详情页重看"
+                    else -> "已从 ${formatTvLongFormTime(resumePromptLastPositionMs)} 继续播放"
+                },
                 loadingFeedback = if (scheduledRetry != null) {
                     TvLongFormLoadingFeedback.Startup
                 } else {
                     loadingFeedback
                 },
                 blockingUiVisible = series?.drawer == true || drawer || pending != null || showDolbyVisionDiagnostics || !playerErrorMessage.isNullOrBlank() || completionVisible,
-                onInteractionModeChanged = { mode -> interactionMode = mode },
+                onInteractionModeChanged = { mode ->
+                    interactionMode = mode
+                    if (progress != null && mode != TvLongFormInteractionMode.Hidden) resumePromptDismissed = true
+                },
                 modifier = Modifier.fillMaxSize(),
             )
             if (showDolbyVisionDiagnostics && !playerErrorMessage.isNullOrBlank()) {
@@ -708,7 +742,7 @@ private fun LongFormContent(
                     onEpisodes = series?.openDrawer,
                     onNext = playNext,
                     title = mediaTitle,
-                    replayLabel = "重新播放",
+                    replayLabel = if (series != null) "重播本集" else "重新播放",
                     onBackToDetail = onBack,
                     onReplay = {
                         if (series != null) {

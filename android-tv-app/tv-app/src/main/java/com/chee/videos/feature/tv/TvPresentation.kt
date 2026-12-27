@@ -49,32 +49,44 @@ internal fun TvCatalogUiState.recommendations(updates: List<TvHomeShelfItemUiMod
 
 // 兼容只提供 continue_watching 的旧服务端。片名不能用作播放标识。
 internal fun TvCatalogUiState.resumeFallback(): List<TvHomeShelfItemUiModel> {
-    val legacy = continueWatching?.takeIf { it.type == "movie" && !it.videoId.isNullOrBlank() }?.let {
+    val record = continueWatching?.takeIf { it.type == "movie" && !it.videoId.isNullOrBlank() }
+    val progress = record?.let { TvWatchProgress(it.watchSeconds, it.durationSeconds) }
+    val legacy = record?.let {
         TvHomeShelfItemUiModel(
             id = it.videoId.orEmpty(), type = it.type, title = it.title, description = "",
             posterUrl = it.posterUrl, backdropUrl = it.backdropUrl, progressPercent = it.progressPercent,
             remainingSeconds = (it.durationSeconds - it.watchSeconds).coerceAtLeast(0),
+            nearMovieEnd = progress?.offerContinueAtEnd == true,
         )
     }
     return (recentWatching + listOfNotNull(legacy))
         .filter { it.type == "movie" && it.playbackId.isNotBlank() && it.progressPercent < 100 }
+        .filterNot {
+            it.playbackId == legacy?.playbackId && progress != null &&
+                progress.durationSeconds > 0 && !progress.showOnResumeShelf
+        }
         .distinctBy { it.playbackId }
-        .map { if (it.playbackId == legacy?.playbackId) it.copy(remainingSeconds = legacy.remainingSeconds) else it }
+        .map {
+            if (it.playbackId == legacy?.playbackId) {
+                it.copy(remainingSeconds = legacy.remainingSeconds, nearMovieEnd = legacy.nearMovieEnd)
+            } else it
+        }
 }
 
 internal fun movieResumeCards(history: List<HistoryItemDto>): List<TvHomeShelfItemUiModel> =
     history.asSequence()
         .filter { it.type == "movie" && it.videoId.isNotBlank() }
-        .filter { shouldOfferTvLongFormContinuePlayback(it.watchSeconds, it.duration) }
-        .distinctBy { it.videoId }
-        .map {
+        .mapNotNull {
+            val progress = TvWatchProgress(it.watchSeconds, it.duration)
+            if (!progress.showOnResumeShelf) return@mapNotNull null
             TvHomeShelfItemUiModel(
                 id = it.videoId, type = it.type, title = it.title, description = "",
                 posterUrl = it.thumbnailPath,
-                progressPercent = (it.watchSeconds * 100L / it.duration).toInt(),
+                progressPercent = progress.percent,
                 remainingSeconds = it.duration - it.watchSeconds,
+                nearMovieEnd = progress.offerContinueAtEnd,
             )
-        }.toList()
+        }.distinctBy { it.playbackId }.toList()
 
 // 两种接口的时间口径不同。各自保持最近观看顺序，交替展示，跳转仍使用原来的剧集和视频标识。
 internal fun mergeTvResumeCards(movies: List<TvHomeShelfItemUiModel>, shows: List<TvSeries>): List<TvHomeShelfItemUiModel> {
@@ -84,7 +96,7 @@ internal fun mergeTvResumeCards(movies: List<TvHomeShelfItemUiModel>, shows: Lis
             val episode = series.episodes.firstOrNull { it.videoId == series.resumeVideo }
             TvHomeShelfItemUiModel(
                 id = series.id, videoId = series.resumeVideo, type = "series", title = series.title, description = "",
-                posterUrl = series.poster, backdropUrl = series.backdrop, progressPercent = episode?.progress ?: 0,
+                posterUrl = series.poster, backdropUrl = series.backdrop, progressPercent = episode?.watchProgress?.percent ?: 0,
                 episodeLabel = "第 ${series.resumeSeason} 季 · 第 ${series.resumeNumber} 集",
                 startFromBeginning = series.resumeSeconds == 0,
             )

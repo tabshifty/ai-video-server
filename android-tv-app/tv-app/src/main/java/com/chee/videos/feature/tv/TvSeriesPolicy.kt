@@ -3,6 +3,27 @@ package com.chee.videos.feature.tv
 import com.chee.videos.core.model.TvSeries
 import com.chee.videos.core.model.TvSeriesEpisode
 
+// 旧版会把片尾也标为已看完。只要还有可看的位置，仍允许明确续看本集。
+internal val TvSeriesEpisode.watchProgress: TvWatchProgress
+    get() = TvWatchProgress(
+        watchSeconds = seconds,
+        durationSeconds = duration,
+        finished = (duration > 0 && seconds >= duration) ||
+            (completed && (seconds <= 0 || duration <= 0 || duration - seconds == 1)),
+    )
+
+internal val TvSeriesEpisode.watchLabel: String
+    get() {
+        val progress = watchProgress
+        return when {
+            !playable -> "缺集"
+            progress.finished -> "已看完"
+            progress.offerContinueAtEnd -> "看到片尾"
+            progress.canResume -> "已看 ${formatTvLongFormTime(seconds * 1000L)}"
+            else -> "未观看"
+        }
+    }
+
 internal fun TvSeries.preferred(selected: String? = null, season: Int? = null): TvSeriesEpisode? {
     val current = episodes.find { it.id == selected }
         ?: episodes.filter { it.watchedOrder > 0 }.maxByOrNull { it.watchedOrder }

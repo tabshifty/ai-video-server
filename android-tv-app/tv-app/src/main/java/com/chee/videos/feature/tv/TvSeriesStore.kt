@@ -42,7 +42,7 @@ class TvSeriesStore @Inject constructor(private val videos: VideoRepository) {
 
     internal suspend fun open(account: String, id: String, ep: TvSeriesEpisode): Result<TvSeriesSession> =
         videos.seriesStart(account, id, ep).map { session ->
-            TvSeriesSession(session) { report ->
+            TvSeriesSession(session, durationSeconds = ep.duration, submit = { report ->
                 pending[session] = Pending(account, id, report)
                 scope.launch {
                     flush(account)
@@ -51,7 +51,7 @@ class TvSeriesStore @Inject constructor(private val videos: VideoRepository) {
                         flush(account)
                     }
                 }
-            }
+            })
         }
 
     private suspend fun flush(account: String) = flushLock.withLock {
@@ -63,9 +63,14 @@ class TvSeriesStore @Inject constructor(private val videos: VideoRepository) {
     }
 }
 
-internal class TvSeriesSession(private val session: String, private val submit: (TvSeriesReport) -> Unit) {
+internal class TvSeriesSession(
+    private val session: String,
+    private val submit: (TvSeriesReport) -> Unit,
+    private val durationSeconds: Int = 0,
+) {
     private val sequence = AtomicInteger()
     private var closed = false
+    private var ended = false
     private var latest: TvMedia3PlaybackSnapshot? = null
 
     fun capture(snapshot: TvMedia3PlaybackSnapshot) {
@@ -79,22 +84,20 @@ internal class TvSeriesSession(private val session: String, private val submit: 
 
     fun current(ep: TvSeriesEpisode): TvSeriesEpisode {
         val snapshot = latest ?: return ep
-        return ep.copy(
-            seconds = (snapshot.positionMs / 1000L).toInt(),
-            duration = (snapshot.durationMs / 1000L).toInt().takeIf { it > 0 } ?: ep.duration,
-            completed = closed,
-        )
+        val progress = tvWatchProgressForReport(snapshot, ep.duration, ended = ended) ?: return ep
+        return ep.copy(seconds = progress.watchSeconds, duration = progress.durationSeconds, completed = progress.finished)
     }
 
     fun report(snapshot: TvMedia3PlaybackSnapshot, ended: Boolean = false) {
         if (closed) return
         latest = snapshot
-        val progress = tvPlaybackHistorySnapshot(snapshot.positionMs, snapshot.durationMs)
-        if (ended) closed = true
-        val completed = ended || progress.completed
-        if (completed || progress.watchSeconds >= TvMinimumResumeWatchSeconds) {
-            submit(TvSeriesReport(session, sequence.incrementAndGet(), progress.watchSeconds,
-                (snapshot.durationMs.coerceAtLeast(0L) / 1000).toInt(), completed))
+        if (ended) {
+            this.ended = true
+            closed = true
         }
+        // 服务端按 completed 决定是否推荐下一集。停在片尾仍应续看本集。
+        val progress = tvWatchProgressForReport(snapshot, durationSeconds, ended) ?: return
+        submit(TvSeriesReport(session, sequence.incrementAndGet(), progress.watchSeconds,
+            progress.durationSeconds, progress.finished))
     }
 }

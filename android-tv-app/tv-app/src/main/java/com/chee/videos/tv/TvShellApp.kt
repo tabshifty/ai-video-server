@@ -88,6 +88,10 @@ import com.chee.videos.feature.tv.TvLongFormPlayerScreen
 import com.chee.videos.feature.tv.TvLongFormStartFromBeginningArg
 import com.chee.videos.feature.tv.TvLongFormVideoIdArg
 import com.chee.videos.feature.tv.TvLongFormVideoTypeArg
+import com.chee.videos.feature.tv.TvMoviePlayback
+import com.chee.videos.feature.tv.TvWatchProgress
+import com.chee.videos.feature.tv.TvQuickPlayArg
+import com.chee.videos.feature.tv.decodeTvRouteArg
 import com.chee.videos.feature.tv.TvPlaybackErrors
 import com.chee.videos.feature.tv.TvPlayerRoutePattern
 import com.chee.videos.feature.tv.TvRemotePlaybackRoutePattern
@@ -111,6 +115,8 @@ import com.chee.videos.feature.tv.buildTvRemotePlaybackRoute
 import com.chee.videos.feature.tv.buildTvSeriesDetailRoute
 import com.chee.videos.feature.tv.buildTvSeriesPlayerRoute
 import kotlinx.coroutines.delay
+
+private const val MovieProgressResult = "movieProgress"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -317,6 +323,9 @@ private fun TvAuthenticatedNav(
                                 onPlayLongForm = { videoId, videoType ->
                                     navController.navigate(buildTvLongFormPlayerRoute(videoId, videoType))
                                 },
+                                onQuickPlayMovie = { id ->
+                                    navController.navigate(buildTvLongFormPlayerRoute(id, "movie", quickPlay = true))
+                                },
                                 onOpenCatalogWall = { kind, title ->
                                     navController.navigate(buildTvCatalogWallRoute(kind, title))
                                 },
@@ -421,7 +430,11 @@ private fun TvAuthenticatedNav(
                             },
                         ),
                     ) {
+                        val returnedProgress by it.savedStateHandle
+                            .getStateFlow<TvWatchProgress?>(MovieProgressResult, null)
+                            .collectAsStateWithLifecycle()
                         TvLongFormDetailScreen(
+                            returnedProgress = returnedProgress,
                             onRelated = { id -> navController.navigate(buildTvLongFormDetailRoute(id, "av")) },
                             onBack = { navController.popBackStack() },
                             onPlay = { videoId, videoType, startFromBeginning ->
@@ -441,20 +454,47 @@ private fun TvAuthenticatedNav(
                                 type = NavType.BoolType
                                 defaultValue = false
                             },
+                            navArgument(TvQuickPlayArg) {
+                                type = NavType.BoolType
+                                defaultValue = false
+                            },
                         ),
                         enterTransition = { EnterTransition.None },
                         exitTransition = { ExitTransition.None },
                         popEnterTransition = { EnterTransition.None },
                         popExitTransition = { ExitTransition.None },
-                    ) {
-                        val origin = remember(it) {
-                            navController.previousBackStackEntry?.takeIf { entry ->
-                                entry.destination.route == TvCatalogWallRoutePattern &&
-                                    entry.arguments?.getString(TvCatalogWallKindArg)?.startsWith(AvMemberPrefix) == true
-                            }
+                    ) { entry ->
+                        val previous = remember(entry) { navController.previousBackStackEntry }
+                        val collection = previous?.takeIf {
+                            it.destination.route == TvCatalogWallRoutePattern &&
+                                it.arguments?.getString(TvCatalogWallKindArg)?.startsWith(AvMemberPrefix) == true
                         }
+                        val movie = if (entry.arguments?.getString(TvLongFormVideoTypeArg) == "movie") {
+                            val home = remember(entry) { navController.getBackStackEntry("tv-home") }
+                            val catalog = hiltViewModel<TvCatalogViewModel>(home)
+                            remember(entry) {
+                                val id = decodeTvRouteArg(entry.arguments?.getString(TvLongFormVideoIdArg))
+                                val detail = previous?.takeIf { it.destination.route == TvLongFormDetailRoutePattern }
+                                TvMoviePlayback(
+                                    quickPlay = entry.arguments?.getBoolean(TvQuickPlayArg) == true,
+                                    returnedProgress = detail?.savedStateHandle?.get(MovieProgressResult),
+                                    submit = { catalog.reportMovieProgress(id, it) },
+                                ) { progress, showDetail ->
+                                    if (detail == null && showDetail) {
+                                        navController.navigate(buildTvLongFormDetailRoute(id, "movie")) {
+                                            popUpTo(entry.destination.id) { inclusive = true }
+                                        }
+                                        navController.currentBackStackEntry?.savedStateHandle?.set(MovieProgressResult, progress)
+                                    } else {
+                                        detail?.savedStateHandle?.set(MovieProgressResult, progress)
+                                        navController.popBackStack()
+                                    }
+                                }
+                            }
+                        } else null
                         TvLongFormPlayerScreen(
-                            collection = origin?.let { entry -> hiltViewModel<com.chee.videos.feature.tv.TvAvCatalogViewModel>(entry) },
+                            movie = movie,
+                            collection = collection?.let { hiltViewModel<com.chee.videos.feature.tv.TvAvCatalogViewModel>(it) },
                             onBack = { navController.popBackStack() },
                         )
                     }
@@ -479,7 +519,10 @@ private fun TvAuthenticatedNav(
                         androidx.compose.runtime.key(seriesAccount) {
                             TvSeriesDetailScreen(
                                 baseUrl, seriesAccount, it.arguments?.getString(TvSeriesIdArg).orEmpty(),
-                                onPlay = playSeries, onBack = { navController.popBackStack() },
+                                onPlay = { series, video, restart, quickPlay ->
+                                    navController.navigate(buildTvSeriesPlayerRoute(series, video, restart, quickPlay))
+                                },
+                                onBack = { navController.popBackStack() },
                             )
                         }
                     }
@@ -489,15 +532,27 @@ private fun TvAuthenticatedNav(
                             navArgument(TvSeriesIdArg) { type = NavType.StringType },
                             navArgument(TvLongFormVideoIdArg) { type = NavType.StringType },
                             navArgument(TvLongFormStartFromBeginningArg) { type = NavType.BoolType },
+                            navArgument(TvQuickPlayArg) { type = NavType.BoolType; defaultValue = false },
                         ),
                         enterTransition = { EnterTransition.None },
                         exitTransition = { ExitTransition.None },
                         popEnterTransition = { EnterTransition.None },
                         popExitTransition = { ExitTransition.None },
-                    ) {
+                    ) { entry ->
+                        val seriesId = entry.arguments?.getString(TvSeriesIdArg).orEmpty()
+                        val fromDetail = remember(entry) {
+                            navController.previousBackStackEntry?.destination?.route == TvSeriesDetailRoute
+                        }
                         TvSeriesPlayerScreen(
-                            seriesAccount, it.arguments?.getString(TvSeriesIdArg).orEmpty(),
-                            onBack = { navController.popBackStack() },
+                            seriesAccount, seriesId,
+                            quickPlay = entry.arguments?.getBoolean(TvQuickPlayArg) == true,
+                            onExit = { showDetail ->
+                                if (showDetail && !fromDetail) {
+                                    navController.navigate(buildTvSeriesDetailRoute(seriesId)) {
+                                        popUpTo(entry.destination.id) { inclusive = true }
+                                    }
+                                } else navController.popBackStack()
+                            },
                         )
                     }
                     composable(

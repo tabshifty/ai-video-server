@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets
 const val TvLongFormVideoIdArg = "videoId"
 const val TvLongFormVideoTypeArg = "videoType"
 const val TvLongFormStartFromBeginningArg = "startFromBeginning"
+internal const val TvQuickPlayArg = "quickPlay"
 internal const val AvDirectoryKind = "av-collections"
 internal const val AvMemberPrefix = "av-members-"
 const val TvCatalogWallKindArg = "kind"
@@ -21,7 +22,7 @@ fun buildTvDramaPlayerRoute(dramaId: String, videoId: String? = null): String =
         if (videoId.isNullOrBlank()) "" else "?$TvDramaEpisodeArg=${encodeTvRouteSegment(videoId)}"
 
 const val TvLongFormDetailRoutePattern = "tv/detail/{$TvLongFormVideoIdArg}?$TvLongFormVideoTypeArg={$TvLongFormVideoTypeArg}"
-const val TvLongFormPlayerRoutePattern = "tv/long-form-player/{$TvLongFormVideoIdArg}?$TvLongFormVideoTypeArg={$TvLongFormVideoTypeArg}&$TvLongFormStartFromBeginningArg={$TvLongFormStartFromBeginningArg}"
+const val TvLongFormPlayerRoutePattern = "tv/long-form-player/{$TvLongFormVideoIdArg}?$TvLongFormVideoTypeArg={$TvLongFormVideoTypeArg}&$TvLongFormStartFromBeginningArg={$TvLongFormStartFromBeginningArg}&$TvQuickPlayArg={$TvQuickPlayArg}"
 const val TvCatalogWallRoutePattern = "tv/wall/{$TvCatalogWallKindArg}?$TvCatalogWallTitleArg={$TvCatalogWallTitleArg}"
 
 fun buildTvLongFormDetailRoute(videoId: String, videoType: String): String {
@@ -32,10 +33,12 @@ fun buildTvLongFormPlayerRoute(
     videoId: String,
     videoType: String,
     startFromBeginning: Boolean = false,
+    quickPlay: Boolean = false,
 ): String {
     return "tv/long-form-player/${encodeTvRouteSegment(videoId)}" +
         "?$TvLongFormVideoTypeArg=${normalizeTvLongFormVideoType(videoType)}" +
-        "&$TvLongFormStartFromBeginningArg=$startFromBeginning"
+        "&$TvLongFormStartFromBeginningArg=$startFromBeginning" +
+        if (quickPlay && !startFromBeginning) "&$TvQuickPlayArg=true" else ""
 }
 
 fun buildTvCatalogWallRoute(kind: String, title: String = ""): String {
@@ -64,8 +67,9 @@ internal fun buildTvCatalogItemRoute(id: String, type: String): String =
 
 internal const val TvSeriesIdArg = "seriesId"
 internal const val TvSeriesDetailRoute = "tv/series/{$TvSeriesIdArg}"
-internal const val TvPlayerRoutePattern = "tv/series/{$TvSeriesIdArg}/play/{$TvLongFormVideoIdArg}/{$TvLongFormStartFromBeginningArg}"
+internal const val TvPlayerRoutePattern = "tv/series/{$TvSeriesIdArg}/play/{$TvLongFormVideoIdArg}/{$TvLongFormStartFromBeginningArg}?$TvQuickPlayArg={$TvQuickPlayArg}"
 
 internal fun buildTvSeriesDetailRoute(id: String) = "tv/series/${encodeTvRouteSegment(id)}"
-internal fun buildTvSeriesPlayerRoute(series: String, video: String, restart: Boolean) =
-    "${buildTvSeriesDetailRoute(series)}/play/${encodeTvRouteSegment(video)}/$restart"
+internal fun buildTvSeriesPlayerRoute(series: String, video: String, restart: Boolean, quickPlay: Boolean = false) =
+    "${buildTvSeriesDetailRoute(series)}/play/${encodeTvRouteSegment(video)}/$restart" +
+        if (quickPlay && !restart) "?$TvQuickPlayArg=true" else ""

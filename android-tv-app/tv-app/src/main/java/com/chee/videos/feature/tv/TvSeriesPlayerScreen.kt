@@ -25,6 +25,7 @@ internal data class SeriesPlayback(
     val show: TvSeries,
     val history: TvSeriesSession,
     val restart: Boolean,
+    val quickPlay: Boolean,
     val drawer: Boolean,
     val autoplay: Boolean,
     val openDrawer: () -> Unit,
@@ -38,7 +39,8 @@ internal data class SeriesPlayback(
 internal fun TvSeriesPlayerScreen(
     account: String,
     seriesId: String,
-    onBack: () -> Unit,
+    quickPlay: Boolean,
+    onExit: (showDetail: Boolean) -> Unit,
     model: TvSeriesViewModel = hiltViewModel(),
     detail: DetailViewModel = hiltViewModel(),
 ) = key(account, seriesId) {
@@ -46,6 +48,7 @@ internal fun TvSeriesPlayerScreen(
     var autoplay by remember { mutableStateOf(preferences.getBoolean("autoplay", true)) }
     var video by rememberSaveable { mutableStateOf(detail.videoId) }
     var restart by rememberSaveable { mutableStateOf(detail.startFromBeginning) }
+    var quick by rememberSaveable { mutableStateOf(quickPlay) }
     var generation by remember { mutableIntStateOf(0) }
     var series by remember { mutableStateOf<TvSeries?>(null) }
     var drawer by remember { mutableStateOf(false) }
@@ -61,9 +64,9 @@ internal fun TvSeriesPlayerScreen(
         generation++
         video = target.videoId
         restart = fromStart
+        quick = !fromStart
         detail.playCollectionVideo(video)
     }
-    BackHandler(onBack = onBack)
     LaunchedEffect(generation) {
         val loaded = model.store.detail(account, seriesId).getOrNull()
         ensureActive()
@@ -78,6 +81,12 @@ internal fun TvSeriesPlayerScreen(
     val show = series
     val opened = session
     val current = show?.episodes?.find { it.videoId == video }
+    val onBack = {
+        val progress = current?.let { opened?.current(it)?.watchProgress }
+        opened?.beforeSwitch()
+        onExit(progress?.finished == true || (quick && progress?.offerContinueAtEnd == true))
+    }
+    BackHandler(onBack = onBack)
     when {
         failure -> TvErrorState(
             message = "这一集暂时无法播放，请重试或选择其他集", focusActions = true,
@@ -88,10 +97,21 @@ internal fun TvSeriesPlayerScreen(
         show == null || opened == null || current == null -> TvLongFormStartupLoadingCanvas()
         else -> key(generation) {
             val owner = generation
-            TvLongFormPlayerScreen(onBack = onBack, viewModel = detail, series = SeriesPlayback(
-                current, show, opened, restart, drawer, autoplay, { drawer = true },
-                { target, fromStart -> if (owner == generation) switch(target, fromStart) },
-            ))
+            TvLongFormPlayerScreen(
+                onBack = onBack,
+                viewModel = detail,
+                series = SeriesPlayback(
+                    episode = current,
+                    show = show,
+                    history = opened,
+                    restart = restart,
+                    quickPlay = quick,
+                    drawer = drawer,
+                    autoplay = autoplay,
+                    openDrawer = { drawer = true },
+                    switch = { target, fromStart -> if (owner == generation) switch(target, fromStart) },
+                ),
+            )
         }
     }
     if (drawer && show != null) {
@@ -126,13 +146,8 @@ internal fun TvSeries.episodeOptions(current: TvSeriesEpisode?) =
     episodes.groupBy { it.season }.map { (season, items) ->
         TvLongFormSeasonOption(season, "第 $season 季", items.map { row ->
             val ep = if (current?.id == row.id) current else row
-            TvLongFormEpisodeOption(ep.id, ep.season, ep.number, ep.title, ep.progress, ep.playable, ep.id == current?.id,
-                when {
-                    !ep.playable -> "缺集"
-                    ep.completed -> "已看完"
-                    ep.seconds > 0 -> "已看 ${formatTvLongFormTime(ep.seconds * 1000L)}"
-                    else -> "未观看"
-                })
+            TvLongFormEpisodeOption(ep.id, ep.season, ep.number, ep.title, ep.watchProgress.percent,
+                ep.playable, ep.id == current?.id, ep.watchLabel)
         })
     }
 

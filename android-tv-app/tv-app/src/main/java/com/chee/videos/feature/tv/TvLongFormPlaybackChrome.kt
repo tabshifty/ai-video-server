@@ -171,6 +171,7 @@ internal fun TvLongFormPlaybackChrome(
     onSelectQuality: (String) -> Unit = {},
     onOpenEpisodes: (() -> Unit)? = null,
     resumeNoticeText: String? = null,
+    showCurrentPositionInBookmarks: Boolean = false,
     loadingFeedback: TvLongFormLoadingFeedback = TvLongFormLoadingFeedback.Hidden,
     blockingUiVisible: Boolean = false,
     onInteractionModeChanged: (TvLongFormInteractionMode) -> Unit = {},
@@ -578,8 +579,10 @@ internal fun TvLongFormPlaybackChrome(
             playbackSpeed = playbackSpeed,
             onSpeed = { onSpeed(it); closePanel() },
             marks = marks,
+            currentPositionMs = positionMs.takeIf { showCurrentPositionInBookmarks },
             onBookmark = { id ->
                 when (id) {
+                    "current" -> hideControls()
                     "save" -> {
                         val at = positionMs.coerceAtLeast(0L) / 1000 * 1000
                         onMarksChanged((marks + at).distinct().sorted())
@@ -588,7 +591,7 @@ internal fun TvLongFormPlaybackChrome(
                     "clear" -> onMarksChanged(emptyList())
                     else -> id.substringAfterLast(':').toLongOrNull()?.let { onSeekTo(clampPosition(it)) }
                 }
-                closePanel()
+                if (id != "current") closePanel()
             },
             cloud = cloud,
             onSelectQuality = { id ->
@@ -899,6 +902,7 @@ private fun TvLongFormRightPanel(
     playbackSpeed: Float,
     onSpeed: (Float) -> Unit,
     marks: List<Long>,
+    currentPositionMs: Long?,
     onBookmark: (String) -> Unit,
     cloud: CloudPlayback?,
     onSelectQuality: (String) -> Unit,
@@ -956,6 +960,9 @@ private fun TvLongFormRightPanel(
                         val recent = remember(dialogue) { dialogue.latest() }
                         Text("播放定位", color = AppChrome.TextPrimary, style = MaterialTheme.typography.headlineSmall)
                         TvLongFormOptionList(buildList {
+                            if (currentPositionMs != null) {
+                                add(TvChromePanelOption("current", "当前位置", formatTvLongFormTime(currentPositionMs), true))
+                            }
                             add(TvChromePanelOption("save", "收藏此刻", "记录当前播放位置", false))
                             marks.forEachIndexed { index, time ->
                                 add(TvChromePanelOption(time.toString(), formatTvLongFormTime(time), "跳至第 ${index + 1} 个时刻", false))

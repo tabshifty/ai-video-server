@@ -59,6 +59,13 @@ class TvRoutesTest {
     }
 
     @Test
+    fun seriesQuickPlayKeepsExplicitContinueAndAutomaticNextSilent() {
+        assertEquals("tv/series/s/play/9/false?quickPlay=true", buildTvSeriesPlayerRoute("s", "9", false, true))
+        assertEquals("tv/series/s/play/9/false", buildTvSeriesPlayerRoute("s", "9", false))
+        assertEquals("tv/series/s/play/10/true", buildTvSeriesPlayerRoute("s", "10", true, true))
+    }
+
+    @Test
     fun buildTvCatalogWallRoute_encodesKindAndTitle() {
         assertEquals(
             "tv/wall/recent%2Fupdates?title=%E6%9C%80%E8%BF%91%E6%9B%B4%E6%96%B0",
