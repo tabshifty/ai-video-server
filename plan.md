@@ -1,5 +1,19 @@
 # plan.md
 
+## 2026-12-27 19:23 +0800 完成论坛任务恢复与登录启动验证
+- 新帖监控 19:19 重试成功，历史补漏 19:21 由网关完成，第 490 页本批处理 8 条，剩余 22 条。两个任务均为 ok，保持 15 分钟和 30 分钟周期，未清空队列或重置游标。
+- 在采集锁内退出本次打开的专用 Chrome 后重新加载启动项，自动拉起原配置且仅监听 127.0.0.1:9222，重复启动后进程和页面数量不变。用已安装的监控只读解析到 26 条主题。本次通过重新加载模拟登录，未重启 Mac。
+- 补充 CONTEXT.md 排查说明，仓库与本机 plist 一致。6 项 Python、13 项 Node 测试、配置语法和差异检查通过。提交范围仅含该启动项、集成说明、CONTEXT.md 与 plan.md。
+
+## 2026-12-27 19:21 +0800 安装用户级论坛 Chrome 启动项
+- 新增 integrations/hermes-sehuatang-cdp/ai.hermes.forum-chrome.plist 和 README.md 安装、核查及回滚说明。本机 ~/Library/LaunchAgents 已加载该配置，独立目录缺失及其他配置占用端口时拒绝启动。
+- plist 和 shell 语法通过，原进程运行时加载退出码为 0 且 PID 未变。新帖重跑成功，已观察到通知队列从 3 条归零；网关执行的历史补漏已处理 8 条，待核实退出状态和冷启动。
+
+## 2026-12-27 19:19 +0800 计划恢复 Hermes 论坛任务并补齐登录启动项
+- 现场确认网关和两个定时任务都已启动，登录后缺少论坛独立 Chrome。后台打开原配置后已读取 26 条主题，首次提交遇到 macOS 本地网络授权提示，正在复核入库和补漏。
+- 按用户选择，在 integrations/hermes-sehuatang-cdp 增加仅图形登录时运行的用户级启动项及安装、回滚说明，沿用独立目录和本机 9222 端口。保持网关、日常 Chrome 和定时周期不变，结论写入 CONTEXT.md。
+- 待验证配置语法、后台冷启动、重复加载、回环监听与真实任务结果。只提交此次配置和文档。
+
 ## 2026-12-27 18:25 +0800 完成媒体损坏分类与队列回归
 - 仅提交 pkg/ffmpeg 中的 ffmpeg.go、check.go、timeline.go 和 check_test.go，internal/services/compression.go、internal/queue 中的 tasks.go 和测试、CONTEXT.md、plan.md，未纳入 docs/examples/。
 - 真实原件隔离复验识别 19270 帧头损坏、18479 视频数据块长度异常和 40091 缺少 moov。隔离 PostgreSQL 全量 go test ./... -count=1、go vet ./...、定向竞态、格式与差异检查通过。

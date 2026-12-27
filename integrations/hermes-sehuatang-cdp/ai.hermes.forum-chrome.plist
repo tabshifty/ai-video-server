@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>ai.hermes.forum-chrome</string>
+    <key>LimitLoadToSessionType</key>
+    <string>Aqua</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/sh</string>
+        <string>-ec</string>
+        <string>profile="$HOME/.hermes/browser-profiles/sehuatang-cdp"
+test -d "$profile"
+if pid=$(/usr/sbin/lsof -nP -t -iTCP:9222 -sTCP:LISTEN); then
+    case "$(/bin/ps -ww -p "$pid" -o command=) " in
+        *" --user-data-dir=$profile "*) exit 0 ;;
+        *) exit 1 ;;
+    esac
+fi
+exec /usr/bin/open -n -g -j -a "/Applications/Google Chrome.app" --args \
+    --user-data-dir="$profile" --remote-debugging-address=127.0.0.1 \
+    --remote-debugging-port=9222 --no-first-run --no-default-browser-check about:blank</string>
+    </array>
+</dict>
+</plist>

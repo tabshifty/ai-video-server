@@ -19,6 +19,37 @@ node --check ~/.hermes/scripts/sehuatang_chrome_cdp.mjs
 
 现场验证应使用监控脚本的 `cdp_site_lock()` 串行访问浏览器，并只调用 `cdp_fetch()`、`parse_forum_threads()` 检查版块主题及帖子正文；不要为验证抓取而执行带 Telegram 推送的完整任务。
 
+## macOS 登录后启动论坛专用 Chrome
+
+网关负责调度，论坛脚本还需要独立的 Chrome。已有 `~/.hermes/browser-profiles/sehuatang-cdp` 配置且使用默认端口 9222 时，可在仓库根目录为当前用户安装以下启动项。它只在图形登录后运行一次，通过 `open -n -g -j` 在后台打开空白页，供采集时导航。手动退出 Chrome 后不会反复重启。
+
+```bash
+label=ai.hermes.forum-chrome
+file="$HOME/Library/LaunchAgents/$label.plist"
+src="integrations/hermes-sehuatang-cdp/$label.plist"
+plutil -lint "$src" &&
+  mkdir -p "$HOME/Library/LaunchAgents" &&
+  test ! -e "$file" &&
+  install -m 600 "$src" "$file" &&
+  launchctl bootstrap "gui/$(id -u)" "$file"
+```
+
+启动项发现同一配置已监听时直接退出，独立目录缺失或端口由其他配置占用时返回失败。它不接管其他浏览器。检查时应看到启动项退出码为 0，Chrome 仅监听 `127.0.0.1:9222`，进程参数指向上述独立目录。脚本的 `status` 只检查端口可用性，不能独立确认配置目录。
+
+```bash
+launchctl print "gui/$(id -u)/ai.hermes.forum-chrome"
+lsof -nP -iTCP:9222 -sTCP:LISTEN
+ps -ww -p "$(lsof -nP -t -iTCP:9222 -sTCP:LISTEN)" -o command=
+node ~/.hermes/scripts/sehuatang_chrome_cdp.mjs status
+```
+
+如需再次启动，执行 `launchctl kickstart "gui/$(id -u)/ai.hermes.forum-chrome"`。卸载只撤销登录启动，保留当前浏览器及其登录态。
+
+```bash
+launchctl bootout "gui/$(id -u)/ai.hermes.forum-chrome" &&
+  rm "$HOME/Library/LaunchAgents/ai.hermes.forum-chrome.plist"
+```
+
 ## 真人验证人工提醒
 
 已支持现场 Cloudflare 的 300×65 真人验证组件：挑战页识别后，通过同一 CDP 会话的 `DOM.getDocument(pierce=true)` 穿透 closed shadow root，匹配官方 `challenges.cloudflare.com/cdn-cgi/challenge-platform/` iframe，获取可见位置并发送鼠标移动、按下和抬起事件。鼠标分四段接近复选框，悬停 120 毫秒，按下 80 毫秒后松开；每次抓取最多点击一次，之后等待验证完成并继续处理「确认访问」。组件不可见、来源或布局不匹配时不点击，有限等待后报错并进入人工提醒。此逻辑同时覆盖版块、帖子和预览图抓取；站点策略或布局变化仍可能需要人工处理。
