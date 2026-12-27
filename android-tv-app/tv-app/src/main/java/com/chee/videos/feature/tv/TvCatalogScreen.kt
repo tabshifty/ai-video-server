@@ -751,20 +751,25 @@ private fun TvHomeTopBarButton(
 }
 
 @OptIn(ExperimentalFoundationApi::class)
-internal class TvFocusInsetBringIntoViewSpec(private val insetPx: Float) : BringIntoViewSpec {
+internal class TvFocusInsetBringIntoViewSpec(
+    private val insetPx: Float,
+    private val endInsetPx: Float = insetPx,
+) : BringIntoViewSpec {
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
         calculateTvMinimalBringIntoViewScrollDistance(
             offset = offset - insetPx,
-            size = size + insetPx * 2,
+            size = size + insetPx + endInsetPx,
             containerSize = containerSize,
         )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun WithTvFocusInset(inset: Dp, content: @Composable () -> Unit) {
-    val pixels = with(LocalDensity.current) { inset.toPx() }
-    val spec = remember(pixels) { TvFocusInsetBringIntoViewSpec(pixels) }
+internal fun WithTvFocusInset(inset: Dp, endInset: Dp = inset, content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    val spec = remember(density, inset, endInset) {
+        with(density) { TvFocusInsetBringIntoViewSpec(inset.toPx(), endInset.toPx()) }
+    }
     CompositionLocalProvider(LocalBringIntoViewSpec provides spec, content = content)
 }
 

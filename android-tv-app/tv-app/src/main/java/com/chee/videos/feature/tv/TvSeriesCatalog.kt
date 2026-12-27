@@ -312,34 +312,10 @@ internal fun TvSeriesDetailScreen(
         TvPageLoadingState("正在加载剧集")
         return
     }
-    val target = series.preferred(selected, season) ?: return
-    val progress = target.watchProgress
-    val list = series.episodes.filter { it.season == target.season }
-    val seasons = series.episodes.map { it.season }.distinct()
-    val index = list.indexOf(target)
-    val rowState = rememberLazyListState(index)
-    val seasonState = rememberLazyListState(seasons.indexOf(target.season))
     val pageScroll = rememberScrollState()
-    val descriptionScroll = key(target.id) { rememberScrollState() }
     val lineHeight = 21.sp
     val linePx = with(LocalDensity.current) { lineHeight.toPx() }
     var episodesFocused by remember { mutableStateOf(false) }
-    val pageEnd = pageScroll.maxValue
-    LaunchedEffect(episodesFocused, pageEnd) {
-        if (pageEnd == Int.MAX_VALUE) return@LaunchedEffect
-        // 焦点滚动只保证卡片可见。等卡片完成布局，再露出下方的分集介绍。
-        withFrameNanos { }
-        val destination = if (episodesFocused) pageEnd else 0
-        if (pageScroll.value != destination) pageScroll.animateScrollTo(destination)
-    }
-    LaunchedTvInitialFocus(series.id, target.season) {
-        if (seasonState.layoutInfo.visibleItemsInfo.none { it.index == seasons.indexOf(target.season) }) {
-            seasonState.scrollToItem(seasons.indexOf(target.season))
-        }
-        rowState.scrollToItem(index)
-        withFrameNanos { }
-        if (!restoreEpisodes || !epFocus.tryRequestFocus()) actionFocus.tryRequestFocus()
-    }
     fun play(ep: TvSeriesEpisode, restart: Boolean, fromEpisode: Boolean = false) {
         selected = ep.id
         season = ep.season
@@ -347,6 +323,31 @@ internal fun TvSeriesDetailScreen(
         onPlay(series.id, requireNotNull(ep.videoId), restart, fromEpisode)
     }
     Banner(base, series) {
+        // 直接在展示内容中观察选中集。横向切集时，整行的 hasFocus 不会发生变化。
+        val target = series.preferred(selected, season) ?: return@Banner
+        val progress = target.watchProgress
+        val list = remember(series, target.season) { series.episodes.filter { it.season == target.season } }
+        val seasons = remember(series) { series.episodes.map { it.season }.distinct() }
+        val index = list.indexOf(target)
+        val rowState = rememberLazyListState(index)
+        val seasonState = rememberLazyListState(seasons.indexOf(target.season))
+        val descriptionScroll = key(target.id) { rememberScrollState() }
+        val pageEnd = pageScroll.maxValue
+        LaunchedEffect(target.id, episodesFocused, pageEnd) {
+            if (pageEnd == Int.MAX_VALUE) return@LaunchedEffect
+            // 等新一集的介绍完成布局后再滚动，不重新请求卡片焦点。
+            withFrameNanos { }
+            val destination = if (episodesFocused) pageEnd else 0
+            if (pageScroll.value != destination) pageScroll.animateScrollTo(destination)
+        }
+        LaunchedTvInitialFocus(series.id, target.season) {
+            if (seasonState.layoutInfo.visibleItemsInfo.none { it.index == seasons.indexOf(target.season) }) {
+                seasonState.scrollToItem(seasons.indexOf(target.season))
+            }
+            rowState.scrollToItem(index)
+            withFrameNanos { }
+            if (!restoreEpisodes || !epFocus.tryRequestFocus()) actionFocus.tryRequestFocus()
+        }
         Column(Modifier.fillMaxSize().verticalScroll(pageScroll).padding(horizontal = 40.dp, vertical = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(series.byline(), color = AppChrome.Accent, fontSize = 15.sp)
@@ -405,15 +406,15 @@ internal fun TvSeriesDetailScreen(
                     }.focusGroup(),
             ) {
                 items(list, key = { it.id }) { ep ->
-                    var focused by remember { mutableStateOf(false) }
-                    Column(Modifier.width(198.dp).then(if (ep.id == target.id) Modifier.focusRequester(epFocus) else Modifier)
-                        .onFocusChanged { focused = it.hasFocus; if (focused) selected = ep.id }
+                    val isTarget = ep.id == target.id
+                    Column(Modifier.width(198.dp).then(if (isTarget) Modifier.focusRequester(epFocus) else Modifier)
+                        .onFocusChanged { if (it.isFocused) selected = ep.id }
                         .clickable(enabled = ep.playable) { play(ep, false, true) }) {
                         Art(base, ep.still.ifBlank { series.backdrop.ifBlank { series.poster } }, "第 ${ep.number} 集",
                             Modifier.fillMaxWidth().aspectRatio(1.78f)
-                                .then(if (focused) Modifier.border(2.dp, AppChrome.Accent, PosterShape) else Modifier), ep.watchProgress.percent)
+                                .then(if (episodesFocused && isTarget) Modifier.border(2.dp, AppChrome.Accent, PosterShape) else Modifier), ep.watchProgress.percent)
                         Text("第 ${ep.number} 集  ${ep.title}", maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            color = if (ep.id == target.id) AppChrome.Accent else if (ep.playable) Color.White else AppChrome.TextMuted)
+                            color = if (isTarget) AppChrome.Accent else if (ep.playable) Color.White else AppChrome.TextMuted)
                         Text(ep.watchLabel, color = AppChrome.TextSecondary, fontSize = 13.sp)
                     }
                 }

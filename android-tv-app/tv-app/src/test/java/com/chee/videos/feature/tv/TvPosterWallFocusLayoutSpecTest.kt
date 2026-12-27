@@ -2,11 +2,45 @@ package com.chee.videos.feature.tv
 
 import com.chee.videos.core.ui.TvFocusSafeSpec
 import com.chee.videos.core.ui.TvLayoutSpec
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Path
 
 class TvPosterWallFocusLayoutSpecTest {
+    @Test
+    fun `first and incomplete last rows fit the movie viewport after focus scales up`() {
+        // 1920 × 1080 真机网格起点为 272，最后一行第七张未放大时从 636 开始。
+        val viewport = 1080f - 272f
+        val card = 460f
+        val density = 2f
+        val top = TvPosterWallFocusLayoutSpec.gridTopPaddingDp * density
+        val bottom = TvPosterWallFocusLayoutSpec.gridBottomPaddingDp * density
+        val spec = TvFocusInsetBringIntoViewSpec(top, bottom)
+        val offset = 636f - 272f
+        val distance = spec.calculateScrollDistance(offset, card, viewport)
+        val finalOffset = offset - distance
+        val overflow = TvFocusSafeSpec.requiredSafeSpaceDp(
+            card / density, TvPosterWallFocusLayoutSpec.posterWallFocusedScale,
+            TvPosterWallFocusLayoutSpec.posterWallFocusedShadowElevationDp,
+        ) * density
+        assertEquals(128f, distance, 0f)
+        assertTrue(finalOffset + card + overflow <= viewport)
+        assertEquals(0f, spec.calculateScrollDistance(finalOffset, card, viewport), 0f)
+        val first = 290f - 272f
+        assertTrue(first - spec.calculateScrollDistance(first, card, viewport) >= overflow)
+        assertEquals(0f, spec.calculateScrollDistance(top, card, viewport), 0f)
+    }
+
+    @Test
+    fun `poster grid applies both safe margins during focus scrolling`() {
+        val source = Path.of("src/main/java/com/chee/videos/feature/tv/TvPosterWallScreen.kt").toFile().readText()
+        val focus = source.substringBefore("LazyVerticalGrid(").substringAfterLast("WithTvFocusInset(")
+        assertTrue("焦点滚动须计入海报放大后实际需要的空间", source.contains("WithTvFocusInset("))
+        assertTrue(focus.contains("TvPosterWallFocusLayoutSpec.gridTopPaddingDp.dp"))
+        assertTrue(focus.contains("TvPosterWallFocusLayoutSpec.gridBottomPaddingDp.dp"))
+    }
+
     @Test
     fun `poster wall grid keeps focus safe padding and spacing`() {
         assertTrue(TvPosterWallFocusLayoutSpec.gridHorizontalPaddingDp >= TvFocusSafeSpec.posterFocusSafeSpaceDp)

@@ -202,7 +202,11 @@ fun TvPosterWallScreen(
                 )
             }
 
-            else -> {
+            // 网格内边距提供可滚动空间，焦点滚动也要为放大的海报、标题和阴影留出这段空间。
+            else -> WithTvFocusInset(
+                inset = TvPosterWallFocusLayoutSpec.gridTopPaddingDp.dp,
+                endInset = TvPosterWallFocusLayoutSpec.gridBottomPaddingDp.dp,
+            ) {
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Fixed(TvPosterWallFocusLayoutSpec.gridColumnCount),

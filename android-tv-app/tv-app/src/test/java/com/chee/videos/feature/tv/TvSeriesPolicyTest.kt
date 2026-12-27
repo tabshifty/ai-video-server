@@ -10,6 +10,29 @@ class TvSeriesPolicyTest {
         id = "$season-$number", videoId = "v$season-$number", season = season, number = number, playable = true,
     )
 
+    @Test fun horizontalFocusDrivesTheEpisodeHighlightLabelAndDescriptionTogether() {
+        val detail = java.io.File("src/main/java/com/chee/videos/feature/tv/TvSeriesCatalog.kt").readText()
+            .substringAfter("internal fun TvSeriesDetailScreen(")
+        val content = detail.substringAfter("Banner(base, series) {")
+        assertTrue("详情内容必须直接观察选集变化", content.contains("series.preferred(selected, season)"))
+        assertTrue("每张卡片获焦时直接更新当前集", content.contains("if (it.isFocused) selected = ep.id"))
+        assertTrue("焦点框与文字共用选中集", content.contains("episodesFocused && isTarget"))
+        assertTrue("同一行内换集也重新对齐介绍", content.contains("LaunchedEffect(target.id, episodesFocused, pageEnd)"))
+        assertTrue("不可在每次横移时重新请求初始焦点", content.contains("LaunchedTvInitialFocus(series.id, target.season)"))
+    }
+
+    @Test fun selectingAnotherEpisodeInTheSameSeasonOverridesHistoryEvenForEqualLengthDescriptions() {
+        val series = TvSeries(episodes = (1..7).map {
+            episode(it, 1).copy(description = if (it == 5) "" else "第 $it 集正文", watchedOrder = if (it == 1) 10 else 0)
+        })
+        for (number in listOf(1, 2, 3, 4, 5, 7, 4)) {
+            val target = requireNotNull(series.preferred("1-$number", 1))
+            assertEquals("第 1 季 · 第 $number 集", target.label)
+            assertEquals(if (number == 5) "" else "第 $number 集正文", target.description)
+            assertEquals("v1-$number", target.videoId)
+        }
+    }
+
     @Test fun selectedEpisodeDescriptionIsNotTruncatedAndSupportsRemoteReading() {
         val detail = java.io.File("src/main/java/com/chee/videos/feature/tv/TvSeriesCatalog.kt").readText()
             .substringAfter("internal fun TvSeriesDetailScreen(")

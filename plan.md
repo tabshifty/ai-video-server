@@ -1,5 +1,24 @@
 # plan.md
 
+## 2026-12-27 22:34 +0800 完成 TV 0.1.180 选集联动和电影末行修复
+- 提交仅包含 android-tv-app/tv-app 的 build.gradle.kts、TvSeriesCatalog.kt、TvCatalogScreen.kt、TvPosterWallScreen.kt、TvSeriesPolicyTest.kt、TvPosterWallFocusLayoutSpecTest.kt 及根级 CONTEXT.md、plan.md。未纳入已有 docs/examples/。
+- 复核 tv-app:testDebugUnitTest 的 130 组 656 项全部通过，无跳过。差异和新增中文编码检查通过。0.1.179 真机已复现两个问题，返回全部电影后手动滚到底，末行海报底部位于 952 像素。依 TV 模块约定未生成或安装 APK，0.1.180 尚未实机复测。
+
+## 2026-12-27 22:32 +0800 TV 0.1.180 统一选集结果并调整电影海报墙滚动
+- TvSeriesCatalog.kt 在详情内容中读取当前分集，卡片获得焦点即写入分集编号。边框、文字、状态、播放与简介使用同一结果。切集按编号重算介绍位置，仅进入页面或切季时定位分集行。TvCatalogScreen.kt 的焦点滚动计算支持不同首尾边距，TvPosterWallScreen.kt 按网格上方 26 dp、下方 56 dp 设置，保留六列及 1.08 倍聚焦。
+- 版本文件升至 0.1.180。八组定向 56 项通过，覆盖首末行、空简介、同长度文案、选集、合集与返回定位。真机尺寸下第七张未缩放时的纵向偏移需再修正 128 像素。待全量回归及差异检查。
+
+## 2026-12-27 22:30 +0800 锁定两处 TV 回归检查
+- TvSeriesPolicyTest.kt 与 TvPosterWallFocusLayoutSpecTest.kt 新增分集状态绑定、等长和空简介、首尾滚动边距检查。定向 44 项中只有两项新界面检查失败，按编号选择分集与读取文案本身正确。下一步把选中集的读取放在详情内容内，合并卡片高亮与正文的状态，并将焦点滚动余量应用到电影网格。
+
+## 2026-12-27 22:29 +0800 确认分集焦点与正文错位、电影末行无滚动余量
+- 0.1.179 上连续横移至第二、三、四、五、七集，焦点边框已移动，但状态文案、选集高亮和 149 字正文停在第一集。向上离开选集行后才更新为第七集及其 199 字正文。核对服务端 ViewerDetail 已按分集返回描述。
+- 全部电影第七张聚焦时片名纵向可见范围为 1059 至 1080 像素，再按向下不动。上移再下移和第九张也复现。计划在 TvSeriesCatalog.kt 让卡片、集号与正文直接观察同一分集状态，在 TvCatalogScreen.kt 和 TvPosterWallScreen.kt 复用带上下余量的焦点滚动计算，验证 1.08 倍放大及阴影。
+
+## 2026-12-27 22:26 +0800 核对 TV 0.1.179 分集切换与电影末行显示
+- 在已更新的电视上比较每次切集后的焦点、当前集号和分集正文，追踪详情页选中状态、阅读位置与接口数据。电影页实测九部影片排成六列，末行放大后的片名被底边裁切。计划在海报墙局部为焦点滚动保留上下安全空间，核对首行、末行、返回定位和分页。
+- 影响范围为 android-tv-app/tv-app 的 TvSeriesCatalog.kt、TvPosterWallScreen.kt、相关策略与测试、版本号及根级 CONTEXT.md、plan.md。先做真机复现与失败用例，再跑 TV 定向、全量测试。按模块约定不生成安装包。
+
 ## 2026-12-27 21:51 +0800 完成 TV 0.1.179 横排边距、电视剧顶图和分集阅读修复
 - 提交仅包含 android-tv-app/tv-app 的 build.gradle.kts、TvCatalogScreen.kt、TvSeriesCatalog.kt、TvSeriesPolicy.kt、TvCatalogFocusLayoutSpecTest.kt、TvSeriesPolicyTest.kt 及根级 CONTEXT.md、plan.md。保留原有 docs/examples/。
 - 分集获焦自动显示底部介绍。长文可用上下键继续阅读，快速向下先补齐页面位置再滚动正文。读到开头后向上回选季，换集重置阅读位置。真机 0.1.178 复核触控可将页面再向上移动 120 像素，旧版正文仍限三行，检查结束时停在详情页第一集。
