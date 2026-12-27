@@ -100,6 +100,8 @@ import com.chee.videos.feature.tv.TvSeriesIdArg
 import com.chee.videos.feature.tv.TvSeriesPlayerScreen
 import com.chee.videos.feature.tv.TvShortFeedRoute
 import com.chee.videos.feature.tv.TvShortFeedScreen
+import com.chee.videos.feature.tv.TvUpdateHost
+import com.chee.videos.feature.tv.TvUpdateViewModel
 import com.chee.videos.feature.tv.buildTvCatalogItemRoute
 import com.chee.videos.feature.tv.buildTvCatalogWallRoute
 import com.chee.videos.feature.tv.buildTvDramaPlayerRoute
@@ -181,6 +183,7 @@ private fun TvAuthenticatedNav(
         navController.navigate(buildTvSeriesPlayerRoute(seriesId, videoId, restart))
     }
     val playbackErrors: TvPlaybackErrors = hiltViewModel()
+    val updates: TvUpdateViewModel = hiltViewModel()
     val remoteCoordinatorViewModel: TvRemoteCoordinatorViewModel = hiltViewModel()
     val remoteCoordinatorState by remoteCoordinatorViewModel.uiState.collectAsStateWithLifecycle()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -326,6 +329,7 @@ private fun TvAuthenticatedNav(
                                 onRepair = onRepair,
                                 onLogout = onLogout,
                                 onSwitchServer = onSwitchServer,
+                                onCheckUpdate = { updates.manualCheck(baseUrl, accessToken) },
                             )
                         }
                     }
@@ -537,6 +541,10 @@ private fun TvAuthenticatedNav(
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 48.dp),
             )
+        }
+        TvCatalogViewport {
+            TvUpdateHost(updates, baseUrl, accessToken,
+                homeVisible = currentRoute == "tv-home" && remoteCoordinatorState.activeSessionId == null)
         }
     }
 }

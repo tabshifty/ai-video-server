@@ -53,6 +53,7 @@ class TvSettingsFocusIntegrationTest {
     fun remoteFocusHasVisibleBorderWithoutChangingSelectionAndKeepsBottomSpace() {
         val firstAction = FocusRequester()
         val smart = mutableStateOf(true)
+        var updateChecks = 0
         composeRule.runOnUiThread {
             composeRule.activity.setContent {
                 MaterialTheme {
@@ -64,6 +65,7 @@ class TvSettingsFocusIntegrationTest {
                                 smartShortFeed = smart.value,
                                 onSelectSmartShortFeed = { smart.value = it },
                                 onRepair = {}, onLogout = {}, onSwitchServer = {},
+                                onCheckUpdate = { updateChecks++ },
                                 firstActionFocusRequester = firstAction,
                                 modifier = Modifier.fillMaxSize(),
                             )
@@ -81,9 +83,15 @@ class TvSettingsFocusIntegrationTest {
             composeRule.onAllNodes(androidx.compose.ui.test.hasText("5 秒")).fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithText("重新配对").assertIsFocused()
-        repeat(8) {
+        repeat(9) { index ->
             composeRule.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionDown) }
             composeRule.waitForIdle()
+            if (index == 2) {
+                val check = composeRule.onNodeWithText("检查更新")
+                check.assertIsFocused()
+                check.performKeyInput { pressKey(Key.DirectionCenter) }
+                composeRule.runOnIdle { assertTrue("一次确认只触发一次检查", updateChecks == 1) }
+            }
             val focused = composeRule.onNode(isFocused()).fetchSemanticsNode().boundsInRoot
             val root = composeRule.onRoot().fetchSemanticsNode().boundsInRoot
             val safe = with(composeRule.density) { 32.dp.toPx() }

@@ -102,7 +102,7 @@ class TvHomeNavigationTest {
     @Test
     fun settingsPanelUsesExistingAccountActions() {
         assertEquals(
-            listOf("重新配对", "退出登录", "切换服务器"),
+            listOf("重新配对", "退出登录", "切换服务器", "检查更新"),
             TvHomeSettingsPanelAction.defaults().map { it.label },
         )
         assertEquals(TvHomeMenuItem.Settings, TvHomeSettingsPanelAction.menuItem)

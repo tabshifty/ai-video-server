@@ -1,5 +1,7 @@
 package com.chee.videos.core.util
 
+import okhttp3.HttpUrl.Companion.toHttpUrl
+
 object UrlBuilder {
     fun normalizeBaseUrl(raw: String): String {
         var value = raw.trim()
@@ -25,6 +27,12 @@ object UrlBuilder {
     fun shortDiscover(baseUrl: String): String = "${normalizeBaseUrl(baseUrl)}/api/v1/short/discover"
 
     fun tvHome(baseUrl: String): String = "${normalizeBaseUrl(baseUrl)}/api/v1/tv/home"
+
+    fun tvAppReleases(baseUrl: String): String = "${normalizeBaseUrl(baseUrl)}/api/v1/tv-app/releases"
+
+    fun tvAppDownloadPage(baseUrl: String): String = normalizeBaseUrl(baseUrl).toHttpUrl().newBuilder()
+        .username("").password("").query(null).fragment(null)
+        .addPathSegments("downloads/android-tv").build().toString()
 
     fun tvSearch(baseUrl: String): String = "${normalizeBaseUrl(baseUrl)}/api/v1/tv/search"
 

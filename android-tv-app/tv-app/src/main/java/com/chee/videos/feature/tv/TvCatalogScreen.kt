@@ -66,6 +66,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -142,6 +143,7 @@ import com.chee.videos.core.ui.rememberTvReduceMotionEnabled
 import com.chee.videos.core.ui.tryRequestFocus
 import com.chee.videos.core.ui.tvFocusableScaleOnly
 import com.chee.videos.core.util.UrlBuilder
+import com.chee.videos.tv.BuildConfig
 import com.chee.videos.tv.TvAccountMenuAction
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -181,6 +183,7 @@ fun TvCatalogScreen(
     onRepair: () -> Unit = {},
     onLogout: () -> Unit = {},
     onSwitchServer: () -> Unit = {},
+    onCheckUpdate: () -> Unit,
     viewModel: TvCatalogViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -324,6 +327,7 @@ fun TvCatalogScreen(
                     onRepair = onRepair,
                     onLogout = onLogout,
                     onSwitchServer = onSwitchServer,
+                    onCheckUpdate = onCheckUpdate,
                     firstActionFocusRequester = settingsFocusRequester,
                     modifier = Modifier
                         .fillMaxSize()
@@ -744,6 +748,7 @@ internal fun TvHomeSettingsPanel(
     onRepair: () -> Unit,
     onLogout: () -> Unit,
     onSwitchServer: () -> Unit,
+    onCheckUpdate: () -> Unit,
     firstActionFocusRequester: FocusRequester,
     modifier: Modifier = Modifier,
 ) {
@@ -788,6 +793,7 @@ internal fun TvHomeSettingsPanel(
                             TvAccountMenuAction.Repair -> onRepair()
                             TvAccountMenuAction.Logout -> onLogout()
                             TvAccountMenuAction.SwitchServer -> onSwitchServer()
+                            TvAccountMenuAction.CheckUpdate -> onCheckUpdate()
                         }
                     },
                 )
@@ -920,6 +926,7 @@ private fun TvSettingsActionRow(
                     TvAccountMenuAction.Repair -> Icons.Filled.Link
                     TvAccountMenuAction.Logout -> Icons.AutoMirrored.Filled.Logout
                     TvAccountMenuAction.SwitchServer -> Icons.Filled.Dns
+                    TvAccountMenuAction.CheckUpdate -> Icons.Filled.SystemUpdateAlt
                 },
                 contentDescription = null,
                 tint = AppChrome.AccentCyan,
@@ -931,6 +938,11 @@ private fun TvSettingsActionRow(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
+            if (action == TvAccountMenuAction.CheckUpdate) {
+                Spacer(Modifier.weight(1f))
+                Text("当前版本 ${BuildConfig.VERSION_NAME}", color = AppChrome.TextMuted,
+                    style = MaterialTheme.typography.bodyMedium)
+            }
         }
     }
 }

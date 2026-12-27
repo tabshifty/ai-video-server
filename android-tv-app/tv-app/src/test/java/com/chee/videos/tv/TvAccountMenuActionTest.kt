@@ -6,12 +6,13 @@ import org.junit.Test
 class TvAccountMenuActionTest {
 
     @Test
-    fun defaults_exposeLogoutRepairAndServerSwitchInOrder() {
+    fun defaults_keepExistingOrderAndOfferUpdateCheck() {
         assertEquals(
             listOf(
                 TvAccountMenuAction.Repair,
                 TvAccountMenuAction.Logout,
                 TvAccountMenuAction.SwitchServer,
+                TvAccountMenuAction.CheckUpdate,
             ),
             TvAccountMenuAction.defaults(),
         )
