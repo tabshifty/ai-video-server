@@ -3,11 +3,16 @@ package com.chee.videos.feature.tv
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -28,6 +33,9 @@ internal data class SeriesPlayback(
     val quickPlay: Boolean,
     val drawer: Boolean,
     val autoplay: Boolean,
+    val skipSettings: TvSkipSettings,
+    val continuous: Boolean,
+    val advance: (TvMedia3PlaybackSnapshot) -> Unit,
     val openDrawer: () -> Unit,
     val switch: (TvSeriesEpisode, Boolean) -> Unit,
 ) {
@@ -46,6 +54,15 @@ internal fun TvSeriesPlayerScreen(
 ) = key(account, seriesId) {
     val preferences = LocalContext.current.getSharedPreferences("tv_series", android.content.Context.MODE_PRIVATE)
     var autoplay by remember { mutableStateOf(preferences.getBoolean("autoplay", true)) }
+    val prefix = "skip|$account"
+    var skipSettings by remember {
+        fun mode(kind: String): TvSkipMode {
+            val stored = preferences.getString(prefix + kind, null)
+            return TvSkipMode.entries.firstOrNull { it.name == stored } ?: TvSkipMode.Auto
+        }
+        mutableStateOf(TvSkipSettings(mode("intro"), mode("recap"), mode("credits"),
+            preferences.getBoolean(prefix + "keepFirst", true)))
+    }
     var video by rememberSaveable { mutableStateOf(detail.videoId) }
     var restart by rememberSaveable { mutableStateOf(detail.startFromBeginning) }
     var quick by rememberSaveable { mutableStateOf(quickPlay) }
@@ -54,10 +71,12 @@ internal fun TvSeriesPlayerScreen(
     var drawer by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf(false) }
     var session by remember { mutableStateOf<TvSeriesSession?>(null) }
+    var previous by remember { mutableStateOf<TvSeriesEpisode?>(null) }
 
-    fun switch(target: TvSeriesEpisode, fromStart: Boolean) {
-        if (!target.playable || target.videoId == null) return
-        session?.beforeSwitch()
+    fun switch(target: TvSeriesEpisode, fromStart: Boolean, finished: TvMedia3PlaybackSnapshot? = null) {
+        if (!target.playable || target.videoId.isNullOrBlank()) return
+        // 只有自然播完和片尾倒计时到期走此路径。选集、手动下一集、重播都清除连播来源。
+        previous = if (session?.beforeSwitch(finished) == true) series?.episodes?.find { it.videoId == video } else null
         drawer = false
         session = null
         failure = false
@@ -65,18 +84,22 @@ internal fun TvSeriesPlayerScreen(
         video = target.videoId
         restart = fromStart
         quick = !fromStart
-        detail.playCollectionVideo(video)
     }
     LaunchedEffect(generation) {
+        val expected = series?.episodes?.find { it.videoId == video }
         val loaded = model.store.detail(account, seriesId).getOrNull()
         ensureActive()
-        val ep = loaded?.episodes?.find { it.playable && it.videoId == video }
+        val ep = loaded?.playbackEpisode(video, expected)
         if (loaded != null && loaded.episodes.any { it.playable }) series = loaded
         else if (loaded != null) series = null
-        val opened = ep?.let { model.store.open(account, seriesId, it).getOrNull() }
+        val opened = ep?.let {
+            detail.playCollectionVideo(video)
+            model.store.open(account, seriesId, it).getOrNull()
+        }
         ensureActive()
         session = opened
         failure = opened == null
+        if (failure || expected?.revision != ep?.revision) previous = null
     }
     val show = series
     val opened = session
@@ -90,7 +113,7 @@ internal fun TvSeriesPlayerScreen(
     when {
         failure -> TvErrorState(
             message = "这一集暂时无法播放，请重试或选择其他集", focusActions = true,
-            onAction = { failure = false; generation++; detail.load() },
+            onAction = { failure = false; generation++ },
             secondaryActionLabel = "返回", onSecondaryAction = onBack,
             tertiaryActionLabel = if (show != null) "选集" else null, onTertiaryAction = { drawer = true },
         )
@@ -108,6 +131,13 @@ internal fun TvSeriesPlayerScreen(
                     quickPlay = quick,
                     drawer = drawer,
                     autoplay = autoplay,
+                    skipSettings = skipSettings,
+                    continuous = show.continuesFrom(previous, current),
+                    advance = { snapshot ->
+                        if (owner == generation && autoplay && !drawer) {
+                            show.next(current)?.let { switch(it, true, snapshot) }
+                        }
+                    },
                     openDrawer = { drawer = true },
                     switch = { target, fromStart -> if (owner == generation) switch(target, fromStart) },
                 ),
@@ -115,10 +145,22 @@ internal fun TvSeriesPlayerScreen(
         }
     }
     if (drawer && show != null) {
-        Dialog(onDismissRequest = { drawer = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        var settingsOpen by remember { mutableStateOf(false) }
+        Dialog(onDismissRequest = { if (settingsOpen) settingsOpen = false else drawer = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
                 Column(Modifier.fillMaxHeight().width(420.dp).background(AppChrome.Canvas.copy(.98f)).padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (settingsOpen) {
+                        SkipSettingsPanel(skipSettings) { next ->
+                            skipSettings = next
+                            preferences.edit().putString(prefix + "intro", next.intro.name)
+                                .putString(prefix + "recap", next.recap.name)
+                                .putString(prefix + "credits", next.credits.name)
+                                .putBoolean(prefix + "keepFirst", next.keepFirst).apply()
+                        }
+                        return@Column
+                    }
                     val seasons = remember(show, current, opened) {
                         show.episodeOptions(if (current != null && opened != null) opened.current(current) else current)
                     }
@@ -130,7 +172,7 @@ internal fun TvSeriesPlayerScreen(
                             autoplay = !autoplay
                             preferences.edit().putBoolean("autoplay", autoplay).apply()
                         }, tone = TvActionButtonTone.Secondary)
-                        Text("返回键关闭", color = AppChrome.TextSecondary)
+                        TvActionButton("跳过设置", { settingsOpen = true }, tone = TvActionButtonTone.Secondary)
                     }
                     TvLongFormEpisodePanel(seasons, selected, current?.id, { selected = it }) { option ->
                         drawer = false
@@ -139,6 +181,28 @@ internal fun TvSeriesPlayerScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SkipSettingsPanel(settings: TvSkipSettings, update: (TvSkipSettings) -> Unit) {
+    val first = remember { FocusRequester() }
+    LaunchedTvInitialFocus(first) { first.tryRequestFocus() }
+    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("跳过设置", color = Color.White, style = MaterialTheme.typography.headlineSmall)
+        Text("确定键切换选项，返回键回到选集", color = AppChrome.TextSecondary)
+        val button = Modifier.fillMaxWidth()
+        val tone = TvActionButtonTone.Secondary
+        TvActionButton("片头 · ${settings.intro.label}", { update(settings.copy(intro = settings.intro.next())) },
+            button.focusRequester(first), tone)
+        TvActionButton("上集回放 · ${settings.recap.label}", { update(settings.copy(recap = settings.recap.next())) },
+            button, tone)
+        TvActionButton("片尾 · ${settings.credits.label}", { update(settings.copy(credits = settings.credits.next())) },
+            button, tone)
+        TvActionButton("保留每季首集片头 · ${if (settings.keepFirst) "开" else "关"}",
+            { update(settings.copy(keepFirst = !settings.keepFirst)) }, button, tone)
+        Text("自动跳过仅适用于已确认的片段。上集回放只在连续追剧时自动跳过，其余情况可手动跳过。",
+            color = AppChrome.TextSecondary, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

@@ -164,6 +164,7 @@ internal fun TvLongFormMedia3Player(
     onRenderedFirstFrame: (TvLongFormMedia3EventIdentity) -> Unit = {},
     onError: (String, TvLongFormMedia3EventIdentity, Boolean) -> Unit = { _, _, _ -> },
     onEnded: (TvLongFormMedia3EventIdentity) -> Unit = {},
+    onSeekDiscontinuity: (Long, Long, TvLongFormMedia3EventIdentity) -> Unit = { _, _, _ -> },
     onSnapshotChanged: (TvMedia3PlaybackSnapshot) -> Unit = {},
     onLifecyclePauseSnapshot: (TvMedia3PlaybackSnapshot) -> Unit = {},
     onLifecyclePaused: () -> Unit = {},
@@ -182,6 +183,7 @@ internal fun TvLongFormMedia3Player(
     val report by rememberUpdatedState(LocalPlaybackErrors.current)
     val latestRetryCount by rememberUpdatedState(retryCount)
     val latestOnEnded by rememberUpdatedState(onEnded)
+    val latestOnSeekDiscontinuity by rememberUpdatedState(onSeekDiscontinuity)
     val latestOnSnapshotChanged by rememberUpdatedState(onSnapshotChanged)
     val latestOnLifecyclePauseSnapshot by rememberUpdatedState(onLifecyclePauseSnapshot)
     val latestOnLifecyclePaused by rememberUpdatedState(onLifecyclePaused)
@@ -243,6 +245,17 @@ internal fun TvLongFormMedia3Player(
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int,
+            ) {
+                // 系统播放器和蓝牙遥控器可以通过 MediaSession 直接定位，不经过应用控制栏。
+                val identity = preparedIdentity ?: return
+                if (reason != Player.DISCONTINUITY_REASON_SEEK ||
+                    oldPosition.mediaItem?.mediaId != newPosition.mediaItem?.mediaId ||
+                    newPosition.mediaItem?.mediaId != buildTvLongFormMedia3ItemId(identity.mediaId, identity.retryKey)) return
+                latestOnSeekDiscontinuity(oldPosition.positionMs, newPosition.positionMs, identity)
+            }
+
             override fun onCues(cueGroup: CueGroup) {
                 val identity = preparedIdentity ?: return
                 if (player.currentMediaItem?.mediaId != buildTvLongFormMedia3ItemId(identity.mediaId, identity.retryKey)) return

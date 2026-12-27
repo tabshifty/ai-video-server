@@ -77,9 +77,12 @@ internal class TvSeriesSession(
         if (!closed) latest = snapshot
     }
 
-    fun beforeSwitch() {
-        latest?.let { report(it) }
+    // 只有自动切集提供完成快照。返回值用于下一集的回放保护，不能用历史已看完标记代替。
+    fun beforeSwitch(autoAdvance: TvMedia3PlaybackSnapshot? = null): Boolean {
+        if (autoAdvance != null) report(autoAdvance, ended = true)
+        else latest?.let { report(it) }
         closed = true
+        return autoAdvance != null && ended
     }
 
     fun current(ep: TvSeriesEpisode): TvSeriesEpisode {

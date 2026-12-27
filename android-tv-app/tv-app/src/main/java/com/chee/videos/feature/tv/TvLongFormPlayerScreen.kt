@@ -204,6 +204,14 @@ private fun LongFormContent(
     var pending by remember { mutableStateOf<Int?>(null) }
     var screenPositionMs by remember(detail.id) { mutableStateOf(0L) }
     var screenDurationMs by remember(detail.id) { mutableStateOf(0L) }
+    val skips = remember(series?.history) {
+        series?.takeIf { it.episode.videoId == detail.id && !it.episode.skipSegments.isNullOrEmpty() }?.let {
+            TvSeriesSkips(it.episode, historyMs, it.continuous)
+        }
+    }
+    var sourceRendered by remember(routeRetryNonce) { mutableStateOf(false) }
+    var stepSeekPending by remember(routeRetryNonce) { mutableStateOf(false) }
+    var undo by remember(routeRetryNonce) { mutableStateOf<TvSkipPlan?>(null) }
     val playbackDiagnosticMessage = remember(playbackRoute, displayCapability, playUrl, playerErrorMessage) {
         buildTvDolbyVisionDiagnosticMessage(
             route = playbackRoute,
@@ -226,6 +234,7 @@ private fun LongFormContent(
     }
 
     fun changeCloudSource() {
+        skips?.protect(screenPositionMs, screenPositionMs)
         media3SeekPositionMs = null
         scheduledRetry = null
         completedAutomaticRetries = 0
@@ -243,6 +252,25 @@ private fun LongFormContent(
         routeRetryNonce += 1
         hasStartedPlayback = true
         isPausedByUser = false
+    }
+
+    fun seekTo(targetMs: Long) {
+        if (progress != null) resumePromptDismissed = true
+        media3SeekPositionMs = targetMs
+        media3SeekRequestKey += 1
+    }
+
+    fun seekManually(targetMs: Long) {
+        undo = null
+        skips?.protect(screenPositionMs, targetMs)
+        seekTo(targetMs)
+    }
+
+    fun skip(plan: TvSkipPlan) {
+        // 定位会异步生效，先保护已跳段。旧快照、撤销和回退都不能触发二次跳转。
+        skips?.protect(plan.endMs, plan.startMs)
+        undo = plan.takeIf { it.endMs < screenDurationMs }
+        seekTo(plan.endMs)
     }
 
     val onBack: () -> Unit = {
@@ -410,15 +438,48 @@ private fun LongFormContent(
     var cancelled by remember { mutableStateOf(false) }
     var countdown by remember { mutableStateOf<Int?>(null) }
     val canAdvance = allowSeriesAdvance(interactionMode, isPausedByUser || series?.drawer == true ||
-        playerErrorMessage != null || showDolbyVisionDiagnostics)
+        playerErrorMessage != null || showDolbyVisionDiagnostics || stepSeekPending || scheduledRetry != null)
     val automatic = series?.autoplay == true && !cancelled && next != null
     val playNext: (() -> Unit)? = if (series != null && next != null) {
         { series.switch(next, true) }
     } else null
+    val naturalCountdown = automatic && (countdown ?: 0) > 0
+    val skipReady = skips != null && canRunTvSkips(interactionMode, playbackStatus,
+        playing = playIntent && isPlayerActuallyPlaying, rendered = sourceRendered,
+        blocked = !canAdvance || ended || cloud.loading || !isMedia3Route || naturalCountdown)
+    val plan = if (skipReady && series != null) {
+        skips?.at(screenPositionMs, screenDurationMs, series.skipSettings, automatic)
+            ?.takeUnless { cancelled && it.endMs == screenDurationMs }
+    } else null
+    val early = plan?.takeIf { it.action == TvSkipAction.Advance }
+    var earlyCountdown by remember(early) { mutableStateOf<Int?>(null) }
+    val playingUndo = undo?.takeIf { playIntent && isPlayerActuallyPlaying && playbackStatus == TvLongFormPlaybackStatus.Playing }
+    val visibleUndo = playingUndo?.takeIf { skipReady && early == null }
     if (series != null) {
+        LaunchedEffect(playingUndo) {
+            if (playingUndo != null) {
+                delay(TvSkipUndoMillis)
+                undo = null
+            }
+        }
+        LaunchedEffect(plan, routeRetryNonce) {
+            when (plan?.action) {
+                TvSkipAction.Seek -> skip(plan)
+                TvSkipAction.Advance -> {
+                    countDownTvCredits { earlyCountdown = it }
+                    if (!ended && !cancelled && !isPausedByUser && !stepSeekPending &&
+                        currentPlaybackIdentity.retryKey == routeRetryNonce &&
+                        isPlayerActuallyPlaying && interactionMode == TvLongFormInteractionMode.Hidden &&
+                        skips?.at(screenPositionMs, screenDurationMs, series.skipSettings, automatic) == plan) {
+                        series.advance(media3Snapshot)
+                    }
+                }
+                else -> Unit
+            }
+        }
         val timer = remember(automatic) { SeriesEndTimer() }
-        LaunchedEffect(screenPositionMs, screenDurationMs, automatic, canAdvance, ended) {
-            if (!ended && automatic && screenDurationMs > 0) {
+        LaunchedEffect(screenPositionMs, screenDurationMs, automatic, canAdvance, ended, early) {
+            if (!ended && automatic && screenDurationMs > 0 && early == null) {
                 countdown = timer.update(screenDurationMs - screenPositionMs, canAdvance)
             }
         }
@@ -432,7 +493,7 @@ private fun LongFormContent(
                         countdown = (countdown ?: 1) - 1
                     }
                 }
-                playNext?.invoke()
+                if (!cancelled) series.advance(media3Snapshot)
             } else {
                 completionVisible = true
             }
@@ -508,6 +569,7 @@ private fun LongFormContent(
                 onRenderedFirstFrame = { eventIdentity ->
                     if (eventIdentity == currentPlaybackIdentity) {
                         hasRenderedFirstFrame = true
+                        sourceRendered = true
                     }
                 },
                 onPlayingChanged = { playing, eventIdentity ->
@@ -533,6 +595,7 @@ private fun LongFormContent(
                 },
                 onError = { message, eventIdentity, retryable ->
                     if (eventIdentity == currentPlaybackIdentity) {
+                        skips?.protect(screenPositionMs, screenPositionMs)
                         isPlayerActuallyPlaying = false
                         if (cloud.fallback()) {
                             playbackRetries += 1
@@ -573,6 +636,12 @@ private fun LongFormContent(
                     media3Snapshot = snapshot
                     screenPositionMs = snapshot.positionMs
                     screenDurationMs = snapshot.durationMs
+                },
+                onSeekDiscontinuity = { fromMs, targetMs, identity ->
+                    if (skips != null && identity == currentPlaybackIdentity && undo?.endMs != targetMs) {
+                        undo = null
+                        skips.protect(fromMs, targetMs)
+                    }
                 },
                 onLifecyclePauseSnapshot = { snapshot ->
                     media3Snapshot = snapshot
@@ -646,11 +715,10 @@ private fun LongFormContent(
                 onSetPlaybackIntent = { shouldPlay ->
                     updatePlaybackSession(playbackSession.setPlayIntent(shouldPlay = shouldPlay, canPlay = canPlay))
                 },
-                onSeekTo = { targetMs ->
-                    if (progress != null) resumePromptDismissed = true
-                    media3SeekPositionMs = targetMs
-                    media3SeekRequestKey += 1
-                },
+                onSeekTo = ::seekManually,
+                onStepSeekPending = { stepSeekPending = it },
+                skipPrompt = plan?.takeIf { it.action == TvSkipAction.Prompt && visibleUndo == null },
+                onSkip = ::skip,
                 onSelectSubtitleTrack = { mode, trackId ->
                     manualSubtitleId = trackId
                     subtitlePreferenceMode = mode
@@ -673,6 +741,7 @@ private fun LongFormContent(
                 onExitPlayback = onBack,
                 showCurrentPositionInBookmarks = progress != null,
                 resumeNoticeText = when {
+                    visibleUndo != null -> "已跳过${visibleUndo.label}　·　按返回键撤销"
                     resumePromptDismissed || resumePromptLastPositionMs <= 0L -> null
                     series?.drawer == true || (countdown != null && automatic) -> null
                     progress != null -> "上次看到片尾　按返回键到详情页重看"
@@ -733,8 +802,12 @@ private fun LongFormContent(
                     },
                 )
             }
-            if (automatic && next != null && canAdvance && !completionVisible && (countdown ?: 0) > 0) {
-                TvSeriesCountdown(countdown ?: 1, next) { cancelled = true }
+            if (visibleUndo != null) {
+                BackHandler { seekManually(visibleUndo.startMs) }
+            }
+            val remaining = earlyCountdown ?: countdown
+            if (automatic && next != null && canAdvance && !completionVisible && (remaining ?: 0) > 0) {
+                TvSeriesCountdown(remaining ?: 1, next) { cancelled = true }
             }
             if (completionVisible) {
                 TvLongFormCompletionOverlay(

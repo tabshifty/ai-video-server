@@ -39,7 +39,7 @@ interface ApiService {
 
     @POST
     suspend fun seriesStart(@Url url: String, @Header("Authorization") authorization: String,
-        @Body target: Map<String, String>): ApiEnvelope<Map<String, String>>
+        @Body target: com.chee.videos.core.model.TvSeriesStart): ApiEnvelope<Map<String, String>>
 
     @POST
     suspend fun seriesProgress(@Url url: String, @Header("Authorization") authorization: String,

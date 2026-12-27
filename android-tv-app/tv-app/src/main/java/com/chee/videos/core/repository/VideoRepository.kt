@@ -63,7 +63,7 @@ class VideoRepository @Inject constructor(
 
     suspend fun seriesStart(account: String, id: String, ep: TvSeriesEpisode): Result<String> =
         seriesCall(account) { url, token ->
-            api.seriesStart("$url/$id/start", token, mapOf("episode_id" to ep.id, "video_id" to requireNotNull(ep.videoId)))
+            api.seriesStart("$url/$id/start", token, ep.startRequest())
         }.mapCatching { it.getValue("session") }
 
     suspend fun seriesProgress(account: String, id: String, report: TvSeriesReport) =

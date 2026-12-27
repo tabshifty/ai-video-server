@@ -38,7 +38,7 @@ internal fun nextTvStepSeek(pending: TvStepSeek?, positionMs: Long, durationMs: 
     return TvStepSeek(anchor, ((pending?.targetMs ?: anchor) + deltaMs).coerceIn(0L, end))
 }
 
-internal enum class TvConfirmAction { FinishStep, CommitTimeline, Toggle, Consume, Pass }
+internal enum class TvConfirmAction { FinishStep, CommitTimeline, Toggle, Skip, Consume, Pass }
 
 // 进度条提交后焦点会移动，原按键的重复事件和抬起不能落到新按钮上。
 internal class TvPlaybackConfirmKey {
@@ -46,7 +46,7 @@ internal class TvPlaybackConfirmKey {
 
     fun resolve(
         key: Int, action: Int, repeats: Int, mode: TvLongFormInteractionMode,
-        pending: Boolean, stepFeedback: Boolean = false,
+        pending: Boolean, stepFeedback: Boolean = false, skipSelected: Boolean = false,
     ): TvConfirmAction {
         if (key != AndroidKeyEvent.KEYCODE_DPAD_CENTER && key != AndroidKeyEvent.KEYCODE_ENTER &&
             key != AndroidKeyEvent.KEYCODE_NUMPAD_ENTER) return TvConfirmAction.Pass
@@ -58,8 +58,11 @@ internal class TvPlaybackConfirmKey {
         val result = when {
             mode == TvLongFormInteractionMode.PrecisionSeek -> TvConfirmAction.CommitTimeline
             pending && mode == TvLongFormInteractionMode.Controls -> TvConfirmAction.FinishStep
-            mode == TvLongFormInteractionMode.Hidden ->
-                if (pending || stepFeedback) TvConfirmAction.FinishStep else TvConfirmAction.Toggle
+            mode == TvLongFormInteractionMode.Hidden -> when {
+                pending || stepFeedback -> TvConfirmAction.FinishStep
+                skipSelected -> TvConfirmAction.Skip
+                else -> TvConfirmAction.Toggle
+            }
             else -> TvConfirmAction.Pass
         }
         captured = key.takeUnless { result == TvConfirmAction.Pass }

@@ -9,6 +9,7 @@ import com.chee.videos.core.model.VideoDetailDto
 import com.chee.videos.core.model.TvTrackPreference
 import com.chee.videos.core.repository.AuthRepository
 import com.chee.videos.core.repository.VideoRepository
+import com.chee.videos.feature.tv.TvSeriesIdArg
 import com.chee.videos.feature.tv.decodeTvRouteArg
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -47,7 +48,8 @@ class DetailViewModel @Inject constructor(
     val uiState: StateFlow<DetailUiState> = _uiState.asStateFlow()
 
     init {
-        load()
+        // 剧集可复用视频 ID 换源，先由剧集页刷新分集信息，再请求对应视频详情。
+        if (savedStateHandle.get<String>(TvSeriesIdArg).isNullOrBlank()) load()
     }
 
     fun playCollectionVideo(id: String) {

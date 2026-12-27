@@ -39,9 +39,25 @@ data class TvSeriesEpisode(
     @SerializedName("video_id") val videoId: String? = null,
     @SerializedName("season_end") val seasonEnd: Boolean = false,
     @SerializedName("watched_order") val watchedOrder: Long = 0L,
+    @SerializedName("skip_segments") val skipSegments: List<TvSkipSegment?>? = null,
+    val revision: Int = 0,
 ) {
     val label get() = "第 $season 季 · 第 $number 集"
+    fun startRequest() = TvSeriesStart(id, requireNotNull(videoId), revision.takeIf { it > 0 })
 }
+
+data class TvSeriesStart(
+    @SerializedName("episode_id") val episodeId: String,
+    @SerializedName("video_id") val videoId: String,
+    val revision: Int?,
+)
+
+data class TvSkipSegment(
+    val kind: String = "",
+    @SerializedName("start_ms") val startMs: Long = -1L,
+    @SerializedName("end_ms") val endMs: Long = -1L,
+    val automatic: Boolean = false,
+)
 
 data class TvSeriesReport(
     val session: String,

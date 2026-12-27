@@ -162,9 +162,31 @@ class DetailViewModelTest {
         assertEquals("最新详情", state.detail?.title)
     }
 
+    @Test
+    fun seriesWaitsForFreshEpisodeBeforeLoadingVideoAndIgnoresTheOldResponse() = runTest {
+        val api = DelayedDetailApiService()
+        val viewModel = buildDetailViewModel(api, backgroundScope,
+            SavedStateHandle(mapOf("seriesId" to "show", "videoId" to "video-1")))
+        runCurrent()
+        assertEquals(0, api.pendingCount)
+        viewModel.playCollectionVideo("video-1")
+        runCurrent()
+        viewModel.playCollectionVideo("video-1")
+        runCurrent()
+        assertEquals(2, api.pendingCount)
+        api.completeDetail(videoDetail(title = "旧片源"))
+        runCurrent()
+        assertTrue(viewModel.uiState.value.loading)
+        assertEquals(null, viewModel.uiState.value.detail)
+        api.completeDetail(videoDetail(title = "当前片源"))
+        advanceUntilIdle()
+        assertEquals("当前片源", viewModel.uiState.value.detail?.title)
+    }
+
     private suspend fun buildDetailViewModel(
         api: ApiService,
         dataStoreScope: CoroutineScope,
+        savedStateHandle: SavedStateHandle = SavedStateHandle(mapOf("videoId" to "video-1", "videoType" to "movie")),
     ): DetailViewModel {
         val store = AppPreferencesStore(
             dataStore = PreferenceDataStoreFactory.create(
@@ -193,7 +215,7 @@ class DetailViewModelTest {
             playbackProfileResolver = PlaybackProfileResolver(),
         )
         return DetailViewModel(
-            savedStateHandle = SavedStateHandle(mapOf("videoId" to "video-1", "videoType" to "movie")),
+            savedStateHandle = savedStateHandle,
             videoRepository = videoRepository,
             authRepository = authRepository,
         )
@@ -213,7 +235,7 @@ private fun videoDetail(
 private class FakeDetailApiService : ApiService {
     override suspend fun seriesCatalog(url: String, authorization: String): ApiEnvelope<com.chee.videos.core.model.TvSeriesCatalog> = error("unused")
     override suspend fun seriesDetail(url: String, authorization: String): ApiEnvelope<com.chee.videos.core.model.TvSeries> = error("unused")
-    override suspend fun seriesStart(url: String, authorization: String, target: Map<String, String>): ApiEnvelope<Map<String, String>> = error("unused")
+    override suspend fun seriesStart(url: String, authorization: String, target: com.chee.videos.core.model.TvSeriesStart): ApiEnvelope<Map<String, String>> = error("unused")
     override suspend fun seriesProgress(url: String, authorization: String, report: com.chee.videos.core.model.TvSeriesReport): ApiEnvelope<Map<String, Boolean>> = error("unused")
     override suspend fun seriesFavorite(url: String, authorization: String, favorite: Map<String, Boolean>): ApiEnvelope<Map<String, Boolean>> = error("unused")
     override suspend fun dramas(url: String, authorization: String, page: Int, pageSize: Int): ApiEnvelope<com.chee.videos.core.model.TvDramaCatalog> = error("unused")
@@ -424,7 +446,7 @@ private class FakeDetailApiService : ApiService {
 private class DelayedDetailApiService : ApiService {
     override suspend fun seriesCatalog(url: String, authorization: String): ApiEnvelope<com.chee.videos.core.model.TvSeriesCatalog> = error("unused")
     override suspend fun seriesDetail(url: String, authorization: String): ApiEnvelope<com.chee.videos.core.model.TvSeries> = error("unused")
-    override suspend fun seriesStart(url: String, authorization: String, target: Map<String, String>): ApiEnvelope<Map<String, String>> = error("unused")
+    override suspend fun seriesStart(url: String, authorization: String, target: com.chee.videos.core.model.TvSeriesStart): ApiEnvelope<Map<String, String>> = error("unused")
     override suspend fun seriesProgress(url: String, authorization: String, report: com.chee.videos.core.model.TvSeriesReport): ApiEnvelope<Map<String, Boolean>> = error("unused")
     override suspend fun seriesFavorite(url: String, authorization: String, favorite: Map<String, Boolean>): ApiEnvelope<Map<String, Boolean>> = error("unused")
     override suspend fun dramas(url: String, authorization: String, page: Int, pageSize: Int): ApiEnvelope<com.chee.videos.core.model.TvDramaCatalog> = error("unused")
@@ -432,6 +454,7 @@ private class DelayedDetailApiService : ApiService {
     override suspend fun dramaProgress(url: String, authorization: String, progress: com.chee.videos.core.model.TvDramaProgress): ApiEnvelope<Map<String, Boolean>> = error("unused")
 
     private val pendingDetailRequests = ArrayDeque<CompletableDeferred<ApiEnvelope<VideoDetailDto>>>()
+    val pendingCount get() = pendingDetailRequests.size
     val historyRequests = mutableListOf<RecordHistoryRequest>()
 
     override suspend fun cloudQualities(url: String, authorization: String): ApiEnvelope<List<com.chee.videos.core.model.CloudQuality>> = error("unused")

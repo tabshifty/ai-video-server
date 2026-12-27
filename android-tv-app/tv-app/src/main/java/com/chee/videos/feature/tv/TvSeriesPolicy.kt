@@ -34,12 +34,27 @@ internal fun TvSeries.preferred(selected: String? = null, season: Int? = null): 
 
 internal fun TvSeries.next(current: TvSeriesEpisode): TvSeriesEpisode? =
     episodes.firstOrNull { ep ->
-        ep.playable && if (current.seasonEnd) {
+        ep.playable && !ep.videoId.isNullOrBlank() && if (current.seasonEnd) {
             ep.season == current.season + 1 && ep.number == 1
         } else {
             ep.season == current.season && ep.number == current.number + 1
         }
     }
+
+internal fun TvSeries.playbackEpisode(video: String, expected: TvSeriesEpisode?): TvSeriesEpisode? =
+    episodes.singleOrNull { it.playable && it.videoId == video && video.isNotBlank() }?.takeIf {
+        expected == null || (expected.id == it.id && expected.season == it.season && expected.number == it.number)
+    }
+
+// 换绑可复用视频 ID。跨季、旧服务端或前一集已修订时，只允许手动跳回放。
+internal fun TvSeries.continuesFrom(previous: TvSeriesEpisode?, current: TvSeriesEpisode): Boolean {
+    if (previous == null || previous.revision <= 0 || current.revision <= 0 || previous.season != current.season) return false
+    val source = episodes.firstOrNull {
+        it.playable && it.id == previous.id && it.videoId == previous.videoId &&
+            it.season == previous.season && it.number == previous.number && it.revision == previous.revision
+    } ?: return false
+    return next(source) == current
+}
 
 internal fun TvSeries.ending(current: TvSeriesEpisode): String {
     val season = if (current.seasonEnd) current.season + 1 else current.season

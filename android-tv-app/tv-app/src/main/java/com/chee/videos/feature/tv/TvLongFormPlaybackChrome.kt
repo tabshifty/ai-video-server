@@ -175,6 +175,9 @@ internal fun TvLongFormPlaybackChrome(
     loadingFeedback: TvLongFormLoadingFeedback = TvLongFormLoadingFeedback.Hidden,
     blockingUiVisible: Boolean = false,
     onInteractionModeChanged: (TvLongFormInteractionMode) -> Unit = {},
+    skipPrompt: TvSkipPlan? = null,
+    onSkip: (TvSkipPlan) -> Unit = {},
+    onStepSeekPending: (Boolean) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val rootFocusRequester = remember { FocusRequester() }
@@ -186,6 +189,9 @@ internal fun TvLongFormPlaybackChrome(
     var precisionSeekStartMs by remember { mutableLongStateOf(0L) }
     var precisionSeekTargetMs by remember { mutableLongStateOf(0L) }
     var centerFeedback by remember { mutableStateOf<TvChromeCenterFeedback?>(null) }
+    val prompt = skipPrompt?.takeIf { !blockingUiVisible && mode == TvLongFormInteractionMode.Hidden &&
+        pendingStepSeek == null && centerFeedback == null }
+    var skipSelected by remember(prompt) { mutableStateOf(false) }
     var focusedAction by remember { mutableStateOf(TvLongFormControlAction.PlayPause) }
     var panelSeasonNumber by remember(currentEpisodeId, seasons) {
         mutableStateOf(
@@ -260,15 +266,20 @@ internal fun TvLongFormPlaybackChrome(
         )
     }
 
+    fun setStepSeek(value: TvStepSeek?) {
+        pendingStepSeek = value
+        onStepSeekPending(value != null)
+    }
+
     fun commitStepSeek() {
         val pending = pendingStepSeek ?: return
-        pendingStepSeek = null
+        setStepSeek(null)
         onSeekTo(pending.targetMs)
     }
 
     fun performStepSeek(deltaMs: Long) {
         val next = nextTvStepSeek(pendingStepSeek, positionMs, safeDurationMs, deltaMs)
-        pendingStepSeek = next
+        setStepSeek(next)
         val (anchor, target) = next
         showCenterFeedback(
             icon = if (target >= anchor) Icons.Filled.FastForward else Icons.Filled.FastRewind,
@@ -300,7 +311,7 @@ internal fun TvLongFormPlaybackChrome(
     fun beginPrecisionSeek() {
         if (mode == TvLongFormInteractionMode.PrecisionSeek) return
         seekCommitJob?.cancel()
-        pendingStepSeek = null
+        setStepSeek(null)
         precisionSeekStartMs = effectivePositionMs
         precisionSeekTargetMs = clampPosition(effectivePositionMs)
         updateMode(TvLongFormInteractionMode.PrecisionSeek)
@@ -312,6 +323,10 @@ internal fun TvLongFormPlaybackChrome(
     }
 
     BackHandler(enabled = !blockingUiVisible) {
+        if (skipSelected) {
+            skipSelected = false
+            return@BackHandler
+        }
         when (resolveTvLongFormBackAction(mode)) {
             TvLongFormBackAction.ClosePanel -> closePanel()
             TvLongFormBackAction.CancelPrecisionSeek -> {
@@ -330,7 +345,7 @@ internal fun TvLongFormPlaybackChrome(
 
     LaunchedEffect(blockingUiVisible, cloud?.selectedId) {
         seekCommitJob?.cancel()
-        pendingStepSeek = null
+        setStepSeek(null)
         if (centerFeedback?.stepSeek == true) centerFeedback = null
         if (blockingUiVisible && mode != TvLongFormInteractionMode.Hidden) {
             updateMode(TvLongFormInteractionMode.Hidden)
@@ -382,8 +397,14 @@ internal fun TvLongFormPlaybackChrome(
                 val confirmation = confirmKey.resolve(
                     keyCode, nativeEvent.action, nativeEvent.repeatCount, mode,
                     pending = pendingStepSeek != null, stepFeedback = centerFeedback?.stepSeek == true,
+                    skipSelected = skipSelected,
                 )
                 when (confirmation) {
+                    TvConfirmAction.Skip -> {
+                        skipSelected = false
+                        prompt?.let(onSkip)
+                        return@onPreviewKeyEvent true
+                    }
                     TvConfirmAction.FinishStep -> {
                         // 跳转已自动执行但提示仍可见时，确定只收起提示。
                         seekCommitJob?.cancel()
@@ -455,7 +476,7 @@ internal fun TvLongFormPlaybackChrome(
                         true
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
-                        revealControls()
+                        if (prompt != null && !skipSelected) skipSelected = true else revealControls()
                         true
                     }
                     AndroidKeyEvent.KEYCODE_DPAD_LEFT, AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
@@ -542,6 +563,17 @@ internal fun TvLongFormPlaybackChrome(
             TvLongFormCenterFeedback(
                 feedback = feedback,
                 modifier = Modifier.align(Alignment.Center),
+            )
+        }
+
+        if (prompt != null) {
+            Text(
+                text = if (skipSelected) "确定跳过${prompt.label}　·　返回取消" else "↓  跳过${prompt.label}",
+                color = if (skipSelected) AppChrome.Canvas else AppChrome.TextPrimary,
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.align(Alignment.TopEnd).padding(32.dp)
+                    .background(if (skipSelected) AppChrome.Accent else AppChrome.Canvas.copy(.92f), AppChrome.ChipShape)
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
             )
         }
 
