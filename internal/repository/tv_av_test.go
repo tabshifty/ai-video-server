@@ -85,66 +85,67 @@ func TestTVAVCardsPostgres(t *testing.T) {
 	}
 	exec(strings.ReplaceAll(string(migration), "CREATE TABLE ", "CREATE TEMP TABLE "))
 	exec("CREATE TEMP TABLE video_tags(video_id uuid,tag text)")
-	a, err := repo.SaveAVCollection(ctx, uuid.Nil, models.AVCollectionInput{Title: "一", Active: true})
+	collections := repo.AVCollections()
+	a, err := collections.Save(ctx, uuid.Nil, models.FilmCollectionInput{Title: "一", Active: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := repo.SaveAVCollection(ctx, uuid.Nil, models.AVCollectionInput{Title: "二", Active: true})
+	b, err := collections.Save(ctx, uuid.Nil, models.FilmCollectionInput{Title: "二", Active: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	list, err := repo.AVCollections(ctx, true, "", "", 1, 20)
+	list, err := collections.List(ctx, true, "", "", 1, 20)
 	if err != nil || list.TotalCount != 0 {
 		t.Fatal("空合集不应展示", err)
 	}
 	for _, cid := range []uuid.UUID{a, b} {
-		if err := repo.ChangeAVMembers(ctx, cid, []uuid.UUID{id, id}, true); err != nil {
+		if err := collections.ChangeMembers(ctx, cid, []uuid.UUID{id, id}, true); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := repo.ChangeAVMembers(ctx, a, []uuid.UUID{other, uuid.New()}, true); err == nil {
+	if err := collections.ChangeMembers(ctx, a, []uuid.UUID{other, uuid.New()}, true); err == nil {
 		t.Fatal("无效成员应整批拒绝")
 	}
-	list, err = repo.AVCollections(ctx, true, "", "", 1, 20)
+	list, err = collections.List(ctx, true, "", "", 1, 20)
 	if err != nil || list.TotalCount != 2 || list.Items[0].VideoCount != 1 || list.Items[0].PosterURL != first.PosterURL {
 		t.Fatalf("目录 %+v %v", list, err)
 	}
-	pick, err := repo.AVCandidates(ctx, a, false, "甲", "", "", 1, 20)
+	pick, err := collections.Candidates(ctx, a, false, "甲", "", "", 1, 20)
 	if err != nil || pick.TotalCount != 1 || !pick.Items[0].Joined {
 		t.Fatalf("选片 %+v %v", pick, err)
 	}
 	exec("UPDATE videos SET metadata=jsonb_build_object('site_category','japanese') WHERE id=$1", id)
 	exec("INSERT INTO video_tags VALUES($1,'专题')", id)
-	pick, err = repo.AVCandidates(ctx, a, true, "ABC", "japanese", "专题", 1, 20)
+	pick, err = collections.Candidates(ctx, a, true, "ABC", "japanese", "专题", 1, 20)
 	if err != nil || pick.TotalCount != 1 {
 		t.Fatalf("组合筛选 %+v %v", pick, err)
 	}
-	input := models.AVCollectionInput{Title: "一", Active: true, CoverAction: "upload", CoverData: []byte("图片")}
-	if _, err = repo.SaveAVCollection(ctx, a, input); err != nil {
+	input := models.FilmCollectionInput{Title: "一", Active: true, CoverAction: "upload", CoverData: []byte("图片")}
+	if _, err = collections.Save(ctx, a, input); err != nil {
 		t.Fatal(err)
 	}
-	data, err := repo.AVCollectionCover(ctx, a, false)
+	data, err := collections.Cover(ctx, a, false)
 	if err != nil || string(data) != "图片" {
 		t.Fatal("读取封面", err)
 	}
 	input.CoverVideoID = &other
 	input.CoverAction = "video"
 	input.CoverData = nil
-	if _, err = repo.SaveAVCollection(ctx, a, input); err == nil {
+	if _, err = collections.Save(ctx, a, input); err == nil {
 		t.Fatal("不能指定合集外的影片")
 	}
 	input.CoverVideoID = &id
-	if _, err = repo.SaveAVCollection(ctx, a, input); err != nil {
+	if _, err = collections.Save(ctx, a, input); err != nil {
 		t.Fatal(err)
 	}
-	list, err = repo.AVCollections(ctx, false, "一", "1", 1, 20)
+	list, err = collections.List(ctx, false, "一", "1", 1, 20)
 	if err != nil || list.TotalCount != 1 || list.Items[0].PosterURL != first.PosterURL {
 		t.Fatal("指定海报", err)
 	}
-	if err := repo.ChangeAVMembers(ctx, a, []uuid.UUID{id}, false); err != nil {
+	if err := collections.ChangeMembers(ctx, a, []uuid.UUID{id}, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.DeleteAVCollection(ctx, a); err != nil {
+	if err := collections.Delete(ctx, a); err != nil {
 		t.Fatal(err)
 	}
 	cards, n, err := repo.TVAVCards(ctx, user, models.TVAVFilter{CollectionID: &b}, 20, 0)
@@ -160,7 +161,7 @@ func TestTVAVCardsPostgres(t *testing.T) {
 	if paired.PosterURL != first.PosterURL || paired.BackdropURL != wantWide {
 		t.Fatalf("竖版主图应带上同源横版 %+v", paired)
 	}
-	list, err = repo.AVCollections(ctx, true, "", "", 1, 20)
+	list, err = collections.List(ctx, true, "", "", 1, 20)
 	if err != nil || len(list.Items) != 1 || list.Items[0].PosterURL != wantWide {
 		t.Fatalf("合集横版 %+v %v", list, err)
 	}
@@ -230,7 +231,7 @@ func TestTVAVCardsPostgres(t *testing.T) {
 		t.Fatalf("停用未隐藏 %d %v", n, err)
 	}
 	exec("DELETE FROM videos WHERE id=$1", id)
-	list, err = repo.AVCollections(ctx, false, "", "", 1, 20)
+	list, err = collections.List(ctx, false, "", "", 1, 20)
 	if err != nil || list.TotalCount != 1 || list.Items[0].MemberCount != 0 {
 		t.Fatalf("删除级联 %+v %v", list, err)
 	}

@@ -17,7 +17,8 @@ class TvPosterWallViewModel @Inject constructor(
     private val repository: TvRepository,
 ) : ViewModel() {
     private val wallKind = decodeTvRouteArg(savedStateHandle[TvCatalogWallKindArg]).ifBlank { "movie" }
-    private val wallTitle = decodeTvRouteArg(savedStateHandle[TvCatalogWallTitleArg])
+    // Navigation 已解码查询参数，重复解码会破坏合集标题中的加号或百分号。
+    private val wallTitle = savedStateHandle.get<String>(TvCatalogWallTitleArg).orEmpty()
     private val wallSpec = resolveTvCatalogWallSpec(wallKind, wallTitle)
     private var requestVersion = 0
 
@@ -43,7 +44,7 @@ class TvPosterWallViewModel @Inject constructor(
         SavedStateHandle(
             mapOf(
                 TvCatalogWallKindArg to kind,
-                TvCatalogWallTitleArg to encodeTvRouteSegment(title),
+                TvCatalogWallTitleArg to title,
             ),
         ),
         repository,
@@ -67,6 +68,7 @@ class TvPosterWallViewModel @Inject constructor(
     }
 
     fun changeSort(sortBy: String, sortOrder: String) {
+        if (wallSpec.movieDirectory) return
         val normalized = normalizeTvCatalogWallSort(sortBy, sortOrder)
         val state = _uiState.value
         if (state.sortBy == normalized.sortBy && state.sortOrder == normalized.sortOrder) {
@@ -117,13 +119,22 @@ class TvPosterWallViewModel @Inject constructor(
                 sortBy = sortBy,
                 sortOrder = sortOrder,
             )
+                .mapCatching { payload ->
+                    if (wallSpec.movieDirectory || wallSpec.movieMembers) {
+                        val expected = if (wallSpec.movieDirectory) "movie_collection" else "movie"
+                        require(payload.items.all { it.type == expected }) { "电影合集数据异常，请刷新重试" }
+                    }
+                    payload
+                }
                 .onSuccess { payload ->
                     if (versionAtRequest != requestVersion) {
                         return@onSuccess
                     }
                     val incoming = payload.items.map(::tvCatalogWallItemToUiModel)
                     _uiState.update { state ->
-                        val merged = if (append) {
+                        val collectionCleared = (wallSpec.movieDirectory || wallSpec.movieMembers) &&
+                            payload.totalCount == 0 && incoming.isEmpty()
+                        val merged = if (append && !collectionCleared) {
                             (state.items + incoming).distinctBy { it.id }
                         } else {
                             incoming.distinctBy { it.id }

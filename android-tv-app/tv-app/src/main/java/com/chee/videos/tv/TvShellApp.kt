@@ -65,6 +65,8 @@ import com.chee.videos.core.ui.LocalTvSharedTransitionScope
 import com.chee.videos.core.ui.TvMinimalBringIntoViewSpec
 import com.chee.videos.core.ui.TvPageLoadingState
 import com.chee.videos.core.ui.TvTypography
+import com.chee.videos.core.util.MovieDirectoryKind
+import com.chee.videos.core.util.MovieMemberPrefix
 import com.chee.videos.core.viewmodel.AppRootViewModel
 import com.chee.videos.feature.connection.ConnectionScreen
 import com.chee.videos.feature.tv.AvDirectoryKind
@@ -354,6 +356,7 @@ private fun TvAuthenticatedNav(
                     ) {
                         val kind = it.arguments?.getString(TvCatalogWallKindArg).orEmpty()
                         val member = kind.startsWith(AvMemberPrefix)
+                        val inMovieCollection = kind == MovieDirectoryKind || kind.startsWith(MovieMemberPrefix)
                         val tab = when {
                             member || kind == AvDirectoryKind -> TvHomeMenuItem.AVCollections
                             kind == "av" -> TvHomeMenuItem.Adult
@@ -363,7 +366,7 @@ private fun TvAuthenticatedNav(
                         val homeModel = hiltViewModel<TvCatalogViewModel>(homeEntry)
                         val focus = LocalFocusManager.current
                         val leave = {
-                            if (!member) homeMenuFocusTarget = tab
+                            if (!member && !inMovieCollection) homeMenuFocusTarget = tab
                             navController.popBackStack()
                             Unit
                         }
@@ -377,7 +380,7 @@ private fun TvAuthenticatedNav(
                                     menuFocusRequesters = remember { TvHomeMenuItem.defaults().associateWith { FocusRequester() } },
                                     onSelect = { item ->
                                         when {
-                                            item == tab && !member -> focus.moveFocus(FocusDirection.Down)
+                                            item == tab && !member && !inMovieCollection -> focus.moveFocus(FocusDirection.Down)
                                             item == TvHomeMenuItem.Shorts -> homeModel.selectMenu(item)
                                             else -> {
                                                 val wall = when (item) {
@@ -410,10 +413,9 @@ private fun TvAuthenticatedNav(
                                     CompositionLocalProvider(LocalTvAnimatedContentScope provides this@composable) {
                                         com.chee.videos.feature.tv.TvPosterWallScreen(
                                             baseUrl = baseUrl,
+                                            accessToken = accessToken,
                                             onBack = leave,
-                                            onOpenLongForm = { videoId, videoType ->
-                                                navController.navigate(buildTvLongFormDetailRoute(videoId, videoType))
-                                            },
+                                            onNavigate = { route -> navController.navigate(route) },
                                         )
                                     }
                                 }

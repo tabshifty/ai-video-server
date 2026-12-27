@@ -2,6 +2,9 @@ package com.chee.videos.core.util
 
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
+internal const val MovieDirectoryKind = "movie-collections"
+internal const val MovieMemberPrefix = "movie-members-"
+
 object UrlBuilder {
     fun normalizeBaseUrl(raw: String): String {
         var value = raw.trim()
@@ -36,7 +39,16 @@ object UrlBuilder {
 
     fun tvSearch(baseUrl: String): String = "${normalizeBaseUrl(baseUrl)}/api/v1/tv/search"
 
-    fun tvCatalogWall(baseUrl: String): String = "${normalizeBaseUrl(baseUrl)}/api/v1/tv/catalog"
+    fun tvCatalogWall(baseUrl: String, kind: String = "movie"): String {
+        val root = "${normalizeBaseUrl(baseUrl)}/api/v1/tv"
+        if (kind == MovieDirectoryKind) return "$root/movie-collections"
+        if (kind.startsWith(MovieMemberPrefix)) {
+            val id = kind.removePrefix(MovieMemberPrefix)
+            require(runCatching { java.util.UUID.fromString(id).toString() }.getOrNull() == id) { "电影合集编号无效" }
+            return "$root/movie-collections/$id/videos"
+        }
+        return "$root/catalog"
+    }
 
     fun tvAvCollections(baseUrl: String, collectionId: String? = null): String =
         "${normalizeBaseUrl(baseUrl)}/api/v1/tv/av-collections" + (collectionId?.let { "/$it/videos" } ?: "")

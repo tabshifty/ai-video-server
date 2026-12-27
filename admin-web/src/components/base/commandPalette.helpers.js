@@ -22,6 +22,7 @@ export const adminShellNavGroups = [
       { path: '/short-pending-delete', label: '待删除短视频', title: '待删除短视频', icon: 'Delete', alias: 'short pending delete cleanup dsc dsp dscdsp ql' },
       { path: '/actors', label: '演员管理', title: '演员管理', icon: 'Avatar', alias: 'actor actors yy' },
       { path: '/collections', label: '合集管理', title: '合集管理', icon: 'List', alias: 'collection collections hj' },
+      { path: '/movie-collections', label: '电影合集', title: '电影合集', icon: 'Film', alias: 'movie collections dianying dyhj' },
       { path: '/av-collections', label: 'AV 合集', title: 'AV 合集', icon: 'Film', alias: 'av collections avhj' },
       { path: '/images', label: '图片管理', title: '图片管理', icon: 'PictureFilled', alias: 'image images tp' },
       { path: '/image-collections', label: '图片合集', title: '图片合集', icon: 'Files', alias: 'image collection tphj' }

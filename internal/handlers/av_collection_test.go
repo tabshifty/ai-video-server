@@ -71,7 +71,7 @@ func TestAdminVideoAVCollections(t *testing.T) {
 		t.Fatalf("应回显停用合集和空合集 %+v", d)
 	}
 	// 打开编辑后，另一位管理员加入丙。本次只从甲移到乙。
-	check(api.repo.ChangeAVMembers(ctx, c, []uuid.UUID{video}, true))
+	check(api.repo.AVCollections().ChangeMembers(ctx, c, []uuid.UUID{video}, true))
 	call(video, gin.H{"title": "改名", "av_collection_changes": gin.H{"add": []uuid.UUID{b, b}, "remove": []uuid.UUID{a}}}, true)
 	call(video, gin.H{"title": "只改标题"}, true)
 	call(video, gin.H{"title": "不能生效", "av_collection_changes": gin.H{"add": []uuid.UUID{uuid.New()}, "remove": []uuid.UUID{b}}}, false)
@@ -106,19 +106,19 @@ func TestAVCollectionCoverValidation(t *testing.T) {
 	id := uuid.New()
 	for _, tc := range []struct {
 		name           string
-		in             models.AVCollectionInput
+		in             models.FilmCollectionInput
 		creating, want bool
 	}{
-		{"保留", models.AVCollectionInput{}, false, true},
-		{"上传", models.AVCollectionInput{CoverAction: "upload", CoverData: buf.Bytes()}, true, true},
-		{"截断", models.AVCollectionInput{CoverAction: "upload", CoverData: buf.Bytes()[:40]}, true, false},
-		{"超限", models.AVCollectionInput{CoverAction: "upload", CoverData: make([]byte, 2<<20+1)}, false, false},
-		{"新建没有成员", models.AVCollectionInput{CoverAction: "video", CoverVideoID: &id}, true, false},
-		{"成员", models.AVCollectionInput{CoverAction: "video", CoverVideoID: &id}, false, true},
-		{"冲突", models.AVCollectionInput{CoverAction: "video", CoverVideoID: &id, CoverData: buf.Bytes()}, false, false},
+		{"保留", models.FilmCollectionInput{}, false, true},
+		{"上传", models.FilmCollectionInput{CoverAction: "upload", CoverData: buf.Bytes()}, true, true},
+		{"截断", models.FilmCollectionInput{CoverAction: "upload", CoverData: buf.Bytes()[:40]}, true, false},
+		{"超限", models.FilmCollectionInput{CoverAction: "upload", CoverData: make([]byte, 2<<20+1)}, false, false},
+		{"新建没有成员", models.FilmCollectionInput{CoverAction: "video", CoverVideoID: &id}, true, false},
+		{"成员", models.FilmCollectionInput{CoverAction: "video", CoverVideoID: &id}, false, true},
+		{"冲突", models.FilmCollectionInput{CoverAction: "video", CoverVideoID: &id, CoverData: buf.Bytes()}, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if validAVCover(tc.in, tc.creating) != tc.want {
+			if validFilmCover(tc.in, tc.creating) != tc.want {
 				t.Fatal("封面校验不符合预期")
 			}
 		})

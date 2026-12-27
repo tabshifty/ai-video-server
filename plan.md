@@ -1,5 +1,35 @@
 # plan.md
 
+## 2026-12-27 14:34 +0800 完成电影合集管理与电视入口验证
+- internal/repository/movie_collection.go 为改类型成员保留脱敏占位，原片和其他合集不变。TV 空态可聚焦入口或刷新，翻页时合集被停用会清空旧成员。补测鉴权封面、错误目录、停用后翻页。管理端收紧窄屏操作区和分页，长期约定已写入 CONTEXT.md。
+- 隔离 PostgreSQL 16 下 go test -p 1 ./... -count=1、go vet ./...、电影与 AV 合集定向 -race 及 golangci-lint 变更检查通过。管理端 96 个文件 1171 项测试与生产构建通过，保留原有大分块提示。Chrome 在 320、390、1440 像素下用本地 Go 接口联测，覆盖封面上传与鉴权读取、片库隔离、选片、排序、停用、移出与删除。TV 130 个测试类共 645 项全部通过。
+- 提交仅包含迁移 0084、internal 合集接口与仓储、admin-web 合集页与导航、android-tv-app 电影墙及版本、相关测试、CONTEXT.md 和 plan.md。差异与中文编码检查通过。隔离服务和数据库已停止，保留原有 docs/examples/。未连接电视真机，未打包、发布或部署。
+
+## 2026-12-27 14:31 +0800 管理端与 TV 接口联测和类型变更检查
+- 用 Chrome 加载生产构建并连接隔离的 Go 路由与 PostgreSQL。新建、演员搜索、批量添加、电视目录与排序、移出、停用、删除、切换 AV 合集通过。FilmCollections.vue 和 FilmCollectionMembers.vue 改为窄屏合并信息列，修复操作列遮挡，在 320、390、1440 像素下复验。管理端 1171 项测试和构建通过。
+- Go 全量测试与 vet 首次通过。追加 movie_collection_test.go 的影片改类型用例后，确认已改类型关联仍被计入总数但管理页无法移出，计划加仅可移出的占位项；TV 补测鉴权封面和异常响应。
+
+## 2026-12-27 14:27 +0800 电视电影墙加入合集目录与成员浏览
+- TV 版本更新至 0.1.178（178）。UrlBuilder、VideoRepository、TvModels、TvPresentation、TvRoutes、TvShellApp 与 TvPosterWallScreen、TvPosterWallViewModel 增加目录和成员路径、数量标识、鉴权封面、空态及逐层返回。目录采用管理排序，成员保留电影的排序和分页；标题直接取导航解码后的字符串。
+- TV 定向 53 项通过。adb 暂无设备，未构建安装包。准备在隔离环境联测管理端与 TV 接口，并做全量复验。
+
+## 2026-12-27 14:24 +0800 接入管理端电影合集页面
+- admin-web 的路由、菜单和命令面板增加「电影合集」。FilmCollections、FilmCollectionMembers、FilmCollectionCover 和 filmCollections.ts 共用管理操作，电影与 AV 分开请求。新建电影合集支持保存后直接选片，支持按片名、演员、上映年份和标签查询。
+- 管理端 75 项定向测试与生产构建通过，保留已有大分块提示。Go 静态检查发现原手动回滚未接收错误，film_collection.go 改用 pgx.BeginFunc 统一管理事务，定向测试与变更检查通过。
+
+## 2026-12-27 14:22 +0800 接入独立电影合集数据和接口
+- 迁移 0084 新增 movie_collections 和 movie_collection_videos，internal/models、repository 与 handlers 共用影片合集管理流程，表名由服务端按类型固定绑定。选片与电视成员查询分别限定电影，保留 AV 专属资料、海报和单片编辑。
+- 隔离 PostgreSQL 16 下，电影合集 HTTP 与登录校验、原 AV 选片和单片编辑、封面校验、TV 路由定向测试通过。已核实批量回滚、停用不可见、分页排序、移出与回滚不删视频。待管理端、TV 端及全量复核。
+
+## 2026-12-27 14:20 +0800 验证电影合集功能缺口
+- 新增 internal/handlers/movie_collection_test.go、管理端 filmCollections.spec.js 与菜单测试、TV TvMovieCollectionsTest.kt。隔离 PostgreSQL 16 下原 AV 相关定向测试通过，新接口返回 404，管理端缺少接口和菜单，TV 尚无合集路径、计数及页面跳转，均符合实施前预期。
+- SearchVideosOrdered 中 collectionID 仅适用短视频。电影目录和成员各使用专用路径及查询，避免旧服务端返回全部电影。待接入各端后复验。
+
+## 2026-12-27 14:17 +0800 规划电影合集管理与电视片库入口
+- 在电视「全部电影」工具栏加「电影合集」，经目录、成员海报墙进入原电影详情。按层返回，保留原有排序及分页。管理端在内容管理新增「电影合集」，复用现有选片、封面、启停、排序和删除交互。
+- 计划修改 migrations/0084、internal 的仓储、接口、路由与测试、admin-web 的合集页及导航、android-tv-app 的海报墙与版本。电影独立建表，只收录 movie，电视只展示已启用且有 ready 电影的合集。移出或删除合集保留原片，不改变短视频或 AV 合集语义。
+- 先做接口、管理端与 TV 定向用例，再在隔离数据库检查迁移、数据隔离与分页，执行 Go、管理端和 TV 单测及管理端构建。更新 CONTEXT.md，不构建或发布 TV 安装包，保留原有 docs/examples/。
+
 ## 2026-12-27 14:12 +0800 完成视频删除可选回收 115 文件的验证
 - 只提交 admin-web/src 的视频删除确认、接口与测试，internal 的管理列表、删除处理、回收互斥及相关测试，CONTEXT.md 和本任务的 plan.md。原有 docs/examples/ 未纳入，无数据库迁移，无手机或 TV 应用改动。
 - 隔离 PostgreSQL 16 下 go test -p 1 ./... -count=1、go vet ./...、相关三包定向竞态测试通过。按静态检查结果明确模拟连接清理策略后，golangci-lint 变更检查及接口竞态复测通过。管理端 95 个文件共 1169 项测试和生产构建通过，保留已有大分块提示。

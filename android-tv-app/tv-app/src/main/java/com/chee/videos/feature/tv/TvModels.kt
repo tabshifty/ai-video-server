@@ -9,6 +9,7 @@ data class TvCatalogWallItemUiModel(
     val backdropUrl: String? = null,
     val videoId: String? = null,
     val progressPercent: Int = 0,
+    val videoCount: Int = 0,
 )
 
 data class TvHomeShelfItemUiModel(

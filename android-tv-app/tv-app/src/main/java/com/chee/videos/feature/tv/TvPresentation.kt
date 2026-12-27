@@ -6,6 +6,8 @@ import com.chee.videos.core.model.VideoDetailDto
 import com.chee.videos.core.model.TvCatalogWallItemDto
 import com.chee.videos.core.model.resolveAvPoster
 import com.chee.videos.core.model.resolveAvPosterUrl
+import com.chee.videos.core.util.MovieDirectoryKind
+import com.chee.videos.core.util.MovieMemberPrefix
 import com.chee.videos.core.util.UrlBuilder
 import java.util.Locale
 
@@ -32,7 +34,11 @@ internal data class TvCatalogWallSpec(
     val kind: String,
     val title: String,
     val subtitle: String,
-)
+) {
+    val showMovieCollections get() = kind == "movie"
+    val movieDirectory get() = kind == MovieDirectoryKind
+    val movieMembers get() = kind.startsWith(MovieMemberPrefix)
+}
 
 internal fun TvCatalogUiState.visibleSearchResults(includeAdult: Boolean) =
     searchResults.filter { it.type == "movie" || (includeAdult && it.type == "av") }
@@ -175,11 +181,13 @@ internal fun resolveTvCatalogWallSpec(kind: String, fallbackTitle: String = ""):
     val normalizedKind = kind.trim().lowercase()
     val title = fallbackTitle.trim().takeIf { it.isNotBlank() } ?: when (normalizedKind) {
         "movie" -> "电影"
+        MovieDirectoryKind -> "电影合集"
         "av" -> "18+"
         else -> "海报墙"
     }
     val subtitle = when (normalizedKind) {
         "movie" -> "全部电影"
+        MovieDirectoryKind -> "选择合集查看电影"
         "av" -> "全部18+"
         else -> "滚动到底部自动加载下一页"
     }
@@ -201,11 +209,13 @@ internal fun tvCatalogWallItemToUiModel(item: TvCatalogWallItemDto): TvCatalogWa
         backdropUrl = item.backdropUrl,
         videoId = item.videoId,
         progressPercent = item.progressPercent,
+        videoCount = item.videoCount,
     )
 }
 
 private fun normalizeTvWallItemType(raw: String): String {
     return when (raw.trim().lowercase()) {
+        "movie_collection" -> "movie_collection"
         "av" -> "av"
         else -> "movie"
     }
@@ -213,6 +223,7 @@ private fun normalizeTvWallItemType(raw: String): String {
 
 private fun tvCatalogWallTypeLabel(type: String): String {
     return when (type) {
+        "movie_collection" -> "电影合集"
         "movie" -> "电影"
         "av" -> "18+"
         else -> type.ifBlank { "长视频" }

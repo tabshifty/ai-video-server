@@ -1,5 +1,6 @@
 package com.chee.videos.feature.tv
 
+import com.chee.videos.core.util.MovieMemberPrefix
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -47,6 +48,10 @@ fun buildTvCatalogWallRoute(kind: String, title: String = ""): String {
         .orEmpty()
     return "tv/wall/${encodeTvRouteSegment(kind)}?$TvCatalogWallTitleArg=$encodedTitle"
 }
+
+internal fun TvCatalogWallItemUiModel.posterWallRoute(): String =
+    if (type == "movie_collection") buildTvCatalogWallRoute(MovieMemberPrefix + id, title)
+    else buildTvLongFormDetailRoute(id, type)
 
 internal fun decodeTvRouteArg(value: String?): String {
     val raw = value.orEmpty().trim()

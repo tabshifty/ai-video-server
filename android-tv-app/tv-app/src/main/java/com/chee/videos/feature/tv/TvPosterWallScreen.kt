@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
@@ -49,12 +50,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.chee.videos.core.ui.AppChrome
 import com.chee.videos.core.ui.LaunchedTvInitialFocus
 import com.chee.videos.core.ui.TvActionButton
@@ -70,6 +73,7 @@ import com.chee.videos.core.ui.TvPageLoadingState
 import com.chee.videos.core.ui.tryRequestFocus
 import com.chee.videos.core.ui.tvFocusableScaleOnly
 import com.chee.videos.core.ui.tvStaggerEntry
+import com.chee.videos.core.util.MovieDirectoryKind
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 private val tvPosterWallFocusSafeSpace = TvFocusSafeSpec.posterFocusSafeSpaceDp.dp
@@ -106,14 +110,17 @@ internal object TvPosterWallFocusLayoutSpec {
 @Composable
 fun TvPosterWallScreen(
     baseUrl: String,
+    accessToken: String,
     onBack: () -> Unit,
-    onOpenLongForm: (String, String) -> Unit,
+    onNavigate: (String) -> Unit,
     viewModel: TvPosterWallViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val gridState = rememberLazyGridState()
     val firstItemFocusRequester = remember { FocusRequester() }
     val refreshFocusRequester = remember { FocusRequester() }
+    val collectionsFocusRequester = remember { FocusRequester() }
+    var returnToCollections by rememberSaveable { mutableStateOf(false) }
     var lastFocusedItemId by rememberSaveable { mutableStateOf<String?>(null) }
     var initialFocusRequested by remember { mutableStateOf(false) }
     val wallSpec = resolveTvCatalogWallSpec(uiState.kind, uiState.title)
@@ -123,6 +130,14 @@ fun TvPosterWallScreen(
     val focusTargetId = uiState.items.getOrNull(focusTargetIndex)?.id
 
     LaunchedTvInitialFocus(uiState.items.firstOrNull()?.id, uiState.page, uiState.loading, uiState.refreshing) {
+        if (!initialFocusRequested && !uiState.loading) {
+            if (returnToCollections || (wallSpec.showMovieCollections && uiState.items.isEmpty())) {
+                initialFocusRequested = collectionsFocusRequester.tryRequestFocus()
+                returnToCollections = false
+            } else if (uiState.items.isEmpty()) {
+                initialFocusRequested = refreshFocusRequester.tryRequestFocus()
+            }
+        }
         if (!initialFocusRequested && uiState.items.isNotEmpty() && !uiState.loading && !uiState.refreshing) {
             // 返回时目标可能尚未进入可见组合，先定位网格再等待一帧请求焦点。
             val headerCount = if (!uiState.errorMessage.isNullOrBlank()) 1 else 0
@@ -147,8 +162,13 @@ fun TvPosterWallScreen(
             .statusBarsPadding(),
     ) {
         TvPosterWallTopBar(
-            title = wallSpec.title,
-            subtitle = wallSpec.subtitle,
+            spec = wallSpec,
+            totalCount = uiState.totalCount,
+            collectionsFocusRequester = collectionsFocusRequester,
+            onCollections = {
+                returnToCollections = true
+                onNavigate(buildTvCatalogWallRoute(MovieDirectoryKind))
+            },
             sortBy = uiState.sortBy,
             sortOrder = uiState.sortOrder,
             onBack = onBack,
@@ -172,7 +192,11 @@ fun TvPosterWallScreen(
             uiState.items.isEmpty() -> {
                 TvEmptyState(
                     title = wallSpec.title,
-                    message = "暂无可用内容",
+                    message = when {
+                        wallSpec.movieDirectory -> "暂无可播放的电影合集"
+                        wallSpec.movieMembers -> "此合集暂无可播放的电影"
+                        else -> "暂无可用内容"
+                    },
                     actionLabel = "刷新",
                     onAction = viewModel::refresh,
                 )
@@ -226,11 +250,12 @@ fun TvPosterWallScreen(
                         }
                         TvPosterWallCard(
                             baseUrl = baseUrl,
+                            accessToken = accessToken,
                             item = item,
                             modifier = focusModifier
                                 .onFocusChanged { if (it.hasFocus) lastFocusedItemId = item.id }
                                 .tvStaggerEntry(index = index),
-                            onClick = { onOpenLongForm(item.id, item.type) },
+                            onClick = { onNavigate(item.posterWallRoute()) },
                         )
                     }
                     if (uiState.loadingMore) {
@@ -311,8 +336,10 @@ private fun TvPosterWallInlineError(
 
 @Composable
 private fun TvPosterWallTopBar(
-    title: String,
-    subtitle: String,
+    spec: TvCatalogWallSpec,
+    totalCount: Int,
+    collectionsFocusRequester: FocusRequester,
+    onCollections: () -> Unit,
     sortBy: String,
     sortOrder: String,
     onBack: () -> Unit,
@@ -337,7 +364,7 @@ private fun TvPosterWallTopBar(
         )
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                text = title,
+                text = spec.title,
                 color = AppChrome.TextPrimary,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
@@ -345,23 +372,38 @@ private fun TvPosterWallTopBar(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = subtitle,
+                text = when {
+                    spec.movieDirectory && totalCount > 0 -> "共 $totalCount 个合集"
+                    spec.movieMembers -> "电影合集 · $totalCount 部电影"
+                    spec.showMovieCollections && totalCount > 0 -> "共 $totalCount 部电影"
+                    else -> spec.subtitle
+                },
                 color = AppChrome.TextMuted,
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        TvActionButton(
-            text = tvPosterWallSortByLabel(sortBy),
-            tone = TvActionButtonTone.Secondary,
-            onClick = { onChangeSort(if (sortBy == "added") "release" else "added", sortOrder) },
-        )
-        TvActionButton(
-            text = tvPosterWallSortOrderLabel(sortOrder),
-            tone = TvActionButtonTone.Secondary,
-            onClick = { onChangeSort(sortBy, if (sortOrder == "desc") "asc" else "desc") },
-        )
+        if (spec.showMovieCollections) {
+            TvActionButton(
+                text = "电影合集",
+                icon = Icons.Filled.VideoLibrary,
+                modifier = Modifier.focusRequester(collectionsFocusRequester),
+                onClick = onCollections,
+            )
+        }
+        if (!spec.movieDirectory) {
+            TvActionButton(
+                text = tvPosterWallSortByLabel(sortBy),
+                tone = TvActionButtonTone.Secondary,
+                onClick = { onChangeSort(if (sortBy == "added") "release" else "added", sortOrder) },
+            )
+            TvActionButton(
+                text = tvPosterWallSortOrderLabel(sortOrder),
+                tone = TvActionButtonTone.Secondary,
+                onClick = { onChangeSort(sortBy, if (sortOrder == "desc") "asc" else "desc") },
+            )
+        }
         Surface(
             color = AppChrome.SurfaceElevated,
             shape = AppChrome.PillShape,
@@ -405,6 +447,7 @@ internal fun tvPosterWallSortOrderLabel(sortOrder: String): String {
 @Composable
 private fun TvPosterWallCard(
     baseUrl: String,
+    accessToken: String,
     item: TvCatalogWallItemUiModel,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
@@ -446,8 +489,15 @@ private fun TvPosterWallCard(
             contentAlignment = Alignment.Center,
         ) {
             if (!cardContent.showPosterPlaceholder) {
+                val context = LocalContext.current
+                val poster = remember(context, item, baseUrl, accessToken) {
+                    if (item.usesPrivateMovieCover()) {
+                        ImageRequest.Builder(context).data(cardContent.posterUrl)
+                            .addHeader("Authorization", "Bearer $accessToken").build()
+                    } else cardContent.posterUrl
+                }
                 AsyncImage(
-                    model = cardContent.posterUrl,
+                    model = poster,
                     contentDescription = "${cardContent.title} 海报",
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
@@ -471,6 +521,17 @@ private fun TvPosterWallCard(
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
+            }
+            if (item.type == "movie_collection") {
+                Text(
+                    text = "${item.videoCount} 部",
+                    color = AppChrome.TextPrimary,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)
+                        .background(AppChrome.Canvas.copy(alpha = .85f), AppChrome.PillShape)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
             }
             // 底部渐变遮罩 + 标题压在遮罩之上，消除独立标题色块的「胶布感」。
             // 占位卡（无海报）的「暂无海报」图标+标签由外层 Box 的 contentAlignment=Center 居中，
@@ -503,6 +564,9 @@ private fun TvPosterWallCard(
         }
     }
 }
+
+internal fun TvCatalogWallItemUiModel.usesPrivateMovieCover(): Boolean =
+    type == "movie_collection" && posterUrl?.substringBefore('?') == "/api/v1/movie-collections/$id/cover"
 
 internal data class TvPosterWallCardContent(
     val posterUrl: String?,
