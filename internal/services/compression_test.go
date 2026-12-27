@@ -738,6 +738,27 @@ func TestPlaybackEditedMP4(t *testing.T) {
 	if err := validate(out); err != nil {
 		t.Fatal(err)
 	}
+	// 只依赖包和解码证据，不依赖容器白名单。转封装也可能去掉预读包。
+	format := src.Format
+	src.Format = "unknown"
+	if err := validatePlaybackFile(ctx, input, dst, src, out, ffmpeg.TranscodeOptions{CopyVideo: true}); err != nil {
+		t.Errorf("未按可见画面复核剪辑，%v", err)
+	}
+	src.Format = format
+	if visible, err := ffmpeg.VerifyDisplayTimeline(ctx, dst, input, out, src); err != nil || visible != out.VideoFrames {
+		t.Fatalf("成片含预读包时应按实际画面计数，得到 %d，%v", visible, err)
+	}
+	// 帧数、首尾和总时长都相同，仅中间一段画面推迟 20 毫秒。
+	shifted := filepath.Join(dir, "shifted.mp4")
+	run("-i", input, "-vf", `setpts=PTS+if(between(N\,20\,40)\,0.020/TB\,0)`, "-fps_mode", "vfr", "-enc_time_base", "demux", "-c:v", "libx264", shifted)
+	changed, err := ffmpeg.Probe(ctx, shifted)
+	if err != nil || changed.VideoFrames != out.VideoFrames || changed.VideoDuration != out.VideoDuration {
+		t.Fatalf("构造时间轴错位样片失败，%+v %v", changed, err)
+	}
+	err = validatePlaybackFile(ctx, input, shifted, src, changed, ffmpeg.TranscodeOptions{})
+	if _, ok := err.(PlaybackValidationError); !ok {
+		t.Errorf("中间画面错位应明确判定为成片校验失败，%v", err)
+	}
 	for _, frames := range []int64{104, 106} {
 		bad := out
 		bad.VideoFrames = frames

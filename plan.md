@@ -1,5 +1,35 @@
 # plan.md
 
+## 2026-12-27 18:14 +0800 完成转码帧率复核与重复失败处理
+- 仅提交 internal/queue 的 tasks.go 和测试、internal/services 的 compression.go 和测试、pkg/ffmpeg 的 check.go、check_test.go、timeline.go、CONTEXT.md 和 plan.md，保留原有 docs/examples/。
+- 隔离 PostgreSQL 下 go test ./... -count=1、go vet ./...、转码与队列定向竞态、格式及差异检查通过。部署机临时目录实测 44511 和 45876 完整解码通过。当前未安装 golangci-lint。
+
+## 2026-12-27 18:12 +0800 阻止不完整解码计数通过校验，保留帧率诊断
+- pkg/ffmpeg/check.go 和 check_test.go 复现并修复无索引片源解码报错仍获得部分帧数的问题。timeline.go 仅接受已知标记组合，并区分探测失败和明确不匹配。
+- 首次全量测试中，internal/services/compression_test.go 的丢帧与补帧断言发现时间轴复核失败时缺少源与输出帧率。已在 compression.go 补回并通过定向测试，增加成片侧预读包和错位错误分类断言。
+- 隔离实测 44511 和 45876 输出分别为 105 和 13606 帧，完整解码通过。待最终全量、竞态与格式检查。
+
+## 2026-12-27 18:10 +0800 限制重复校验重试并检查异常时间轴
+- internal/services/compression.go 为已完成探测的成片校验失败增加错误类型，internal/queue/tasks.go 仅在失败已落库、自动重试、原路径一致且文件没有更新、前次失败信息相同时提前结束。队列与隔离 PostgreSQL 定向测试通过。
+- pkg/ffmpeg/check_test.go 对损坏、重复标记、时间倒退和解码器错误增加检查。重复标记 DD_ 仍会被原字符集合识别为预读包，需按位置校验。
+
+## 2026-12-27 18:08 +0800 补充成片校验重复失败的队列边界测试
+- internal/queue/tasks_test.go 覆盖首次执行、相同错误、错误变化、同文的非校验错误、更新原件和旧文件可用的场景。定向测试因缺少判定函数和错误类型未通过。
+- 44511 原件隔离生成 105 帧成片，完整解码通过。待完成队列实现及回归。
+
+## 2026-12-27 18:07 +0800 实现跨封装可见帧时间轴复核
+- pkg/ffmpeg/timeline.go 对首条正片流流式比对包标记、解码帧数与每帧相对时间。internal/services/compression.go 在帧率和索引数均异常时使用，保留 AVI 独立规则，已确认帧数的其他封装也可对照中点停帧。pkg/ffmpeg/check.go 移除只看单侧标记的旧路径。
+- 剪辑定向测试通过，待复验历史原片、错误输入和自动重试。
+
+## 2026-12-27 18:05 +0800 复现剪辑帧率误报和中间画面错位漏检
+- internal/services/compression_test.go 在同一组合成剪辑样片上增加跨封装、复制视频流与中间时间戳改变用例。
+- go test ./internal/services -run TestPlaybackEditedMP4 -count=1 按预期失败。原逻辑在容器标识不匹配时拒绝正确成片，且无法识别帧数和总时长一致的局部错位。
+
+## 2026-12-27 18:04 +0800 计划统一转码异常复核与重复失败处理
+- 近 30 天 24 条帧率失败来自 6 个视频，每个自动执行 4 次。涉及剪辑、空索引项与缺失视频数据，不能统一放宽校验。
+- 拟调整 pkg/ffmpeg、internal/services 和 internal/queue。跨封装复核原片和成片的可显示帧、时间戳和停帧，保留 AVI 专有索引边界。对已落库且重试时重复的成片校验失败提前结束自动重试，保留人工重转及临时故障重试。
+- 待用真实 FFmpeg 样片、反例、隔离数据库、竞态与全量测试验证。
+
 ## 2026-12-27 14:52 +0800 完成 AVI 空索引项与中点停帧校验修复
 - 仅提交 internal/services 下的 compression.go、compression_test.go，pkg/ffmpeg 下的 check.go、check_test.go，以及 CONTEXT.md、plan.md，保留原有 docs/examples/。
 - go test ./... -count=1、go vet ./...、转码定向竞态、格式与差异检查通过。部署机临时测试用 45876 原件转出 576×1280 AVC 和 AAC，13606 帧，视频轨 665.483146 秒，完整解码通过。临时文件已清理，未部署或修改线上任务，当前环境未找到 golangci-lint。

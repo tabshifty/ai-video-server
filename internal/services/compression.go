@@ -23,6 +23,11 @@ func frameRateChanged(src, out float64) bool {
 	return src > 0 && out > 0 && math.Abs(out-src) > math.Max(1, src*.05)
 }
 
+// PlaybackValidationError 仅标识探测成功后明确不符合播放要求的成片。
+type PlaybackValidationError string
+
+func (e PlaybackValidationError) Error() string { return string(e) }
+
 func validatePlaybackFile(ctx context.Context, input, dst string, src, out ffmpeg.VideoProbe, opts ffmpeg.TranscodeOptions) error {
 	// 分片 MP4 可能只在头部声明前几个片段。只在输出偏长时读完整个源文件，
 	// 用实际轨道终点复核，不能拿输出自身的长度放宽校验。
@@ -48,25 +53,30 @@ func validatePlaybackFile(ctx context.Context, input, dst string, src, out ffmpe
 		if err != nil {
 			return fmt.Errorf("输出帧率发生变化（%.3f → %.3f 帧/秒），无法复核输出视频帧数，%w", src.FPS, out.FPS, err)
 		}
-		if indexed > out.VideoFrames {
-			var verified bool
-			switch {
-			case src.Format == "avi":
-				// AVI 可用零长度索引项延长上一帧的显示时间。
-				verified, err = ffmpeg.VerifyAVIFrameCount(ctx, input, indexed, out.VideoFrames)
-			case !opts.CopyVideo && strings.Contains(src.Format, "mp4"):
-				// MP4 剪辑列表可能保留不参与播放的预读帧。
-				verified, err = ffmpeg.VerifyEditedFrameCount(ctx, input, indexed, out.VideoFrames)
-			}
+		if indexed > out.VideoFrames && src.Format == "avi" {
+			// AVI 可用零长度索引项延长上一帧的显示时间。
+			verified, err := ffmpeg.VerifyAVIFrameCount(ctx, input, indexed, out.VideoFrames)
 			if err != nil {
-				return fmt.Errorf("输出帧率发生变化，无法复核源视频索引帧数，%w", err)
+				return fmt.Errorf("输出帧率发生变化（%.3f → %.3f 帧/秒），无法复核源视频索引帧数，%w", src.FPS, out.FPS, err)
 			}
 			if verified {
 				src.VideoFrames = out.VideoFrames
 			}
+		} else if indexed > 0 && src.Format != "avi" && indexed != out.VideoFrames {
+			// 两端的剪辑列表都可能包含不参与播放的预读帧。
+			visible, err := ffmpeg.VerifyDisplayTimeline(ctx, input, dst, src, out)
+			if err != nil {
+				return fmt.Errorf("输出帧率发生变化（%.3f → %.3f 帧/秒），无法复核画面时间轴，%w", src.FPS, out.FPS, err)
+			}
+			if visible > 0 {
+				src.VideoFrames, out.VideoFrames = visible, visible
+			}
 		}
 	}
-	return validatePlayback(src, out, opts)
+	if err := validatePlayback(src, out, opts); err != nil {
+		return PlaybackValidationError(err.Error())
+	}
+	return nil
 }
 
 func outputDisplaySize(src ffmpeg.VideoProbe, limit int) (int, int) {
@@ -438,7 +448,8 @@ func (s *TranscodeService) prepare(ctx context.Context, id uuid.UUID, input, typ
 		}
 		if err == nil {
 			var reference string
-			if src.Format == "avi" && src.VideoFrames > out.VideoFrames && frameRateChanged(src.FPS, out.FPS) {
+			// 仅允许已通过帧率复核或两端正片帧数明确相等的文件对照原片停帧。
+			if frameRateChanged(src.FPS, out.FPS) || (src.VideoFrames > 0 && src.VideoFrames == out.VideoFrames) {
 				reference = input
 			}
 			err = ffmpeg.CheckSegmentsWithReference(ctx, dst, out, reference)

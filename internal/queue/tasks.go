@@ -163,6 +163,22 @@ func (p *Processor) Register(mux *asynq.ServeMux) {
 	}
 }
 
+// 仅在自动重试得到相同的成片校验结果时提前结束。手工重转从零次开始。
+func repeatedPlaybackFailure(v models.Video, input string, retries int, cause error) bool {
+	if retries < 1 || v.Status != "failed" || !services.IsSameFilePath(input, v.OriginalPath) {
+		return false
+	}
+	var mismatch services.PlaybackValidationError
+	if !errors.As(cause, &mismatch) && !errors.Is(cause, ffmpegpkg.ErrInvalidMediaData) {
+		return false
+	}
+	if decodeMetadataMap(v.Metadata)["error"] != cause.Error() {
+		return false
+	}
+	info, err := os.Stat(input)
+	return err == nil && info.Mode().IsRegular() && !info.ModTime().After(v.UpdatedAt)
+}
+
 func (p *Processor) HandleTranscode(ctx context.Context, task *asynq.Task) error {
 	var payload TranscodePayload
 	if err := json.Unmarshal(task.Payload(), &payload); err != nil {
@@ -327,7 +343,9 @@ func (p *Processor) HandleTranscode(ctx context.Context, task *asynq.Task) error
 	result, transcodeErr := p.trans.Prepare(ctx, video.ID, inputPath, video.Type, services.IsSameFilePath(inputPath, video.TranscodedPath), progressHandler)
 	if transcodeErr != nil {
 		recorded := p.failPrepared(ctx, video, jobID, transcodeErr)
-		if recorded && errors.Is(transcodeErr, ffmpegpkg.ErrMissingVideoData) {
+		retries, _ := asynq.GetRetryCount(ctx)
+		if recorded && (errors.Is(transcodeErr, ffmpegpkg.ErrMissingVideoData) ||
+			repeatedPlaybackFailure(video, inputPath, retries, transcodeErr)) {
 			return fmt.Errorf("%w: %w", asynq.SkipRetry, transcodeErr)
 		}
 		return transcodeErr

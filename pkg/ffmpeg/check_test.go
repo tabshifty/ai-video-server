@@ -149,6 +149,21 @@ func TestVideoFrameCountTransportStream(t *testing.T) {
 	}
 }
 
+func TestFrameCountRejectsDecoderErrors(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	script := `#!/bin/sh
+echo 'Invalid data found when processing input' >&2
+echo '{"streams":[{"nb_read_frames":"80"}]}'
+`
+	if err := os.WriteFile(filepath.Join(root, "ffprobe"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := VideoFrameCount(context.Background(), "corrupt.mkv", VideoProbe{}); err == nil || n != 0 {
+		t.Fatalf("解码已报错，不能用残缺的 %d 帧核对输出", n)
+	}
+}
+
 func TestCheckSegmentsDecodeError(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -169,5 +184,36 @@ func TestCheckSegmentsDecodeError(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "exit status 183") || strings.Contains(err.Error(), "音视频数据无效") != tc.invalid {
 			t.Errorf("诊断 %q 的错误分类不符，%v", tc.diagnostic, err)
 		}
+	}
+}
+
+func TestDisplayTimeline(t *testing.T) {
+	const valid = "packet|KD_\npacket|K__\nframe|0.100000|||\npacket|___\nframe|0.140000\n"
+	for _, tc := range []struct {
+		name, data string
+		want       bool
+	}{
+		{"预读包与附加信息", valid, true},
+		{"仅两位标记", strings.ReplaceAll(valid, "_\n", "\n"), true},
+		{"损坏包", strings.Replace(valid, "___", "__C", 1), false},
+		{"重复标记", strings.Replace(valid, "KD_", "DD_", 1), false},
+		{"未解释的缺帧", strings.Replace(valid, "KD_", "K__", 1), false},
+		{"时间戳重复", strings.Replace(valid, "0.140000", "0.100000", 1), false},
+		{"时间倒退", strings.Replace(valid, "0.140000", "0.099000", 1), false},
+		{"时间戳缺失", strings.Replace(valid, "0.140000", "N/A", 1), false},
+		{"时间戳非数值", strings.Replace(valid, "0.140000", "NaN", 1), false},
+		{"解码器返回帧数但报错", valid + "Invalid data found when processing input\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := displayTimeline{lines: bufio.NewScanner(strings.NewReader(tc.data))}
+			for {
+				if _, ok := d.next(); !ok {
+					break
+				}
+			}
+			if d.complete(3) != tc.want || d.complete(4) {
+				t.Fatalf("未正确验证包与画面，%+v", d)
+			}
+		})
 	}
 }

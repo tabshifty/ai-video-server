@@ -2,7 +2,6 @@ package ffmpeg
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,11 +20,27 @@ func VideoFrameCount(ctx context.Context, path string, p VideoProbe) (int64, err
 	return decodedFrameCount(ctx, path)
 }
 
+// 只记录是否有错误，避免损坏长片的解码日志占用大量内存。
+type probeErrorFlag bool
+
+func (f *probeErrorFlag) Write(p []byte) (int, error) {
+	if len(p) > 0 {
+		*f = true
+	}
+	return len(p), nil
+}
+
 func decodedFrameCount(ctx context.Context, path string) (int64, error) {
-	data, err := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-select_streams", "V:0",
-		"-count_frames", "-show_entries", "stream=nb_read_frames", "-of", "json", path).Output()
+	cmd := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-select_streams", "V:0",
+		"-count_frames", "-show_entries", "stream=nb_read_frames", "-of", "json", path)
+	var diagnostic probeErrorFlag
+	cmd.Stderr = &diagnostic
+	data, err := cmd.Output()
 	if err != nil {
 		return 0, fmt.Errorf("ffprobe 执行失败，%w", err)
+	}
+	if diagnostic {
+		return 0, errors.New("正片解码报错，无法确认完整帧数")
 	}
 	// MPEG-TS 还会在 programs 中重复列出相同的流，只读取顶层正片。
 	var result struct {
@@ -87,36 +102,6 @@ func verifyAVITimeline(lines *bufio.Scanner, indexed, expected int64) (bool, err
 	return next == indexed && packets == expected && decoded == expected && expected > 0 && expected < indexed, lines.Err()
 }
 
-// VerifyEditedFrameCount 只在索引差额完全来自不显示的包且实际解码帧数吻合时认可剪辑。
-func VerifyEditedFrameCount(ctx context.Context, path string, indexed, expected int64) (bool, error) {
-	// 先核对正片包标记，避免对普通丢帧或损坏的长视频再做整片解码。
-	data, err := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-select_streams", "V:0",
-		"-show_entries", "packet=flags", "-of", "csv=p=0", path).Output()
-	if err != nil {
-		return false, fmt.Errorf("读取源视频包标记失败，%w", err)
-	}
-	var packets, discarded int64
-	for len(data) > 0 {
-		var flags []byte
-		flags, data, _ = bytes.Cut(data, []byte("\n"))
-		if len(flags) == 0 {
-			continue
-		}
-		if bytes.IndexByte(flags, 'C') >= 0 {
-			return false, nil
-		}
-		packets++
-		if bytes.IndexByte(flags, 'D') >= 0 {
-			discarded++
-		}
-	}
-	if packets != indexed || discarded == 0 || packets-discarded != expected {
-		return false, nil
-	}
-	frames, err := decodedFrameCount(ctx, path)
-	return frames == expected, err
-}
-
 // -ss 以容器起点为零。音轨可能长于正片，不能把音轨尾声当作缺帧。
 func videoCheckPoints(p VideoProbe) []float64 {
 	start, duration := p.VideoStart, p.VideoDuration
@@ -168,7 +153,7 @@ func CheckSegments(ctx context.Context, path string, p VideoProbe) error {
 	return CheckSegmentsWithReference(ctx, path, p, "")
 }
 
-// CheckSegmentsWithReference 允许已核对帧数的 AVI 用原片佐证中点停帧。
+// CheckSegmentsWithReference 允许已核对帧数的成片用原片佐证中点停帧。
 func CheckSegmentsWithReference(ctx context.Context, path string, p VideoProbe, reference string) error {
 	for i, at := range videoCheckPoints(p) {
 		args := []string{"-v", "error", "-xerror", "-ss", fmt.Sprintf("%.3f", at), "-i", path, "-t", "0.6", "-map", "0:V:0"}

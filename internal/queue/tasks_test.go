@@ -17,6 +17,41 @@ import (
 	ffmpegpkg "video-server/pkg/ffmpeg"
 )
 
+func TestRepeatedPlaybackFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "source")
+	if err := os.WriteFile(path, []byte("video"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	v := models.Video{Status: "failed", OriginalPath: path, UpdatedAt: time.Now().Add(time.Second),
+		Metadata: []byte(`{"error":"成片帧数不符"}`)}
+	mismatch := services.PlaybackValidationError("成片帧数不符")
+	for _, tc := range []struct {
+		name    string
+		retries int
+		cause   error
+		want    bool
+	}{
+		{"首次执行或手动重转", 0, mismatch, false},
+		{"自动重试结果一致", 1, mismatch, true},
+		{"错误内容已变化", 2, services.PlaybackValidationError("时长异常"), false},
+		{"其他错误即使同文也继续", 1, errors.New(mismatch.Error()), false},
+		{"任务取消", 1, context.Canceled, false},
+	} {
+		if got := repeatedPlaybackFailure(v, path, tc.retries, tc.cause); got != tc.want {
+			t.Errorf("%s 的停止重试判定为 %t", tc.name, got)
+		}
+	}
+	v.UpdatedAt = time.Time{}
+	if repeatedPlaybackFailure(v, path, 1, mismatch) {
+		t.Error("原件有更新时应保留重试")
+	}
+	v.UpdatedAt = time.Now().Add(time.Second)
+	v.Status = "ready"
+	if repeatedPlaybackFailure(v, path, 1, mismatch) {
+		t.Error("旧文件仍可用时不能按之前失败处理")
+	}
+}
+
 func TestBuildTranscodeTaskOptionsIncludesExplicitTimeout(t *testing.T) {
 	t.Parallel()
 
