@@ -14,13 +14,14 @@ import { scrapeConfirm, scrapePreview } from '../api/admin'
 import {
   buildScrapeConfirmPayload,
   buildScrapePreviewPayload,
+  scrapeBlocker,
   toPositiveInt
 } from './scrapePreview.helpers'
 
 const form = reactive({ video_id: '', title: '', year: null, type: 'movie' })
 const edit = reactive({
   video_id: '',
-  tmdb_id: 0,
+  tmdb_id: null,
   external_id: '',
   title: '',
   overview: '',
@@ -34,12 +35,43 @@ const selectedIndex = ref(-1)
 const previewLoading = ref(false)
 const saveLoading = ref(false)
 const route = useRoute()
+const steps = ['输入', '查询', '选择', '检查', '确认']
+const previewKey = ref('')
+const savedKey = ref('')
+const manual = ref(false)
+const previewError = ref('')
+const queryKey = computed(() => JSON.stringify(buildScrapePreviewPayload(form)))
+const changed = computed(() => !!previewKey.value && previewKey.value !== queryKey.value)
+const queryBlocker = computed(() => scrapeBlocker(form))
 
 const selectedCandidate = computed(() => {
   if (selectedIndex.value < 0 || selectedIndex.value >= candidates.value.length) {
     return null
   }
   return candidates.value[selectedIndex.value]
+})
+
+const saveBlocker = computed(() => {
+  if (changed.value) return '查询条件已变更，请重新查询后再确认。'
+  return scrapeBlocker(form, edit, selectedCandidate.value || manual.value)
+})
+const payload = computed(() => buildScrapeConfirmPayload(form, edit, selectedCandidate.value))
+const saved = computed(() => savedKey.value === JSON.stringify(payload.value))
+const currentStep = computed(() => {
+  if (queryBlocker.value) return 0
+  if (previewLoading.value || !previewKey.value || changed.value) return 1
+  if (!selectedCandidate.value && !manual.value) return 2
+  return saveLoading.value || saved.value ? 4 : 3
+})
+const guide = computed(() => {
+  if (previewLoading.value) return '正在查询候选…'
+  if (saveLoading.value) return '正在写入视频资料…'
+  if (queryBlocker.value || previewError.value) return queryBlocker.value || previewError.value
+  if (changed.value) return saveBlocker.value
+  if (!previewKey.value) return '点击“查询预览”。仅填标题也能查询，写入时需要视频 ID。'
+  if (saved.value) return '资料已保存。'
+  if (currentStep.value === 2 && !candidates.value.length) return '未找到匹配候选，请调整标题或年份，也可以手动填写编号。'
+  return saveBlocker.value || '核对影片、目标视频和元数据后，点击“确认写入”。'
 })
 
 const selectedMetadata = computed(() => {
@@ -197,9 +229,8 @@ function syncEditFromCandidate(item) {
   if (mediaType === 'movie' || mediaType === 'av') {
     form.type = mediaType
   }
-  const tmdbID = Number(item?.tmdb_id || 0)
   edit.video_id = item.video_id || form.video_id
-  edit.tmdb_id = Number.isFinite(tmdbID) && tmdbID > 0 ? Math.trunc(tmdbID) : 0
+  edit.tmdb_id = toPositiveInt(item.tmdb_id) || null
   edit.external_id = item.external_id || ''
   edit.title = item.title || ''
   edit.overview = item.overview || ''
@@ -210,63 +241,45 @@ function syncEditFromCandidate(item) {
 }
 
 async function doPreview() {
-  if (saveLoading.value || previewLoading.value) return
-  Object.assign(edit, { video_id: form.video_id, tmdb_id: 0, title: '', overview: '', poster_url: '', backdrop_url: '', release_date: '', metadata: {} })
+  if (saveLoading.value || previewLoading.value || queryBlocker.value) return
+  previewKey.value = ''
+  savedKey.value = ''
+  previewError.value = ''
+  candidates.value = []
+  manual.value = false
+  Object.assign(edit, { video_id: form.video_id.trim(), external_id: '', tmdb_id: null, title: '', overview: '', poster_url: '', backdrop_url: '', release_date: '', metadata: {} })
   selectedIndex.value = -1
   previewLoading.value = true
   try {
     const data = await scrapePreview(buildScrapePreviewPayload(form))
     const list = Array.isArray(data?.candidates) ? data.candidates : []
     candidates.value = list
-    if (list.length === 0) {
-      selectedIndex.value = -1
-      ElMessage.warning('未查询到匹配的刮削候选')
-      return
-    }
-    selectedIndex.value = 0
-    syncEditFromCandidate(list[0])
+    previewKey.value = queryKey.value
   } catch (error) {
-    candidates.value = []
-    selectedIndex.value = -1
-    ElMessage.error(extractErrorMessage(error, '查询刮削信息失败'))
+    previewError.value = extractErrorMessage(error, '查询刮削信息失败')
   } finally {
     previewLoading.value = false
   }
 }
 
 function choose(item, index) {
+  if (previewLoading.value || saveLoading.value || changed.value || selectedIndex.value === index) return
+  manual.value = false
   selectedIndex.value = index
   syncEditFromCandidate(item)
+  // 服务端可根据视频实际类型修正查询类型。
+  previewKey.value = queryKey.value
 }
 
 async function doSave() {
-  if (previewLoading.value || saveLoading.value) return
-  if (!edit.video_id) {
-    ElMessage.warning('请先填写视频ID')
-    return
-  }
-  if (form.type === 'av') {
-    if (!edit.external_id) {
-      ElMessage.warning('请先查询并选择一个 AV 候选结果')
-      return
-    }
-  } else {
-    const tmdbID = Number(edit.tmdb_id)
-    if (!Number.isFinite(tmdbID) || tmdbID <= 0) {
-      ElMessage.warning('请先查询并选择一个候选结果')
-      return
-    }
-    edit.tmdb_id = Math.trunc(tmdbID)
-  }
+  if (previewLoading.value || saveLoading.value || saveBlocker.value || saved.value) return
   saveLoading.value = true
   try {
-    if (form.video_id !== edit.video_id) {
-      ElMessage.warning('视频已切换，请重新查询候选')
-      return
-    }
-    await scrapeConfirm(buildScrapeConfirmPayload(form, edit, selectedCandidate.value))
+    const confirmed = payload.value
+    await scrapeConfirm(confirmed)
+    savedKey.value = JSON.stringify(confirmed)
     tools.value?.refresh()
-    ElMessage.success('电影资料已保存，图片和演员将在后台补全')
+    ElMessage.success(form.type === 'movie' ? '电影资料已保存，图片和演员将在后台补全' : '资料已保存')
   } catch (error) {
     ElMessage.error(extractErrorMessage(error, '保存刮削信息失败'))
   } finally {
@@ -278,16 +291,24 @@ async function doSave() {
 <template>
   <Layout>
     <template #header-actions>
-      <el-button type="primary" :icon="Search" :loading="previewLoading" @click="doPreview">查询预览</el-button>
+      <el-button type="primary" :icon="Search" :loading="previewLoading" :disabled="!!queryBlocker || saveLoading" @click="doPreview">查询预览</el-button>
     </template>
 
     <div class="page-shell scrape-preview-page" data-density="form">
       <MovieScrapeTools ref="tools" @review="reviewMovie" />
+      <div class="scrape-progress">
+        <ol aria-label="刮削步骤">
+          <li v-for="(step, index) in steps" :key="step" :aria-current="currentStep === index ? 'step' : undefined">
+            {{ index + 1 }} {{ step }}
+          </li>
+        </ol>
+        <span role="status" :class="{ 'preview-error': previewError }">{{ guide }}</span>
+      </div>
       <Toolbar class="scrape-filter-toolbar">
         <template #filters>
           <el-form label-position="top" class="scrape-filter-form">
-            <el-form-item label="视频ID">
-              <el-input v-model="form.video_id" :disabled="previewLoading || saveLoading" @keyup.enter="doPreview" />
+            <el-form-item label="视频 ID（写入必填）">
+              <el-input v-model="form.video_id" placeholder="视频管理中的 ID" :disabled="previewLoading || saveLoading" @keyup.enter="doPreview" />
             </el-form-item>
             <el-form-item label="标题">
               <el-input v-model="form.title" :disabled="previewLoading || saveLoading" @keyup.enter="doPreview" />
@@ -314,9 +335,13 @@ async function doSave() {
         <div v-loading="previewLoading" class="candidate-list-shell">
           <EmptyState
             v-if="!candidates.length"
-            title="暂无候选数据"
-            description="先查询预览，再从候选中选择一个结果。"
-          />
+            :title="previewError ? '查询失败' : previewKey ? '未找到匹配候选' : '暂无候选数据'"
+            :description="guide"
+          >
+            <template v-if="previewKey && !changed && !manual" #action>
+              <el-button @click="manual = true">手动填写编号</el-button>
+            </template>
+          </EmptyState>
           <div v-else class="candidate-list">
             <div
               v-for="(item, index) in candidates"
@@ -326,13 +351,15 @@ async function doSave() {
               role="button"
               tabindex="0"
               :aria-pressed="index === selectedIndex"
+              :aria-disabled="changed || saveLoading"
               @click="choose(item, index)"
               @keydown.enter.prevent="choose(item, index)"
               @keydown.space.prevent="choose(item, index)"
             >
-              <div class="candidate-title">{{ toText(item.title) }}</div>
+              <div class="candidate-title" :title="toText(item.title)">{{ toText(item.title) }}</div>
               <div class="candidate-subtitle">{{ toText(item.original_title) }}</div>
               <div class="candidate-meta">
+                <strong v-if="index === selectedIndex">已选择</strong>
                 <span>类型：{{ mediaTypeLabel(candidateMediaType(item)) }}</span>
                 <span>匹配 {{ item.match_score ?? '-' }} 分</span>
                 <span>TMDB 评分 {{ toText(item.vote_average) }}</span>
@@ -346,11 +373,11 @@ async function doSave() {
 
       <SectionCard>
         <template #title>候选详情</template>
-        <template #description>检查海报、日期与原始 metadata，再确认是否写入视频。</template>
+        <template #description>检查海报、日期与原始元数据，再确认是否写入视频。</template>
         <EmptyState
           v-if="!selectedCandidate"
-          title="请先选择候选数据"
-          description="从左侧候选列表选择一个结果后，这里会显示完整详情。"
+          :title="manual ? '手动填写模式' : '请先选择候选数据'"
+          :description="manual ? '请在下方核对编号与目标视频。' : '在候选列表中选择一个结果，即可查看详情。'"
         />
         <div v-else class="detail-wrap">
           <div class="detail-head">
@@ -403,7 +430,8 @@ async function doSave() {
       <SectionCard>
         <template #title>编辑并确认</template>
         <template #description>保存后在后台补全海报、横版背景和演员。保留现有播放源。</template>
-        <el-form label-width="90px">
+        <p class="write-target" v-if="edit.video_id">目标视频 ID　{{ edit.video_id }}</p>
+        <el-form label-width="90px" :disabled="changed || previewLoading || (!selectedCandidate && !manual)">
           <el-form-item v-if="form.type !== 'av'" label="TMDB ID">
             <el-input-number
               v-model="edit.tmdb_id"
@@ -426,7 +454,10 @@ async function doSave() {
         </el-form>
         <Toolbar dense>
           <template #actions>
-            <el-button type="primary" :loading="saveLoading" @click="doSave">保存</el-button>
+            <span v-if="saveBlocker" class="save-blocker">{{ saveBlocker }}</span>
+            <el-button type="primary" :loading="saveLoading" :disabled="!!saveBlocker || previewLoading || saved" @click="doSave">
+              {{ saved ? '已保存' : '确认写入' }}
+            </el-button>
           </template>
         </Toolbar>
       </SectionCard>
@@ -435,6 +466,25 @@ async function doSave() {
 </template>
 
 <style scoped>
+.scrape-progress, .scrape-progress ol {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-small);
+  list-style: none;
+}
+.scrape-progress ol { gap: var(--space-1); }
+.scrape-progress li { padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); }
+.scrape-progress [aria-current="step"] { background: var(--ink); color: var(--bg-surface); font-weight: 600; }
+.scrape-progress .preview-error { color: var(--danger-600); }
+.write-target, .save-blocker { overflow-wrap: anywhere; font-size: var(--text-small); color: var(--text-secondary); }
+.candidate-item[aria-disabled="true"] { opacity: .65; cursor: default; }
+.detail-overview { max-width: 48em; overflow-wrap: anywhere; }
+
 .scrape-preview-page {
   display: grid;
   gap: var(--space-5);

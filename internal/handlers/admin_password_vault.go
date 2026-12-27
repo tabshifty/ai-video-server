@@ -20,6 +20,7 @@ func normalizePasswordVaultRequest(in models.AdminPasswordVaultInput) models.Adm
 }
 
 func (a *API) AdminPasswordVaultEntries(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	page := parsePage(c.Query("page"), 1)
 	pageSize := parsePageSize(c.Query("page_size"), 20)
 
@@ -127,6 +128,7 @@ func (a *API) AdminDeletePasswordVaultEntry(c *gin.Context) {
 }
 
 func (a *API) AdminPasswordVaultPassword(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	if a.passwordVaultCipher == nil {
 		response.Error(c, 1081, "password vault cipher unavailable")
 		return

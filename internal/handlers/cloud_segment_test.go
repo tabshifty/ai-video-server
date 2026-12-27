@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,6 +19,8 @@ import (
 	"nhooyr.io/websocket/wsjson"
 
 	"video-server/internal/cloud"
+	"video-server/internal/models"
+	"video-server/internal/repository"
 )
 
 // 用本地浏览器协议桩覆盖取片、刷新、错误记录和客户端看到的响应。
@@ -35,6 +38,16 @@ func TestCloudSegmentFailure(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var reads, masters atomic.Int32
+			var recovered atomic.Bool
+			videoID, user := uuid.New(), uuid.New()
+			var repo *repository.VideoRepository
+			if tc.result["status"] == 503 && os.Getenv("CLOUD_VIDEO_TEST_DATABASE_URL") != "" {
+				db := adminMediaTestDB(t)
+				if _, err := db.Exec(context.Background(), "INSERT INTO videos(id,title,type,status) VALUES($1,'取流恢复样本','movie','ready')", videoID); err != nil {
+					t.Fatal(err)
+				}
+				repo = repository.NewVideoRepository(db)
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			mux := http.NewServeMux()
@@ -67,6 +80,9 @@ func TestCloudSegmentFailure(t *testing.T) {
 					case strings.Contains(expr, "clip.ts"):
 						reads.Add(1)
 						value = tc.result
+						if recovered.Load() {
+							value = gin.H{"data": bytes.Repeat([]byte{0x47}, 188)}
+						}
 					default:
 						value = gin.H{"url": cloud.PanPageURL, "userId": "123", "loggedIn": true, "lixianKey": true, "download": true}
 					}
@@ -76,19 +92,36 @@ func TestCloudSegmentFailure(t *testing.T) {
 				}
 			})
 			var log bytes.Buffer
-			api := &API{drive: cloud.NewDrive(cloud.NewClient(server.URL, "")), logger: slog.New(slog.NewJSONHandler(&log, nil))}
-			rec := httptest.NewRecorder()
-			c, _ := gin.CreateTestContext(rec)
-			c.Request = httptest.NewRequest("GET", "/cloud/15.ts?token=secret", nil).WithContext(ctx)
-			c.Params = gin.Params{{Key: "id", Value: uuid.NewString()}, {Key: "part", Value: "15.ts"}}
-			c.Set("auth_user_id", uuid.New())
-			api.drivePart(c, cloud.DriveFile{ID: "7", Account: "123", Pick: "secret", Name: "movie.mp4"})
-			if c.Writer.Status() != 502 || rec.Header().Get("X-Cloud-Error") != tc.marker || reads.Load() != tc.attempts || masters.Load() != tc.attempts {
-				t.Errorf("状态 %d，标记 %q，取片 %d，清单 %d", c.Writer.Status(), rec.Header().Get("X-Cloud-Error"), reads.Load(), masters.Load())
+			api := &API{repo: repo, drive: cloud.NewDrive(cloud.NewClient(server.URL, "")), logger: slog.New(slog.NewJSONHandler(&log, nil))}
+			read := func() *httptest.ResponseRecorder {
+				rec := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(rec)
+				c.Request = httptest.NewRequest("GET", "/cloud/15.ts?token=secret", nil).WithContext(ctx)
+				c.Params = gin.Params{{Key: "id", Value: videoID.String()}, {Key: "part", Value: "15.ts"}}
+				c.Set("auth_user_id", user)
+				api.drivePart(c, cloud.DriveFile{ID: "7", Account: "123", Pick: "secret", Name: "movie.mp4"})
+				c.Writer.WriteHeaderNow()
+				return rec
+			}
+			rec := read()
+			if rec.Code != 502 || rec.Header().Get("X-Cloud-Error") != tc.marker || reads.Load() != tc.attempts || masters.Load() != tc.attempts {
+				t.Errorf("状态 %d，标记 %q，取片 %d，清单 %d", rec.Code, rec.Header().Get("X-Cloud-Error"), reads.Load(), masters.Load())
 			}
 			for _, want := range []string{"CLOUD_SEGMENT", "15.ts", "1608P", tc.reason} {
 				if !strings.Contains(log.String(), want) || strings.Contains(log.String(), "secret") {
 					t.Fatalf("诊断缺少 %q 或含敏感参数，%s", want, log.String())
+				}
+			}
+			if tc.result["status"] == 503 {
+				recovered.Store(true)
+				if res := read(); res.Code != 200 || res.Body.Len() != 188 || res.Header().Get("X-Cloud-Error") != "" {
+					t.Fatal("恢复后同片同分片应可返回媒体数据")
+				}
+				if repo != nil {
+					rows, err := repo.PlaybackErrors(ctx, models.PlaybackErrorFilter{Video: videoID.String(), Entry: "cloud"}, 10)
+					if err != nil || len(rows) != 1 || rows[0].HTTPStatus != 502 || rows[0].Code != "CLOUD_SEGMENT" || !strings.Contains(rows[0].Cause, tc.reason) || strings.Contains(rows[0].Cause, "secret") {
+						t.Fatalf("同片取流故障应仅保留一条脱敏历史记录，条数 %d，错误 %v", len(rows), err)
+					}
 				}
 			}
 		})

@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { confirmAction } from '../utils/confirmAction'
 import { computed, onMounted, ref, shallowRef } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { MoreFilled, Plus, Refresh, Search, VideoCamera, FolderOpened } from '@element-plus/icons-vue'
 import Layout from '../components/Layout.vue'
 import SectionCard from '../components/base/SectionCard.vue'
@@ -119,7 +120,7 @@ async function mutate(change: () => Promise<void>) {
 }
 async function confirm(message:string, label:string) {
   try {
-    await ElMessageBox.confirm(message, label, { confirmButtonText:label, cancelButtonText:'取消', type:'warning' })
+    await confirmAction(message, label, label, label !== '确认季终')
     return true
   } catch { return false }
 }
@@ -153,7 +154,7 @@ function saveShow() {
 }
 async function remove() {
   const show = detail.value
-  if (!show || !await confirm('删除《' + show.title + '》的全部分集、收藏和播放记录。115 原文件会保留。', '删除整剧')) return
+  if (!show || !await confirm('删除《' + show.title + '》的全部分集、收藏和播放记录，无法恢复。115 原文件会保留。', '删除整剧')) return
   await mutate(async () => {
     await deleteTvSeries(show.id, show.revision)
     detail.value = undefined
@@ -229,7 +230,7 @@ onMounted(() => load())
               <el-image v-if="s.poster" class="poster" :src="s.poster" fit="cover" lazy><template #error><el-icon><VideoCamera /></el-icon></template></el-image>
               <el-icon v-else class="poster"><VideoCamera /></el-icon>
               <span>
-                <b>{{ s.title }}</b>
+                <b :title="s.title">{{ s.title }}</b>
                 <small>{{ s.year || '年份未知' }} · {{ s.seasons }} 季 · {{ s.completed ? '已完结' : '连载中' }}</small>
                 <small>已关联 {{ s.bound ?? s.ready }} / {{ s.expected || '总数待定' }} · 可试播 {{ s.ready }}</small>
                 <small v-if="s.ready" title="按可试播分集统计，含已探测到的原画内嵌轨道">字幕覆盖 {{ s.subtitle_covered ?? '—' }} / {{ s.ready }}</small>
@@ -245,7 +246,7 @@ onMounted(() => load())
           </div>
         </SectionCard>
         <SectionCard v-if="detail">
-          <template #title>{{ detail.title }} {{ detail.year || '' }}</template>
+          <template #title><span :title="detail.title">{{ detail.title }} {{ detail.year || '' }}</span></template>
           <template #description>{{ detail.completed ? '已完结' : '连载中' }}<span v-if="detail.first_air_date"> · {{ detail.first_air_date }} 首播</span><span v-if="detail.rating"> · {{ detail.rating.toFixed(1) }} 分</span></template>
           <template #actions><el-button type="primary" :disabled="loading" @click="add()">添加分集</el-button></template>
           <div v-if="detail.poster || detail.description || detail.actors?.length || detail.genres?.length || detail.backdrop" class="overview">
@@ -284,7 +285,7 @@ onMounted(() => load())
           <div v-for="row in displayedRows" :key="row.id" class="episode">
             <el-image v-if="row.still || detail.poster" class="still" fit="cover" :src="row.still || detail.poster" alt="分集剧照" lazy><template #error><el-icon><VideoCamera /></el-icon></template></el-image>
             <span class="episode-copy">
-              <b>第 {{ row.number }} 集　{{ row.title }}</b>
+              <b :title="row.title">第 {{ row.number }} 集　{{ row.title }}</b>
               <small v-if="row.air_date || row.description" class="synopsis" :title="row.description">{{ row.air_date }} {{ row.description }}</small>
               <small>{{ row.file ? '115 · ' + row.file : '尚未关联文件' }}</small>
               <SubtitleBadges v-if="row.playable" :summary="row.subtitles" cloud @click="subtitleEpisode = row" />
@@ -300,7 +301,7 @@ onMounted(() => load())
                   <el-dropdown-item @click="add(row, 'edit')">编辑季集和标题</el-dropdown-item>
                   <el-dropdown-item v-if="row.file" @click="add(row, 'replace')">换绑文件</el-dropdown-item>
                   <el-dropdown-item v-if="row.file && !row.invalid" @click="changeSource(row, 'invalid')">标记文件失效</el-dropdown-item>
-                  <el-dropdown-item v-if="row.file" divided @click="changeSource(row, 'unbind')">解除关联</el-dropdown-item>
+                  <el-dropdown-item v-if="row.file" class="danger-menu-item" divided @click="changeSource(row, 'unbind')">解除关联</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
@@ -367,10 +368,10 @@ onMounted(() => load())
 .series-list button, .episode { display:flex; align-items:center; gap:12px; width:100%; color:var(--text-primary); text-align:left; padding:14px 10px; font:inherit }
 .series-list button { border:1px solid transparent; border-radius:var(--radius-md); cursor:pointer; background:transparent }
 .series-list button:hover { background:var(--el-fill-color-light) }
-.series-list button[aria-pressed=true] { background:var(--el-color-primary-light-9); color:var(--el-color-primary); border-color:var(--el-color-primary-light-7) }
+.series-list button[aria-pressed=true] { background:var(--el-color-primary-light-9); color:var(--primary-text); border-color:var(--el-color-primary-light-7) }
 .poster,.cover,.still,.backdrop { display:grid; place-items:center; flex:none; width:46px; height:68px; border-radius:6px; background:var(--el-fill-color-light) }
 .overview { display:flex; align-items:flex-start; gap:14px; overflow-wrap:anywhere; line-height:1.65 }
-.overview p { margin:6px 0; font-size:14px }
+.overview p { max-width: 44em; margin:6px 0; font-size:var(--text-body); line-height:1.8 }
 .cover { width:96px; height:142px }
 .still { width:88px; height:52px }
 .backdrop { width:128px; height:72px; margin-top:6px }
@@ -382,7 +383,7 @@ onMounted(() => load())
 .season-bar { justify-content:space-between; border-top:1px solid var(--line-soft); padding-top:16px }
 .episode { border-bottom:1px solid var(--line-soft); padding-inline:0 }
 .episode-copy, .series-list button > span { flex:1; min-width:0; overflow-wrap:anywhere }
-small { display:block; margin-top:6px; color:var(--text-secondary); font-size:12px; line-height:1.5 }
+small { display:block; margin-top:6px; color:var(--text-secondary); font-size:var(--text-small); line-height:1.6 }
 .issues { color:var(--el-color-warning-dark-2) }
 .synopsis { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .numbers { display:flex; flex-wrap:wrap; gap:12px }

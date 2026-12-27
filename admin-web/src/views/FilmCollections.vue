@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { confirmAction } from '../utils/confirmAction'
 import { onMounted, onUnmounted, reactive, ref, shallowRef } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import Layout from '../components/Layout.vue'
 import Toolbar from '../components/base/Toolbar.vue'
 import SectionCard from '../components/base/SectionCard.vue'
@@ -118,7 +119,7 @@ async function save() {
 
 async function remove(row: FilmCollection) {
   try {
-    await ElMessageBox.confirm(`删除「${row.title}」将解除全部关联，原影片会保留。`, '删除合集', { type: 'warning' })
+    await confirmAction(`删除「${row.title}」将解除 ${row.member_count} 条影片关联。原影片保留，合集和关联无法自动恢复。`, '删除合集')
     await api.remove(row.id)
     ElMessage.success('合集已删除')
     await load()
@@ -153,11 +154,11 @@ onMounted(() => load())
       <SectionCard :dense="compact">
         <template #description>
           <template v-if="movie">启用且有可播放电影的合集会显示在电视「全部电影 → 电影合集」中。</template>
-          <template v-else>电视仅展示已启用且有可播放影片的合集。</template>
+          <template v-else>这里仅管理 AV 合集。电视仅展示已启用且有可播放影片的合集。</template>
           排序值越大越靠前。
         </template>
         <div class="table-wrap">
-          <el-table v-loading="loading" :data="rows" row-key="id" :empty-text="movie ? '暂无电影合集' : '暂无合集'">
+          <el-table v-loading="loading" :data="rows" row-key="id" :empty-text="query.q || query.active ? '未找到匹配合集，请调整筛选' : '暂无合集。点击右上角新建合集，再添加影片'">
             <el-table-column v-if="!compact" label="封面" :width="movie ? 84 : 112">
               <template #default="{ row }"><FilmCollectionCover :portrait="movie" :url="row.poster_url" /></template>
             </el-table-column>

@@ -401,7 +401,7 @@ async function load() {
     expect(headerActions).toContain('上传图片')
     expect(template).toContain('class="page-shell image-page" data-density="compact"')
     expect(template).toContain('<SavedViewTabs')
-    expect(template).toContain('<MetricStrip :items="summaryMetrics" aria-label="图片摘要" />')
+    expect(template).toContain('<MetricStrip :items="summaryMetrics" :pending="!lastRefreshedAt" aria-label="图片摘要" />')
     expect(template).toContain('<Toolbar dense>')
     expect(tokensAppearInOrder(template, [
       '<SavedViewTabs',
@@ -413,7 +413,7 @@ async function load() {
       '<AdminTablePagination',
       '<BulkActionBar'
     ])).toBe(true)
-    expect(script).toContain("{ key: 'total', label: '结果总数', value: total.value, scope: '当前条件·全部页' }")
+    expect(script).toContain("{ key: 'total', label: '结果总数', value: total.value, scope: imageTotalScope(query) }")
     expect(script).toContain("{ key: 'ready', label: '可用', value: readyCount.value, scope: '本页', tone: 'success' }")
     expect(script).toContain("{ key: 'failed', label: '失败', value: failedCount.value, scope: '本页', tone: 'danger' }")
     expect(script).toContain("{ key: 'inactive', label: '停用', value: inactiveCount.value, scope: '本页', tone: 'warning' }")
@@ -438,7 +438,7 @@ async function load() {
     expect(template).toContain('<el-skeleton v-if="loading && list.length === 0"')
     expect(template).toContain('<SectionCard v-else-if="!listError || list.length > 0" dense>')
     expect(template).toContain("hasActiveFilters ? '当前筛选无结果' : '暂无图片'")
-    expect(template).toContain("hasActiveFilters ? '清除筛选后查看全部图片' : '上传图片后会显示在这里'")
+    expect(template).toContain("hasActiveFilters ? '重置筛选后查看启用的图片' : '上传图片后会显示在这里'")
     expect(template).toContain('v-if="hasActiveFilters" @click="resetFilters"')
   })
 

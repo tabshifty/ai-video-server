@@ -16,6 +16,7 @@ type AdminStats struct {
 	DramaEpisodeCount int64          `json:"drama_episode_count"`
 	TotalUsers        int64          `json:"total_users"`
 	TodayUploads      int64          `json:"today_uploads"`
+	QueueAvailable    bool           `json:"queue_available"`
 	QueueLength       int64          `json:"queue_length"`
 	DiskTotalBytes    uint64         `json:"disk_total_bytes"`
 	DiskFreeBytes     uint64         `json:"disk_free_bytes"`
@@ -170,6 +171,8 @@ type AdminUserListItem struct {
 }
 
 type AdminTaskListItem struct {
+	CanRetry              bool            `json:"can_retry"`
+	VideoStatus           string          `json:"video_status"`
 	Compression           json.RawMessage `json:"compression,omitempty"`
 	ID                    int64           `json:"id"`
 	VideoID               *uuid.UUID      `json:"video_id"`

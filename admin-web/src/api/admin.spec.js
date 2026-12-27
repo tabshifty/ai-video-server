@@ -436,11 +436,12 @@ describe('orphan file scan apis', () => {
   it('starts, loads and deletes orphan file scans', async () => {
     await startOrphanFileScan()
     await getLatestOrphanFileScan()
-    await deleteLatestOrphanFileScan()
+    await deleteLatestOrphanFileScan('2026-12-24T10:00:00Z')
 
     expect(post).toHaveBeenCalledWith('/admin/system/orphan-files/scan')
     expect(get).toHaveBeenCalledWith('/admin/system/orphan-files/latest')
     expect(remove).toHaveBeenCalledWith('/admin/system/orphan-files/latest', {
+      params: { revision: '2026-12-24T10:00:00Z' },
       timeout: 0
     })
   })

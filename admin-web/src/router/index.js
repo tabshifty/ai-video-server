@@ -10,7 +10,6 @@ import PendingDeleteShorts from '../views/PendingDeleteShorts.vue'
 import VideoUpload from '../views/VideoUpload.vue'
 import TvAppManage from '../views/TvAppManage.vue'
 import IPTVManage from '../views/IPTVManage.vue'
-import TelegramManage from '../views/TelegramManage.vue'
 import ScrapePreview from '../views/ScrapePreview.vue'
 import AVManualScrape from '../views/AVManualScrape.vue'
 import UserManage from '../views/UserManage.vue'
@@ -43,7 +42,7 @@ const routes = [
   { path: '/short-pending-delete', component: PendingDeleteShorts },
   { path: '/tv-app', component: TvAppManage },
   { path: '/iptv', component: IPTVManage },
-  { path: '/telegram', component: TelegramManage },
+  { path: '/telegram', redirect: '/dashboard' },
   { path: '/upload', component: VideoUpload },
   { path: '/scrape', component: ScrapePreview },
   { path: '/av-scrape', component: AVManualScrape },

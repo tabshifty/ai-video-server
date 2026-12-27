@@ -17,7 +17,7 @@ import (
 func TestBuildAdminListTranscodingTasksSQLWithoutStatus(t *testing.T) {
 	t.Parallel()
 
-	countSQL, countArgs, listSQL, listArgs := buildAdminListTranscodingTasksSQL("", 1, 20)
+	countSQL, countArgs, listSQL, listArgs := buildAdminListTranscodingTasksSQL("", "", 1, 20)
 
 	for _, want := range []string{"from transcoding_jobs t where 1=1", "select count(*)"} {
 		if !strings.Contains(strings.ToLower(countSQL), want) {
@@ -41,7 +41,7 @@ func TestBuildAdminListTranscodingTasksSQLWithoutStatus(t *testing.T) {
 func TestBuildAdminListTranscodingTasksSQLWithStatus(t *testing.T) {
 	t.Parallel()
 
-	countSQL, countArgs, listSQL, listArgs := buildAdminListTranscodingTasksSQL("FAILED", 3, 15)
+	countSQL, countArgs, listSQL, listArgs := buildAdminListTranscodingTasksSQL("FAILED", "", 3, 15)
 
 	if !strings.Contains(strings.ToLower(countSQL), "t.status = $1") {
 		t.Fatalf("count sql should filter by status: %s", countSQL)

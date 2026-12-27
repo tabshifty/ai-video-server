@@ -16,9 +16,9 @@ describe('dashboard helpers', () => {
     })
 
     expect(groups.runtime.map((item) => [item.label, item.value])).toEqual([
-      ['今日上传', 6],
-      ['转码队列', 2],
-      ['磁盘剩余', '10.00 GB'],
+      ['今日新增', 6],
+      ['后台队列', 2],
+      ['磁盘剩余', '10.00 GiB'],
       ['总用户数', 5]
     ])
     expect(groups.inventory.map((item) => item.value)).toEqual([12, 3, 4, 6, 90])
@@ -33,8 +33,14 @@ describe('dashboard helpers', () => {
       total_users: '7'
     })
 
-    expect(groups.runtime.map((item) => item.value)).toEqual([0, 0, '0.00 GB', 7])
+    expect(groups.runtime.map((item) => item.value)).toEqual([0, 0, '0.00 GiB', 7])
     expect(groups.inventory.map((item) => item.value)).toEqual([0, 0, 0, 0, 0])
+  })
+
+  it('共享队列和媒体盘不可用时不伪装成零，库存按类型跳转', () => {
+    const groups = buildDashboardMetricGroups({queue_available: false, disk_total_bytes: 0})
+    expect(groups.runtime.slice(1, 3).map(item => item.value)).toEqual(['—', '—'])
+    expect(groups.inventory.map(item => item.to)).toEqual(['/videos?type=short', '/videos?type=movie', '/videos?type=av', '/dramas', '/dramas'])
   })
 
   it('只链接到四个已有管理端目标', () => {

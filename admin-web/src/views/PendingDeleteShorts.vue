@@ -1,6 +1,7 @@
 <script setup>
+import { confirmAction } from '../utils/confirmAction'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { ArrowLeft, CircleCheck, Delete, Headset, Mute, Refresh, VideoCamera } from '@element-plus/icons-vue'
 import AdminTablePagination from '../components/AdminTablePagination.vue'
 import Layout from '../components/Layout.vue'
@@ -222,11 +223,7 @@ async function deleteCurrent() {
   const item = activeItem.value
   if (!item || actionBusy.value) return
   try {
-    await ElMessageBox.confirm(`确认最终删除「${item.title || '未命名短视频'}」？此操作不可恢复。`, '最终删除短视频', {
-      type: 'warning',
-      confirmButtonText: '最终删除',
-      cancelButtonText: '取消'
-    })
+    await confirmAction(`最终删除「${item.title || '未命名短视频'}」？视频记录、本地视频和字幕将一并删除，无法恢复。保留 115 原文件。`, '最终删除短视频', '最终删除')
   } catch (error) {
     if (error === 'cancel' || error === 'close') return
     ElMessage.error(error?.message || '最终删除确认失败')

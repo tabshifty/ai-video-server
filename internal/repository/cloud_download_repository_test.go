@@ -43,10 +43,11 @@ INSERT INTO collected_forum_posts VALUES
  ('22222222-2222-4222-8222-222222222222','excluded','inspected');
 INSERT INTO collected_forum_post_resources SELECT id,'ed2k','ed2k://original' FROM collected_forum_posts;
 INSERT INTO collected_forum_post_resources SELECT id,'attachment','file' FROM collected_forum_posts;
-CREATE TEMP TABLE cloud_download_tasks(id bigint, info_hash text, status text, blocked_reason text, ingest_batch_id uuid, local_file_deleted_at timestamptz);
+CREATE TEMP TABLE cloud_download_tasks(id bigint, info_hash text, status text, blocked_reason text, ingest_batch_id uuid, local_file_deleted_at timestamptz, source text NOT NULL DEFAULT 'forum_post');
 CREATE TEMP TABLE cloud_download_imports(task_id bigint, status text);
 CREATE TEMP TABLE drama_import_batches(cloud_task_id bigint, status text);
 INSERT INTO cloud_download_tasks VALUES (1,'a','completed',NULL,gen_random_uuid(),now()),(2,'b','downloading',NULL,NULL,NULL),(3,'c','completed',NULL,NULL,NULL);
+INSERT INTO cloud_download_tasks(id,info_hash,status,source) VALUES(4,'ltx-sample','completed','ltx');
 INSERT INTO cloud_download_imports VALUES (1,'imported');
 INSERT INTO drama_import_batches VALUES (3,'completed');`)
 	if err != nil {
@@ -61,7 +62,7 @@ INSERT INTO drama_import_batches VALUES (3,'completed');`)
 	if err != nil || len(links) != 0 {
 		t.Fatalf("已排除帖子 %v %v", links, err)
 	}
-	states, err := repo.StatusByHashes(ctx, []string{"a", "b", "c"})
+	states, err := repo.StatusByHashes(ctx, []string{"a", "b", "c", "ltx-sample"})
 	if err != nil || len(states) != 3 || states["a"].IngestBatchID == nil || states["a"].ImportStatus != "imported" || !states["a"].LocalFileDeleted || states["b"].IngestBatchID != nil || states["b"].ImportStatus != "" || states["c"].ImportStatus != "imported" {
 		t.Fatalf("论坛入库状态 %+v %v", states, err)
 	}
@@ -74,7 +75,8 @@ CREATE TEMP TABLE cloud_download_tasks (
  id bigint PRIMARY KEY, ingest_batch_id uuid DEFAULT gen_random_uuid(), status text, retry_count int DEFAULT 0, blocked_reason text, error_message text,
  progress_percent double precision DEFAULT 100, progress_updated_at timestamptz DEFAULT now(), cloud_status text DEFAULT 'finished',
  local_path text, local_file_deleted_at timestamptz DEFAULT now(), local_file_deleted_by uuid DEFAULT gen_random_uuid(),
- download_triggered_at timestamptz DEFAULT now()-interval '1 hour', finished_at timestamptz, updated_at timestamptz
+ download_triggered_at timestamptz DEFAULT now()-interval '1 hour', finished_at timestamptz, updated_at timestamptz,
+ source text NOT NULL DEFAULT 'forum_post'
 );
 CREATE TEMP TABLE cloud_download_imports(id bigserial, task_id bigint, status text, started_at timestamptz, created_at timestamptz);
 CREATE TEMP TABLE drama_import_batches(cloud_task_id bigint, status text);
@@ -83,7 +85,8 @@ INSERT INTO cloud_download_tasks(id,status) SELECT id,'completed' FROM generate_
 INSERT INTO cloud_download_imports(task_id,status) VALUES(1,'failed'), (2,'imported'), (3,'queued'), (4,'skipped_existing');
 INSERT INTO drama_import_batches VALUES(5,'importing'), (8,'completed'), (9,'partial');
 INSERT INTO cloud_download_file_deletions VALUES(6,'deleting');
-UPDATE cloud_download_tasks SET status='failed' WHERE id=7;`)
+UPDATE cloud_download_tasks SET status='failed' WHERE id=7;
+INSERT INTO cloud_download_tasks(id,status,source) VALUES (10,'completed','ltx'),(11,'failed','ltx');`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +94,7 @@ UPDATE cloud_download_tasks SET status='failed' WHERE id=7;`)
 	for _, tc := range []struct {
 		id  int64
 		won bool
-	}{{1, true}, {1, false}, {2, true}, {3, false}, {4, true}, {5, false}, {6, false}, {7, false}, {8, true}, {9, false}} {
+	}{{1, true}, {1, false}, {2, true}, {3, false}, {4, true}, {5, false}, {6, false}, {7, false}, {8, true}, {9, false}, {10, false}} {
 		if won, err := repo.ReopenDownload(ctx, tc.id, 0); err != nil || won != tc.won {
 			t.Fatalf("reopen %d: won=%v err=%v", tc.id, won, err)
 		}
@@ -121,6 +124,9 @@ UPDATE cloud_download_tasks SET status='failed' WHERE id=7;`)
 	}
 	if ids, err := batches.ListAwaitingAutoImport(ctx, 10); err != nil || len(ids) != 0 {
 		t.Fatalf("restored tasks scheduled for import: %v %v", ids, err)
+	}
+	if won, err := repo.BumpRetry(ctx, 11); err != nil || won {
+		t.Fatalf("LTX 任务不应从云下载重试: %v %v", won, err)
 	}
 	if won, err := repo.BumpRetry(ctx, 7); err != nil || !won {
 		t.Fatalf("retry: %v %v", won, err)

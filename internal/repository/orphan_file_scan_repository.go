@@ -26,16 +26,18 @@ type orphanFileScanDB interface {
 }
 
 func (r *VideoRepository) GetOrphanFileScan(ctx context.Context) (models.AdminOrphanFileScan, error) {
-	scan, err := scanOrphanFileScanState(ctx, r.pool)
-	if err != nil {
-		return models.AdminOrphanFileScan{}, err
-	}
-	items, err := listOrphanFileScanItems(ctx, r.pool)
-	if err != nil {
-		return models.AdminOrphanFileScan{}, err
-	}
-	scan.Items = items
-	return scan, nil
+	// 扫描复用同一个编号，状态和清单必须来自同一数据库快照。
+	var scan models.AdminOrphanFileScan
+	err := pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var err error
+		scan, err = scanOrphanFileScanState(ctx, tx)
+		if err != nil {
+			return err
+		}
+		scan.Items, err = listOrphanFileScanItems(ctx, tx)
+		return err
+	})
+	return scan, err
 }
 
 func (r *VideoRepository) BeginOrphanFileScan(ctx context.Context) (models.AdminOrphanFileScan, error) {
@@ -195,19 +197,28 @@ WHERE id=$1
 	return nil
 }
 
-func (r *VideoRepository) MarkOrphanFileScanDeleted(ctx context.Context, deletedCount int64) error {
-	_, err := r.pool.Exec(ctx, `
-UPDATE orphan_file_scans
-SET
-  status='deleted',
-  deleted_files=$2,
-  updated_at=NOW()
-WHERE id=$1
-`, 1, deletedCount)
-	if err != nil {
-		return fmt.Errorf("mark orphan file scan deleted: %w", err)
-	}
-	return nil
+// DeleteOrphanFileScanFiles 在重新核对引用之后锁定同一版扫描，避免并发清理或覆盖新扫描。
+func (r *VideoRepository) DeleteOrphanFileScanFiles(ctx context.Context, revision time.Time, remove func() (int64, error)) (int64, error) {
+	var deleted int64
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		var id int64
+		err := tx.QueryRow(ctx, `SELECT id FROM orphan_file_scans
+WHERE id=1 AND status='completed' AND updated_at=$1 FOR UPDATE`, revision).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errors.New("扫描结果已变化或已处理，未执行删除，请刷新后核对")
+		}
+		if err != nil {
+			return fmt.Errorf("核对扫描结果失败 %w", err)
+		}
+		deleted, err = remove()
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE orphan_file_scans
+SET status='deleted', deleted_files=$2, updated_at=NOW() WHERE id=$1`, id, deleted)
+		return err
+	})
+	return deleted, err
 }
 
 func (r *VideoRepository) CollectReferencedFilePaths(ctx context.Context, storageRoot string) (map[string]struct{}, error) {

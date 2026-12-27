@@ -1,4 +1,5 @@
 <script setup>
+import { confirmAction } from '../utils/confirmAction'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import AdminTablePagination from '../components/AdminTablePagination.vue'
@@ -73,18 +74,19 @@ function isRoleUpdating(userID) {
 }
 
 async function onRoleChange(row, nextRole) {
-  if (!row?.id || !nextRole || row.role === nextRole) {
+  if (!row?.id || !nextRole || row.role === nextRole || isRoleUpdating(row.id)) {
     return
   }
 
-  const prevRole = row.role
-  row.role = nextRole
   roleUpdatingMap[row.id] = true
   try {
+    const change = nextRole === 'admin' ? '将获得后台管理权限' : '将改为普通用户并失去后台管理权限'
+    await confirmAction(`账号「${row.username || row.id}」${change}。其他管理员可再次修改。请确认账号和权限范围。`, '更改用户角色', '确认变更')
     await updateUserRole(row.id, { role: nextRole })
+    row.role = nextRole
     ElMessage.success('角色已更新')
   } catch (error) {
-    row.role = prevRole
+    if (error === 'cancel' || error === 'close') return
     ElMessage.error(extractErrorMessage(error, '角色更新失败'))
   } finally {
     delete roleUpdatingMap[row.id]
@@ -177,8 +179,8 @@ onMounted(load)
                     :disabled="isRoleUpdating(row.id)"
                     @change="(value) => onRoleChange(row, value)"
                   >
-                    <el-option label="user" value="user" />
-                    <el-option label="admin" value="admin" />
+                    <el-option label="普通用户" value="user" />
+                    <el-option label="管理员" value="admin" />
                   </el-select>
                 </template>
               </el-table-column>
@@ -228,8 +230,8 @@ onMounted(load)
         </el-form-item>
         <el-form-item label="角色">
           <el-select v-model="form.role" style="width: 100%">
-            <el-option label="user" value="user" />
-            <el-option label="admin" value="admin" />
+            <el-option label="普通用户" value="user" />
+            <el-option label="管理员" value="admin" />
           </el-select>
         </el-form-item>
       </el-form>

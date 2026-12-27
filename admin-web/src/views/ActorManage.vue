@@ -520,6 +520,7 @@ onMounted(load)
           </el-form-item>
           <el-form-item label="启用状态">
             <el-switch v-model="form.active" active-text="启用" inactive-text="停用" />
+            <span class="page-context-note">停用会保留演员资料，之后可以重新启用。</span>
           </el-form-item>
         </el-form>
 

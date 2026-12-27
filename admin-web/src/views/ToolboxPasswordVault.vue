@@ -1,8 +1,9 @@
 <script setup>
+import { confirmAction } from '../utils/confirmAction'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Back, CopyDocument, Delete, Edit, Key, Plus, Refresh, Search, View } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import AdminTablePagination from '../components/AdminTablePagination.vue'
 import EmptyState from '../components/base/EmptyState.vue'
 import PageHeader from '../components/base/PageHeader.vue'
@@ -18,6 +19,7 @@ import {
 import { formatAdminDateTime } from '../utils/dateTime'
 
 const router = useRouter()
+const insecurePage = typeof window !== 'undefined' && !window.isSecureContext
 const loading = ref(false)
 const saving = ref(false)
 const passwordLoading = ref(false)
@@ -234,11 +236,7 @@ async function copyPassword(row) {
 
 async function deleteEntry(row) {
   try {
-    await ElMessageBox.confirm(`确认删除「${row.name || row.account || row.id}」？此操作不可恢复。`, '删除密码条目', {
-      confirmButtonText: '删除',
-      cancelButtonText: '取消',
-      type: 'warning'
-    })
+    await confirmAction(`删除「${row.name || row.account || row.id}」的密码记录？无法恢复，外部服务账号不受影响。`, '删除密码条目')
   } catch (_) {
     return
   }
@@ -272,6 +270,8 @@ onMounted(loadEntries)
       </div>
 
       <PageHeader title="密码管理" subtitle="记录外部服务、网站和设备的账号密码。" />
+      <el-alert v-if="insecurePage" type="warning" show-icon :closable="false"
+        title="浏览器未将当前页面识别为安全上下文。建议切换到可信 HTTPS 连接后再输入、显示或复制密码。" />
 
       <SectionCard data-density="compact">
         <Toolbar dense>
@@ -367,7 +367,7 @@ onMounted(loadEntries)
       </SectionCard>
     </div>
 
-    <el-dialog v-model="dialogVisible" class="crud-dialog" :title="dialogTitle" width="min(94vw, 560px)" data-density="form">
+    <el-dialog v-model="dialogVisible" @closed="form.password = ''" class="crud-dialog" :title="dialogTitle" width="min(94vw, 560px)" data-density="form">
       <el-form label-width="88px" class="dialog-form">
         <el-form-item label="名称">
           <el-input v-model="form.name" placeholder="例如：家庭路由器" autocomplete="off" />
@@ -392,7 +392,7 @@ onMounted(loadEntries)
       </template>
     </el-dialog>
 
-    <el-dialog v-model="passwordDialogVisible" class="crud-dialog" :title="passwordDialogTitle" width="min(94vw, 520px)" data-density="form">
+    <el-dialog v-model="passwordDialogVisible" @closed="passwordValue = ''" class="crud-dialog" :title="passwordDialogTitle" width="min(94vw, 520px)" data-density="form">
       <el-input :model-value="passwordValue" readonly autocomplete="off" aria-label="密码内容" />
       <template #footer>
         <el-button @click="passwordDialogVisible = false">关闭</el-button>

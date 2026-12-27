@@ -9,27 +9,28 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"log/slog"
 
 	"video-server/internal/models"
 	"video-server/internal/queue"
+	"video-server/internal/repository"
 )
 
 type orphanFileScanRepoStub struct {
-	beginPrev      models.AdminOrphanFileScan
-	beginErr       error
-	restorePrev    models.AdminOrphanFileScan
-	restoreErr     error
-	latest         models.AdminOrphanFileScan
-	latestErr      error
-	deletedCount   int64
-	beginCalls     int
-	restoreCalls   int
-	latestCalls    int
-	deleteCalls    int
-	markDeletedErr error
+	beginPrev    models.AdminOrphanFileScan
+	beginErr     error
+	restorePrev  models.AdminOrphanFileScan
+	restoreErr   error
+	latest       models.AdminOrphanFileScan
+	latestErr    error
+	deletedCount int64
+	beginCalls   int
+	restoreCalls int
+	latestCalls  int
+	deleteCalls  int
 }
 
 func (s *orphanFileScanRepoStub) GetOrphanFileScan(context.Context) (models.AdminOrphanFileScan, error) {
@@ -48,10 +49,11 @@ func (s *orphanFileScanRepoStub) RestoreOrphanFileScan(_ context.Context, prev m
 	return s.restoreErr
 }
 
-func (s *orphanFileScanRepoStub) MarkOrphanFileScanDeleted(_ context.Context, deletedCount int64) error {
+func (s *orphanFileScanRepoStub) DeleteOrphanFileScanFiles(_ context.Context, _ time.Time, remove func() (int64, error)) (int64, error) {
 	s.deleteCalls++
-	s.deletedCount = deletedCount
-	return s.markDeletedErr
+	var err error
+	s.deletedCount, err = remove()
+	return s.deletedCount, err
 }
 
 type orphanScanEnqueuerStub struct {
@@ -86,7 +88,6 @@ func (s *orphanScanEnqueuerStub) EnqueueOrphanFileScan() error {
 
 func TestAdminStartOrphanFileScanQueuesTaskAndReturnsPending(t *testing.T) {
 	t.Parallel()
-	gin.SetMode(gin.TestMode)
 
 	prev := models.AdminOrphanFileScan{
 		ID:     1,
@@ -123,7 +124,6 @@ func TestAdminStartOrphanFileScanQueuesTaskAndReturnsPending(t *testing.T) {
 
 func TestAdminStartOrphanFileScanRestoresPreviousStateOnQueueFailure(t *testing.T) {
 	t.Parallel()
-	gin.SetMode(gin.TestMode)
 
 	prev := models.AdminOrphanFileScan{
 		ID:     1,
@@ -160,7 +160,6 @@ func TestAdminStartOrphanFileScanRestoresPreviousStateOnQueueFailure(t *testing.
 
 func TestAdminLatestOrphanFileScanReturnsLatestSnapshot(t *testing.T) {
 	t.Parallel()
-	gin.SetMode(gin.TestMode)
 
 	repo := &orphanFileScanRepoStub{
 		latest: models.AdminOrphanFileScan{
@@ -195,9 +194,42 @@ func TestAdminLatestOrphanFileScanReturnsLatestSnapshot(t *testing.T) {
 	}
 }
 
+func orphanTestItem(t *testing.T, path string) models.AdminOrphanFileScanItem {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return models.AdminOrphanFileScanItem{FilePath: path, SizeBytes: info.Size(), ModTime: info.ModTime()}
+}
+
+func TestOrphanDeleteRejectsStalePreview(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "snapshot")
+	if err := os.WriteFile(path, []byte("a"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	item := orphanTestItem(t, path)
+	repo := &orphanFileScanRepoStub{latest: models.AdminOrphanFileScan{ID: 1, UpdatedAt: time.Now(), Status: "completed", OrphanFiles: 1, Items: []models.AdminOrphanFileScanItem{item}}}
+	api := &API{orphanFileScanRepo: repo}
+	for _, pathQuery := range []string{"/", "/?revision=2020-01-01T00:00:00Z"} {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodDelete, pathQuery, nil)
+		api.AdminDeleteLatestOrphanFileScan(c)
+		if _, err := os.Stat(path); err != nil || repo.deleteCalls != 0 {
+			t.Fatal("旧预览不得删除新结果")
+		}
+	}
+	if err := os.WriteFile(path, []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if count, err := deleteOrphanFileScanItems([]models.AdminOrphanFileScanItem{item}); err != nil || count != 0 {
+		t.Fatal("文件已被替换")
+	}
+}
+
 func TestAdminDeleteLatestOrphanFileScanDeletesAllFiles(t *testing.T) {
 	t.Parallel()
-	gin.SetMode(gin.TestMode)
 
 	storageRoot := t.TempDir()
 	first := filepath.Join(storageRoot, "videos", "orphan-1.mp4")
@@ -220,9 +252,10 @@ func TestAdminDeleteLatestOrphanFileScanDeletesAllFiles(t *testing.T) {
 			ID:          1,
 			Status:      "completed",
 			OrphanFiles: 2,
+			UpdatedAt:   time.Unix(0, 0),
 			Items: []models.AdminOrphanFileScanItem{
-				{ID: 11, FilePath: first, RelativePath: "videos/orphan-1.mp4"},
-				{ID: 12, FilePath: second, RelativePath: "images/orphan-2.jpg"},
+				orphanTestItem(t, first),
+				orphanTestItem(t, second),
 			},
 		},
 	}
@@ -230,7 +263,7 @@ func TestAdminDeleteLatestOrphanFileScanDeletesAllFiles(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(rec)
-	ctx.Request = httptest.NewRequest(http.MethodDelete, "/api/v1/admin/system/orphan-files/latest", nil)
+	ctx.Request = httptest.NewRequest(http.MethodDelete, "/api/v1/admin/system/orphan-files/latest?revision=1970-01-01T00:00:00Z", nil)
 
 	api.AdminDeleteLatestOrphanFileScan(ctx)
 
@@ -257,7 +290,6 @@ func TestAdminDeleteLatestOrphanFileScanDeletesAllFiles(t *testing.T) {
 
 func TestAdminDeleteLatestOrphanFileScanRejectsIncompleteScan(t *testing.T) {
 	t.Parallel()
-	gin.SetMode(gin.TestMode)
 
 	repo := &orphanFileScanRepoStub{
 		latest: models.AdminOrphanFileScan{
@@ -294,7 +326,7 @@ func TestOrphanDeleteSkipsNewlyReferencedRotationOutput(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	snapshot := []models.AdminOrphanFileScanItem{{FilePath: active}, {FilePath: orphan}}
+	snapshot := []models.AdminOrphanFileScanItem{orphanTestItem(t, active), orphanTestItem(t, orphan)}
 	items := unreferencedOrphanItems(snapshot, map[string]struct{}{active: {}})
 	deleted, err := deleteOrphanFileScanItems(items)
 	if err != nil || deleted != 1 {
@@ -305,5 +337,28 @@ func TestOrphanDeleteSkipsNewlyReferencedRotationOutput(t *testing.T) {
 	}
 	if _, err = os.Stat(orphan); !os.IsNotExist(err) {
 		t.Fatal("orphan not removed")
+	}
+}
+
+func TestOrphanFileScanDeleteRevision(t *testing.T) {
+	repo := repository.NewVideoRepository(adminMediaTestDB(t))
+	ctx := context.Background()
+	if err := repo.CompleteOrphanFileScan(ctx, 0, 0, 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	scan, err := repo.GetOrphanFileScan(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	remove := func() (int64, error) { calls++; return 0, nil }
+	if _, err = repo.DeleteOrphanFileScanFiles(ctx, scan.UpdatedAt.Add(-time.Second), remove); err == nil || calls != 0 {
+		t.Fatal("过期确认不能进入文件处理")
+	}
+	if _, err = repo.DeleteOrphanFileScanFiles(ctx, scan.UpdatedAt, remove); err != nil || calls != 1 {
+		t.Fatal(err, calls)
+	}
+	if _, err = repo.DeleteOrphanFileScanFiles(ctx, scan.UpdatedAt, remove); err == nil || calls != 1 {
+		t.Fatal("同一版扫描最多处理一次")
 	}
 }

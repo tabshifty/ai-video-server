@@ -30,25 +30,28 @@ function validateMetricItems(items) {
 <script setup>
 defineProps({
   items: { type: Array, required: true, validator: validateMetricItems },
-  ariaLabel: { type: String, default: '指标摘要' }
+  ariaLabel: { type: String, default: '指标摘要' },
+  pending: { type: Boolean, default: false }
 })
 </script>
 
 <template>
   <section class="metric-strip" :class="{ 'metric-strip--five': items.length === 5 }" :aria-label="ariaLabel">
-    <div
+    <component
+      :is="item.to ? 'RouterLink' : 'div'"
       v-for="item in items"
+      :to="item.to"
       :key="item.key || item.label"
       class="metric-strip__item"
       :class="`metric-strip__item--${METRIC_TONES.has(item.tone) ? item.tone : 'neutral'}`"
     >
       <div class="metric-strip__label">
-        <span :title="item.label">{{ item.label }}</span>
+        <span :title="item.label">{{ item.label }}<span v-if="item.to" aria-hidden="true"> ↗</span></span>
         <slot name="icon" :item="item" />
-        <em v-if="item.scope">{{ item.scope }}</em>
+        <em v-if="item.scope" :title="item.scope">{{ item.scope }}</em>
       </div>
-      <strong class="metric-strip__value tabular-num" :title="String(item.value)">{{ item.value }}</strong>
-    </div>
+      <strong class="metric-strip__value tabular-num" :title="pending ? '暂无统计' : String(item.value)">{{ pending ? '—' : item.value }}</strong>
+    </component>
   </section>
 </template>
 
@@ -68,6 +71,10 @@ defineProps({
   border-right: 1px solid var(--line-soft);
 }
 
+a.metric-strip__item { text-decoration: none; }
+a.metric-strip__item:hover, a.metric-strip__item:focus-visible { background: var(--bg-surface-muted); }
+a.metric-strip__item:focus-visible { outline: 2px solid var(--line-focus); outline-offset: -2px; }
+
 .metric-strip__item:last-child {
   border-right: 0;
 }
@@ -82,8 +89,8 @@ defineProps({
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  color: var(--text-muted);
-  font-size: var(--text-caption);
+  color: var(--text-secondary);
+  font-size: var(--text-small);
   line-height: var(--leading-caption);
 }
 
@@ -97,7 +104,7 @@ defineProps({
 }
 
 .metric-strip__label em {
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-style: normal;
 }
 
@@ -162,6 +169,21 @@ defineProps({
 
   .metric-strip__item {
     border-right: 0;
+  }
+}
+@media (min-width: 22.5rem) and (max-width: 36rem) {
+  .metric-strip:not(.metric-strip--five) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .metric-strip:not(.metric-strip--five) .metric-strip__item {
+    padding: var(--space-3);
+  }
+  .metric-strip:not(.metric-strip--five) .metric-strip__item:nth-child(odd):not(:last-child) {
+    border-right: 1px solid var(--line-soft);
+  }
+  .metric-strip__label {
+    flex-wrap: wrap;
+    gap: var(--space-1);
   }
 }
 </style>

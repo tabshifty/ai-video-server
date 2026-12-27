@@ -1,4 +1,5 @@
 <script setup>
+import { actionOptions, selectionPreview } from '../utils/confirmAction'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -31,6 +32,7 @@ import {
   DEFAULT_IMAGE_ACTIVE,
   createImageBuiltInViews,
   hasImageActiveFilters,
+  imageTotalScope,
   normalizeImageViewSnapshot,
   resolveImagePreviewUrl,
   revokeImagePreviewUrls
@@ -48,6 +50,7 @@ const router = useRouter()
 const loading = ref(false)
 const list = ref([])
 const total = ref(0)
+const lastRefreshedAt = ref('')
 const listError = ref('')
 const listPreviewUrls = ref({})
 const listPreviewErrors = ref({})
@@ -149,7 +152,7 @@ const uploadDrawerDirty = computed(() => uploadDrawerSnapshot.value !== serializ
 const detailDrawerDirty = computed(() => detailDrawerSnapshot.value !== serializeDetailDrawerState())
 const hasActiveFilters = computed(() => hasImageActiveFilters(query))
 const summaryMetrics = computed(() => [
-  { key: 'total', label: '结果总数', value: total.value, scope: '当前条件·全部页' },
+  { key: 'total', label: '结果总数', value: total.value, scope: imageTotalScope(query) },
   { key: 'ready', label: '可用', value: readyCount.value, scope: '本页', tone: 'success' },
   { key: 'failed', label: '失败', value: failedCount.value, scope: '本页', tone: 'danger' },
   { key: 'inactive', label: '停用', value: inactiveCount.value, scope: '本页', tone: 'warning' }
@@ -359,6 +362,7 @@ function buildListParams() {
 }
 
 function resetQueryIdentity() {
+  lastRefreshedAt.value = ''
   clearListPreviews()
   list.value = []
   total.value = 0
@@ -427,6 +431,7 @@ async function load() {
     }
     list.value = data.items || []
     total.value = data.total_count || 0
+    lastRefreshedAt.value = new Date().toLocaleTimeString('zh-CN', { hour12: false })
     listError.value = ''
     clearImageSelection()
     void loadListPreviews(list.value, seq)
@@ -838,12 +843,12 @@ async function bulkToggleActive(active) {
   const targets = [...selectedImageRows.value]
   if (targets.length === 0 || bulkOperating.value) return
   try {
-    await ElMessageBox.confirm(`确认将已选 ${targets.length} 张图片批量${active ? '启用' : '停用'}？`, '批量改状态', {
-      type: 'warning'
-    })
+    await ElMessageBox.confirm(`将本页已选 ${targets.length} 张图片批量${active ? '启用' : '停用'}？包括${selectionPreview(targets)}。图片文件保留，状态可再次修改。`,
+      '批量修改图片状态', actionOptions(active ? '确认启用' : '确认停用', false))
   } catch (error) {
     if (error === 'cancel' || error === 'close') return
-    throw error
+    ElMessage.error('操作确认失败，请重试')
+    return
   }
   bulkOperating.value = true
   try {
@@ -866,14 +871,14 @@ async function doBulkDelete() {
   const targets = [...selectedImageRows.value]
   if (targets.length === 0 || bulkOperating.value) return
   try {
-    await ElMessageBox.confirm(`确认删除已选 ${targets.length} 张图片？`, '批量删除图片', {
-      type: 'warning',
-      confirmButtonText: '确认删除',
-      cancelButtonText: '取消'
-    })
+    await ElMessageBox.confirm(
+      `删除本页已选 ${targets.length} 张图片？包括${selectionPreview(targets)}。图片记录、本地原图、存储图和缩略图将一并删除，无法恢复。`,
+      '批量删除图片', actionOptions()
+    )
   } catch (error) {
     if (error === 'cancel' || error === 'close') return
-    throw error
+    ElMessage.error('操作确认失败，请重试')
+    return
   }
   bulkOperating.value = true
   try {
@@ -954,11 +959,7 @@ function setPageSize(size) {
 
 async function doDelete(row) {
   try {
-    await ElMessageBox.confirm(`确认删除图片「${row.title || row.id}」？`, '删除图片', {
-      type: 'warning',
-      confirmButtonText: '确认删除',
-      cancelButtonText: '取消'
-    })
+    await ElMessageBox.confirm(`删除图片「${row.title || row.id}」？图片记录、本地原图、存储图和缩略图将一并删除，无法恢复。`, '删除图片', actionOptions())
   } catch (error) {
     if (error === 'cancel' || error === 'close') {
       return
@@ -1077,7 +1078,7 @@ onBeforeUnmount(() => {
         @remove="removeImageView"
       />
 
-      <MetricStrip :items="summaryMetrics" aria-label="图片摘要" />
+      <MetricStrip :items="summaryMetrics" :pending="!lastRefreshedAt" aria-label="图片摘要" />
 
       <Toolbar dense>
         <template #filters>
@@ -1097,6 +1098,7 @@ onBeforeUnmount(() => {
           <el-button plain @click="openFilterDrawer">更多筛选</el-button>
         </template>
         <template #actions>
+          <span v-if="lastRefreshedAt" class="image-updated tabular-num">{{ loading ? '刷新中' : '上次更新' }} {{ lastRefreshedAt }}</span>
           <el-segmented
             class="image-view-switch"
             aria-label="图片视图模式"
@@ -1117,7 +1119,7 @@ onBeforeUnmount(() => {
         <EmptyState
           v-if="list.length === 0"
           :title="hasActiveFilters ? '当前筛选无结果' : '暂无图片'"
-          :description="hasActiveFilters ? '清除筛选后查看全部图片' : '上传图片后会显示在这里'"
+          :description="hasActiveFilters ? '重置筛选后查看启用的图片' : '上传图片后会显示在这里'"
         >
           <template #action>
             <el-button v-if="hasActiveFilters" @click="resetFilters">清除筛选</el-button>
@@ -1148,7 +1150,7 @@ onBeforeUnmount(() => {
               <span v-else>{{ item.title || '图片' }}</span>
             </div>
             <div class="image-grid-card__body">
-              <strong>{{ item.title || item.id }}</strong>
+              <strong :title="item.title || item.id">{{ item.title || item.id }}</strong>
               <span>{{ item.width || 0 }} × {{ item.height || 0 }} · {{ formatFileSize(item.file_size) }}</span>
             </div>
             <div class="image-grid-card__meta">
@@ -1166,7 +1168,7 @@ onBeforeUnmount(() => {
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item command="toggle">{{ item.active ? '停用' : '启用' }}</el-dropdown-item>
-                    <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
+                    <el-dropdown-item command="delete" class="danger-menu-item" :icon="Delete" divided>删除</el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
@@ -1193,6 +1195,12 @@ onBeforeUnmount(() => {
                   :model-value="isGridSelected(row)"
                   @update:model-value="(checked) => toggleGridSelection(row, checked)"
                 />
+              </template>
+            </el-table-column>
+            <el-table-column label="缩略图" width="84">
+              <template #default="{ row }">
+                <img v-if="imagePreviewUrl(row)" class="row-thumbnail" :src="imagePreviewUrl(row)" alt="" />
+                <span v-else>{{ listPreviewErrors[row.id] ? '无预览' : '—' }}</span>
               </template>
             </el-table-column>
             <el-table-column prop="title" label="标题" min-width="200" show-overflow-tooltip />
@@ -1227,7 +1235,7 @@ onBeforeUnmount(() => {
                     <template #dropdown>
                       <el-dropdown-menu>
                         <el-dropdown-item command="toggle">{{ row.active ? '停用' : '启用' }}</el-dropdown-item>
-                        <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
+                        <el-dropdown-item command="delete" class="danger-menu-item" :icon="Delete" divided>删除</el-dropdown-item>
                       </el-dropdown-menu>
                     </template>
                   </el-dropdown>
@@ -1563,6 +1571,8 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.row-thumbnail { display: block; width: 64px; height: 44px; object-fit: contain; border-radius: var(--radius-sm); background: var(--bg-surface-muted); }
+.image-updated { color: var(--text-secondary); font-size: var(--text-small); }
 .image-page {
   gap: var(--space-4);
   padding-bottom: var(--space-1);

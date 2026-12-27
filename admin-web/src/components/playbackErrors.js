@@ -66,3 +66,32 @@ export function playbackParams({ from, to, device, video, entry }) {
   if (entry) params.entry = entry
   return params
 }
+
+export function playbackGroupLabel(row) {
+  const source = row.entry === 'cloud' ? '115' : 'TV'
+  return [source, playbackReason(row.code), row.http_status && `HTTP ${row.http_status}`].filter(Boolean).join(' · ')
+}
+
+export function playbackGroups(rows) {
+  const counts = new Map()
+  for (const row of rows) {
+    const label = playbackGroupLabel(row)
+    counts.set(label, (counts.get(label) || 0) + 1)
+  }
+  return Array.from(counts, ([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count)
+}
+
+export function playbackAdvice({ entry, code, http_status: status }) {
+  if (entry === 'cloud') {
+    if (code === 'CLOUD_SOURCE') return '在视频管理核对 115 关联和原文件是否仍可访问。'
+    if (code === 'CLOUD_DISABLED') return '检查云盘服务是否启用及 115 浏览器登录状态。'
+    if (code === 'CLOUD_SEGMENT') return '核对同片同一时段的分片错误，切换画质复测，并检查 115 网络和登录状态。'
+    if (code === 'CLOUD_ORIGINAL' || code === 'CLOUD_TRANSFER') return '对比原画和分片播放，核对原文件及网络传输情况。'
+    return '检查 115 登录与上游网络，重新获取画质列表，对比原画播放。'
+  }
+  if (/DECOD|AUDIO|ROUTE_BLOCKED/.test(code)) return '核对失败轨道和设备支持情况，切换音轨或画质后复测。'
+  if (status === 502 || status >= 500) return '对照同片同一时段的服务器取流记录，检查上游响应后再试播。'
+  if (status === 401 || status === 403) return '核对播放权限和登录状态，重新打开影片获取播放地址。'
+  if (code === 'SOURCE_MISSING' || status === 404) return '核对视频状态、本地文件及云盘关联。'
+  return '核对同片记录、播放位置和设备网络，在另一设备上复测。'
+}

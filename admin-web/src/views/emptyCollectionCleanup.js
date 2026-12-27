@@ -1,3 +1,4 @@
+import { actionOptions } from '../utils/confirmAction'
 import { ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { cleanupAdminEmptyCollections, previewAdminEmptyCollections } from '../api/admin'
@@ -19,7 +20,7 @@ export function useEmptyCollectionCleanup(kind, onCompleted) {
       await ElMessageBox.confirm(
         `将永久删除 ${preview.candidate_count} 个空${label}合集，包含启用和停用合集，不受当前搜索、筛选和分页限制。有成员或业务引用的合集会保留，不会删除图片、视频或媒体文件。此操作不可恢复，是否继续？`,
         '清理空合集',
-        { type: 'warning', confirmButtonText: '永久删除', cancelButtonText: '取消', closeOnClickModal: false }
+        actionOptions('永久删除')
       )
       executing = true
       const result = await cleanupAdminEmptyCollections(kind, preview.preview_token)

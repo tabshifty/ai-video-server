@@ -401,6 +401,13 @@ select {
   font-variant-numeric: tabular-nums;
 }
 
+.page-context-note {
+  margin: 0;
+  font-size: var(--text-small);
+  line-height: 1.65;
+  color: var(--text-secondary);
+}
+
 #app :where(.page, .page-shell) {
   display: grid;
   width: 100%;

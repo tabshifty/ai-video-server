@@ -1,4 +1,5 @@
 <script setup>
+import { confirmAction } from '../utils/confirmAction'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Search } from '@element-plus/icons-vue'
@@ -283,15 +284,7 @@ async function save() {
 async function doDelete(row) {
   const title = row?.name || '该图片合集'
   try {
-    await ElMessageBox.confirm(
-      `确认删除「${title}」？删除后仅解除关联，不会删除图片。`,
-      '删除图片合集',
-      {
-        type: 'warning',
-        confirmButtonText: '确认删除',
-        cancelButtonText: '取消'
-      }
-    )
+    await confirmAction(`删除图片合集「${title}」将解除全部关联。原图保留，合集和关联无法自动恢复。`, '删除图片合集')
   } catch (error) {
     if (error === 'cancel' || error === 'close') {
       return
@@ -498,6 +491,7 @@ onBeforeUnmount(() => {
     </template>
 
     <div class="page-shell image-collection-page" data-density="compact">
+      <p class="page-context-note">图片合集用于归档图片，可在图片管理中关联。删除合集会保留原图。</p>
       <Toolbar dense>
         <template #filters>
           <el-input v-model="query.q" class="collection-search" aria-label="图片合集名称筛选" placeholder="按图片合集名称搜索" clearable @clear="applyFilters" @keyup.enter="applyFilters" />

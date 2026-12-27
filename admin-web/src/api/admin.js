@@ -1,5 +1,6 @@
 import request from './request'
 
+export const getUploadLimits = () => request.get('/admin/upload/limits')
 export const getAdminStats = () => request.get('/admin/stats')
 export const getAdminVideos = (params, signal) => request.get('/admin/videos', { params, signal })
 export const getAdminPendingDeleteShorts = (params) => request.get('/admin/short-videos/pending-delete', { params })
@@ -187,6 +188,8 @@ export const generateAdminImage = (payload) =>
     timeout: 0
   })
 
+export const retryAdminTask = (id, videoID) =>
+  request.post(`/admin/tasks/${id}/retry`, { video_id: videoID })
 export const getAdminTasks = (params) => request.get('/admin/tasks', { params })
 export const getAdminForumPosts = (params) => request.get('/admin/forum-posts', { params })
 
@@ -212,8 +215,9 @@ export const getAdminTelegramAudits = (params) => request.get('/admin/telegram/a
 
 export const startOrphanFileScan = () => request.post('/admin/system/orphan-files/scan')
 export const getLatestOrphanFileScan = () => request.get('/admin/system/orphan-files/latest')
-export const deleteLatestOrphanFileScan = () =>
+export const deleteLatestOrphanFileScan = (revision) =>
   request.delete('/admin/system/orphan-files/latest', {
+    params: { revision },
     timeout: 0
   })
 
@@ -226,6 +230,7 @@ export const deleteAdminPasswordVaultEntry = (id) =>
   })
 export const getAdminPasswordVaultPassword = (id) => request.get(`/admin/password-vault/${id}/password`)
 
+export const previewSystemCleanup = () => request.get('/admin/system/cleanup/preview')
 export const systemCleanup = (payload) => request.post('/admin/system/cleanup', payload)
 export const getSystemLogs = (params) => request.get('/admin/system/logs', { params })
 

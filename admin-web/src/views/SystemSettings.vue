@@ -1,12 +1,14 @@
 <script setup>
+import { confirmAction } from '../utils/confirmAction'
 import { computed, ref } from 'vue'
 import { CopyDocument, RefreshRight } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import PlaybackErrors from '../components/PlaybackErrors.vue'
 import Layout from '../components/Layout.vue'
 import SectionCard from '../components/base/SectionCard.vue'
 import EmptyState from '../components/base/EmptyState.vue'
-import { getSystemLogs, systemCleanup } from '../api/admin'
+import { formatOrphanScanBytes } from './toolboxOrphanFiles.helpers'
+import { getSystemLogs, previewSystemCleanup, systemCleanup } from '../api/admin'
 import { copyTextToClipboard } from '../utils/clipboard'
 
 const logs = ref([])
@@ -52,29 +54,30 @@ async function copyLogs() {
   ElMessage.error('复制日志失败，请手动选择日志文本')
 }
 
-async function confirmCleanup() {
-  try {
-    await ElMessageBox.confirm(
-      '将清理超过 24 小时的上传暂存文件，释放磁盘占用。该操作不可撤销，是否继续？',
-      '执行临时文件清理',
-      { type: 'warning', confirmButtonText: '确认清理', cancelButtonText: '取消' }
-    )
-    return true
-  } catch (_) {
-    return false
-  }
-}
-
 async function runCleanup() {
-  if (!(await confirmCleanup())) return
+  if (cleanupLoading.value) return
   cleanupLoading.value = true
   cleanupError.value = ''
   try {
-    await systemCleanup({ older_than_hours: 24 })
-    ElMessage.success('清理任务已执行')
+    const preview = await previewSystemCleanup()
+    if (preview.candidate_count === 0) {
+      ElMessage.info('上传暂存目录中没有超过 24 小时的文件')
+      return
+    }
+    if (!preview.revision || preview.older_than_hours !== 24 || !(preview.candidate_count > 0)) {
+      throw new Error('清理预览不完整，请刷新后再试')
+    }
+    await confirmAction(
+      `上传暂存目录及子目录中有 ${preview.candidate_count} 个超过 24 小时的文件，共 ${formatOrphanScanBytes(preview.total_bytes)}。清理可能影响未完成的上传，文件无法恢复。请先核对上传进度。`,
+      '清理上传暂存文件', '确认清理'
+    )
+    const result = await systemCleanup({ older_than_hours: 24, revision: preview.revision })
+    if (!Number.isInteger(result?.deleted)) throw new Error('清理结果未确认，请重新预览')
+    if (result.skipped) ElMessage.warning(`已清理 ${result.deleted} 个文件，跳过 ${result.skipped} 个，请重新预览核对`)
+    else ElMessage.success(`已清理 ${result.deleted} 个暂存文件`)
   } catch (error) {
-    cleanupError.value = extractErrorMessage(error, '执行清理任务失败')
-    ElMessage.error(cleanupError.value)
+    if (error === 'cancel' || error === 'close') return
+    cleanupError.value = extractErrorMessage(error, '暂存文件清理失败，请重新预览')
   } finally {
     cleanupLoading.value = false
   }
@@ -90,9 +93,9 @@ async function runCleanup() {
 
       <SectionCard>
         <template #title>临时文件清理</template>
-        <template #description>清理超过 24 小时的上传暂存文件，释放磁盘占用；不影响业务库中的媒体资源。</template>
+        <template #description>按最后修改时间筛选超过 24 小时的上传暂存文件，确认后才会清理。</template>
         <template #actions>
-          <el-button type="warning" :loading="cleanupLoading" @click="runCleanup">执行清理</el-button>
+          <el-button type="danger" plain :loading="cleanupLoading" @click="runCleanup">预览清理范围</el-button>
         </template>
         <el-alert
           v-if="cleanupError"
@@ -103,7 +106,7 @@ async function runCleanup() {
           closable
           @close="cleanupError = ''"
         />
-        <p class="section-note">清理仅作用于上传暂存目录，不会删除业务库中的媒体资源。</p>
+        <p class="section-note">范围包括上传暂存目录的子目录。清理前请检查是否有未完成的上传。</p>
       </SectionCard>
 
       <SectionCard>

@@ -800,7 +800,13 @@ func (r *VideoRepository) AdminUpdateUserRole(ctx context.Context, userID uuid.U
 	return nil
 }
 
-func buildAdminListTranscodingTasksSQL(status string, page, pageSize int) (string, []any, string, []any) {
+// 重试只适用于仍然失败、有本地来源的最新作业。读取列表不触发外盘文件探测。
+const retryableTranscodeSQL = `t.status = 'failed' AND v.status = 'failed' AND v.type <> 'episode'
+  AND (COALESCE(v.original_path, '') <> '' OR COALESCE(v.transcoded_path, '') <> '')
+  AND COALESCE(v.metadata#>>'{playback_compat,source_playback_path}', '') = ''
+  AND NOT EXISTS (SELECT 1 FROM transcoding_jobs newer WHERE newer.video_id = t.video_id AND newer.id > t.id)`
+
+func buildAdminListTranscodingTasksSQL(status, videoID string, page, pageSize int) (string, []any, string, []any) {
 	where := []string{"1=1"}
 	args := make([]any, 0, 3)
 	next := func(v any) string {
@@ -812,6 +818,9 @@ func buildAdminListTranscodingTasksSQL(status string, page, pageSize int) (strin
 		where = append(where, "t.status = "+next(s))
 	}
 
+	if videoID != "" {
+		where = append(where, "t.video_id = "+next(videoID))
+	}
 	baseWhere := strings.Join(where, " AND ")
 	countSQL := "SELECT COUNT(*) FROM transcoding_jobs t WHERE " + baseWhere
 	listSQL := fmt.Sprintf(`
@@ -819,6 +828,8 @@ SELECT
   t.id,
   t.video_id,
   COALESCE(v.title, '') AS video_title,
+  COALESCE(v.status, ''),
+  COALESCE(`+retryableTranscodeSQL+`, false),
   t.user_id,
   t.status,
   t.retry_count,
@@ -842,8 +853,8 @@ LIMIT $%d OFFSET $%d
 	return countSQL, args, listSQL, listArgs
 }
 
-func (r *VideoRepository) AdminListTranscodingTasks(ctx context.Context, status string, page, pageSize int) ([]models.AdminTaskListItem, int, error) {
-	countSQL, countArgs, listSQL, listArgs := buildAdminListTranscodingTasksSQL(status, page, pageSize)
+func (r *VideoRepository) AdminListTranscodingTasks(ctx context.Context, status, videoID string, page, pageSize int) ([]models.AdminTaskListItem, int, error) {
+	countSQL, countArgs, listSQL, listArgs := buildAdminListTranscodingTasksSQL(status, videoID, page, pageSize)
 	var total int
 	if err := r.pool.QueryRow(ctx, countSQL, countArgs...).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("count tasks: %w", err)
@@ -866,6 +877,8 @@ func (r *VideoRepository) AdminListTranscodingTasks(ctx context.Context, status 
 			&item.ID,
 			&item.VideoID,
 			&item.VideoTitle,
+			&item.VideoStatus,
+			&item.CanRetry,
 			&item.UserID,
 			&item.Status,
 			&item.RetryCount,
@@ -941,27 +954,16 @@ SELECT COUNT(*) FROM updated_jobs
 	return healed, nil
 }
 
-func (r *VideoRepository) AdminRetryFailedTask(ctx context.Context, jobID int64) (*uuid.UUID, error) {
-	var videoID *uuid.UUID
-	err := r.pool.QueryRow(ctx, `
-UPDATE transcoding_jobs
-SET status='queued',
-    retry_count=retry_count+1,
-    error_message='',
-    started_at=NOW(),
-    finished_at=NULL,
-    source_duration_seconds=NULL,
-    processed_seconds=NULL,
-    remaining_seconds=NULL,
-    progress_percent=NULL,
-    progress_updated_at=NULL
-WHERE id=$1 AND status='failed'
-RETURNING video_id
-`, jobID).Scan(&videoID)
+// ClaimFailedTranscode 在视频文件锁内再次检查作业、视频状态和归属。保留原失败记录供排障。
+func (r *VideoRepository) ClaimFailedTranscode(ctx context.Context, videoID uuid.UUID, jobID int64) (bool, error) {
+	tag, err := r.pool.Exec(ctx, `
+UPDATE videos v SET status='uploaded', updated_at=NOW()
+FROM transcoding_jobs t
+WHERE v.id=$1 AND t.video_id=v.id AND t.id=$2 AND `+retryableTranscodeSQL, videoID, jobID)
 	if err != nil {
-		return nil, fmt.Errorf("retry failed task: %w", err)
+		return false, fmt.Errorf("claim failed transcode: %w", err)
 	}
-	return videoID, nil
+	return tag.RowsAffected() == 1, nil
 }
 
 func nullInt32Ptr(v sql.NullInt32) *int {

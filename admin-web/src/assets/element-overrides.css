@@ -70,15 +70,38 @@
 
 /* 内联链接按钮使用文本红（白底 3.52:1 → 5.2:1）；
    但 success/warning/danger/info 的 link 按钮保留自己的语义色。 */
-.el-button.is-link:not(.is-disabled):not(.el-button--success):not(.el-button--warning):not(.el-button--danger):not(.el-button--info) {
+.el-button.is-link:not(.is-disabled):not(:where(.el-table *)):not(.el-button--success):not(.el-button--warning):not(.el-button--danger):not(.el-button--info) {
   color: var(--primary-text);
 }
 
-.el-button.is-link:not(.is-disabled):not(.el-button--success):not(.el-button--warning):not(.el-button--danger):not(.el-button--info):hover {
+.el-button.is-link:not(.is-disabled):not(:where(.el-table *)):not(.el-button--success):not(.el-button--warning):not(.el-button--danger):not(.el-button--info):hover {
   color: var(--error-text-hover);
 }
 
 /* 键盘焦点用墨色描边，不额外加发光环 */
+/* 表内普通操作使用正文色，危险操作与紧邻的编辑动作分开。 */
+.el-table .el-button.is-link:not(.is-disabled):is(.el-button--primary, :not([class*='el-button--'])) {
+  color: var(--text-primary);
+}
+.el-table .el-button.is-link:not(.is-disabled):is(.el-button--primary, :not([class*='el-button--'])):hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.el-table .el-button.is-link + .el-button--danger.is-link {
+  padding-inline-start: var(--space-2);
+  border-inline-start: 1px solid var(--line-strong);
+  border-radius: 0;
+}
+.el-dropdown-menu__item.danger-menu-item,
+.el-dropdown-menu__item.danger-menu-item:not(.is-disabled):focus {
+  color: var(--danger-600);
+}
+.el-dropdown-menu__item.danger-menu-item:not(.is-disabled):focus {
+  background: var(--danger-surface);
+}
+.el-message-box__message { overflow-wrap: anywhere; max-height: min(50vh, 24rem); overflow: auto; }
+.el-message-box__btns .el-button:focus-visible { outline-offset: 2px; }
+
 .el-button:focus-visible {
   outline: 2px solid var(--line-focus);
   outline-offset: 2px;
@@ -214,7 +237,7 @@
 }
 
 .el-table th.el-table__cell {
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-weight: 600;
 }
 

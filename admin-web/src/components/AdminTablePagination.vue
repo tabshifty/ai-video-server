@@ -148,6 +148,7 @@ onUpdated(syncPaginationNavigationHints)
 .admin-table-pagination {
   display: flex;
   justify-content: safe flex-end;
+  flex-wrap: wrap;
   align-items: center;
   container-type: inline-size;
   min-width: 0;

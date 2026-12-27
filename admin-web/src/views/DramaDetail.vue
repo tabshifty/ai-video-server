@@ -1,7 +1,9 @@
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { actionOptions, confirmAction } from '../utils/confirmAction'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Back } from '@element-plus/icons-vue'
 import Layout from '../components/Layout.vue'
 import SectionCard from '../components/base/SectionCard.vue'
 import EmptyState from '../components/base/EmptyState.vue'
@@ -87,6 +89,31 @@ const operationBusy = computed(() => uploading.value || starting.value || Boolea
 const replaceCount = computed(() => countReplaceRows(uploadRows.value))
 const uploadBlocked = computed(() => uploading.value || hasBlockingDramaRows(uploadRows.value))
 
+const savedForm = ref('')
+const dirty = computed(() => !!savedForm.value && savedForm.value !== JSON.stringify(form))
+
+async function confirmLeave() {
+  if (!dirty.value) return true
+  try {
+    await confirmAction('短剧信息有未保存的修改，离开后将丢失。', '离开短剧详情', '放弃修改')
+    return true
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') ElMessage.error('无法确认离开，请重试')
+    return false
+  }
+}
+
+function warnBeforeUnload(event) {
+  if (!dirty.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+onBeforeRouteLeave(confirmLeave)
+onBeforeRouteUpdate(confirmLeave)
+onMounted(() => window.addEventListener('beforeunload', warnBeforeUnload))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', warnBeforeUnload))
+
 function syncForm(next) {
   form.title = next?.title || ''
   form.description = next?.description || ''
@@ -94,6 +121,7 @@ function syncForm(next) {
   form.region = next?.region || ''
   form.tags = Array.isArray(next?.tags) ? [...next.tags] : []
   form.status = next?.status || 'ongoing'
+  savedForm.value = JSON.stringify(form)
 }
 
 async function load() {
@@ -104,7 +132,8 @@ async function load() {
     const data = await getAdminDrama(dramaId.value)
     drama.value = data
     episodes.value = data.episodes || []
-    syncForm(data)
+    // 分集操作或手动刷新时保留正在编辑的基本资料。
+    if (!dirty.value) syncForm(data)
     loaded.value = true
   } catch (err) {
     loadError.value = err?.message || '加载短剧详情失败'
@@ -114,6 +143,7 @@ async function load() {
 }
 
 async function saveMeta() {
+  if (saving.value) return
   if (!form.title.trim()) {
     ElMessage.warning('标题不能为空')
     return
@@ -222,9 +252,9 @@ async function startUpload() {
     if (replace > 0) {
       try {
         await ElMessageBox.confirm(
-          `将替换 ${replace} 集已有内容，旧视频和文件会被删除，是否继续？`,
+          `将替换 ${replace} 集已有内容，旧视频和文件会被删除且无法恢复，是否继续？`,
           '确认替换',
-          { type: 'warning', confirmButtonText: '继续上传', cancelButtonText: '取消' }
+          actionOptions('继续上传')
         )
       } catch {
         return
@@ -368,11 +398,7 @@ async function retranscodeEpisode(row) {
 
 async function removeEpisode(row) {
   try {
-    await ElMessageBox.confirm(`确定删除第${row.episode_no}集？视频与文件会一并删除，不可恢复。`, '删除单集', {
-      type: 'warning',
-      confirmButtonText: '删除',
-      cancelButtonText: '取消'
-    })
+    await ElMessageBox.confirm(`确定删除第${row.episode_no}集？视频与文件会一并删除，不可恢复。`, '删除单集', actionOptions())
   } catch {
     return
   }
@@ -407,9 +433,9 @@ async function onReplaceChange(event) {
   }
   try {
     await ElMessageBox.confirm(
-      `用「${file.name}」替换第${row.episode_no}集？旧视频和文件会被删除。`,
+      `用「${file.name}」替换第${row.episode_no}集？旧视频和文件会被删除，无法恢复。`,
       '替换单集',
-      { type: 'warning', confirmButtonText: '替换', cancelButtonText: '取消' }
+      actionOptions('确认替换')
     )
   } catch {
     return
@@ -468,12 +494,10 @@ async function removeDrama() {
   if (!drama.value) return
   try {
     const { value } = await ElMessageBox.prompt(
-      `删除后短剧、全部短剧集和文件都会消失，不可恢复。请输入短剧标题「${drama.value?.title}」确认。`,
+      `删除后短剧、全部 ${episodes.value.length} 集和文件都会消失，不可恢复。请输入短剧标题「${drama.value?.title}」确认。`,
       '删除短剧',
       {
-        type: 'error',
-        confirmButtonText: '删除',
-        cancelButtonText: '取消',
+        ...actionOptions(),
         inputValidator: (text) => (String(text || '').trim() === drama.value?.title ? true : '标题不匹配')
       }
     )
@@ -484,6 +508,7 @@ async function removeDrama() {
   deleting.value = true
   try {
     await deleteAdminDrama(dramaId.value)
+    savedForm.value = ''
     ElMessage.success('短剧已删除')
     router.push('/dramas')
   } catch (err) {
@@ -516,7 +541,7 @@ onMounted(load)
 <template>
   <Layout>
     <template #header-actions>
-      <el-button @click="router.push('/dramas')">返回列表</el-button>
+      <el-button :icon="Back" @click="router.push('/dramas')">返回短剧列表</el-button>
       <el-button :loading="loading" @click="load">刷新</el-button>
       <el-button type="danger" plain :loading="deleting" :disabled="!drama || loading || operationBusy" @click="removeDrama">删除短剧</el-button>
     </template>
@@ -530,7 +555,7 @@ onMounted(load)
 
       <template v-if="drama">
         <SectionCard>
-          <template #title>短剧信息</template>
+          <template #title>短剧信息 <el-tag v-if="dirty" type="warning" role="status">未保存</el-tag></template>
           <div class="drama-info">
             <div class="drama-cover-panel">
               <div class="drama-cover-box">
@@ -541,7 +566,7 @@ onMounted(load)
               <p class="drama-hint">建议竖版 3:4，支持 jpg/png/webp，最大 15 MB</p>
             </div>
 
-            <el-form class="drama-form" label-width="64px">
+            <el-form class="drama-form" :disabled="saving" label-width="64px">
               <el-form-item label="标题" required>
                 <el-input v-model="form.title" maxlength="200" show-word-limit />
               </el-form-item>

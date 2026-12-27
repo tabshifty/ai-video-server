@@ -63,6 +63,7 @@ function ownsQueryIdentityReset(sourceText) {
   const setPageStatements = extractFunctionStatements(sourceText, /function setPage\(page\)\s*\{/)
 
   return JSON.stringify(resetStatements) === JSON.stringify([
+    "lastRefreshedAt.value = ''",
     'list.value = []',
     'total.value = 0',
     'loaded.value = false',
@@ -107,7 +108,7 @@ describe('任务监控页', () => {
     expect(script).not.toContain('PageHeader')
     expect(script).not.toContain('StatCard')
     expect(template).toContain('<template #header-actions>')
-    expect(template).toContain('<MetricStrip :items="summaryMetrics" aria-label="任务摘要" />')
+    expect(template).toContain('<MetricStrip :items="summaryMetrics" :pending="!lastRefreshedAt" aria-label="任务摘要" />')
     expect(template).not.toContain('<PageHeader')
     expect(template).not.toContain('<StatCard')
   })
@@ -121,7 +122,7 @@ describe('任务监控页', () => {
       '处理中',
       '失败'
     ])
-    expect(summaryMetricsBlock).toContain("scope: query.status ? '当前筛选·全部页' : '全局'")
+    expect(summaryMetricsBlock).toContain("scope: hasStatusFilter.value ? '当前筛选·全部页' : '全库'")
     expect(summaryMetricsBlock).toContain("{ key: 'queued', label: '排队', value: queuedCount.value, scope: '本页', tone: 'info' }")
     expect(summaryMetricsBlock).toContain("{ key: 'running', label: '处理中', value: runningCount.value, scope: '本页', tone: 'warning' }")
     expect(summaryMetricsBlock).toContain("{ key: 'failed', label: '失败', value: failedCount.value, scope: '本页', tone: 'danger' }")
@@ -209,7 +210,7 @@ describe('任务监控页', () => {
     expect(template).toContain('<el-alert v-if="loadError"')
     expect(template).toContain('<el-skeleton v-if="initialLoading"')
     expect(template).toContain('<SectionCard v-else-if="!loadError || list.length > 0" dense>')
-    expect(template).toContain('@click="load">重试</el-button>')
+    expect(template).toContain('@click="load">重新加载</el-button>')
   })
 
   it('提供全部五项状态筛选和诚实的空状态', () => {
@@ -220,11 +221,11 @@ describe('任务监控页', () => {
       ['已完成', 'success'],
       ['失败', 'failed']
     ])
-    expect(script).toContain("const hasStatusFilter = computed(() => query.status !== '')")
+    expect(script).toContain("const hasStatusFilter = computed(() => query.status !== '' || !!videoFilter)")
     expect(template).toContain('<el-segmented')
     expect(template).toContain(':options="statusOptions"')
     expect(template).toContain("hasStatusFilter ? '当前筛选无结果' : '暂无任务'")
-    expect(template).toContain("hasStatusFilter ? '清除状态筛选后查看全部任务' : '任务创建后会显示在这里'")
+    expect(template).toContain("hasStatusFilter ? '清除筛选后查看全部任务' : '任务创建后会显示在这里'")
     expect(template).toContain("@click=\"setStatus('')\"")
   })
 
@@ -239,6 +240,7 @@ describe('任务监控页', () => {
 
   it('分页查询身份门禁能拒绝直接加载与错误重置顺序', () => {
     const validFixture = `function resetQueryIdentity() {
+  lastRefreshedAt.value = ''
   list.value = []
   total.value = 0
   loaded.value = false
@@ -272,7 +274,7 @@ function setPage(page) {
   })
 
   it('保留完整任务列并用文字和语义色共同表达状态', () => {
-    for (const label of ['任务', '状态', '进度', '剩余时间', '已耗时', '重试', '错误', '开始时间', '进度更新时间']) {
+    for (const label of ['任务', '状态', '进度', '剩余时间', '已耗时', '重试次数', '错误', '开始时间', '进度更新时间']) {
       expect(template).toContain(`label="${label}"`)
     }
     expect(template).toContain('label="任务" min-width="160"')
@@ -280,11 +282,11 @@ function setPage(page) {
     expect(template).toContain('label="进度" min-width="110"')
     expect(template).toContain('label="剩余时间" width="92"')
     expect(template).toContain('label="已耗时" width="96"')
-    expect(template).toContain('prop="retry_count" label="重试" width="56"')
+    expect(template).toContain('prop="retry_count" label="重试次数" width="84"')
     expect(template).toContain('label="错误" min-width="170"')
     expect(template).toContain('label="开始时间" width="160"')
     expect(template).toContain('label="进度更新时间" width="160"')
-    expect(template).toMatch(/<div class="task-cell">\s*<strong>\{\{ taskTitle\(row\) \}\}<\/strong>\s*<span>任务 ID：\{\{ row\.id \}\} · 视频 ID：\{\{ row\.video_id \|\| '--' \}\}<\/span>\s*<\/div>/)
+    expect(template).toMatch(/<div class="task-cell">\s*<strong :title="taskTitle\(row\)">\{\{ taskTitle\(row\) \}\}<\/strong>\s*<span :title="row.video_id">任务 ID：\{\{ row\.id \}\} · 视频 ID：\{\{ row\.video_id \|\| '--' \}\}<\/span>\s*<\/div>/)
     expect(template).toContain('<StatusIndicator :label="statusLabel(row.status)" :tone="taskStatusTone(row.status)" />')
     expect(script).toContain("if (status === 'success') return 'success'")
     expect(script).toContain("if (status === 'failed') return 'danger'")

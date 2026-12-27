@@ -16,7 +16,7 @@ function createPage(overrides = {}) {
   const getRotationSelection = vi.fn()
   const bindings = {
     ...helpers, ...remoteHelpers, formatAdminDateTime, computed, nextTick, reactive, ref, useSavedViews,
-    onMounted: () => {}, onBeforeUnmount: () => {}, useRouter: () => ({}),
+    onMounted: () => {}, onBeforeUnmount: () => {}, useRouter: () => ({}), useRoute: () => ({ query: {} }),
     getAdminVideos, getAdminCollections, getRotationSelection,
     EditPen: {}, Delete: {}, MoreFilled: {},
     ElMessage: { error: vi.fn(), warning: vi.fn(), success: vi.fn() }, ...overrides
@@ -70,6 +70,17 @@ describe('快速预览与网格选择', () => {
 })
 
 describe('视频列表合集筛选行为', () => {
+  it('仪表盘链接只预填支持的视频类型，重置后回到全部视频', () => {
+    const replace = vi.fn()
+    const from = type => createPage({ useRoute: () => ({ query: { type } }), useRouter: () => ({ replace }) }).page
+    const page = from('movie')
+    expect(page.query.type).toBe('movie')
+    expect(page.filterDraft.type).toBe('movie')
+    page.resetFilters()
+    expect(page.query.type).toBe('')
+    expect(replace).toHaveBeenCalledWith('/videos')
+    expect(from('episode').query.type).toBe('')
+  })
   it('抽屉取消不改变查询，应用合集后组合查询并回到第一页', async () => {
     const { page, getAdminVideos } = createPage()
     page.query.page = 3

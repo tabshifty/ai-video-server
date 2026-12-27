@@ -67,7 +67,6 @@ export const adminShellNavGroups = [
     label: '服务与工具',
     items: [
       { path: '/iptv', label: 'IPTV 管理', title: 'IPTV 管理', icon: 'Monitor', alias: 'iptv live' },
-      { path: '/telegram', label: 'Telegram 管理', title: 'Telegram 管理', icon: 'Connection', alias: 'telegram tg 电报 telegram管理' },
       {
         path: '/toolbox',
         label: '工具箱',

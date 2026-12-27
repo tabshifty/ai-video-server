@@ -12,9 +12,10 @@ describe('视频管理删除确认', () => {
   it('纯本地或待关联视频只确认删除，不显示回收选项', async () => {
     const confirm = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm')
     expect(await confirmVideoDelete([local])).toEqual([])
-    expect(confirm).toHaveBeenCalledWith('确认删除视频「本地视频」？', '删除视频', {
-      type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消'
-    })
+    expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/本地视频.*本地原片.*无法.*恢复/), '删除视频', expect.objectContaining({
+      type: 'warning', confirmButtonType: 'danger', confirmButtonText: '确认删除', cancelButtonText: '取消',
+      autofocus: false, closeOnClickModal: false
+    }))
     expect(await confirmVideoDelete([{ ...local, status: 'cloud_pending' }])).toEqual([])
     expect(typeof confirm.mock.calls[1][0]).toBe('string')
   })

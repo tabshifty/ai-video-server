@@ -58,3 +58,16 @@ export function buildScrapeConfirmPayload(form, edit, selected) {
 function normalizeText(value) {
   return typeof value === 'string' ? value.trim() : ''
 }
+
+export function scrapeBlocker(form, edit, candidate) {
+  const videoID = normalizeText(form.video_id)
+  if (videoID && !/^(?:[a-f0-9]{32}|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/i.test(videoID)) {
+    return '视频 ID 格式有误，请从视频管理复制完整 ID。'
+  }
+  if (!edit) return videoID || normalizeText(form.title) ? '' : '请输入标题或视频 ID 后查询。'
+  if (!candidate) return '请先查询并选择一个候选。'
+  if (!videoID) return '仅标题查询可预览。填写视频 ID 并重新查询后才能写入。'
+  if (normalizeText(edit.video_id).toLowerCase().replaceAll('-', '') !== videoID.toLowerCase().replaceAll('-', '')) return '视频已切换，请重新查询候选。'
+  if (form.type === 'av') return normalizeText(edit.external_id) ? '' : '请核对候选的 AVID。'
+  return toPositiveInt(edit.tmdb_id) ? '' : '请填写有效的 TMDB ID。'
+}

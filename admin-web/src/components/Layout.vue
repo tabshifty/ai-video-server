@@ -96,7 +96,7 @@ const pageGroupLabel = computed(() => matchedNavItem.value?.groupLabel || '管�
 const recentNavItems = computed(() => recentRoutePaths.value
   .filter((path) => path !== route.path)
   .map((path) => findAdminNavItemByPath(path))
-  .filter(Boolean))
+  .filter((item) => item && !isSidebarCollapsed.value && !isGroupExpanded(item.groupKey)))
 const showShellPageHeader = computed(() => !route.meta?.hideShellPageHeader)
 const isDrawerMode = computed(() => viewportWidth.value < DRAWER_BREAKPOINT)
 const isCompactDesktop = computed(() => viewportWidth.value < COLLAPSE_BREAKPOINT)
@@ -414,11 +414,11 @@ onUnmounted(() => {
           class="command-trigger"
           type="button"
           aria-label="打开快速跳转"
-          title="打开快速跳转"
+          title="搜索页面名称、拼音首字母或路径"
           @click="openCommandPalette"
         >
           <el-icon><Search /></el-icon>
-          <span>快速跳转</span>
+          <span>搜索页面</span>
           <kbd>{{ shortcut }}</kbd>
         </button>
         <div v-if="$slots['header-actions']" class="shell-header__actions">

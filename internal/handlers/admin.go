@@ -57,8 +57,10 @@ func (a *API) AdminStats(c *gin.Context) {
 	}
 
 	var queueLength int64
+	var queueAvailable bool
 	inspector := asynq.NewInspector(asynq.RedisClientOpt{Addr: a.redisAddr, Password: a.redisPassword})
 	if qi, err := inspector.GetQueueInfo(a.asynqQueue); err == nil {
+		queueAvailable = true
 		queueLength = int64(qi.Pending + qi.Active + qi.Retry + qi.Scheduled)
 	}
 	_ = inspector.Close()
@@ -81,6 +83,7 @@ func (a *API) AdminStats(c *gin.Context) {
 		TotalUsers:        totalUsers,
 		TodayUploads:      todayUploads,
 		QueueLength:       queueLength,
+		QueueAvailable:    queueAvailable,
 		DiskTotalBytes:    diskTotal,
 		DiskFreeBytes:     diskFree,
 		WeeklyUploadTrend: trend,
@@ -734,6 +737,27 @@ func (a *API) AdminRetranscodeVideo(c *gin.Context) {
 		bad(c, "invalid video id")
 		return
 	}
+	a.enqueueAdminTranscode(c, videoID, 0)
+}
+
+// AdminRetryTranscode 仅重试指定视频当前仍失败的作业，旧任务保持只读。
+func (a *API) AdminRetryTranscode(c *gin.Context) {
+	jobID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	var req struct {
+		VideoID uuid.UUID `json:"video_id"`
+	}
+	if err != nil || jobID <= 0 || c.ShouldBindJSON(&req) != nil || req.VideoID == uuid.Nil {
+		bad(c, "请指定失败任务和对应的视频")
+		return
+	}
+	a.enqueueAdminTranscode(c, req.VideoID, jobID)
+}
+
+func (a *API) enqueueAdminTranscode(c *gin.Context, videoID uuid.UUID, retryID int64) {
+	if a.enqueuer == nil {
+		response.Error(c, 1014, "队列未配置")
+		return
+	}
 	unlock, lockErr := a.repo.LockVideoFiles(c.Request.Context(), videoID)
 	if lockErr != nil {
 		response.Error(c, 1093, lockErr.Error())
@@ -762,7 +786,17 @@ func (a *API) AdminRetranscodeVideo(c *gin.Context) {
 		response.Error(c, 1071, "未找到可用于重转码的源文件（原始文件与转码文件均不存在）")
 		return
 	}
-	if err := a.repo.UpdateVideoStatus(c.Request.Context(), videoID, "uploaded"); err != nil {
+	if retryID > 0 {
+		claimed, err := a.repo.ClaimFailedTranscode(c.Request.Context(), videoID, retryID)
+		if err != nil {
+			response.Error(c, 1013, "核对任务失败，请刷新后查看")
+			return
+		}
+		if !claimed {
+			response.Error(c, 1013, "任务或视频状态已变化，请刷新后核对最新任务")
+			return
+		}
+	} else if err := a.repo.UpdateVideoStatus(c.Request.Context(), videoID, "uploaded"); err != nil {
 		response.Error(c, 1013, err.Error())
 		return
 	}
@@ -1093,7 +1127,16 @@ func (a *API) AdminTasks(c *gin.Context) {
 	status := strings.TrimSpace(c.Query("status"))
 	page := parsePage(c.Query("page"), 1)
 	pageSize := parsePageSize(c.Query("page_size"), 20)
-	items, total, err := a.repo.AdminListTranscodingTasks(c.Request.Context(), status, page, pageSize)
+	videoID := strings.TrimSpace(c.Query("video_id"))
+	if videoID != "" {
+		id, valid := parseUUID(videoID)
+		if !valid {
+			bad(c, "视频 ID 格式错误")
+			return
+		}
+		videoID = id.String()
+	}
+	items, total, err := a.repo.AdminListTranscodingTasks(c.Request.Context(), status, videoID, page, pageSize)
 	if err != nil {
 		response.Error(c, 1018, err.Error())
 		return
@@ -1162,15 +1205,16 @@ func (a *API) AdminDeleteLatestOrphanFileScan(c *gin.Context) {
 		response.Error(c, 1070, err.Error())
 		return
 	}
-	if scan.Status == "deleted" {
-		ok(c, scan)
-		return
-	}
 	if scan.Status != "completed" {
-		response.Error(c, 1070, "请先完成扫描后再删除")
+		response.Error(c, 1070, "仅可处理已完成且未清理的扫描，请刷新后核对")
 		return
 	}
 
+	revision, err := time.Parse(time.RFC3339Nano, c.Query("revision"))
+	if err != nil || !revision.Equal(scan.UpdatedAt) || int64(len(scan.Items)) != scan.OrphanFiles {
+		response.Error(c, 1070, "扫描结果已变化或不完整，未执行删除，请刷新后重新核对")
+		return
+	}
 	items := scan.Items
 	// The scan is a snapshot: a rotation may have published one of these files since then.
 	if a.repo != nil {
@@ -1181,13 +1225,15 @@ func (a *API) AdminDeleteLatestOrphanFileScan(c *gin.Context) {
 		}
 		items = unreferencedOrphanItems(items, refs)
 	}
-	deletedCount, deleteErr := deleteOrphanFileScanItems(items)
+	deletedCount, deleteErr := a.orphanFileScanRepo.DeleteOrphanFileScanFiles(c.Request.Context(), revision, func() (int64, error) {
+		return deleteOrphanFileScanItems(items)
+	})
 	if deleteErr != nil {
+		if deletedCount > 0 {
+			response.Error(c, 1070, fmt.Sprintf("已删除 %d 个文件，未能完成清理或保存结果，请重新扫描核对", deletedCount))
+			return
+		}
 		response.Error(c, 1070, deleteErr.Error())
-		return
-	}
-	if err := a.orphanFileScanRepo.MarkOrphanFileScanDeleted(c.Request.Context(), deletedCount); err != nil {
-		response.Error(c, 1070, err.Error())
 		return
 	}
 
@@ -1213,9 +1259,19 @@ func deleteOrphanFileScanItems(items []models.AdminOrphanFileScanItem) (int64, e
 		if path == "" {
 			continue
 		}
+		info, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return deletedCount, err
+		}
+		// PostgreSQL 的时间戳精度为微秒，扫描后被替换的文件留待下次盘点。
+		if !info.Mode().IsRegular() || info.Size() != item.SizeBytes || info.ModTime().UnixMicro() != item.ModTime.UnixMicro() {
+			continue
+		}
 		if err := os.Remove(path); err != nil {
 			if os.IsNotExist(err) {
-				deletedCount++
 				continue
 			}
 			return deletedCount, fmt.Errorf("删除孤儿文件失败: %s: %w", path, err)
@@ -1223,38 +1279,6 @@ func deleteOrphanFileScanItems(items []models.AdminOrphanFileScanItem) (int64, e
 		deletedCount++
 	}
 	return deletedCount, nil
-}
-
-func (a *API) AdminSystemCleanup(c *gin.Context) {
-	var req struct {
-		OlderThanHours int `json:"older_than_hours"`
-	}
-	_ = c.ShouldBindJSON(&req)
-	if req.OlderThanHours <= 0 {
-		req.OlderThanHours = 24
-	}
-	deadline := time.Now().Add(-time.Duration(req.OlderThanHours) * time.Hour)
-	deleted := 0
-	err := filepath.WalkDir(a.uploadTempDir, func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
-		}
-		info, statErr := d.Info()
-		if statErr != nil {
-			return nil
-		}
-		if info.ModTime().Before(deadline) {
-			if rmErr := os.Remove(path); rmErr == nil {
-				deleted++
-			}
-		}
-		return nil
-	})
-	if err != nil && !os.IsNotExist(err) {
-		response.Error(c, 1019, err.Error())
-		return
-	}
-	ok(c, gin.H{"deleted": deleted, "older_than_hours": req.OlderThanHours})
 }
 
 func (a *API) AdminSystemLogs(c *gin.Context) {

@@ -241,7 +241,7 @@ func TestTranscodePublish(t *testing.T) {
 		t.Fatal("误删正式文件", e)
 	}
 
-	rows, total, e := repo.AdminListTranscodingTasks(ctx, "", 1, 10)
+	rows, total, e := repo.AdminListTranscodingTasks(ctx, "", "", 1, 10)
 	if e != nil || total != 2 || len(rows[0].Compression) == 0 || len(rows[1].Compression) != 0 {
 		t.Fatalf("任务压缩数据串写 %+v %v", rows, e)
 	}

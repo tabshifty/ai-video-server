@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { RefreshRight } from '@element-plus/icons-vue'
 import SectionCard from './base/SectionCard.vue'
 import request from '../api/request'
-import { playbackDiagnostics, playbackEntries, playbackParams, playbackPosition, playbackReason } from './playbackErrors'
+import { playbackGroups, playbackGroupLabel, playbackAdvice, playbackDiagnostics, playbackEntries, playbackParams, playbackPosition, playbackReason } from './playbackErrors'
 
 type Row = {
   diagnostics?: Record<string, string | number>
@@ -11,8 +12,12 @@ type Row = {
   http_status: number, position_ms: number, retries: number, device: string, version: string, cause: string
 }
 const defaults = { from: '', to: '', device: '', video: '', entry: '' }
-const filters = reactive({ ...defaults })
+const route = useRoute()
+const filters = reactive({ ...defaults, video: typeof route.query.video_id === 'string' ? route.query.video_id : '' })
 const rows = ref<Row[]>([])
+const group = ref('')
+const groups = computed(() => playbackGroups(rows.value))
+const visibleRows = computed(() => group.value ? rows.value.filter(row => playbackGroupLabel(row) === group.value) : rows.value)
 const loading = ref(false)
 const error = ref('')
 const more = ref(false)
@@ -24,7 +29,10 @@ async function load(append = false) {
   try {
     const params = append ? { ...applied, before: rows.value.at(-1)?.id } : playbackParams(filters)
     const result = await request.get('/admin/playback-errors', { params })
-    if (!append) applied = params
+    if (!append) {
+      applied = params
+      group.value = ''
+    }
     rows.value = append ? [...rows.value, ...result.items] : result.items
     more.value = result.has_more
   } catch (e) {
@@ -49,7 +57,7 @@ onMounted(() => load())
 <template>
   <SectionCard>
     <template #title>播放错误日志</template>
-    <template #description>近 30 天的 TV 播放错误与服务器取流失败。按服务器接收时间倒序排列，时间以本地时区显示。</template>
+    <template #description>近 30 天的 TV 与 115 取流错误，按接收时间倒序显示。历史记录不能说明当前播放状态。</template>
     <template #actions>
       <el-button :loading="loading" :icon="RefreshRight" @click="load()">刷新</el-button>
     </template>
@@ -70,22 +78,31 @@ onMounted(() => load())
       </div>
     </form>
     <el-alert v-if="error" :title="error" type="error" show-icon :closable="false" />
-    <div v-if="rows.length" class="results">
-      <article v-for="row in rows" :key="row.id">
+    <div v-if="rows.length" class="groups" aria-label="按已加载记录筛选">
+      <button type="button" :aria-pressed="!group" @click="group = ''">已加载 {{ rows.length }} 条</button>
+      <button v-for="item in groups" :key="item.label" type="button" :aria-pressed="group === item.label"
+        @click="group = group === item.label ? '' : item.label">
+        {{ item.label }} × {{ item.count }}
+      </button>
+    </div>
+    <div v-if="rows.length" :key="group" class="results">
+      <article v-for="row in visibleRows" :key="row.id">
         <div>
           <time>{{ new Date(row.created_at).toLocaleString('zh-CN', { hour12: false }) }}</time>
-          <div class="source">{{ row.entry === 'cloud' ? '' : 'TV · ' }}{{ playbackEntries[row.entry] }}</div>
+          <div class="source">{{ row.entry === 'cloud' ? '115 · ' : 'TV · ' }}{{ playbackEntries[row.entry] }}</div>
         </div>
         <div>
           <strong>{{ row.title || '影片已移除' }}</strong>
           <small>{{ row.video_id }}</small>
           <el-button link type="primary" :disabled="loading" @click="reset(row.video_id)">同片记录</el-button>
+          <RouterLink v-if="row.video_id" class="task-link" :to="{ path: '/tasks', query: { video_id: row.video_id } }">同片任务</RouterLink>
         </div>
         <div>
           <strong>{{ playbackReason(row.code) }}</strong>
           <span v-if="row.http_status" class="status">HTTP {{ row.http_status }}</span>
           <div>{{ row.cause }}</div>
           <small>{{ row.code }}</small>
+          <details><summary>排查建议</summary>{{ playbackAdvice(row) }}</details>
         </div>
         <div v-if="row.entry !== 'cloud'">
           <div>{{ row.device }} · v{{ row.version }}</div>
@@ -121,6 +138,20 @@ input {
   color: var(--text-primary);
   font: inherit;
 }
+.groups { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-3) 0; }
+.groups button {
+  padding: 5px 10px;
+  font: inherit;
+  font-size: var(--text-small);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  background: var(--bg-surface);
+  cursor: pointer;
+}
+.groups button[aria-pressed="true"] { background: var(--ink); color: var(--bg-surface); }
+.task-link { margin-left: 8px; color: var(--text-primary); text-decoration: underline; }
+summary { cursor: pointer; color: var(--text-primary); }
 .results { max-height: 56vh; overflow: auto; }
 article {
   display: grid;

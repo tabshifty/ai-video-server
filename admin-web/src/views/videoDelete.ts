@@ -1,5 +1,6 @@
+import { confirmAction, selectionPreview } from '../utils/confirmAction'
 import { h, ref } from 'vue'
-import { ElCheckbox, ElMessageBox } from 'element-plus'
+import { ElCheckbox } from 'element-plus'
 
 type VideoRow = { id: string, title: string, cloud_linked?: boolean, cloud_only?: boolean }
 
@@ -9,26 +10,23 @@ export async function confirmVideoDelete(rows: VideoRow[]): Promise<string[]> {
   const recycle = ref(false)
   const single = rows.length === 1
   const question = single
-    ? `确认删除视频「${rows[0].title}」？`
-    : `确认删除选中的 ${rows.length} 条视频？此操作无法撤销。`
+    ? `删除视频「${rows[0].title || rows[0].id}」？`
+    : `删除选中的 ${rows.length} 条视频？本次选择包括${selectionPreview(rows)}。`
+  const impact = '视频记录及对应的本地原片、转码文件、封面和字幕将被删除，无法在后台恢复。'
   const label = single
     ? '同时将关联的 115 云盘文件移入回收站'
     : `同时将关联的 ${linked.length} 个 115 云盘文件移入回收站`
   const message = () => h('div', { style: { overflowWrap: 'anywhere' } }, [
-    h('p', question),
+    h('p', question + impact),
     h(ElCheckbox, {
       modelValue: recycle.value,
       'onUpdate:modelValue': (value) => { recycle.value = value === true },
       style: { height: 'auto', margin: 'var(--space-3) 0', whiteSpace: 'normal' }
     }, { default: () => h('span', { style: { lineHeight: 1.5 } }, label) }),
     h('p', { style: { color: recycle.value ? 'var(--danger)' : 'var(--text-secondary)', fontSize: 'var(--text-small)' } },
-      recycle.value ? '可从 115 回收站恢复文件，视频记录无法恢复。' : '仅删除视频，保留 115 云盘文件。')
+      recycle.value ? '云盘文件移入 115 回收站，恢复期限以云盘为准。' : '默认保留 115 云盘文件。')
   ])
-  await ElMessageBox.confirm(linked.length ? message : question, single ? '删除视频' : '批量删除视频', {
-    type: 'warning',
-    confirmButtonText: '确认删除',
-    cancelButtonText: '取消'
-  })
+  await confirmAction(linked.length ? message : question + impact, single ? '删除视频' : '批量删除视频')
   return recycle.value ? linked : []
 }
 

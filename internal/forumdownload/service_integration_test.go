@@ -73,12 +73,17 @@ func integrationService(t *testing.T) (*Service, *recordingQueue) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	for _, name := range []string{"0037_collected_forum_posts.up.sql", "0042_cloud_download_tasks.up.sql", "0043_cloud_download_triggered.up.sql", "0044_cloud_download_source.up.sql", "0046_cloud_download_file_deletions.up.sql", "0048_telegram_forum_download.up.sql"} {
-		b, err := os.ReadFile(filepath.Join("..", "..", "migrations", name))
+	// 云下载任务查询依赖后续迁移的来源、云端模式和入库字段，使用完整的本地测试架构。
+	files, err := filepath.Glob("../../migrations/*.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range files {
+		b, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = pool.Exec(ctx, string(b)); err != nil {
+		if _, err = pool.Exec(ctx, strings.TrimPrefix(string(b), "\ufeff")); err != nil {
 			t.Fatalf("migration %s: %v", name, err)
 		}
 	}

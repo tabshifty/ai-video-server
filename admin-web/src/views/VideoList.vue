@@ -1,8 +1,9 @@
 ﻿<script setup>
+import { confirmAction } from '../utils/confirmAction'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, EditPen, Grid, List, MagicStick, MoreFilled, Refresh, Setting, Search, VideoPlay } from '@element-plus/icons-vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { storageMessage } from './compressionResult'
 import { batchDeleteFeedback, confirmVideoDelete } from './videoDelete'
 import CompressionResult from '../components/CompressionResult.vue'
@@ -163,6 +164,8 @@ const magnetBatch = ref(null)
 const router = useRouter()
 
 const query = reactive({ page: 1, page_size: 20, q: '', type: '', status: '', collection_id: '', sort_by: '', sort_order: '' })
+const initialType = useRoute().query.type
+if (['short', 'movie', 'av'].includes(initialType)) query.type = initialType
 const quickSearch = ref(query.q)
 const gridMode = ref(false)
 const hoverPreview = ref(false)
@@ -848,6 +851,8 @@ function resetFilters() {
   quickSearch.value = query.q
   syncFilterDraftFromQuery()
   resetQueryIdentity()
+  // 从库存卡跳转时移除初始类型，刷新页面也应保持重置后的范围。
+  if (initialType) return router.replace('/videos')
   load()
 }
 
@@ -1451,7 +1456,7 @@ async function saveBatchEdit() {
 }
 
 async function doRetranscode(row) {
-  await ElMessageBox.confirm('确认重新转码?', '提示')
+  await confirmAction(`将重新读取「${row.title || row.id}」的本地文件。转码期间可能暂时无法播放。`, '重新转码', '确认转码', false)
   await retranscodeVideo(row.id)
   ElMessage.success('已加入转码队列')
   await load()
@@ -1654,10 +1659,15 @@ async function removeSubtitle(row) {
   if (!detail.value?.id || row?.source_type !== 'uploaded') {
     return
   }
-  await ElMessageBox.confirm(`确认删除字幕 ${row.label || row.language_code || row.id} ?`, '提示')
-  await deleteAdminVideoSubtitle(detail.value.id, row.id)
-  ElMessage.success('字幕已删除')
-  await loadSubtitles(detail.value.id)
+  const videoID = detail.value.id
+  try {
+    await confirmAction(`删除当前视频的上传字幕「${row.label || row.language_code || row.id}」？字幕文件无法恢复，视频会保留。`, '删除字幕')
+    await deleteAdminVideoSubtitle(videoID, row.id)
+    ElMessage.success('字幕已删除')
+    if (detail.value?.id === videoID) await loadSubtitles(videoID)
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(error?.message || '删除字幕失败')
+  }
 }
 
 onMounted(() => {
@@ -1757,7 +1767,7 @@ onBeforeUnmount(() => {
           </el-select>
         </template>
         <template #actions>
-          <el-button :icon="Refresh" @click="resetFilters">重置</el-button>
+          <el-button :icon="Refresh" title="清除筛选和排序，返回全部视频第一页" @click="resetFilters">重置</el-button>
           <el-button type="primary" :icon="Search" :loading="listLoading" @click="applyFilters">查询</el-button>
         </template>
       </Toolbar>
@@ -1834,7 +1844,7 @@ onBeforeUnmount(() => {
                     <el-dropdown-menu>
                       <el-dropdown-item v-if="!row.cloud_only && row.status === 'ready' && row.duration_seconds >= 1800" command="storage" :disabled="!!estimatingVideo">预估节省空间</el-dropdown-item>
                       <el-dropdown-item v-if="!row.cloud_only && row.status !== 'cloud_pending'" command="retranscode">重新转码</el-dropdown-item>
-                      <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
+                      <el-dropdown-item command="delete" class="danger-menu-item" :icon="Delete" divided>删除</el-dropdown-item>
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
@@ -1905,7 +1915,7 @@ onBeforeUnmount(() => {
                       <el-dropdown-menu>
                         <el-dropdown-item v-if="!row.cloud_only && row.status === 'ready' && row.duration_seconds >= 1800" command="storage" :disabled="!!estimatingVideo">预估节省空间</el-dropdown-item>
                         <el-dropdown-item v-if="!row.cloud_only && row.status !== 'cloud_pending'" command="retranscode">重新转码</el-dropdown-item>
-                        <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
+                        <el-dropdown-item command="delete" class="danger-menu-item" :icon="Delete" divided>删除</el-dropdown-item>
                       </el-dropdown-menu>
                     </template>
                   </el-dropdown>

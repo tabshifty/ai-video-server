@@ -38,7 +38,8 @@ describe('resolvePageJump', () => {
     expect(findRule(mobileStyle, '.admin-table-pagination__jump :deep(.el-button)')).toContain('min-height: 44px')
   })
 
-  it('在移动端让超宽分页从左侧开始并在组件内部水平滚动', () => {
+  it('分页空间不足时先换行，超宽的单行仍可在组件内滚动', () => {
+    expect(findRule(style, '.admin-table-pagination')).toContain('flex-wrap: wrap')
     const mediaStart = style.indexOf('@media (max-width: 63.9375rem)')
 
     expect(mediaStart).toBeGreaterThan(-1)

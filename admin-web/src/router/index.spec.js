@@ -47,11 +47,11 @@ describe('resolveRouterHistoryBase', () => {
     expect(forumRoute).not.toContain('hideShellPageHeader')
   })
 
-  it('Telegram 管理使用壳层标题并注册独立路由', () => {
+  it('旧 Telegram 书签返回工作台，不再加载弃用服务', () => {
     const source = readFileSync(new URL('./index.js', import.meta.url), 'utf8')
     const telegramRoute = source.split('\n').find((line) => line.includes("path: '/telegram'")) || ''
 
-    expect(telegramRoute).toContain("{ path: '/telegram', component: TelegramManage }")
+    expect(telegramRoute).toContain("{ path: '/telegram', redirect: '/dashboard' }")
     expect(telegramRoute).not.toContain('hideShellPageHeader')
   })
 

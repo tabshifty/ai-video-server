@@ -24,7 +24,7 @@ const trendPoints = computed(() => {
 })
 const trendAriaLabel = computed(() => {
   const detail = trendPoints.value.map((item) => `${item.day}：${item.count}`).join('；')
-  return detail ? `近 7 天上传趋势：${detail}` : '近 7 天上传趋势：暂无数据'
+  return detail ? `近 7 天视频新增趋势：${detail}` : '近 7 天视频新增趋势：暂无数据'
 })
 
 const metricGroups = computed(() => buildDashboardMetricGroups(stats.value || {}))
@@ -175,6 +175,7 @@ onBeforeUnmount(disposeChart)
             <el-icon class="runtime-icon" aria-hidden="true"><component :is="metricIcons[item.key]" /></el-icon>
           </template>
         </MetricStrip>
+        <p class="page-context-note">今日新增按数据库当天创建的视频记录统计。后台队列含等待、执行、重试和定时任务，任务监控仅列转码记录。读数不可用时显示“—”。</p>
 
         <div class="dashboard-workspace">
           <div class="dashboard-workspace__main">
@@ -186,7 +187,7 @@ onBeforeUnmount(disposeChart)
             </section>
 
             <SectionCard dense>
-              <template #title>近 7 天上传趋势</template>
+              <template #title>近 7 天视频新增趋势</template>
               <template #description>按天统计新增视频数量，单位为条</template>
               <div
                 v-if="trendPoints.length"
@@ -198,7 +199,7 @@ onBeforeUnmount(disposeChart)
               <EmptyState
                 v-else
                 title="暂无趋势数据"
-                description="后端暂未返回最近 7 天上传趋势"
+                description="后端暂未返回最近 7 天视频新增趋势"
               />
             </SectionCard>
           </div>

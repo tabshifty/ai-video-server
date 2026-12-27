@@ -9,10 +9,18 @@ import StatusIndicator from '../components/base/StatusIndicator.vue'
 import SectionCard from '../components/base/SectionCard.vue'
 import EmptyState from '../components/base/EmptyState.vue'
 import { formatAdminDateTime } from '../utils/dateTime'
-import { getAdminTasks } from '../api/admin'
+import { getAdminTasks, retryAdminTask } from '../api/admin'
+import { useRoute } from 'vue-router'
+import { confirmAction } from '../utils/confirmAction'
+import { taskDiagnosis, taskFailures } from './taskDiagnostics'
 import { copyTextToClipboard } from '../utils/clipboard'
 
+const route = useRoute()
+const videoFilter = typeof route.query.video_id === 'string' ? route.query.video_id : ''
 const list = ref([])
+const failures = computed(() => taskFailures(list.value))
+const retrying = ref(null)
+const retryNotice = ref(null)
 const total = ref(0)
 const loading = ref(false)
 const loaded = ref(false)
@@ -29,7 +37,7 @@ const runningCount = computed(() => list.value.filter((item) => item.status === 
 const failedCount = computed(() => list.value.filter((item) => item.status === 'failed').length)
 const initialLoading = computed(() => loading.value && !loaded.value)
 const backgroundRefreshing = computed(() => loading.value && loaded.value)
-const hasStatusFilter = computed(() => query.status !== '')
+const hasStatusFilter = computed(() => query.status !== '' || !!videoFilter)
 const statusOptions = [
   { label: '全部', value: '' },
   { label: '排队', value: 'pending' },
@@ -38,7 +46,7 @@ const statusOptions = [
   { label: '失败', value: 'failed' }
 ]
 const summaryMetrics = computed(() => [
-  { key: 'total', label: '任务总量', value: total.value, scope: query.status ? '当前筛选·全部页' : '全局' },
+  { key: 'total', label: '任务总量', value: total.value, scope: hasStatusFilter.value ? '当前筛选·全部页' : '全库' },
   { key: 'queued', label: '排队', value: queuedCount.value, scope: '本页', tone: 'info' },
   { key: 'running', label: '处理中', value: runningCount.value, scope: '本页', tone: 'warning' },
   { key: 'failed', label: '失败', value: failedCount.value, scope: '本页', tone: 'danger' }
@@ -64,6 +72,7 @@ async function load(options = {}) {
       page: query.page,
       page_size: query.page_size
     }
+    if (videoFilter) params.video_id = videoFilter
     if (query.status) {
       params.status = query.status
     }
@@ -169,6 +178,7 @@ function progressColor(row) {
 }
 
 function resetQueryIdentity() {
+  lastRefreshedAt.value = ''
   list.value = []
   total.value = 0
   loaded.value = false
@@ -229,8 +239,32 @@ function taskTitle(row) {
   return title || '未命名视频'
 }
 
-onMounted(async () => {
-  await load()
+async function retryTask(row) {
+  if (retrying.value || !row.can_retry || row.status !== 'failed' || !row.video_id) return
+  retrying.value = row.id
+  try {
+    await confirmAction(
+      `重新转码「${taskTitle(row)}」？请先排除源文件与存储异常。将重新读取本地文件并占用转码资源，保留失败任务 #${row.id} 供核对。`,
+      '重试转码任务', '确认重试', false
+    )
+    const result = await retryAdminTask(row.id, row.video_id)
+    if (result?.enqueued !== true || result.video_id !== row.video_id) throw new Error('未收到对应视频的入队回执')
+    retryNotice.value = { type: 'success', video: row.video_id, message: `任务 #${row.id} 已重新入队，工作进程开始后会生成新记录。请查看同片任务确认结果。` }
+    await load()
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return
+    retryNotice.value = {
+      type: 'warning', video: row.video_id,
+      message: `任务 #${row.id} 重试未确认。${error?.message || ''} 请先刷新同片任务，避免重复提交。`
+    }
+    await load()
+  } finally {
+    retrying.value = null
+  }
+}
+
+onMounted(() => {
+  load()
   timer = setInterval(() => load({ skipIfLoading: true }), 5000)
 })
 
@@ -266,11 +300,25 @@ onUnmounted(() => {
         </template>
       </Toolbar>
 
-      <MetricStrip :items="summaryMetrics" aria-label="任务摘要" />
+      <div v-if="videoFilter" class="task-scope">
+        <span>视频 ID {{ videoFilter }}</span>
+        <RouterLink to="/tasks">清除视频筛选</RouterLink>
+      </div>
+      <MetricStrip :items="summaryMetrics" :pending="!lastRefreshedAt" aria-label="任务摘要" />
+
+      <el-alert v-if="retryNotice" :type="retryNotice.type" :title="retryNotice.message" @close="retryNotice = null">
+        <RouterLink :to="{ path: '/tasks', query: { video_id: retryNotice.video } }" @click="videoFilter === retryNotice.video && setStatus('')">查看同片任务</RouterLink>
+      </el-alert>
+
+      <details v-if="failures.length" class="task-diagnostics">
+        <summary>本页排查建议 · {{ failures.map(item => item.label + ' ' + item.count).join(' / ') }}</summary>
+        <p v-for="item in failures" :key="item.label"><strong>{{ item.label }} × {{ item.count }}</strong>　{{ item.advice }}</p>
+        <p>分类来自错误文本。只有最新任务和视频都处于失败状态且有可用本地来源时，才能申请重试。</p>
+      </details>
 
       <el-alert v-if="loadError" type="error" :closable="false" :title="loadError">
         <template #default>
-          <el-button link type="primary" @click="load">重试</el-button>
+          <el-button link type="primary" @click="load">重新加载</el-button>
         </template>
       </el-alert>
 
@@ -280,10 +328,11 @@ onUnmounted(() => {
         <EmptyState
           v-if="list.length === 0"
           :title="hasStatusFilter ? '当前筛选无结果' : '暂无任务'"
-          :description="hasStatusFilter ? '清除状态筛选后查看全部任务' : '任务创建后会显示在这里'"
+          :description="hasStatusFilter ? '清除筛选后查看全部任务' : '任务创建后会显示在这里'"
         >
           <template v-if="hasStatusFilter" #action>
-            <el-button @click="setStatus('')">清除筛选</el-button>
+            <RouterLink v-if="videoFilter" to="/tasks">查看全部任务</RouterLink>
+            <el-button v-else @click="setStatus('')">清除筛选</el-button>
           </template>
         </EmptyState>
         <template v-else>
@@ -292,8 +341,12 @@ onUnmounted(() => {
               <el-table-column prop="video_title" label="任务" min-width="160">
                 <template #default="{ row }">
                   <div class="task-cell">
-                    <strong>{{ taskTitle(row) }}</strong>
-                    <span>任务 ID：{{ row.id }} · 视频 ID：{{ row.video_id || '--' }}</span>
+                    <strong :title="taskTitle(row)">{{ taskTitle(row) }}</strong>
+                    <span :title="row.video_id">任务 ID：{{ row.id }} · 视频 ID：{{ row.video_id || '--' }}</span>
+                  </div>
+                  <div v-if="row.video_id" class="task-links">
+                    <RouterLink v-if="!videoFilter" :to="{ path: '/tasks', query: { video_id: row.video_id } }">同片任务</RouterLink>
+                    <RouterLink :to="{ path: '/settings', query: { video_id: row.video_id } }">播放日志</RouterLink>
                   </div>
                   <el-popover v-if="row.compression?.mode" placement="bottom-start" trigger="click" width="min(360px, 85vw)" title="压缩结果">
                     <template #reference>
@@ -328,9 +381,20 @@ onUnmounted(() => {
                   <span class="task-time tabular-num">{{ formatElapsed(row) }}</span>
                 </template>
               </el-table-column>
-              <el-table-column prop="retry_count" label="重试" width="56" />
+              <el-table-column prop="retry_count" label="重试次数" width="84">
+                <template #header>
+                  <span title="仅统计本条记录内的重试。手动重试会产生新记录。">重试次数</span>
+                </template>
+              </el-table-column>
               <el-table-column prop="error" label="错误" min-width="170">
                 <template #default="{ row }">
+                  <div v-if="row.status === 'failed'" class="task-links">
+                    <span :title="taskDiagnosis(row).advice">{{ taskDiagnosis(row).label }}</span>
+                    <el-button v-if="row.can_retry" link :loading="retrying === row.id"
+                      :disabled="!!retrying || !!loadError" @click="retryTask(row)">重试转码</el-button>
+                    <span v-else-if="row.video_status === 'ready'">视频已就绪</span>
+                    <span v-else-if="['uploaded', 'processing'].includes(row.video_status)">视频待处理或处理中</span>
+                  </div>
                   <div class="task-error-cell">
                     <el-tooltip :content="row.error || '无错误'" placement="top">
                       <span class="task-error" tabindex="0" :aria-label="row.error || '无错误'">{{ row.error || '--' }}</span>
@@ -377,10 +441,35 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.task-diagnostics {
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3) var(--space-4);
+  color: var(--text-secondary);
+  background: var(--bg-surface);
+  line-height: 1.65;
+}
+.task-diagnostics summary { cursor: pointer; font-weight: 600; color: var(--text-primary); }
+.task-diagnostics p { margin: var(--space-2) 0 0; }
+.task-links, .task-scope {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+}
+.task-monitor-page a { color: var(--text-primary); text-decoration: underline; text-underline-offset: 3px; }
+.task-links .el-button { min-height: 24px; }
+
 .task-monitor-page {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
+}
+
+.task-monitor-page :deep(.el-table td.el-table__cell) {
+  padding-block: var(--space-2);
 }
 
 .task-cell {
@@ -403,18 +492,18 @@ onUnmounted(() => {
 
 .task-cell span {
   color: var(--text-secondary);
-  font-size: var(--text-caption);
+  font-size: var(--text-small);
   line-height: var(--leading-caption);
 }
 
 .refresh-meta {
   color: var(--text-muted);
-  font-size: var(--text-caption);
+  font-size: var(--text-small);
   line-height: var(--leading-caption);
 }
 
 .task-time {
-  font-size: var(--text-caption);
+  font-size: var(--text-small);
   white-space: nowrap;
 }
 

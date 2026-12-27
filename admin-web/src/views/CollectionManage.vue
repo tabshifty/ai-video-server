@@ -1,6 +1,7 @@
 <script setup>
+import { confirmAction } from '../utils/confirmAction'
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import AdminTablePagination from '../components/AdminTablePagination.vue'
 import EmptyCollectionCleanupButton from '../components/EmptyCollectionCleanupButton.vue'
 import Layout from '../components/Layout.vue'
@@ -181,11 +182,7 @@ async function save() {
 async function doDelete(row) {
   const title = row?.name || '该合集'
   try {
-    await ElMessageBox.confirm(`确认删除「${title}」？删除后仅解除关联，不会删除视频。`, '删除合集', {
-      type: 'warning',
-      confirmButtonText: '确认删除',
-      cancelButtonText: '取消'
-    })
+    await confirmAction(`删除短视频合集「${title}」将解除全部关联。原视频保留，合集和关联无法自动恢复。`, '删除合集')
   } catch (error) {
     if (error === 'cancel' || error === 'close') {
       return
@@ -227,6 +224,7 @@ function onCleanupCompleted() {
     </template>
 
     <div class="page-shell collection-page" data-density="compact">
+      <p class="page-context-note">这里管理短视频合集。电影、AV 和图片各有独立的合集入口。</p>
 
       <Toolbar>
         <template #filters>

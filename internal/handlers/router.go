@@ -59,7 +59,7 @@ type orphanFileScanRepository interface {
 	GetOrphanFileScan(context.Context) (models.AdminOrphanFileScan, error)
 	BeginOrphanFileScan(context.Context) (models.AdminOrphanFileScan, error)
 	RestoreOrphanFileScan(context.Context, models.AdminOrphanFileScan) error
-	MarkOrphanFileScanDeleted(context.Context, int64) error
+	DeleteOrphanFileScanFiles(context.Context, time.Time, func() (int64, error)) (int64, error)
 }
 
 // API bundles all HTTP handlers.
@@ -265,6 +265,9 @@ func (a *API) Register(r *gin.Engine) {
 		{
 			admin.GET("/events/ws", a.AdminEventsStream)
 			admin.GET("/stats", a.AdminStats)
+			admin.GET("/upload/limits", func(c *gin.Context) {
+				ok(c, gin.H{"max_video_bytes": a.maxVideoSize})
+			})
 			admin.GET("/telegram/status", a.AdminTelegramStatus)
 			admin.POST("/telegram/confirmations", a.AdminTelegramIssueConfirmation)
 			admin.POST("/telegram/authorizations/phone", a.AdminTelegramStartPhoneAuthorization)
@@ -405,6 +408,7 @@ func (a *API) Register(r *gin.Engine) {
 			admin.POST("/archive-import/batches/:id/retry-extract", a.AdminRetryArchiveImportExtract)
 			admin.POST("/archive-import/batches/:id/expand-nested", a.AdminExpandArchiveImportNestedArchives)
 			admin.GET("/tasks", a.AdminTasks)
+			admin.POST("/tasks/:id/retry", a.AdminRetryTranscode)
 			// Keep the routes registered when the feature is off so every
 			// endpoint returns the same 503 envelope instead of a raw 404.
 			a.registerLTX(admin)
@@ -450,6 +454,7 @@ func (a *API) Register(r *gin.Engine) {
 			admin.PUT("/password-vault/:id", a.AdminUpdatePasswordVaultEntry)
 			admin.DELETE("/password-vault/:id", a.AdminDeletePasswordVaultEntry)
 			admin.GET("/password-vault/:id/password", a.AdminPasswordVaultPassword)
+			admin.GET("/system/cleanup/preview", a.AdminPreviewSystemCleanup)
 			admin.POST("/system/cleanup", a.AdminSystemCleanup)
 			admin.GET("/playback-errors", a.PlaybackErrors)
 			admin.GET("/system/logs", a.AdminSystemLogs)

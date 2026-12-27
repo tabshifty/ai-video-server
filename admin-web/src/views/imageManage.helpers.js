@@ -52,3 +52,11 @@ export function hasImageActiveFilters(snapshot) {
     || String(snapshot?.actor_id || '') !== ''
     || String(snapshot?.collection_id || '') !== ''
 }
+
+// 默认仅启用。只有不限定启用状态、关键词和其他条件时才是全库。
+export function imageTotalScope(query) {
+  const filtered = hasImageActiveFilters({ ...query, active: DEFAULT_IMAGE_ACTIVE })
+  const active = { '1': '仅启用', '0': '仅停用' }[query.active]
+  if (filtered) return active ? `筛选结果·${active}` : '筛选结果·全部页'
+  return active ? `${active}·全部页` : '全库'
+}

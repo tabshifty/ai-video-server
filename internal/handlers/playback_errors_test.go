@@ -20,7 +20,8 @@ import (
 	"video-server/internal/repository"
 )
 
-func TestPlaybackErrors(t *testing.T) {
+func adminMediaTestDB(t *testing.T) *pgxpool.Pool {
+	t.Helper()
 	dsn := os.Getenv("CLOUD_VIDEO_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("需要隔离 PostgreSQL")
@@ -38,10 +39,10 @@ func TestPlaybackErrors(t *testing.T) {
 	cfg.ConnConfig.RuntimeParams["search_path"] = schema
 	db, err := pgxpool.NewWithConfig(ctx, cfg)
 	check(err)
-	defer db.Close()
+	t.Cleanup(db.Close)
 	exec := func(sql string, args ...any) { t.Helper(); _, e := db.Exec(ctx, sql, args...); check(e) }
 	exec("CREATE SCHEMA " + schema)
-	defer exec("DROP SCHEMA " + schema + " CASCADE")
+	t.Cleanup(func() { exec("DROP SCHEMA " + schema + " CASCADE") })
 	files, err := filepath.Glob("../../migrations/*.up.sql")
 	check(err)
 	for _, file := range files {
@@ -49,6 +50,19 @@ func TestPlaybackErrors(t *testing.T) {
 		check(e)
 		exec(strings.TrimPrefix(string(b), "\ufeff"))
 	}
+	return db
+}
+
+func TestPlaybackErrors(t *testing.T) {
+	db := adminMediaTestDB(t)
+	ctx := context.Background()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec := func(sql string, args ...any) { t.Helper(); _, e := db.Exec(ctx, sql, args...); check(e) }
 	video, user := uuid.New(), uuid.New()
 	exec("INSERT INTO videos(id,title,type,status) VALUES($1,'深海测试','movie','ready')", video)
 	api := &API{repo: repository.NewVideoRepository(db)}

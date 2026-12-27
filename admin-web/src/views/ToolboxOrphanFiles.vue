@@ -1,8 +1,9 @@
 <script setup>
+import { confirmAction } from '../utils/confirmAction'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Back, Delete, RefreshRight, Search } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import PageHeader from '../components/base/PageHeader.vue'
 import SectionCard from '../components/base/SectionCard.vue'
 import EmptyState from '../components/base/EmptyState.vue'
@@ -56,12 +57,12 @@ const scanResultText = computed(() => {
   if (orphanScanStatus.value === 'completed') {
     const total = Number(orphanScanData.value.orphan_files || 0)
     if (total > 0) {
-      return `已发现 ${total} 个孤儿文件，系统会自动询问是否全量删除。`
+      return `已发现 ${total} 个孤儿文件。请先核对下方清单，再决定是否删除。`
     }
     return '扫描完成，未发现可删除文件。'
   }
   if (orphanScanStatus.value === 'deleted') {
-    return `本次扫描结果已全量删除，共删除 ${Number(orphanScanData.value.deleted_files || 0)} 个文件。`
+    return `本次已处理 ${orphanScanData.value.orphan_files} 个候选，删除 ${orphanScanData.value.deleted_files} 个。重新被引用、已变化或不存在的文件会跳过。`
   }
   if (orphanScanStatus.value === 'failed') {
     return orphanScanData.value.error || '扫描失败'
@@ -113,13 +114,14 @@ function syncOrphanScanPolling() {
   stopOrphanScanPolling()
 }
 
-async function deleteOrphanScan() {
+async function deleteOrphanScan(revision) {
   orphanScanDeleteLoading.value = true
   try {
-    const data = await deleteLatestOrphanFileScan()
+    const data = await deleteLatestOrphanFileScan(revision)
     orphanScan.value = normalizeOrphanScan(data)
     syncOrphanScanPolling()
-    ElMessage.success(`已删除 ${Number(orphanScan.value.deleted_files || 0)} 个孤儿文件`)
+    if (data?.status !== 'deleted') throw new Error('未确认清理结果，请刷新后核对')
+    ElMessage.success(`已删除 ${orphanScan.value.deleted_files} 个文件，跳过 ${orphanScan.value.orphan_files - orphanScan.value.deleted_files} 个`)
   } catch (error) {
     ElMessage.error(extractErrorMessage(error, '删除孤儿文件失败'))
   } finally {
@@ -143,17 +145,17 @@ async function confirmDeleteOrphanScan({ auto = false } = {}) {
   orphanScanPromptedKey.value = promptKey
 
   try {
-    await ElMessageBox.confirm(
-      `本次扫描发现 ${Number(current.orphan_files || 0)} 个孤儿文件，是否立即全量删除？删除后不会清空空目录。`,
-      '确认删除孤儿文件',
-      {
-        confirmButtonText: '全量删除',
-        cancelButtonText: '保留结果',
-        type: 'warning',
-        closeOnClickModal: false
-      }
+    if (!current.updated_at || current.items.length !== current.orphan_files) {
+      ElMessage.warning('扫描清单不完整，请刷新后重新核对')
+      return
+    }
+    const examples = current.items.slice(0, 3).map(item => item.relative_path).filter(Boolean)
+    const sample = examples.length ? `路径示例为 ${examples.join('、')}。` : ''
+    await confirmAction(
+      `将处理存储根目录下本次扫描的全部 ${current.orphan_files} 个文件。${sample}已重新引用或变化的文件将跳过，空目录保留。删除后无法恢复。`,
+      '删除孤儿文件'
     )
-    await deleteOrphanScan()
+    await deleteOrphanScan(current.updated_at)
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') {
       ElMessage.error(extractErrorMessage(error, '删除确认失败'))
@@ -172,9 +174,10 @@ async function loadLatestOrphanScan({ silent = false } = {}) {
     if (seq !== orphanScanLoadSeq) {
       return
     }
+    const justScanned = orphanScanIsActive.value || orphanScanStartLoading.value
     orphanScan.value = normalizeOrphanScan(data)
     syncOrphanScanPolling()
-    await confirmDeleteOrphanScan({ auto: true })
+    if (justScanned) await confirmDeleteOrphanScan({ auto: true })
   } catch (error) {
     if (!silent && seq === orphanScanLoadSeq) {
       ElMessage.error(extractErrorMessage(error, '加载孤儿文件扫描状态失败'))
@@ -227,7 +230,7 @@ onUnmounted(() => {
 
       <SectionCard>
         <template #title>扫描状态</template>
-        <template #description>盘点 `STORAGE_ROOT` 下已知业务子树中的未引用持久文件。扫描完成后会自动询问是否全量删除。</template>
+        <template #description>盘点存储根目录下业务子目录中未被引用的文件。仅保留最近一次扫描清单。</template>
         <template #actions>
           <el-button :loading="orphanScanLoading" @click="loadLatestOrphanScan()">
             <el-icon><RefreshRight /></el-icon>
@@ -239,7 +242,7 @@ onUnmounted(() => {
           </el-button>
           <el-button v-if="canDeleteOrphanScan" type="danger" :loading="orphanScanDeleteLoading" @click="confirmDeleteOrphanScan()">
             <el-icon><Delete /></el-icon>
-            <span>全量删除</span>
+            <span>删除全部候选</span>
           </el-button>
         </template>
 
@@ -310,7 +313,7 @@ onUnmounted(() => {
 
         <EmptyState
           v-if="!orphanScanHasItems && !orphanScanIsActive"
-          :title="orphanScanStatus === 'failed' ? '扫描失败' : orphanScanStatus === 'completed' ? '未发现可删除文件' : orphanScanStatus === 'deleted' ? '本次结果已删除' : '尚未扫描'"
+          :title="orphanScanStatus === 'failed' ? '扫描失败' : orphanScanStatus === 'completed' ? '未发现可删除文件' : orphanScanStatus === 'deleted' ? '本次清理已结束' : '尚未扫描'"
           :description="orphanScanStatus === 'failed' ? '请先修正错误后重新扫描' : orphanScanStatus === 'completed' ? '完成后会在此处显示最新的孤儿文件清单' : orphanScanStatus === 'deleted' ? '本次扫描结果已保留在列表中，便于核对' : '点击开始扫描后，系统会盘点未引用文件'"
         >
           <template #action>

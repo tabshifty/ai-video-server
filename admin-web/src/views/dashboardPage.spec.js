@@ -56,7 +56,7 @@ describe('Precision Ops dashboard', () => {
     expect(template).toContain('v-else-if="stats"')
     expect(template).toContain('v-if="trendPoints.length"')
     expect(template).toContain('title="暂无趋势数据"')
-    expect(template).toContain('description="后端暂未返回最近 7 天上传趋势"')
+    expect(template).toContain('description="后端暂未返回最近 7 天视频新增趋势"')
   })
 
   it('为首次加载和趋势图提供动态中文读屏文本', () => {

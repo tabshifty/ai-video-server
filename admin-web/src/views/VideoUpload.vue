@@ -15,12 +15,20 @@ import {
   getAdminCollections,
   getAdminImageCollections,
   getAdminPopularVideoTags,
+  getUploadLimits,
   getAdminVideoTags
 } from '../api/admin'
 import { sha256File } from '../utils/hash'
 import { createRemoteSuggestionLoader, mergeRemoteStringOptions, mergeRemoteValueOptions } from './videoUpload.remote'
 import { buildTitleFromFilename } from './videoUpload.filename'
 
+const uploadLimit = ref(null)
+const limitHint = computed(() => {
+  if (uploadLimit.value === null) return '单文件大小以服务器校验为准'
+  if (uploadLimit.value <= 0) return '服务端未设置单文件大小上限'
+  const mib = uploadLimit.value / 1024 / 1024
+  return `单文件上限 ${mib >= 1024 ? Number((mib / 1024).toFixed(2)) + ' GiB' : Number(mib.toFixed(2)) + ' MiB'}`
+})
 const uploadFileList = ref([])
 const uploadRef = ref(null)
 const progress = ref(0)
@@ -333,6 +341,7 @@ function parseErrorMessage(err) {
   if (cancelRequested.value) return '已取消'
   if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError') return '已取消'
   const text = String(err?.message || '').trim()
+  if (text === 'file size exceeds limit') return '文件超过服务端上传限制。' + limitHint.value
   return text || '上传失败'
 }
 
@@ -579,6 +588,9 @@ const loadImageCollectionSuggestions = createRemoteSuggestionLoader({
 })
 
 onMounted(() => {
+  getUploadLimits().then(result => {
+    if (Number.isFinite(result?.max_video_bytes)) uploadLimit.value = result.max_video_bytes
+  }).catch(() => { /* 保留服务器实际校验，旧服务仍可正常上传 */ })
   searchActors().catch(() => {})
   loadCollectionSuggestions('')
   loadImageCollectionSuggestions('')
@@ -593,6 +605,7 @@ onMounted(() => {
 
       <SectionCard>
         <template #title>文件与基础信息</template>
+        <template #description>建议选择 MP4、MOV、MKV 等视频文件。{{ limitHint }}，电影每次限 1 个文件。</template>
         <el-form label-width="100px">
           <el-form-item label="视频文件">
             <el-upload
@@ -608,6 +621,9 @@ onMounted(() => {
               <el-icon><UploadFilled /></el-icon>
               <div>拖拽文件到此，或点击选择文件</div>
             </el-upload>
+            <p v-if="uploadLimit > 0 && selectedFiles.some(file => file.size > uploadLimit)" role="alert" class="upload-warning">
+              所选文件中有超出单文件上限的项目。未命中秒传时，服务器将拒绝这些文件。
+            </p>
             <div class="upload-tip">
               <span v-if="isMovieType">电影仅支持单文件上传</span>
               <span v-else>当前类型支持批量上传，可一次选择多个文件</span>
@@ -778,6 +794,7 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.upload-warning { margin: 0; color: var(--danger-600); }
 .upload-page {
   padding-bottom: var(--space-1);
 }
