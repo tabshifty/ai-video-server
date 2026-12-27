@@ -1,6 +1,7 @@
 package ffmpeg
 
 import (
+	"bufio"
 	"context"
 	"os"
 	"os/exec"
@@ -40,6 +41,47 @@ func TestCheckSegmentsAudioTail(t *testing.T) {
 	}
 }
 
+func TestCheckSegmentsAVIPause(t *testing.T) {
+	requireFFmpegTools(t)
+	dir := t.TempDir()
+	ctx := context.Background()
+	clip := func(name, filter string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		data, err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25:duration=4",
+			"-vf", filter, "-fps_mode", "passthrough", "-c:v", "mpeg4", "-bf", "0", path).CombinedOutput()
+		if err != nil {
+			t.Fatal(err, string(data))
+		}
+		return path
+	}
+	out := clip("out.mp4", "select='not(between(n,48,68))'")
+	p, err := Probe(ctx, out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = CheckSegments(ctx, out, p); err == nil || !strings.Contains(err.Error(), "没有视频帧") {
+		t.Fatalf("缺少原片佐证时不能放行，%v", err)
+	}
+	for _, tc := range []struct {
+		name, filter string
+		ok           bool
+	}{
+		{"相同停帧", "select='not(between(n,48,68))'", true},
+		{"原片有帧", "null", false},
+		{"停帧错位", "select='not(between(n,53,73))'", false},
+		{"下一帧更晚", "select='not(between(n,48,76))'", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := clip(tc.name+".avi", tc.filter)
+			err := CheckSegmentsWithReference(ctx, out, p, src)
+			if (err == nil) != tc.ok {
+				t.Fatalf("抽查结果异常，%v", err)
+			}
+		})
+	}
+}
+
 func TestVideoCheckPoints(t *testing.T) {
 	p, err := parseProbeOutput([]byte(`{"streams":[{"codec_type":"video","disposition":{"attached_pic":1},"duration":"1"},{"codec_type":"video","start_time":"10.012","duration":"4591.653733","codec_name":"hevc"}],"format":{"start_time":"10","duration":"4592.661333"}}`))
 	if err != nil {
@@ -70,6 +112,29 @@ func TestCheckSegmentsDelayedAudio(t *testing.T) {
 	}
 	if err = CheckSegments(ctx, path, p); err != nil {
 		t.Fatalf("延迟出现的音轨应能正常复核 %v", err)
+	}
+}
+
+func TestVerifyAVITimeline(t *testing.T) {
+	const valid = "packet|0|1|K__\npacket|2|1|___\npacket|3|1|___\nstream|3\n"
+	for _, tc := range []struct {
+		name, data string
+		want       bool
+	}{
+		{"中间空一帧", valid, true},
+		{"缺少片头", strings.Replace(valid, "packet|0", "packet|1", 1), false},
+		{"时间戳重复", strings.Replace(valid, "packet|2", "packet|0", 1), false},
+		{"标记损坏", strings.Replace(valid, "___", "__C", 1), false},
+		{"丢弃包", strings.Replace(valid, "___", "_D_", 1), false},
+		{"解码丢帧", strings.Replace(valid, "stream|3", "stream|2", 1), false},
+		{"解码器报错但仍返回计数", valid + "Invalid data found when processing input\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := verifyAVITimeline(bufio.NewScanner(strings.NewReader(tc.data)), 4, 3)
+			if err != nil || got != tc.want {
+				t.Fatalf("复核结果 %t，预期 %t，错误 %v", got, tc.want, err)
+			}
+		})
 	}
 }
 

@@ -1,6 +1,7 @@
 package ffmpeg
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"os/exec"
+	"strconv"
 	"strings"
 )
 
@@ -35,6 +37,54 @@ func decodedFrameCount(ctx context.Context, path string) (int64, error) {
 		return 0, fmt.Errorf("ffprobe 未返回有效帧数")
 	}
 	return result.Streams[0].Frames, nil
+}
+
+// VerifyAVIFrameCount 复核 AVI 空索引项。仅接受从零开始、每包占一个时基单位且覆盖到末尾的时间轴。
+func VerifyAVIFrameCount(ctx context.Context, path string, indexed, expected int64) (bool, error) {
+	cmd := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-select_streams", "V:0",
+		"-count_frames", "-show_entries", "packet=dts,duration,flags:stream=nb_read_frames",
+		"-of", "compact=p=1:nk=1", path)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return false, err
+	}
+	// ffprobe 遇到解码错误仍可能成功退出。错误行和无法识别的输出都不能作为放行依据。
+	cmd.Stderr = cmd.Stdout
+	if err := cmd.Start(); err != nil {
+		return false, err
+	}
+	verified, scanErr := verifyAVITimeline(bufio.NewScanner(stdout), indexed, expected)
+	_ = stdout.Close()
+	if err := cmd.Wait(); err != nil {
+		return false, err
+	}
+	return verified, scanErr
+}
+
+func verifyAVITimeline(lines *bufio.Scanner, indexed, expected int64) (bool, error) {
+	var packets, decoded, next int64
+	for lines.Scan() {
+		fields := strings.Split(lines.Text(), "|")
+		switch {
+		case len(fields) == 4 && fields[0] == "packet":
+			dts, err := strconv.ParseInt(fields[1], 10, 64)
+			if err != nil || dts < next || dts >= indexed || (packets == 0 && dts != 0) ||
+				fields[2] != "1" || strings.ContainsAny(fields[3], "CD") {
+				return false, nil
+			}
+			next = dts + 1
+			packets++
+		case len(fields) == 2 && fields[0] == "stream":
+			n, err := strconv.ParseInt(fields[1], 10, 64)
+			if err != nil || decoded != 0 {
+				return false, nil
+			}
+			decoded = n
+		default:
+			return false, nil
+		}
+	}
+	return next == indexed && packets == expected && decoded == expected && expected > 0 && expected < indexed, lines.Err()
 }
 
 // VerifyEditedFrameCount 只在索引差额完全来自不显示的包且实际解码帧数吻合时认可剪辑。
@@ -115,6 +165,11 @@ func CheckFullDecode(ctx context.Context, path string) error {
 
 // CheckSegments 要求实际解出帧。仅检查进程退出码会漏掉空片段。
 func CheckSegments(ctx context.Context, path string, p VideoProbe) error {
+	return CheckSegmentsWithReference(ctx, path, p, "")
+}
+
+// CheckSegmentsWithReference 允许已核对帧数的 AVI 用原片佐证中点停帧。
+func CheckSegmentsWithReference(ctx context.Context, path string, p VideoProbe, reference string) error {
 	for i, at := range videoCheckPoints(p) {
 		args := []string{"-v", "error", "-xerror", "-ss", fmt.Sprintf("%.3f", at), "-i", path, "-t", "0.6", "-map", "0:V:0"}
 		if p.AudioTrackCount > 0 {
@@ -127,6 +182,9 @@ func CheckSegments(ctx context.Context, path string, p VideoProbe) error {
 		}
 		frames := string(data)
 		if !strings.Contains(frames, "\n0,") {
+			if i == 1 && reference != "" && matchingPause(ctx, reference, path, at) {
+				continue
+			}
 			return fmt.Errorf("播放文件 %.2f 秒处没有视频帧", at)
 		}
 		if p.AudioTrackCount > 0 && i == 0 && !strings.Contains(frames, "\n1,") {
@@ -145,4 +203,33 @@ func CheckSegments(ctx context.Context, path string, p VideoProbe) error {
 		}
 	}
 	return nil
+}
+
+// 保留可变帧率时间戳，比较两端从同一位置开始解出的首帧。片头、片尾仍须直接解出帧。
+func matchingPause(ctx context.Context, src, dst string, at float64) bool {
+	firstFrameMS := func(path string) (int64, bool) {
+		data, err := decodeOutput(ctx, "-v", "error", "-xerror", "-ss", fmt.Sprintf("%.3f", at),
+			"-i", path, "-t", "2", "-map", "0:V:0", "-frames:v", "1", "-fps_mode", "passthrough",
+			"-enc_time_base", "1:1000", "-f", "framehash", "-hash", "adler32", "-")
+		if err != nil {
+			return 0, false
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.HasPrefix(line, "0,") {
+				fields := strings.Split(line, ",")
+				if len(fields) >= 3 {
+					pts, err := strconv.ParseInt(strings.TrimSpace(fields[2]), 10, 64)
+					return pts, err == nil && pts >= 600 && pts < 2000
+				}
+			}
+		}
+		return 0, false
+	}
+	a, ok := firstFrameMS(src)
+	if !ok {
+		return false
+	}
+	b, ok := firstFrameMS(dst)
+	// AVI 的定位时间会舍入到源时基，最多容许 50 毫秒误差。
+	return ok && math.Abs(float64(a-b)) <= 50
 }

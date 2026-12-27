@@ -663,6 +663,48 @@ func TestVariableFrameRateRemux(t *testing.T) {
 	}
 }
 
+func TestPlaybackAVIEmptySlots(t *testing.T) {
+	requireFFmpegTools(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	input, dst := filepath.Join(dir, "sparse.avi"), filepath.Join(dir, "out.mp4")
+	// 每五个时间位置空一个，AVI 写入 100 个索引项，但只有 80 个实际画面。
+	if data, err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25:duration=4",
+		"-vf", "select='not(eq(mod(n,5),1))'", "-fps_mode", "passthrough", "-c:v", "mpeg4", "-bf", "0", input).CombinedOutput(); err != nil {
+		t.Fatal(err, string(data))
+	}
+	if data, err := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-i", input,
+		"-fps_mode", "vfr", "-enc_time_base", "demux", "-c:v", "libx264", dst).CombinedOutput(); err != nil {
+		t.Fatal(err, string(data))
+	}
+	src, err := ffmpeg.Probe(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := ffmpeg.Probe(ctx, dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src.VideoFrames != 100 || out.VideoFrames != 80 || !frameRateChanged(src.FPS, out.FPS) {
+		t.Fatalf("未构造出带空索引项的 AVI，输入 %+v，输出 %+v", src, out)
+	}
+	validate := func() error { return validatePlaybackFile(ctx, input, dst, src, out, ffmpeg.TranscodeOptions{}) }
+	if err := validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, frames := range []int64{79, 81} {
+		out.VideoFrames = frames
+		if validate() == nil {
+			t.Fatalf("实际应为 80 帧，放过了 %d 帧", frames)
+		}
+	}
+	out.VideoFrames = 80
+	src.VideoFrames++
+	if validate() == nil {
+		t.Fatal("末包未到达声明终点时不能按空索引项放行")
+	}
+}
+
 func TestPlaybackEditedMP4(t *testing.T) {
 	requireFFmpegTools(t)
 	ctx := context.Background()

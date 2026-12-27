@@ -48,11 +48,18 @@ func validatePlaybackFile(ctx context.Context, input, dst string, src, out ffmpe
 		if err != nil {
 			return fmt.Errorf("输出帧率发生变化（%.3f → %.3f 帧/秒），无法复核输出视频帧数，%w", src.FPS, out.FPS, err)
 		}
-		// MP4 剪辑列表可能保留不参与播放的预读帧，重编码后这些帧不再写入成片。
-		if !opts.CopyVideo && indexed > out.VideoFrames && strings.Contains(src.Format, "mp4") {
-			verified, err := ffmpeg.VerifyEditedFrameCount(ctx, input, indexed, out.VideoFrames)
+		if indexed > out.VideoFrames {
+			var verified bool
+			switch {
+			case src.Format == "avi":
+				// AVI 可用零长度索引项延长上一帧的显示时间。
+				verified, err = ffmpeg.VerifyAVIFrameCount(ctx, input, indexed, out.VideoFrames)
+			case !opts.CopyVideo && strings.Contains(src.Format, "mp4"):
+				// MP4 剪辑列表可能保留不参与播放的预读帧。
+				verified, err = ffmpeg.VerifyEditedFrameCount(ctx, input, indexed, out.VideoFrames)
+			}
 			if err != nil {
-				return fmt.Errorf("输出帧率发生变化，无法复核源视频剪辑帧数，%w", err)
+				return fmt.Errorf("输出帧率发生变化，无法复核源视频索引帧数，%w", err)
 			}
 			if verified {
 				src.VideoFrames = out.VideoFrames
@@ -430,7 +437,11 @@ func (s *TranscodeService) prepare(ctx context.Context, id uuid.UUID, input, typ
 			err = ffmpeg.CheckFullDecode(ctx, dst)
 		}
 		if err == nil {
-			err = ffmpeg.CheckSegments(ctx, dst, out)
+			var reference string
+			if src.Format == "avi" && src.VideoFrames > out.VideoFrames && frameRateChanged(src.FPS, out.FPS) {
+				reference = input
+			}
+			err = ffmpeg.CheckSegmentsWithReference(ctx, dst, out, reference)
 			// 仅直接复用的文件与源文件逐字节一致，不能把重编码或转封装异常归因于源文件。
 			if d.plan.Mode == "reuse" && errors.Is(err, ffmpeg.ErrInvalidMediaData) {
 				err = fmt.Errorf("源文件可能已损坏，请换用完整文件重新上传。%w", err)
