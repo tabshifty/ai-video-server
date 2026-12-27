@@ -2400,3 +2400,4 @@
 
 - 网关、论坛专用 Chrome 和项目 API 分别承担定时调度、带登录态的页面读取和入库。网关在线时也要查两项 cron 的最近结果。出现 `cdp chrome is not running` 时，核对回环监听与浏览器进程的独立配置目录。能读到主题但报 `Hermes forum API unavailable` 时，检查网关所用 Python 的 macOS 本地网络权限，并通过后台调度复核入库。终端的网络权限可能不同。
 - `integrations/hermes-sehuatang-cdp/ai.hermes.forum-chrome.plist` 是每次用户图形登录只运行一次的启动项，后台打开 `~/.hermes/browser-profiles/sehuatang-cdp`，调试地址固定为 `127.0.0.1:9222`。启动项退出后由 Chrome 自身持有端口，检查时同时确认启动项退出码、监听进程参数和实际版块读取结果。手动退出浏览器后可单独重启该启动项，无需重启网关或重置候选、补漏游标。
+- `integrations/hermes-sehuatang-cdp/install-browser.py` 把按需启动接入新帖和补漏共用的页面选择逻辑。两个任务持站点锁串行抓取。浏览器退出时复用登录启动项并等待监听，关掉最后一个窗口时可出现端口可用而页面数为零，此时只在原进程补开页面。操作前校验回环监听、可执行文件和独立配置目录，避免把其他浏览器的标签页用于论坛采集。`status` 只读，不会触发恢复。

@@ -21,7 +21,7 @@ node --check ~/.hermes/scripts/sehuatang_chrome_cdp.mjs
 
 ## macOS 登录后启动论坛专用 Chrome
 
-网关负责调度，论坛脚本还需要独立的 Chrome。已有 `~/.hermes/browser-profiles/sehuatang-cdp` 配置且使用默认端口 9222 时，可在仓库根目录为当前用户安装以下启动项。它只在图形登录后运行一次，通过 `open -n -g -j` 在后台打开空白页，供采集时导航。手动退出 Chrome 后不会反复重启。
+网关负责调度，论坛脚本还需要独立的 Chrome。已有 `~/.hermes/browser-profiles/sehuatang-cdp` 配置且使用默认端口 9222 时，可在仓库根目录为当前用户安装以下启动项。它在图形登录时运行一次，通过 `open -n -g -j` 在后台打开空白页，供采集时导航。安装下方按需启动补丁后，误关浏览器会在下次采集时恢复。
 
 ```bash
 label=ai.hermes.forum-chrome
@@ -49,6 +49,20 @@ node ~/.hermes/scripts/sehuatang_chrome_cdp.mjs status
 launchctl bootout "gui/$(id -u)/ai.hermes.forum-chrome" &&
   rm "$HOME/Library/LaunchAgents/ai.hermes.forum-chrome.plist"
 ```
+
+## 采集时恢复误关的浏览器
+
+先安装并加载上述启动项，再在仓库根目录执行以下命令。安装器会校验原脚本和修改后的 Node 语法，备份后原子替换 `~/.hermes/scripts/sehuatang_chrome_cdp.mjs`，下次采集生效。
+
+```bash
+node --test integrations/hermes-sehuatang-cdp/forum-tabs.test.mjs
+python3 integrations/hermes-sehuatang-cdp/install-browser.py --check
+python3 integrations/hermes-sehuatang-cdp/install-browser.py
+```
+
+新帖监控与历史补漏在同一站点锁内调用 `extract` 和 `download-image`。macOS 默认端口 9222 空闲时，脚本用 `launchctl kickstart` 调用原启动项并等待 Chrome 就绪。若进程仍在但没有页面，脚本只补开一个后台空白页。已有可用页面时直接复用。查询 `status` 不会启动浏览器。
+
+无法确认本机回环监听、Chrome 进程或独立配置目录时，脚本停止本次浏览器操作。启动或页面等待超时会返回错误，保留监控原有的备用抓取路径。回滚时用安装器输出的 `.before-browser-*` 备份恢复 helper，再按需卸载登录启动项。
 
 ## 真人验证人工提醒
 
