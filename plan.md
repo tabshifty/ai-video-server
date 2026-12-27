@@ -1,5 +1,9 @@
 # plan.md
 
+## 2026-12-27 12:01 +0800 完成部署机日志轮转修复与收尾检查
+- 取流修复已提交 86cf04b。日志轮转提交仅含 main.go、internal/services/log_rotation.go 及测试、docs/家用部署机.md、CONTEXT.md 和 plan.md。依据部署机日志路径与本机 newsyslog 手册同步轮转说明。两类进程轮转、独立进程输出、全量和竞态验证均通过，格式、差异及中文编码检查通过。
+- 已停止隔离 PostgreSQL 16 和临时 Android 15 模拟器。保留原有 docs/examples/，未推送部署、未在 BA102 真机或生产环境复播。
+
 ## 2026-12-27 12:00 +0800 完成大分片复验，分开提交取流与日志轮转修复
 - 补测浏览器取消传输失败会掩盖超限的情况，internal/cloud/drive.go 保留已确认的超限结论，压缩的响应按解压后计数。错误正文不入日志。用隔离浏览器协议桩和临时 Go 测试覆盖代理整条路径，17,327,772、16,843,860、33,554,428 字节合成分片均一次取回、HTTP 200、逐字节一致。再次通过 Go 全量测试、go vet 及云端、接口和日志轮转定向竞态。
 - 取流提交范围为 internal/cloud、internal/handlers、手机与 TV 的 CloudDirect、对应测试和版本、云端视频决策文档、CONTEXT.md 与 plan.md。日志轮转单独提交，便于独立回滚。未修改生产环境、未构建 TV 安装包，也未纳入原有 docs/examples/。

@@ -62,7 +62,9 @@ func main() {
 	}
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	ctx := context.Background()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	services.FollowLogRotation(ctx, mode, cfg.ServerLogPath)
 
 	pool, err := database.NewPostgres(ctx, cfg.PostgresDSN)
 	if err != nil {
