@@ -48,6 +48,7 @@ type AdminSubtitleSummary struct {
 
 type AdminVideoListItem struct {
 	Subtitles       *AdminSubtitleSummary `json:"subtitles,omitempty"`
+	CloudLinked     bool                  `json:"cloud_linked,omitempty"`
 	Localizing      bool                  `json:"localizing,omitempty"`
 	LocalizeFailed  bool                  `json:"localize_failed,omitempty"`
 	CloudOnly       bool                  `json:"cloud_only,omitempty"`

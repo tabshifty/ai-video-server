@@ -24,9 +24,10 @@ export const markAdminShortVideoPendingDelete = (id) => request.post(`/admin/vid
 export const keepAdminPendingDeleteShort = (id) => request.post(`/admin/videos/${id}/pending-delete/keep`)
 export const captureAdminVideoThumbnail = (id, payload) => request.post(`/admin/videos/${id}/thumbnail/capture`, payload)
 export const updateAdminVideo = (id, payload) => request.put(`/admin/videos/${id}`, payload)
-export const deleteAdminVideo = (id) =>
+export const deleteAdminVideo = (id, recycle = false) =>
   request.delete(`/admin/videos/${id}`, {
-    timeout: 0
+    timeout: 0,
+    ...(recycle === true ? { params: { recycle_cloud_file: true } } : {})
   })
 export const batchUpdateAdminVideos = (payload) => request.put('/admin/videos/batch-update', payload, {
   timeout: 0

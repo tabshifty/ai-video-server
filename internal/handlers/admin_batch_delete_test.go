@@ -56,7 +56,6 @@ func TestDeleteVideosIndividuallySummarizesPartialFailures(t *testing.T) {
 
 func TestAdminBatchDeleteVideosRejectsEmptyVideoIDs(t *testing.T) {
 	t.Parallel()
-	gin.SetMode(gin.TestMode)
 
 	api := &API{}
 	rec := httptest.NewRecorder()
@@ -77,7 +76,6 @@ func TestAdminBatchDeleteVideosRejectsEmptyVideoIDs(t *testing.T) {
 
 func TestAdminBatchDeleteVideosRejectsInvalidUUID(t *testing.T) {
 	t.Parallel()
-	gin.SetMode(gin.TestMode)
 
 	api := &API{}
 	rec := httptest.NewRecorder()

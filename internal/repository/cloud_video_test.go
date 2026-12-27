@@ -537,6 +537,41 @@ func TestCloudDriveRecycle(t *testing.T) {
 	}
 }
 
+func TestVideoRecycleOnlyOwnSource(t *testing.T) {
+	ctx := context.Background()
+	pool := cloudVideoTestPool(t)
+	r := NewVideoRepository(pool)
+	downloads := NewCloudDownloadFileDeletionRepository(pool)
+	owner := uuid.New()
+	f := cloud.DriveFile{Account: "25", ID: "32", Parent: "0", Pick: "pick", Name: "影片.mp4", SHA: strings.Repeat("a", 40)}
+	id, _, err := r.AddCloudVideo(ctx, nil, f, CloudVideoInput{Type: "av"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE video_cloud_sources SET localized=true WHERE video_id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	copyFile := f
+	copyFile.ID = "33"
+	if !errors.Is(r.ClaimVideoRecycle(ctx, owner, id, copyFile), ErrDriveRecycleBlocked) ||
+		!errors.Is(r.ClaimVideoRecycle(ctx, owner, uuid.New(), f), ErrDriveRecycleBlocked) ||
+		!errors.Is(r.ClaimDriveRecycle(ctx, owner, f), ErrDriveRecycleBlocked) {
+		t.Fatal("同内容副本、其他视频或选择器绕过了来源保护")
+	}
+	if err := r.ClaimVideoRecycle(ctx, owner, id, f); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := downloads.Referenced(ctx, f.Account, f.ID); !errors.Is(err, models.ErrCloudFileDeleteInProgress) {
+		t.Fatalf("转本地后云下载入口仍可并发回收同一个文件 %v", err)
+	}
+	if err := r.FinishDriveRecycle(ctx, f, false); err != nil {
+		t.Fatal(err)
+	}
+	if used, err := downloads.Referenced(ctx, f.Account, f.ID); used || err != nil {
+		t.Fatalf("明确失败后应恢复原清理规则 %v", err)
+	}
+}
+
 func TestDriveMagnetCompletion(t *testing.T) {
 	ctx := context.Background()
 	pool := cloudVideoTestPool(t)

@@ -268,9 +268,19 @@ func (r *CloudDownloadFileDeletionRepository) Referenced(ctx context.Context, ac
 	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, file); err != nil {
 		return false, err
 	}
-	var used bool
-	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM video_cloud_sources WHERE account_id=$1 AND file_id=$2 AND NOT localized)`, account, file).Scan(&used)
-	return used, err
+	// 转本地后不再依赖云盘播放，但视频管理可能已为同一文件提交回收。
+	var used, recycling bool
+	err = tx.QueryRow(ctx, `SELECT
+ EXISTS(SELECT FROM video_cloud_sources WHERE account_id=$1 AND file_id=$2 AND NOT localized),
+ EXISTS(SELECT FROM cloud_drive_recycle WHERE account_id=$1 AND file_id=$2
+        AND status<>'failed' AND requested_at > now()-interval '5 minutes')`, account, file).Scan(&used, &recycling)
+	if err != nil {
+		return false, err
+	}
+	if recycling {
+		return false, models.ErrCloudFileDeleteInProgress
+	}
+	return used, nil
 }
 
 func (r *CloudIngestBatchRepository) FinishCloud(ctx context.Context, t models.CloudDownloadTask, f cloud.DriveFile) error {

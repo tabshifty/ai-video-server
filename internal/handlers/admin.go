@@ -573,16 +573,28 @@ func (a *API) AdminDeleteVideo(c *gin.Context) {
 		bad(c, "invalid video id")
 		return
 	}
-	if err := a.deleteVideoResources(c.Request.Context(), videoID); err != nil {
+	var recycleBy *uuid.UUID
+	if values, set := c.GetQueryArray("recycle_cloud_file"); set {
+		if len(values) != 1 || values[0] != "true" && values[0] != "false" {
+			bad(c, "请确认是否将关联的 115 云盘文件移入回收站")
+			return
+		}
+		if values[0] == "true" {
+			owner, _ := middleware.UserIDFromContext(c)
+			recycleBy = &owner
+		}
+	}
+	if err := a.deleteVideoResources(c.Request.Context(), videoID, recycleBy); err != nil {
 		response.Error(c, 1011, err.Error())
 		return
 	}
-	ok(c, gin.H{"deleted": true, "video_id": videoID})
+	ok(c, gin.H{"deleted": true, "video_id": videoID, "cloud_recycled": recycleBy != nil})
 }
 
 func (a *API) AdminBatchDeleteVideos(c *gin.Context) {
 	var req struct {
-		VideoIDs []string `json:"video_ids"`
+		VideoIDs             []string    `json:"video_ids"`
+		RecycleCloudVideoIDs []uuid.UUID `json:"recycle_cloud_video_ids"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		bad(c, "invalid payload")
@@ -603,9 +615,29 @@ func (a *API) AdminBatchDeleteVideos(c *gin.Context) {
 		return
 	}
 
+	// 只回收弹窗确认过的关联项，避免批量删除时连带刚完成关联的其他视频。
+	recycle := make(map[uuid.UUID]bool, len(videoIDs))
+	for _, id := range videoIDs {
+		recycle[id] = false
+	}
+	for _, id := range req.RecycleCloudVideoIDs {
+		if _, selected := recycle[id]; !selected {
+			bad(c, "回收 115 文件的视频必须在本次删除范围内")
+			return
+		}
+		recycle[id] = true
+	}
+	owner, _ := middleware.UserIDFromContext(c)
 	result := deleteVideosIndividually(videoIDs, func(videoID uuid.UUID) error {
-		return a.deleteVideoResources(c.Request.Context(), videoID)
+		if recycle[videoID] {
+			return a.deleteVideoResources(c.Request.Context(), videoID, &owner)
+		}
+		return a.deleteVideoResources(c.Request.Context(), videoID, nil)
 	})
+	for i := range result.Results {
+		item := &result.Results[i]
+		item.CloudRecycled = item.Deleted && recycle[item.VideoID]
+	}
 	ok(c, result)
 }
 
@@ -617,9 +649,10 @@ type adminBatchDeleteResult struct {
 }
 
 type adminBatchDeleteResultItem struct {
-	VideoID uuid.UUID `json:"video_id"`
-	Deleted bool      `json:"deleted"`
-	Message string    `json:"message"`
+	VideoID       uuid.UUID `json:"video_id"`
+	Deleted       bool      `json:"deleted"`
+	Message       string    `json:"message"`
+	CloudRecycled bool      `json:"cloud_recycled,omitempty"`
 }
 
 type adminBatchUpdateResult struct {
@@ -654,7 +687,7 @@ func deleteVideosIndividually(videoIDs []uuid.UUID, deleteFn func(videoID uuid.U
 	return result
 }
 
-func (a *API) deleteVideoResources(ctx context.Context, videoID uuid.UUID) error {
+func (a *API) deleteVideoResources(ctx context.Context, videoID uuid.UUID, recycleBy *uuid.UUID) error {
 	unlock, err := a.repo.LockVideoFiles(ctx, videoID)
 	if err != nil {
 		return err
@@ -668,7 +701,19 @@ func (a *API) deleteVideoResources(ctx context.Context, videoID uuid.UUID) error
 	if err != nil {
 		return err
 	}
+	if recycleBy != nil {
+		if err := a.recycleVideoSource(ctx, *recycleBy, videoID); err != nil {
+			return err
+		}
+		// 115 已明确回收，即使管理端断开也要完成本条视频的清理。
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+	}
 	if err := a.repo.DeleteVideoByID(ctx, videoID); err != nil {
+		if recycleBy != nil {
+			return errors.New("115 文件已移入回收站，未能确认视频删除结果，请刷新后核对")
+		}
 		return err
 	}
 	_ = os.Remove(video.OriginalPath)

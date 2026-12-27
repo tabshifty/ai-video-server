@@ -51,6 +51,7 @@ func (f *fakeCloudFileDeletionImports) GetByTaskID(_ context.Context, _ int64) (
 
 type fakeCloudFileDeletionRecords struct {
 	referenced   bool
+	referenceErr error
 	item         models.CloudDownloadFileDeletion
 	startCalls   int
 	markedDelete int
@@ -197,7 +198,7 @@ func completedCloudDeletionTask() models.CloudDownloadTask {
 }
 
 func (f *fakeCloudFileDeletionRecords) Referenced(context.Context, string, string) (bool, error) {
-	return f.referenced, nil
+	return f.referenced, f.referenceErr
 }
 
 func TestCloudFileDeletionRejectsLinkedTaskBeforeClaim(t *testing.T) {
@@ -219,6 +220,16 @@ func TestCloudFileDeletionProtectsVideo(t *testing.T) {
 	_, err := svc.DeleteCloudFile(context.Background(), 7, nil)
 	if !errors.Is(err, models.ErrCloudFileDeleteReferenced) || records.markedFail != 1 || session.deleteCalls != 0 {
 		t.Fatal("不应删除被引用的媒体源")
+	}
+}
+
+func TestCloudFileDeletionDefersToVideoRecycle(t *testing.T) {
+	session := &fakeCloudFileDeletionSession{userID: "user-1"}
+	svc, records, _ := newCloudFileDeletionTestService(t, completedCloudDeletionTask(), session, nil)
+	records.referenceErr = models.ErrCloudFileDeleteInProgress
+	_, err := svc.DeleteCloudFile(context.Background(), 7, nil)
+	if !errors.Is(err, models.ErrCloudFileDeleteInProgress) || errors.Is(err, models.ErrCloudFileDeleteUnavailable) || records.markedFail != 1 || session.deleteCalls != 0 {
+		t.Fatalf("其他入口已提交回收，应释放任务认领并提示稍后刷新 %v", err)
 	}
 }
 

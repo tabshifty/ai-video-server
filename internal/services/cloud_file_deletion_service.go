@@ -244,6 +244,10 @@ func (s *CloudFileDeletionService) DeleteCloudFile(ctx context.Context, taskID i
 	task.CloudFileCategory = category
 
 	used, checkErr := s.deletions.Referenced(opCtx, session.UserID(), fileID)
+	if errors.Is(checkErr, models.ErrCloudFileDeleteInProgress) {
+		s.finishFailed(ctx, taskID, deletion.Attempt, "其他入口已提交回收，请稍后核对 115 回收站")
+		return models.CloudDownloadTask{}, checkErr
+	}
 	if checkErr != nil {
 		s.finishFailed(ctx, taskID, deletion.Attempt, "无法确认文件未被媒体库引用，已阻止删除")
 		return models.CloudDownloadTask{}, fmt.Errorf("%w: %w", models.ErrCloudFileDeleteUnavailable, checkErr)

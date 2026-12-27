@@ -1,5 +1,35 @@
 # plan.md
 
+## 2026-12-27 14:12 +0800 完成视频删除可选回收 115 文件的验证
+- 只提交 admin-web/src 的视频删除确认、接口与测试，internal 的管理列表、删除处理、回收互斥及相关测试，CONTEXT.md 和本任务的 plan.md。原有 docs/examples/ 未纳入，无数据库迁移，无手机或 TV 应用改动。
+- 隔离 PostgreSQL 16 下 go test -p 1 ./... -count=1、go vet ./...、相关三包定向竞态测试通过。按静态检查结果明确模拟连接清理策略后，golangci-lint 变更检查及接口竞态复测通过。管理端 95 个文件共 1169 项测试和生产构建通过，保留已有大分块提示。
+- Chrome 使用模拟接口在 320、390、1440 像素下复查默认、取消、重开、勾选、混合批量、预览及长标题。暂存差异和中文编码检查通过。已停止临时数据库与开发服务，未部署，未操作真实云盘。
+
+## 2026-12-27 14:10 +0800 完善回收互斥与批量回执，完成定向复验
+- internal/repository/cloud_drive_recycle.go 在认领时同步验证精确来源，cloud_video.go 在同一文件锁内排除其他入口近期已提交的回收。internal/services/cloud_file_deletion_service.go 报告正在回收并释放本任务认领。admin-web/src/views/videoDelete.ts 按服务端明确回执统计成功数量，缺少回执时提醒核对。
+- 竞态检查发现 admin_batch_delete_test.go 两个并行删除测试改写 Gin 全局模式，已移除这两处设置。修正 admin_video_recycle_test.go 的账号不一致断言，增加无效参数、禁用服务、实际父目录、回执校验。管理端定向 63 项通过，隔离 PostgreSQL 下仓储、服务和接口的回收定向竞态复跑两轮通过。
+
+## 2026-12-27 14:07 +0800 复核已转本地影片的并发回收
+- internal/repository/cloud_video_test.go 复现视频管理已认领回收后，云下载任务仍能通过最后一次引用检查。已转本地的来源不再依赖云盘播放，现有检查只看播放依赖。准备在同一文件锁内增加回收记录检查，internal/services/cloud_file_deletion_service_test.go 验证该情况应提示其他入口已提交回收。
+
+## 2026-12-27 14:05 +0800 管理端统一单条、预览和批量删除确认
+- admin-web/src/views/videoDelete.ts 为每次确认单独创建未勾选的复选框，VideoList.vue 与 api/admin.js 只在勾选时传回收参数。批量提示显示关联数量，按照每项回执报告结果。补充 videoDelete.spec.js、videoListPage.spec.js、admin.spec.js。
+- 管理端定向 62 项及全量 1168 项测试通过，生产构建通过，保留已有大分块提示。隔离 PostgreSQL 下 go test -p 1 ./... -count=1 通过。Chrome 在 1440 和 390 像素宽下模拟列表、网格、快速预览和混合批量，核实取消、重开、长标题转义与请求参数。待复核并发与异常路径。
+
+## 2026-12-27 14:02 +0800 接入视频删除与 115 回收保护
+- internal/models/admin.go 和 internal/repository/admin_repository.go 为视频列表增加 cloud_linked。internal/handlers/admin.go 单条使用 recycle_cloud_file，批量只允许 recycle_cloud_video_ids 指定删除集合内的项。旧请求保持原删除行为。
+- internal/repository/cloud_drive_recycle.go 按视频读取来源，在同一文件锁内核对视频、账号、文件和提取码。internal/handlers/cloud_drive_actions.go 复用已登录浏览器、回收结果检查和审计。无法确认时保留视频，明确回收后再清理本地。
+- 隔离 PostgreSQL 下单条、混合批量、历史父目录、拒绝、结果不明、账号及文件不符、选择器回收和并发入库定向测试通过。待接通管理端并做全量复验。
+
+## 2026-12-27 14:01 +0800 验证原删除接口忽略云盘选项
+- 在 internal/handlers/admin_video_recycle_test.go 使用隔离数据库和模拟浏览器复现勾选参数被忽略、未确认回收仍删除视频、转本地后列表缺失关联标识。未勾选用例符合原行为。
+- admin-web 的 videoDelete.spec.js、admin.spec.js 先确认缺少弹窗逻辑和回收参数。2026-12-27 查看 115 开放平台[目录](https://www.yuque.com/115yun/open)、[更新记录](https://www.yuque.com/115yun/open/huv9x8m1opivdokg)和[删除文件](https://www.yuque.com/115yun/open/kt04fu8vcchd2fnb)公开摘要。实际集成沿用现有网页登录会话和 rb/delete，不新增开放平台请求或凭据。
+
+## 2026-12-27 13:58 +0800 规划视频管理删除时可选回收关联的 115 文件
+- 管理端列表、网格、预览和批量删除共用确认逻辑。以 video_cloud_sources 为关联依据，包含已转本地但仍保留来源的视频。每次弹窗默认仅删除视频，勾选后只对本次明确选中的关联项执行 115 回收。
+- 计划修改 admin-web 的 VideoList 与管理 API、internal 的视频列表、删除接口和回收认领逻辑。复用既有 115 网页会话、文件身份核验和回收记录。回收未确认时保留视频及关联，禁止自动重发。保留剧集、其他引用和并发保护。
+- 待补回归测试，在隔离 PostgreSQL 和模拟 115 环境验证默认、勾选、取消、混合批量及失败处理，再执行 Go 和管理端检查、更新 CONTEXT.md。原有 docs/examples/ 不纳入。
+
 ## 2026-12-27 13:12 +0800 完成 TV 0.1.177 电影与电视剧片尾重播验证
 - 已在 CONTEXT.md 追加当前集重播、快捷入口、旧进度兼容及整剧续看目标的约定。核对电影与单集详情的主操作、明确续看、遥控器确定与返回、片尾退出、选集和下一集。手机端、短剧、服务端与原型分支未改动。
 - android-tv-app 下执行 ./gradlew --no-daemon :tv-app:testDebugUnitTest，129 个测试类共 639 项全部通过，无跳过。暂存差异和 UTF-8 检查通过。未构建、安装或发布 APK，尚未做电视真机遥控器验收。

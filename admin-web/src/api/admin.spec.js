@@ -595,6 +595,15 @@ describe('video delete apis', () => {
     })
   })
 
+  it('仅在明确勾选时提交云盘回收参数', async () => {
+    await deleteAdminVideo('video-1', false)
+    await deleteAdminVideo('video-2', true)
+    expect(remove).toHaveBeenNthCalledWith(1, '/admin/videos/video-1', { timeout: 0 })
+    expect(remove).toHaveBeenNthCalledWith(2, '/admin/videos/video-2', {
+      timeout: 0, params: { recycle_cloud_file: true }
+    })
+  })
+
   it('disables timeout for destructive delete requests', async () => {
     await deleteAdminVideo('video-1')
     await deleteAdminImage('image-1')

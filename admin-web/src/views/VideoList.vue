@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, EditPen, Grid, List, MagicStick, MoreFilled, Refresh, Setting, Search, VideoPlay } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
 import { storageMessage } from './compressionResult'
+import { batchDeleteFeedback, confirmVideoDelete } from './videoDelete'
 import CompressionResult from '../components/CompressionResult.vue'
 import VideoPreviewCover from '../components/VideoPreviewCover.vue'
 import { subtitleOrigin } from '../components/subtitleStatus'
@@ -1179,13 +1180,14 @@ async function captureCurrentFrameThumbnail() {
 }
 
 async function doDelete(row) {
-  await ElMessageBox.confirm(`确认删除视频「${row.title}」？`, '删除视频', {
-    type: 'warning',
-    confirmButtonText: '确认删除',
-    cancelButtonText: '取消'
-  })
-  await deleteAdminVideo(row.id)
-  ElMessage.success('删除成功')
+  const recycleIDs = await confirmVideoDelete([row])
+  const recycle = recycleIDs.includes(row.id)
+  const data = await deleteAdminVideo(row.id, recycle)
+  if (recycle && !data?.cloud_recycled) {
+    ElMessage.warning('视频已删除，未确认 115 文件是否已移入回收站，请核对')
+  } else {
+    ElMessage.success(recycle ? '视频已删除，关联的 115 云盘文件已移入回收站' : '删除成功')
+  }
   const keep = preview.value ? selectedVideoIDs().filter(id => id !== row.id) : []
   await reloadAfterDeletion(1)
   if (keep.length && !rotationSnapshot.value) applySelectionByIDs(keep)
@@ -1276,20 +1278,6 @@ function selectedVideoIDs() {
     .filter((item) => item !== '')
 }
 
-function buildBatchDeleteMessage(data) {
-  const successCount = Number(data?.success_count || 0)
-  const failureCount = Number(data?.failure_count || 0)
-  const failures = Array.isArray(data?.results) ? data.results.filter((item) => !item?.deleted) : []
-  if (failureCount <= 0) {
-    return `已删除 ${successCount} 条视频`
-  }
-  const failureSummary = failures
-    .slice(0, 3)
-    .map((item) => item?.message || item?.video_id || '未知错误')
-    .join('；')
-  return `删除完成，成功 ${successCount} 条，失败 ${failureCount} 条${failureSummary ? `：${failureSummary}` : ''}`
-}
-
 async function reloadAfterDeletion(deletedCount = 0) {
   const currentCount = list.value.length
   if (query.page > 1 && deletedCount > 0 && deletedCount >= currentCount) {
@@ -1303,21 +1291,17 @@ async function doBatchDelete() {
   if (videoIDs.length === 0 || deletingBatch.value || updatingBatch.value) {
     return
   }
-  await ElMessageBox.confirm(`确认批量删除已勾选的 ${videoIDs.length} 条视频？此操作不可恢复。`, '警告', {
-    type: 'warning'
-  })
-  deletingBatch.value = true
   try {
-    const data = await batchDeleteAdminVideos({ video_ids: videoIDs })
-    const successCount = Number(data?.success_count || 0)
-    const failureCount = Number(data?.failure_count || 0)
-    if (failureCount > 0) {
-      ElMessage.warning(buildBatchDeleteMessage(data))
-    } else {
-      ElMessage.success(buildBatchDeleteMessage(data))
-    }
-    await reloadAfterDeletion(successCount)
+    const recycleIDs = await confirmVideoDelete(selectedRows.value)
+    deletingBatch.value = true
+    const data = await batchDeleteAdminVideos({
+      video_ids: videoIDs,
+      ...(recycleIDs.length ? { recycle_cloud_video_ids: recycleIDs } : {})
+    })
+    ElMessage(batchDeleteFeedback(data, recycleIDs.length))
+    await reloadAfterDeletion(Number(data?.success_count || 0))
   } catch (error) {
+    if (error === 'cancel' || error === 'close') return
     ElMessage.error(error?.message || '批量删除失败')
   } finally {
     deletingBatch.value = false

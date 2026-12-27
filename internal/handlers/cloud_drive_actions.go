@@ -154,29 +154,57 @@ func (a *API) driveRecycle(c *gin.Context) {
 		}
 		return
 	}
+	if code, err := a.recycleClaimedFile(ctx, f); err != nil {
+		response.Error(c, code, err.Error())
+		return
+	}
+	ok(c, gin.H{"deleted": true})
+}
+
+func (a *API) recycleVideoSource(ctx context.Context, owner, videoID uuid.UUID) error {
+	if a.drive == nil || owner == uuid.Nil {
+		return errors.New("无法回收 115 文件，请检查管理员登录和 115 浏览器配置")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	f, err := a.repo.VideoRecycleSource(ctx, videoID)
+	if err != nil || !f.Valid() {
+		return errors.New("无法确认视频关联的 115 文件，请刷新后核对")
+	}
+	// 早期入库的播放源没有记录父目录，只允许通过原账号和文件详情补齐。
+	if f.Parent == "" {
+		if err := a.drive.InspectVideo(ctx, &f); err != nil || !f.Recyclable() {
+			return errors.New("无法确认 115 文件和父目录，请检查登录及文件状态")
+		}
+	}
+	if err := a.repo.ClaimVideoRecycle(ctx, owner, videoID, f); err != nil {
+		return errors.New("115 文件关联已变化或正在回收，请刷新并核对回收站")
+	}
+	_, err = a.recycleClaimedFile(ctx, f)
+	return err
+}
+
+// 选择器与视频删除共用 115 响应校验和回收记录，结果不明时保留认领。
+func (a *API) recycleClaimedFile(ctx context.Context, f cloud.DriveFile) (int, error) {
 	result, err := a.drive.Recycle(ctx, f)
 	// 只有账号或文件校验不通过、或 115 明确拒绝时才立即放开保护。
 	if result != nil && (err != nil || result.HTTPStatus != 200 || !result.JSONParsed ||
 		result.State && (result.Error != "" || result.Errno != "" && result.Errno != "0" || result.ErrType != "" && result.ErrType != "0")) {
-		response.Error(c, 502, "未确认回收结果，请检查账号和 115 回收站，5 分钟后刷新再试")
-		return
+		return 502, errors.New("未确认回收结果，请检查账号和 115 回收站，5 分钟后刷新再试")
 	}
 	deleted := result != nil && result.State
 	finish, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer stop()
 	if err := a.repo.FinishDriveRecycle(finish, f, deleted); err != nil {
-		response.Error(c, 500, "未能记录结果，请刷新并核对 115 回收站")
-		return
+		return 500, errors.New("未能记录结果，请刷新并核对 115 回收站")
 	}
 	if result == nil {
-		response.Error(c, 409, "账号或文件校验失败，未移入回收站，请检查登录并重新选择")
-		return
+		return 409, errors.New("115 账号或文件校验失败，未移入回收站，请检查登录并重新选择")
 	}
 	if !deleted {
-		response.Error(c, 502, "115 未确认移入回收站，请刷新后检查")
-		return
+		return 502, errors.New("115 未确认移入回收站，请刷新后检查")
 	}
-	ok(c, gin.H{"deleted": true})
+	return 0, nil
 }
 
 func (a *API) driveMagnetBatch(c *gin.Context) {
