@@ -176,14 +176,15 @@ onBeforeUnmount(() => window.clearInterval(timer))
               <p :title="item.actors">{{ item.actors || '演员未知' }} · {{ item.maker || '片商未知' }} · 导演 {{ item.director || '未知' }}</p>
             </div>
             <div class="timeline">
-              <b>{{ sourceSummary(item.links) }}</b>
+              <b>{{ item.workflow?.state === 'waiting_links' ? '暂无下载链接' : sourceSummary(item.links) }}</b>
               <span>发行 {{ item.date || '未知' }}</span>
               <span>收录 {{ item.added_at || '未知' }}</span>
               <span :title="item.version">版本 {{ item.version?.slice(0, 10) || '未知' }}</span>
             </div>
             <div class="progress">
               <StatusIndicator v-bind="statusFor(item)" />
-              <p v-if="item.workflow?.reason" :title="item.workflow.reason">{{ item.workflow.reason }}</p>
+              <p v-if="item.workflow?.state === 'waiting_links'">补链后自动查重</p>
+              <p v-else-if="item.workflow?.reason" :title="item.workflow.reason">{{ item.workflow.reason }}</p>
               <span v-if="item.workflow?.progress != null && item.workflow.state === 'downloading'">{{ progressLabel(item.workflow.progress) }}</span>
               <span v-if="item.workflow?.scrape_state">刮削 · {{ item.workflow.scrape_state }}</span>
               <span v-if="item.workflow?.translation_state">翻译 · {{ item.workflow.translation_state }}</span>

@@ -96,6 +96,10 @@ func ltxParseLinks(field string) ([]models.LTXCatalogueLink, string) {
 	var links []models.LTXCatalogueLink
 	for i, v := range strings.Split(field, " | ") {
 		raw := strings.TrimSpace(v)
+		// 上游可能先发布条目，之后再补发链接。空值不是一次失败的解析。
+		if raw == "" {
+			continue
+		}
 		link := models.LTXCatalogueLink{Position: i + 1, Error: "链接格式或协议无效"}
 		parsed, err := cloud.ParseLink(raw)
 		if err == nil && len(raw) <= 8192 && !strings.ContainsAny(raw, "\r\n") && utf8.ValidString(parsed.Name) && !strings.ContainsAny(parsed.Name, "\r\n\x00") {

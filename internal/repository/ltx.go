@@ -17,7 +17,7 @@ func (r *VideoRepository) LTXOverview(ctx context.Context) (models.LTXOverview, 
 	s := &o.Settings
 	err := r.pool.QueryRow(ctx, `SELECT auto_new,auto_history,auto_translate,concurrency,interval_seconds,wait_minutes,reserve_gb,
  daily_limit,monthly_total,quota_percent,reserve_percent,
- recheck OR EXISTS(SELECT FROM ltx_resources r LEFT JOIN ltx_entries e ON e.resource_id=r.id WHERE r.active AND e.resource_id IS NULL),problem FROM ltx_settings`).Scan(
+ recheck OR EXISTS(SELECT FROM ltx_resources r LEFT JOIN ltx_entries e ON e.resource_id=r.id WHERE r.active AND (e.resource_id IS NULL OR e.state='unchecked')),problem FROM ltx_settings`).Scan(
 		&s.AutoNew, &s.AutoHistory, &s.AutoTranslate, &s.Concurrency, &s.Interval, &s.WaitMinutes, &s.ReserveGB,
 		&s.DailyLimit, &s.MonthlyTotal, &s.QuotaPercent, &s.ReservePercent, &o.Checking, &o.Problem)
 	if err != nil {
@@ -37,6 +37,7 @@ func (r *VideoRepository) LTXOverview(ctx context.Context) (models.LTXOverview, 
  'today_new',count(*) FILTER(WHERE NOT historical AND (first_seen_at AT TIME ZONE 'Asia/Shanghai')::date=`+ltxToday+`),
  'review',count(*) FILTER(WHERE state='review'),'matched',count(*) FILTER(WHERE state='matched'),
  'linked',count(*) FILTER(WHERE state='linked'),'available',count(*) FILTER(WHERE state='available'),
+ 'waiting_links',count(*) FILTER(WHERE state='waiting_links'),
  'failed',count(*) FILTER(WHERE state='failed'),'ignored',count(*) FILTER(WHERE state='ignored'),
  'queued',count(*) FILTER(WHERE state='queued'),'downloading',count(*) FILTER(WHERE state='downloading'),
  'background_wait',(SELECT count(*) FROM items i JOIN cloud_download_tasks t ON t.id=i.task_id

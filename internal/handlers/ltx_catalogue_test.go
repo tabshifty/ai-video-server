@@ -87,6 +87,17 @@ func TestLTXCatalogueHTTP(t *testing.T) {
 		t.Fatal("资源状态或详情缺失")
 	}
 	call("admin", "GET", "resources/2", "", 404)
+	if _, err = db.Exec(ctx, `INSERT INTO ltx_resources(code,row_hash) VALUES ('TEST-0002','snapshot')`); err != nil {
+		t.Fatal(err)
+	}
+	if err = api.repo.CheckLTXLibrary(ctx, services.RecognizeAVCode); err != nil {
+		t.Fatal(err)
+	}
+	waiting := call("admin", "GET", "resources?state=waiting_links", "", 0)
+	if !strings.Contains(waiting, `"total_count":1`) || !strings.Contains(waiting, `"state":"waiting_links"`) ||
+		!strings.Contains(waiting, `"links":[]`) || !strings.Contains(call("admin", "GET", "overview", "", 0), `"waiting_links":1`) {
+		t.Fatal("等待补链的统计、筛选或来源不符", waiting)
+	}
 	call("admin", "GET", "resources?sort=code+desc", "", 1)
 	call("admin", "POST", "resources/1/action", `{"action":"ignore","revision":1}`, 0)
 	call("admin", "POST", "resources/1/action", `{"action":"correct","code":"DEF-003","revision":1}`, 409)

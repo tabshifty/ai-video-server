@@ -19,7 +19,7 @@ const ltxTodayNew = `NOT r.historical AND (r.first_seen_at AT TIME ZONE 'Asia/Sh
 func ltxFilter(f models.LTXCatalogueFilter) (string, string, error) {
 	if f.Page <= 0 || f.Page > 1_000_000 || f.PageSize <= 0 || f.PageSize > 100 || len(f.Query) > 1000 ||
 		!slices.Contains([]string{"", "ed2k", "magnet"}, f.Protocol) ||
-		!slices.Contains([]string{"", "unchecked", "available", "matched", "review", "queued", "downloading", "blocked", "failed", "linked", "ignored"}, f.State) {
+		!slices.Contains([]string{"", "unchecked", "available", "waiting_links", "matched", "review", "queued", "downloading", "blocked", "failed", "linked", "ignored"}, f.State) {
 		return "", "", ErrLTXFilter
 	}
 	where := "r.active"

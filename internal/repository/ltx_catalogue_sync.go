@@ -152,6 +152,10 @@ func stageLTX(ctx context.Context, tx pgx.Tx, items []models.LTXResourceRow) err
 }
 
 func mergeLTX(ctx context.Context, tx pgx.Tx, run *models.LTXSyncRun) error {
+	// 和查重、认领共用设置行锁，防止刚补链的条目被旧快照的查重结果重新写回等待。
+	if _, err := tx.Exec(ctx, "SELECT FROM ltx_settings FOR UPDATE"); err != nil {
+		return err
+	}
 	if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE r.id IS NULL),count(*) FILTER (WHERE r.active AND r.row_hash<>s.row_hash),
  count(*) FILTER (WHERE NOT r.active) FROM ltx_stage s LEFT JOIN ltx_resources r USING(code)`).Scan(&run.Added, &run.Updated, &run.Restored); err != nil {
 		return err
@@ -187,5 +191,16 @@ func mergeLTX(ctx context.Context, tx pgx.Tx, run *models.LTXSyncRun) error {
  file_name=excluded.file_name,size_bytes=excluded.size_bytes,position=excluded.position,error=excluded.error
  WHERE NOT l.active OR (l.raw_url,l.file_name,l.size_bytes,l.position,l.error) IS DISTINCT FROM
  (excluded.raw_url,excluded.file_name,excluded.size_bytes,excluded.position,excluded.error)`)
+	if err != nil {
+		return err
+	}
+
+	// 空链接和全部解析失败的有效来源摘要相同，按来源行是否存在判断变化。
+	// 先交回查重，保留原来的新增或历史归属，不覆盖人工决定和下载记录。
+	_, err = tx.Exec(ctx, `UPDATE ltx_entries e SET state='unchecked',reason='',retry_new_links=false,
+ revision=revision+1,updated_at=now() FROM ltx_resources r
+ WHERE e.resource_id=r.id AND r.active AND e.task_id IS NULL AND e.lease IS NULL AND e.video_id IS NULL
+ AND (e.state IN ('available','waiting_links') OR (e.state='failed' AND e.reason='没有未尝试的有效来源'))
+ AND (e.state='waiting_links') IS DISTINCT FROM `+ltxMissingLinks)
 	return err
 }

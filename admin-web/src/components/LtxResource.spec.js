@@ -83,6 +83,18 @@ afterEach(() => {
 })
 
 describe('LTX 资源核对交互', () => {
+  it('等待补链时说明恢复条件，保留忽略，不提供重试或入库', async () => {
+    await mount({ state: 'waiting_links' })
+    expect(helpers.statusFor(resource)).toEqual({ label: '等待上游补链', tone: 'neutral' })
+    expect(content(root)).toContain('不占用')
+    expect(content(root)).toContain('自动入库')
+    expect(content(root)).not.toContain('未知协议')
+    expect(buttons('忽略资源')).toHaveLength(1)
+    expect(buttons('重新核对并重试')).toHaveLength(0)
+    expect(buttons('一键入 115 并关联')).toHaveLength(0)
+    expect(request.post).not.toHaveBeenCalled()
+  })
+
   it('两个文件无默认选择，取消不会绑定，双击只提交选中的候选一次', async () => {
     await mount({ state: 'review', task_id: 9, candidates: [
       { id: 'first', size: 1000000000, path: '目录/上.mp4' },

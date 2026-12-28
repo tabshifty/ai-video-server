@@ -119,7 +119,7 @@ func (r *VideoRepository) LTXAction(ctx context.Context, id int64, owner uuid.UU
 				return err
 			}
 		case "ingest", "retry":
-			if !e.Active || target.ID == "" || e.State == "matched" || (status != "" && status != "pending" && status != "failed") || a.LinkID < 0 {
+			if !e.Active || e.MissingLinks || e.State == "waiting_links" || target.ID == "" || e.State == "matched" || (status != "" && status != "pending" && status != "failed") || a.LinkID < 0 {
 				return ErrLTXAction
 			}
 			if status == "pending" {

@@ -46,12 +46,12 @@ type ltxItem struct {
 
 const ltxItemSelect = `SELECT e.resource_id,e.revision,e.state,e.effective_code,e.normalized,e.origin,e.owner_id,e.target,
  coalesce(e.task_id,0),coalesce(e.link_id,0),e.charged_date,e.lease,r.active,r.historical,r.links_updated_at,e.video_id,
- e.state='downloading' AND ` + ltxBackgroundWait + `
+ e.state='downloading' AND ` + ltxBackgroundWait + `, ` + ltxMissingLinks + `
  FROM ltx_entries e JOIN ltx_resources r ON r.id=e.resource_id LEFT JOIN cloud_download_tasks t ON t.id=e.task_id `
 
 func loadLTX(row pgx.Row) (ltxItem, error) {
 	var e ltxItem
-	err := row.Scan(&e.ID, &e.Revision, &e.State, &e.Code, &e.Key, &e.Origin, &e.Owner, &e.Target, &e.TaskID, &e.LinkID, &e.Charge, &e.Lease, &e.Active, &e.Historical, &e.Checked, &e.Video, &e.BackgroundWait)
+	err := row.Scan(&e.ID, &e.Revision, &e.State, &e.Code, &e.Key, &e.Origin, &e.Owner, &e.Target, &e.TaskID, &e.LinkID, &e.Charge, &e.Lease, &e.Active, &e.Historical, &e.Checked, &e.Video, &e.BackgroundWait, &e.MissingLinks)
 	return e, err
 }
 
@@ -201,6 +201,9 @@ func (r *VideoRepository) ClaimLTX(ctx context.Context, norm func(string) string
 			}
 			if err = ltxCheck(ctx, tx, &e.ltxAssessment, norm); err != nil {
 				return err
+			}
+			if e.State == "waiting_links" && e.LinkID != 0 {
+				e.State, e.Reason = "review", "所选来源已移除，请核对链接"
 			}
 			if e.State != "available" {
 				return e.setDecision(ctx, tx)

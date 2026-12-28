@@ -18,7 +18,7 @@ const row = shallowRef<Resource>()
 const workflow = computed(() => row.value?.workflow)
 const state = computed(() => workflow.value?.state)
 const waitingForTranslation = computed(() => canTranslate(workflow.value) && !workflow.value?.translation_state && props.autoTranslate)
-const canDecide = computed(() => ['review', 'failed', 'blocked', 'available'].includes(state.value || ''))
+const canDecide = computed(() => ['review', 'failed', 'blocked', 'available', 'waiting_links'].includes(state.value || ''))
 const canChooseFile = computed(() => state.value === 'review' && !!workflow.value?.task_id
   && (!workflow.value.task_status || workflow.value.task_status === 'completed') && !workflow.value.can_change_source)
 const enteredCode = ref('')
@@ -224,7 +224,8 @@ onBeforeUnmount(() => window.clearInterval(timer))
 
       <section>
         <h3>下载来源 · {{ row.links?.length || 0 }}</h3>
-        <p>保存到 115 云盘链接/daily-ltx。优先使用同号单视频 ED2K，同等条件下优先较大文件，再考虑磁力链。</p>
+        <p v-if="state === 'waiting_links'">等待期间不占用入库名额或 115 下载额度。同步到链接后会重新查重，并按自动入库设置处理，无需手动重试。</p>
+        <p v-else>保存到 115 云盘链接/daily-ltx。优先使用同号单视频 ED2K，同等条件下优先较大文件，再考虑磁力链。</p>
         <article v-for="(link, index) in row.links" :key="link.id">
           <div class="line">
             <b>{{ link.position || index + 1 }}. {{ protocolLabel(link.protocol) }}</b>

@@ -4,6 +4,7 @@ import { formatFileSize } from './videoList.helpers'
 
 export const states: Record<string, { label: string; tone: string }> = {
   unchecked: { label: '待查重', tone: 'neutral' },
+  waiting_links: { label: '等待上游补链', tone: 'neutral' },
   available: { label: '可入库', tone: 'info' },
   matched: { label: '库中已有', tone: 'success' },
   review: { label: '待确认', tone: 'warning' },

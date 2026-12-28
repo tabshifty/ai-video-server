@@ -25,6 +25,11 @@ type ltxMatchIndex struct {
 const ltxBusy = `(other.state IN ('queued','downloading','blocked','linked','matched')
  OR (other.state IN ('review','failed') AND other.task_id IS NOT NULL))`
 
+// 仅完整快照没有任何来源时等待补链。非空坏链接保留错误行，已建任务沿用原处理流程。
+const ltxMissingLinks = `(r.row_hash<>'' AND e.task_id IS NULL
+ AND NOT EXISTS(SELECT FROM ltx_links l WHERE l.resource_id=r.id AND l.active)
+ AND NOT EXISTS(SELECT FROM ltx_attempts a WHERE a.resource_id=r.id))`
+
 func ltxTaskReason(label string, id int64, progress *float64) string {
 	reason := fmt.Sprintf("%s #%d", label, id)
 	if progress != nil {
@@ -135,6 +140,7 @@ type ltxAssessment struct {
 	Checked                  time.Time
 	Revision                 int64
 	Orphaned                 bool
+	MissingLinks             bool
 }
 
 func (a *ltxAssessment) assess(idx *ltxMatchIndex) {
@@ -159,6 +165,8 @@ func (a *ltxAssessment) assess(idx *ltxMatchIndex) {
 		}
 	case len(a.Matches) > 0:
 		a.State, a.Reason = "review", "请核对同号资料或在途任务"
+	case a.MissingLinks:
+		a.State, a.Reason = "waiting_links", "上游暂未提供下载链接"
 	}
 }
 
@@ -174,12 +182,12 @@ func (r *VideoRepository) CheckLTXLibrary(ctx context.Context, normalize func(st
 			return err
 		}
 		rows, err := tx.Query(ctx, `SELECT r.id,coalesce(e.effective_code,r.code),r.links_updated_at,coalesce(e.revision,0),
- coalesce(e.state IN ('linked','matched') AND e.video_id IS NULL AND (e.state='linked' OR e.task_id IS NOT NULL OR e.manually_matched),false)
+ coalesce(e.state IN ('linked','matched') AND e.video_id IS NULL AND (e.state='linked' OR e.task_id IS NOT NULL OR e.manually_matched),false),`+ltxMissingLinks+`
  FROM ltx_resources r LEFT JOIN ltx_entries e ON e.resource_id=r.id
  WHERE r.active AND (e.resource_id IS NULL OR e.state='unchecked' OR
  (e.state IN ('linked','matched') AND e.video_id IS NULL) OR
- (e.state='available' AND EXISTS(SELECT FROM ltx_entries other WHERE other.normalized=e.normalized AND `+ltxBusy+`)) OR
- ($1 AND e.state IN ('available','review','matched') AND e.task_id IS NULL AND NOT e.manually_matched))
+ (e.state IN ('available','waiting_links') AND EXISTS(SELECT FROM ltx_entries other WHERE other.normalized=e.normalized AND `+ltxBusy+`)) OR
+ ($1 AND e.state IN ('available','waiting_links','review','matched') AND e.task_id IS NULL AND NOT e.manually_matched))
  ORDER BY r.id`, all)
 		if err != nil {
 			return err
@@ -187,7 +195,7 @@ func (r *VideoRepository) CheckLTXLibrary(ctx context.Context, normalize func(st
 		var entries []ltxAssessment
 		for rows.Next() {
 			var e ltxAssessment
-			if err := rows.Scan(&e.ID, &e.Code, &e.Checked, &e.Revision, &e.Orphaned); err != nil {
+			if err := rows.Scan(&e.ID, &e.Code, &e.Checked, &e.Revision, &e.Orphaned, &e.MissingLinks); err != nil {
 				rows.Close()
 				return err
 			}

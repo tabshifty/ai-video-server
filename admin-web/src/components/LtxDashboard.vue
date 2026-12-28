@@ -33,7 +33,7 @@ const expanded = ref(false)
 const olderRuns = shallowRef<Runs>()
 const logLoading = ref(false)
 const logs = computed(() => olderRuns.value || props.runs)
-const statusFilters = ['available', 'matched', 'linked', 'queued', 'downloading', 'review', 'blocked', 'failed']
+const statusFilters = ['available', 'waiting_links', 'matched', 'linked', 'queued', 'downloading', 'review', 'blocked', 'failed']
 async function switchPage(page: number) {
   if (page === 1) {
     olderRuns.value = undefined
@@ -179,7 +179,7 @@ button:not(.el-button) {
   background:none; border:0; padding:0; font:inherit; color:var(--text-secondary); cursor:pointer; font-variant-numeric:tabular-nums;
 }
 button:not(.el-button):hover, button[aria-pressed="true"] { color:var(--el-color-primary); }
-.metrics { display:grid; grid-template-columns:repeat(8, minmax(0,1fr)); gap:var(--space-1); }
+.metrics { display:grid; grid-template-columns:repeat(9, minmax(0,1fr)); gap:var(--space-1); }
 .metrics button {
   background:var(--bg-surface-muted); padding:10px 12px; border-radius:var(--radius-sm);
   display:grid; text-align:left; gap:4px; font-size:var(--text-small);
@@ -198,7 +198,13 @@ button:not(.el-button):hover, button[aria-pressed="true"] { color:var(--el-color
   .mobile-summary[aria-expanded="false"] ~ .coverage,
   .mobile-summary[aria-expanded="false"] ~ .queues { display:none; }
 }
-@container (max-width: 800px) { .metrics { grid-template-columns:repeat(4,minmax(0,1fr)); } }
+@container (max-width: 1050px) {
+  .metrics { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .metrics button { display:flex; align-items:center; justify-content:space-between; }
+}
+@container (max-width: 560px) {
+  .metrics button { display:grid; justify-content:stretch; }
+}
 @container (max-width: 450px) {
   .metrics button { padding:8px 4px; text-align:center; font-size:var(--text-caption); }
   .metrics b { font-size:var(--text-body); }
