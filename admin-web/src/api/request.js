@@ -1,6 +1,6 @@
 import { loginURL } from '../router/historyBase'
 import axios from 'axios'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 const request = axios.create({
   baseURL: import.meta.env.VITE_API_BASE || '/api/v1',
@@ -41,6 +41,17 @@ request.interceptors.response.use(
     const payload = resp.data
     if (!payload || typeof payload.code === 'undefined') {
       return resp.data
+    }
+    const ticket = payload.data?.cloud_batch_confirmation
+    if (payload.code === 409 && ticket && resp.config.method === 'post' &&
+      ['/admin/cloud-downloads/batch', '/admin/cloud-downloads/ingest-batches', '/admin/cloud-drive/short-ingest-batches'].includes(resp.config.url) &&
+      !resp.config.headers['X-Cloud-Batch-Confirm']) {
+      return ElMessageBox.confirm(payload.msg, '确认本地下载', {
+        type: 'warning', confirmButtonText: '加入队列', cancelButtonText: '取消'
+      }).then(() => {
+        resp.config.headers['X-Cloud-Batch-Confirm'] = ticket
+        return request.request(resp.config)
+      }, () => { throw new Error('已取消，未创建下载任务') })
     }
     if (payload.code !== 0) {
       if (isAuthPayloadError(payload.code, payload.msg)) {

@@ -47,7 +47,17 @@ const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve() 
 
 describe('115 会话过期扫码提示', () => {
   beforeEach(() => vi.useFakeTimers())
-  afterEach(() => vi.useRealTimers())
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+  it('后台标签不触发登录探针', async () => {
+    vi.stubGlobal('document', { hidden: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })
+    const { api, mount, unmount } = createPage()
+    mount(); await vi.advanceTimersByTimeAsync(600000)
+    expect(api.getCloudBrowserState).not.toHaveBeenCalled()
+    document.hidden = false
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(api.getCloudBrowserState).toHaveBeenCalledTimes(1)
+    unmount()
+  })
   it('未登录自动弹码，手动关闭不重复弹，仍可主动取码', async () => {
     const { page, api, mount, unmount } = createPage()
     mount(); await flush()
@@ -61,12 +71,14 @@ describe('115 会话过期扫码提示', () => {
     expect(api.getCloudLoginQR).toHaveBeenCalledTimes(2)
     unmount(); expect(vi.getTimerCount()).toBe(0)
   })
-  it('无活动任务仍检查，登录成功关窗清码，下次失效再提示', async () => {
+  it('空闲页降频，扫码期间快速检查，登录成功关窗清码', async () => {
     const { page, api, mount, unmount } = createPage()
     api.getCloudBrowserState.mockResolvedValue({ up: true, logged_in: true })
     mount(); await flush()
     expect(page.qrDialogVisible.value).toBe(false)
     api.getCloudBrowserState.mockResolvedValue({ up: true, logged_in: false })
+    await vi.advanceTimersByTimeAsync(290000)
+    expect(page.qrDialogVisible.value).toBe(false)
     await vi.advanceTimersByTimeAsync(10000)
     expect(page.qrDialogVisible.value).toBe(true)
     api.getCloudBrowserState.mockResolvedValue({ up: true, logged_in: true })
@@ -74,6 +86,8 @@ describe('115 会话过期扫码提示', () => {
     expect(page.qrDialogVisible.value).toBe(false)
     expect(page.qrImage.value).toBe('')
     api.getCloudBrowserState.mockResolvedValue({ up: true, logged_in: false })
+    await vi.advanceTimersByTimeAsync(290000)
+    expect(page.qrDialogVisible.value).toBe(false)
     await vi.advanceTimersByTimeAsync(10000)
     expect(page.qrDialogVisible.value).toBe(true)
     expect(api.getCloudLoginQR).toHaveBeenCalledTimes(2)

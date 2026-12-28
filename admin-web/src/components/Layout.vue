@@ -1,4 +1,5 @@
 <script setup>
+import CloudGuardNotice from './CloudGuardNotice.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -13,6 +14,7 @@ import {
   Fold,
   Link,
   List,
+  Lock,
   MagicStick,
   Menu,
   Monitor,
@@ -62,6 +64,7 @@ const iconMap = {
   Film,
   Link,
   List,
+  Lock,
   MagicStick,
   Monitor,
   PictureFilled,
@@ -427,6 +430,7 @@ onUnmounted(() => {
       </header>
 
       <main id="main-content" ref="mainContentRef" class="shell-main" tabindex="-1">
+        <CloudGuardNotice v-if="$route.path !== '/cloud-guard'" />
         <slot />
       </main>
     </section>

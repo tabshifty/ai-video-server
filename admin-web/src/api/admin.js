@@ -269,7 +269,9 @@ export const deleteCloudDownloadCloudFiles = (taskIds) =>
 export const getCloudDownloadLocalFile = (id) => request.get(`/admin/cloud-downloads/${id}/local-file`)
 export const deleteCloudDownloadLocalFile = (id) =>
   request.post(`/admin/cloud-downloads/${id}/local-file/delete`, { confirm: true })
-export const getCloudBrowserState = () => request.get('/admin/cloud-downloads/browser')
+export const getCloudBrowserState = (automatic = false) => automatic
+  ? request.get('/admin/cloud-downloads/browser', { params: { automatic: 1 } })
+  : request.get('/admin/cloud-downloads/browser')
 export const getCloudLoginQR = () => request.get('/admin/cloud-downloads/login-qr')
 
 export const getAdminArchiveWorkspace = (id) => request.get(`/admin/archive-import/batches/${id}/workspace`)

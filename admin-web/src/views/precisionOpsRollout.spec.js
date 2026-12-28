@@ -59,7 +59,7 @@ const standaloneViews = {
 }
 const shellViews = [
   'FilmCollections.vue',
-  'AVManualScrape.vue', 'ActorManage.vue', 'CloudDownloadList.vue', 'CollectionManage.vue', 'Dashboard.vue',
+  'AVManualScrape.vue', 'ActorManage.vue', 'CloudDownloadList.vue', 'CloudGuard.vue', 'CollectionManage.vue', 'Dashboard.vue',
   'ForumPostList.vue', 'IPTVManage.vue', 'ImageCollectionManage.vue', 'ImageManage.vue', 'PendingDeleteShorts.vue',
   'ScrapePreview.vue', 'SystemSettings.vue', 'TaskMonitor.vue', 'TelegramManage.vue', 'Toolbox.vue',
   'TvAppManage.vue', 'UserManage.vue', 'VideoList.vue', 'VideoUpload.vue',
@@ -180,7 +180,7 @@ describe('Precision Ops 第一阶段 rollout', () => {
     const actual = readdirSync(new URL('.', import.meta.url)).filter((name) => name.endsWith('.vue')).sort()
     const assigned = [...shellViews, ...standalonePageViews, ...componentViews].sort()
     expect(actual).toEqual(assigned)
-    expect(assigned).toHaveLength(38)
+    expect(assigned).toHaveLength(39)
   })
 
   it('fully removes the ordinary-page compatibility meta', () => {

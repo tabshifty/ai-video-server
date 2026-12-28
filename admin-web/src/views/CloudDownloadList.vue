@@ -65,6 +65,11 @@ const cloudPicker = ref(null)
 const magnetBatch = ref(null)
 const POLL_INTERVAL_MS = 5000
 const BROWSER_POLL_INTERVAL_MS = 10000
+let nextBrowserCheck = 0
+function browserTick() {
+  if (typeof document !== 'undefined' && document.hidden) return
+  if (qrDialogVisible.value || Date.now() >= nextBrowserCheck) loadBrowserState(!qrDialogVisible.value)
+}
 const ACTIVE_STATUSES = new Set(['pending', 'submitting', 'queued', 'ready', 'downloading'])
 const router = useRouter()
 const STATUS_META = {
@@ -189,7 +194,7 @@ function syncPolling() {
 
 async function load(options = {}) {
   const { skipIfLoading = false } = options
-  if (skipIfLoading && loading.value) {
+  if (skipIfLoading && (loading.value || (typeof document !== 'undefined' && document.hidden))) {
     return
   }
   const seq = ++loadSeq
@@ -247,12 +252,15 @@ async function load(options = {}) {
   }
 }
 
-async function loadBrowserState() {
-  if (browserLoading || disposed) return
+async function loadBrowserState(automatic = false) {
+  if (browserLoading || disposed || (typeof document !== 'undefined' && document.hidden)) return
+  nextBrowserCheck = Date.now() + 300000
   browserLoading = true
   try {
-    const data = await getCloudBrowserState()
+    const data = await getCloudBrowserState(automatic === true)
     if (disposed) return
+    if (Number.isInteger(data?.poll_seconds)) nextBrowserCheck = Date.now() + data.poll_seconds * 1000
+    if (data?.suspended) return
     browserState.value = data && typeof data === 'object' ? data : {}
     browserStateError.value = browserState.value.session_error || ''
     if (browserStateError.value) return
@@ -1006,7 +1014,8 @@ onMounted(() => {
   load()
   loadBrowserState()
   loadIngestBatchOptions()
-  browserTimer = setInterval(loadBrowserState, BROWSER_POLL_INTERVAL_MS)
+  browserTimer = setInterval(browserTick, BROWSER_POLL_INTERVAL_MS)
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', browserTick)
   window.addEventListener('keydown', updateShiftKeyState)
   window.addEventListener('keyup', updateShiftKeyState)
   window.addEventListener('blur', updateShiftKeyFromBlur)
@@ -1025,6 +1034,7 @@ onUnmounted(() => {
   disposed = true
   loadSeq += 1
   clearInterval(browserTimer)
+  if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', browserTick)
   window.removeEventListener('keydown', updateShiftKeyState)
   window.removeEventListener('keyup', updateShiftKeyState)
   window.removeEventListener('blur', updateShiftKeyFromBlur)
@@ -1041,6 +1051,7 @@ onUnmounted(() => {
     <MagnetBatchDialog ref="magnetBatch" @changed="load()" />
     <CloudPicker ref="cloudPicker" @completed="load()" @short-submitted="showDriveBatch" />
     <template #header-actions>
+      <el-button @click="router.push('/cloud-guard')">账号保护</el-button>
       <el-button class="cloud-refresh" :loading="loading" @click="refreshAll">立即刷新</el-button>
     </template>
 

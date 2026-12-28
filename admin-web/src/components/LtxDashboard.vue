@@ -128,7 +128,7 @@ async function switchPage(page: number) {
         </div>
         <div>
           <b>历史补录</b>
-          <span>{{ !settings.auto_history ? '已暂停' : overview?.waiting_for_sync ? '等待同步与查重' : '已开启' }}</span>
+          <span>{{ !settings.auto_history ? '已暂停' : stats.history_protected ? '账号保护中' : overview?.waiting_for_sync ? '等待同步与查重' : '已开启' }}</span>
           <button type="button" :aria-pressed="scope === 'history_today'" @click="emit('filter', { scope: 'history_today' })">已启动 {{ stats.history_used }}</button>
           <button type="button" :aria-pressed="scope === 'history_pending'" @click="emit('filter', { scope: 'history_pending' })">待补录 {{ stats.history_pending }}</button>
         </div>

@@ -216,6 +216,7 @@ onMounted(load)
         </el-form-item>
       </div>
       <small>同一番号换源不重复占每日名额，每次自动提交都会计入月预算。手动入库仍会消耗 115 额度。</small>
+      <p class="quota-help">实际执行还受<router-link to="/cloud-guard">115 账号保护中心</router-link>限制。历史补录需要两处同时允许。</p>
       <h3>提交与等待</h3>
       <div class="pair">
         <el-form-item label="最大并发数">
