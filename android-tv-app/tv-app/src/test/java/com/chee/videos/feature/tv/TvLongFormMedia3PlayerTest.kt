@@ -8,6 +8,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TvLongFormMedia3PlayerTest {
+    @Test fun defaultSubtitlesUseTransparentOutlineAndRespectSystemCaptions() {
+        assertEquals(android.graphics.Color.WHITE, tvDefaultSubtitleStyle.foregroundColor)
+        assertEquals(android.graphics.Color.TRANSPARENT, tvDefaultSubtitleStyle.backgroundColor)
+        assertEquals(android.graphics.Color.TRANSPARENT, tvDefaultSubtitleStyle.windowColor)
+        assertEquals(androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE, tvDefaultSubtitleStyle.edgeType)
+        assertEquals(android.graphics.Color.BLACK, tvDefaultSubtitleStyle.edgeColor)
+
+        val player = java.io.File("src/main/java/com/chee/videos/feature/tv/TvLongFormMedia3Player.kt").readText()
+        val presentation = player.substringAfter("private fun PlayerView.applyTvLongFormSubtitlePresentation(")
+        assertTrue(presentation.contains("CaptionStyleCompat.createFromCaptionStyle(captions.userStyle)"))
+        assertFalse(presentation.contains("setStyle(CaptionStyleCompat.DEFAULT)"))
+        assertTrue(presentation.contains("setStyle(tvDefaultSubtitleStyle)"))
+    }
+
     @Test fun startPositionIsAppliedOnceBeforePreparing() {
         assertEquals(0L, tvMediaStartMs(null, null, -1L))
         assertEquals(45_000L, tvMediaStartMs(null, null, 45_000L))

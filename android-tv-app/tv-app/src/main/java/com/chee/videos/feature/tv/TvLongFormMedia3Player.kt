@@ -654,7 +654,7 @@ private fun PlayerView.applyTvLongFormSubtitlePresentation(
                 SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * scale * captions.fontScale.coerceIn(0.75f, 2f),
             )
         } else {
-            setStyle(CaptionStyleCompat.DEFAULT)
+            setStyle(tvDefaultSubtitleStyle)
             setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * scale)
         }
         setBottomPaddingFraction(

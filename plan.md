@@ -1,5 +1,17 @@
 # plan.md
 
+## 2026-12-28 09:13 +0800 完成 TV 文本字幕透明背景与回归验证
+- 定向 TvLongFormMedia3PlayerTest、TvMedia3TrackSupportTest、TvSupIndexTest 共 22 项通过。TV 的 :tv-app:testDebugUnitTest 全量 674 项通过，无跳过。图片字幕验证使用生成的 SUP 样本，未在实机上检查画面，未打包或发布。
+- 提交限 TvLongFormMedia3Player.kt、TvSubtitlePlayback.kt、TvLongFormMedia3PlayerTest.kt、tv-app/build.gradle.kts、CONTEXT.md 与 plan.md。原有 docs/examples/ 未纳入。
+
+## 2026-12-28 09:11 +0800 切换 TV 长视频默认字幕样式
+- TvLongFormMedia3PlayerTest 新增回归用例，修改前命中 CaptionStyleCompat.DEFAULT 黑底分支，定向运行 1 项失败。TvSubtitlePlayback.kt 定义白字透明底和黑描边，仅为文本描边添加轻微投影。TvLongFormMedia3Player.kt 保留系统字幕优先，tv-app/build.gradle.kts 升级至 0.1.182（182）。
+- 正在验证播放器、轨道与 SUP 样本测试，待执行 TV 全量单测。
+
+## 2026-12-28 09:09 +0800 计划去除 TV 长视频默认文本字幕黑底
+- 调整 TvLongFormMedia3Player.kt 的默认字幕样式，使用透明底、略粗白字和黑色描边，核对 Media3 叠加轻微阴影的方式。保留系统无障碍样式、图片字幕和字号、位置、时间调节。
+- 涉及 TV 播放器、对应测试、tv-app/build.gradle.kts、CONTEXT.md 和 plan.md。先做定向回归，再跑 TV 单测与差异检查。保留原有 docs/examples/，不打包或发布。
+
 ## 2026-12-28 02:08 +0800 完成电视剧跳过的换源防护、跨端回归与真实五集核对
 - internal/handlers/tv_viewer.go、repository/tv_viewer.go 和 TV 串联分集修订号。详情与开播之间换绑会拒绝旧目标，旧客户端省略版本仍兼容。TV 刷新分集后再取视频详情，跨季或上集版本改变时仅提示回放。管理端、仓储和电视统一拒绝零秒开始的片尾以及终点距片末不超过两秒的非片尾。CONTEXT.md 记录接口、回滚、时间轴和取样约束。
 - 《今天是太阳雨》第一季前五集正式取样清单均命中 1080P 混流，与实测 304 片范围完全一致，分片正文共 1,127,460,064 字节。家中 M4 取源和取片 207.85 秒，两轮缓存解码与指纹分别 132.08 和 131.99 秒。五集片头至 106.6 秒，片尾均到片末，第三集和第五集回放分别为 107.2 至 145.0、107.2 至 123.6 秒，仅提示。另在隔离 PostgreSQL 用相同缓存逐集输入，领取、更新、指纹复用、观众及管理端投影一致。两台机器临时样本、测试程序及测试库已清理，报告仅含时间与统计，放在仓库外。
