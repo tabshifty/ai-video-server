@@ -348,6 +348,9 @@ func fetchMedia(ctx context.Context, s *Session, raw string, part bool) ([]byte,
 	if len(r.Data) == 0 {
 		return nil, mediaFailure("上游媒体响应为空")
 	}
+	if !part && !strings.HasPrefix(strings.TrimSpace(string(r.Data)), "#EXTM3U") && skipResponseError(r.Data) != nil {
+		return nil, errSkipWarning
+	}
 	return r.Data, nil
 }
 

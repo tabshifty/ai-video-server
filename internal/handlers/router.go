@@ -202,6 +202,7 @@ func (a *API) Register(r *gin.Engine) {
 			c.Next()
 		}, a.RandomShort)
 		v1.GET("/short/discover", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.ShortDiscover)
+		v1.POST("/tv/playback-heartbeat", middleware.AuthMiddleware(a.jwtSecret, a.redis), a.tvPlaybackHeartbeat)
 		viewer := v1.Group("/tv/series", middleware.AuthMiddleware(a.jwtSecret, a.redis))
 		{
 			viewer.GET("", a.viewerCatalog)
@@ -305,6 +306,9 @@ func (a *API) Register(r *gin.Engine) {
 			admin.GET("/drama-imports/:id", a.AdminDramaImportBatch)
 			a.registerTVBatches(admin)
 			a.registerTVMetadata(v1, admin)
+			admin.GET("/tv/skip-guard", a.adminTVSkipGuard)
+			admin.POST("/tv/skip-guard", a.saveTVSkipGuard)
+			admin.POST("/tv/skip-guard/resume", a.resumeTVSkip)
 			admin.GET("/tv/series", a.adminSeriesList)
 			admin.POST("/tv/series", a.adminCreateSeries)
 			admin.GET("/tv/series/:id", a.adminSeriesDetail)

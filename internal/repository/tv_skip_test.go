@@ -53,6 +53,8 @@ func TestTVSkipLifecycle(t *testing.T) {
 	}
 	claim := func(file string) TVSkipJob {
 		t.Helper()
+		_, err := db.Exec(ctx, "UPDATE tv_skip_guard SET last_end=NULL")
+		must(err)
 		job, e := r.ClaimTVSkip(ctx)
 		must(e)
 		if job.File.ID != file || job.File.Duration != 2000 {
@@ -61,7 +63,10 @@ func TestTVSkipLifecycle(t *testing.T) {
 		return job
 	}
 	fp := tvskip.Fingerprint{DurationMS: 2000200, Head: []byte("sample")}
-	finish := func(j TVSkipJob) { t.Helper(); must(r.FinishTVSkip(ctx, j.Ticket, fp, 1234, 101, "")) }
+	finish := func(j TVSkipJob) {
+		t.Helper()
+		must(r.EndTVSkip(ctx, j.Ticket, TVSkipResult{Fingerprint: fp, Bytes: 1234, ElapsedMS: 101}))
+	}
 	next := func() TVSkipMatch {
 		t.Helper()
 		m, e := r.NextTVSkipMatch(ctx)
@@ -122,7 +127,7 @@ func TestTVSkipLifecycle(t *testing.T) {
 	}
 	add(2, file("200"))
 	second := claim("200")
-	must(r.FinishTVSkip(ctx, second.Ticket, tvskip.Fingerprint{}, 90, 10, "读取失败"))
+	must(r.EndTVSkip(ctx, second.Ticket, TVSkipResult{Bytes: 90, ElapsedMS: 10, Failure: "读取失败"}))
 	idle()
 	if read().Items[1].Status != "failed" {
 		t.Fatal(read())
@@ -130,6 +135,8 @@ func TestTVSkipLifecycle(t *testing.T) {
 	must(control("retry"))
 	second = claim("200")
 	_, err = db.Exec(ctx, "UPDATE tv_skip_samples SET lease_until=now()-interval '1 second' WHERE ticket=$1", second.Ticket)
+	must(err)
+	_, err = db.Exec(ctx, "UPDATE tv_skip_guard SET active_until=now()-interval '6 minutes'")
 	must(err)
 	lease := claim("200")
 	finish(second)
@@ -186,8 +193,8 @@ func TestTVSkipLifecycle(t *testing.T) {
 	}
 	finish(job)
 	claim("202")
-	for _, dir := range []string{"down", "up"} {
-		b, e := os.ReadFile("../../migrations/0086_tv_skip." + dir + ".sql")
+	for _, name := range []string{"0087_tv_skip_guard.down", "0086_tv_skip.down", "0086_tv_skip.up", "0087_tv_skip_guard.up"} {
+		b, e := os.ReadFile("../../migrations/" + name + ".sql")
 		must(e)
 		_, e = db.Exec(ctx, string(b))
 		must(e)
@@ -244,5 +251,136 @@ func TestTVSkipConcurrentClaims(t *testing.T) {
 	}
 	if wins != 1 {
 		t.Fatalf("并发领取得到 %d 个任务", wins)
+	}
+}
+
+func TestTVSkipGuard(t *testing.T) {
+	ctx := context.Background()
+	db := cloudVideoTestPool(t)
+	r := NewVideoRepository(db)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec := func(sql string, args ...any) { t.Helper(); _, e := db.Exec(ctx, sql, args...); check(e) }
+	guard := func() TVSkipGuard { t.Helper(); g, e := r.TVSkipGuard(ctx); check(e); return g }
+	g := guard()
+	if g.Config != (TVSkipConfig{DailyGB: 3, DailyEpisodes: 10, Mbps: 5, IntervalMinutes: 5, PausePlaying: true, PreferLocal: true}) {
+		t.Fatal(g)
+	}
+	cfg := g.Config
+	cfg.DailyEpisodes = 1
+	check(r.SaveTVSkipConfig(ctx, cfg))
+	id, user := uuid.New(), uuid.New()
+	exec("INSERT INTO users(id,username,email,password_hash) VALUES($1,'skip','skip@x','')", user)
+	check(r.CreateSeries(ctx, SeriesInfo{ID: id, Title: "保护测试"}))
+	for i, f := range []string{"123", "456"} {
+		check(r.SaveEpisode(ctx, user, id, EpisodeInput{Season: 1, Number: i + 1}, &cloud.DriveFile{Account: "115", ID: f, Name: "剧.mp4", Pick: "pick", Size: 1000}))
+	}
+	check(r.ChangeTVSkip(ctx, id, TVSkipChange{Season: 1, Action: "enable"}))
+	blocked := func() {
+		t.Helper()
+		if _, e := r.ClaimTVSkip(ctx); !errors.Is(e, pgx.ErrNoRows) {
+			t.Fatal("不应领取", e)
+		}
+	}
+	check(r.TouchTVPlayback(ctx))
+	blocked()
+	if !guard().Playing {
+		t.Fatal("心跳未生效")
+	}
+	exec("UPDATE tv_skip_guard SET playing_until=now()-interval '1 second'")
+	exec(`INSERT INTO cloud_download_tasks(protocol,info_hash,source_url,status,cloud_user_id,cloud_file_id,local_path,declared_size)
+	VALUES ('ed2k','a','test','completed','115','123','match.mp4',1000),
+	('ed2k','b','test','completed','116','123','wrong.mp4',1000),
+	('ed2k','c','test','completed','115','123','wrong-size.mp4',1001)`)
+	j, e := r.ClaimTVSkip(ctx)
+	check(e)
+	if j.LocalPath != "match.mp4" {
+		t.Fatalf("本地来源错误 %s", j.LocalPath)
+	}
+	if g := guard(); g.Attempts != 1 || g.Reserved != TVSkipMaxBytes {
+		t.Fatal(g)
+	}
+	check(r.TouchTVPlayback(ctx))
+	if active, err := r.TVSkipActive(ctx, j.Ticket); err != nil || active {
+		t.Fatal("未礼让播放", err)
+	}
+	check(r.EndTVSkip(ctx, j.Ticket, TVSkipResult{Deferred: true, Bytes: 345}))
+	exec("UPDATE tv_skip_guard SET playing_until=NULL")
+	blocked()
+	if g := guard(); g.Used != 345 || g.Reserved != 0 || g.Attempts != 1 {
+		t.Fatal(g)
+	}
+	cfg.DailyEpisodes = 10
+	cfg.PreferLocal = false
+	check(r.SaveTVSkipConfig(ctx, cfg))
+	blocked()
+	exec("UPDATE tv_skip_guard SET last_end=now()-interval '6 minutes',used_bytes=2999999999")
+	j, e = r.ClaimTVSkip(ctx)
+	check(e)
+	if j.Budget != 1 || j.LocalPath != "" {
+		t.Fatal(j.Budget)
+	}
+	check(r.EndTVSkip(ctx, j.Ticket, TVSkipResult{Insufficient: true, Deferred: true}))
+	exec("UPDATE tv_skip_guard SET last_end=NULL")
+	blocked()
+	// 调高限额以后可重新领取，不能因分片放不下把整日清零。
+	cfg.DailyGB = 4
+	check(r.SaveTVSkipConfig(ctx, cfg))
+	j, e = r.ClaimTVSkip(ctx)
+	check(e)
+	if g := guard(); g.Used != 2999999999 || g.Attempts != 3 {
+		t.Fatal(g)
+	}
+	check(r.EndTVSkip(ctx, j.Ticket, TVSkipResult{Bytes: 1, Deferred: true}))
+	cfg.DailyGB = 3
+	check(r.SaveTVSkipConfig(ctx, cfg))
+	exec("UPDATE tv_skip_guard SET last_end=NULL")
+	blocked()
+	exec("UPDATE tv_skip_guard SET usage_day=usage_day-1")
+	j, e = r.ClaimTVSkip(ctx)
+	check(e)
+	if j.Budget != TVSkipMaxBytes || guard().Attempts != 1 {
+		t.Fatal(guard())
+	}
+	check(r.EndTVSkip(ctx, j.Ticket, TVSkipResult{Risk: "触发频率限制", Deferred: true}))
+	exec("UPDATE tv_skip_guard SET last_end=NULL,usage_day=usage_day-1")
+	check(r.SaveTVSkipConfig(ctx, cfg))
+	blocked()
+	g = guard()
+	if g.Risk == "" || g.Attempts != 0 {
+		t.Fatal(g)
+	}
+	if r.ResumeTVSkip(ctx, uuid.New()) == nil {
+		t.Fatal("过期确认解除了风控")
+	}
+	check(r.ResumeTVSkip(ctx, g.RiskID))
+	cfg.PausePlaying = false
+	check(r.SaveTVSkipConfig(ctx, cfg))
+	check(r.TouchTVPlayback(ctx))
+	j, e = r.ClaimTVSkip(ctx)
+	check(e)
+	if active, err := r.TVSkipActive(ctx, j.Ticket); err != nil || !active {
+		t.Fatal("未尊重播放让行设置", err)
+	}
+	// 进程退出时即使换绑已级联删除取样，冷却和预扣仍保留。
+	exec("DELETE FROM tv_skip_samples WHERE ticket=$1", j.Ticket)
+	blocked()
+	exec("UPDATE tv_skip_guard SET active_until=now()-interval '1 minute'")
+	blocked()
+	exec("UPDATE tv_skip_guard SET active_until=now()-interval '6 minutes'")
+	next, e := NewVideoRepository(db).ClaimTVSkip(ctx)
+	check(e)
+	check(r.EndTVSkip(ctx, j.Ticket, TVSkipResult{Bytes: 5, Deferred: true}))
+	if g := guard(); g.Used != TVSkipMaxBytes || g.Reserved != TVSkipMaxBytes || g.Attempts != 2 {
+		t.Fatal(g)
+	}
+	exec("DELETE FROM tv_skip_samples WHERE ticket=$1", next.Ticket)
+	check(r.EndTVSkip(ctx, next.Ticket, TVSkipResult{Bytes: 123, Risk: "账号异常"}))
+	if g := guard(); g.Used != TVSkipMaxBytes+123 || g.Risk == "" || g.Reserved != 0 {
+		t.Fatal(g)
 	}
 }

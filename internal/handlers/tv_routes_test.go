@@ -12,6 +12,7 @@ func TestTVFullRouterRequiresLogin(t *testing.T) {
 	server := gin.New()
 	(&API{}).Register(server)
 	for _, tc := range []struct{ method, path string }{
+		{"POST", "/tv/playback-heartbeat"}, {"GET", "/admin/tv/skip-guard"}, {"POST", "/admin/tv/skip-guard"}, {"POST", "/admin/tv/skip-guard/resume"},
 		{"GET", "/tv/series"}, {"GET", "/tv/series/item"}, {"POST", "/tv/series/item/progress"},
 		{"GET", "/admin/tv/series"}, {"GET", "/admin/tv/batches"}, {"POST", "/admin/tv/batches/batch/imports/share/receive"},
 		{"POST", "/admin/tv/batches/batch/publish"}, {"GET", "/admin/tv/batches/batch/preview/item/index.m3u8"},

@@ -16,11 +16,17 @@ type playbackFailure struct {
 func (e *playbackFailure) Error() string { return e.cause.Error() }
 func (e *playbackFailure) Unwrap() error { return e.cause }
 func mediaFailure(reason string) error   { return &playbackFailure{reason, errMedia} }
+
+type mediaStatusCode int
+
+func (s mediaStatusCode) Error() string { return errMedia.Error() }
+func (s mediaStatusCode) Unwrap() error { return errMedia }
+
 func mediaStatus(status int) error {
 	if status < 100 || status > 599 {
 		return mediaFailure("上游响应无效")
 	}
-	return mediaFailure(fmt.Sprintf("上游返回 HTTP %d", status))
+	return &playbackFailure{fmt.Sprintf("上游返回 HTTP %d", status), mediaStatusCode(status)}
 }
 
 var (

@@ -5,12 +5,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/time/rate"
 
 	"video-server/internal/cloud"
 	"video-server/internal/repository"
@@ -70,13 +74,19 @@ func TestTVSkipDecode(t *testing.T) {
 	}
 }
 
-type badSkipSource struct{ calls int }
+type badSkipSource struct {
+	calls int
+	err   error
+}
 
 func (b *badSkipSource) SkipPlaylist(context.Context, cloud.DriveFile) (cloud.DirectPlaylist, bool, error) {
 	return skipTestList(201), false, nil
 }
-func (b *badSkipSource) ReadSkipPart(context.Context, cloud.DirectPlaylist, int, int64) ([]byte, error) {
+func (b *badSkipSource) ReadSkipPart(context.Context, cloud.DirectPlaylist, int, int64, *rate.Limiter) ([]byte, error) {
 	b.calls++
+	if b.err != nil {
+		return nil, b.err
+	}
 	return []byte("bad"), errors.New("https://example.com/PRIVATE")
 }
 
@@ -85,9 +95,26 @@ func TestTVSkipReadFailure(t *testing.T) {
 		t.Skip("未安装 ffmpeg")
 	}
 	b := &badSkipSource{}
-	_, size, reason := analyzeTVSkip(context.Background(), b, cloud.DriveFile{})
+	result := analyzeTVSkip(context.Background(), b, repository.TVSkipJob{Mbps: 5, Budget: repository.TVSkipMaxBytes}, "")
+	size, reason := result.Bytes, result.Failure
 	if size != 3 || b.calls != 1 || reason == "" || strings.Contains(reason, "PRIVATE") {
 		t.Fatal(size, b.calls, reason)
+	}
+	job := repository.TVSkipJob{Mbps: 5, Budget: 1024}
+	b.err = cloud.ErrSkipBudget
+	result = analyzeTVSkip(context.Background(), b, job, "")
+	if !result.Deferred || !result.Insufficient || result.Failure != "" {
+		t.Fatal("剩余预算不足未转回排队")
+	}
+	job.Budget = repository.TVSkipMaxBytes
+	result = analyzeTVSkip(context.Background(), b, job, "")
+	if result.Deferred || result.Failure == "" {
+		t.Fatal("单集超限不应无限重试")
+	}
+	b.err = cloud.ErrLoginRequired
+	result = analyzeTVSkip(context.Background(), b, job, "")
+	if result.Risk == "" {
+		t.Fatal("分片访问异常未暂停")
 	}
 }
 
@@ -102,7 +129,7 @@ func (a *testSkipAudio) SkipPlaylist(context.Context, cloud.DriveFile) (cloud.Di
 	p.Text = strings.ReplaceAll(p.Text, "10.12", "10.00")
 	return p, true, nil
 }
-func (a *testSkipAudio) ReadSkipPart(_ context.Context, _ cloud.DirectPlaylist, i int, _ int64) ([]byte, error) {
+func (a *testSkipAudio) ReadSkipPart(_ context.Context, _ cloud.DirectPlaylist, i int, _ int64, _ *rate.Limiter) ([]byte, error) {
 	if i >= 30 && i < 42 {
 		return nil, errors.New("读到了正片中部")
 	}
@@ -139,19 +166,21 @@ func TestTVSkipWorker(t *testing.T) {
 	}
 	change("enable")
 	bad := &badSkipSource{}
-	if err = processTVSkip(ctx, r, bad); err == nil || strings.Contains(err.Error(), "PRIVATE") {
+	if err = processTVSkip(ctx, r, bad, ""); err == nil || strings.Contains(err.Error(), "PRIVATE") {
 		t.Fatal("未脱敏", err)
 	}
-	if err = processTVSkip(ctx, r, bad); !errors.Is(err, pgx.ErrNoRows) || bad.calls != 1 {
+	if err = processTVSkip(ctx, r, bad, ""); !errors.Is(err, pgx.ErrNoRows) || bad.calls != 1 {
 		t.Fatal("不能自动重试", err)
 	}
 	change("retry")
+	_, err = db.Exec(ctx, "UPDATE tv_skip_guard SET last_end=NULL")
+	check(err)
 	audio := &testSkipAudio{}
 	audio.data, err = exec.Command("ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "300", "-c:a", "aac", "-f", "mpegts", "pipe:1").Output()
 	check(err)
-	check(processTVSkip(ctx, r, audio))
-	check(processTVSkip(ctx, r, audio))
-	if err = processTVSkip(ctx, r, audio); !errors.Is(err, pgx.ErrNoRows) || audio.calls != 60 {
+	check(processTVSkip(ctx, r, audio, ""))
+	check(processTVSkip(ctx, r, audio, ""))
+	if err = processTVSkip(ctx, r, audio, ""); !errors.Is(err, pgx.ErrNoRows) || audio.calls != 60 {
 		t.Fatal("缓存没有复用", err, audio.calls)
 	}
 	status, err := r.TVSkipStatus(ctx, id, 1)
@@ -164,5 +193,98 @@ func TestTVSkipWorker(t *testing.T) {
 	check(err)
 	if show.Episodes[0].Duration != 720 {
 		t.Fatal("未使用取样时长")
+	}
+}
+
+type guardedSkipSource struct {
+	onPlaylist func(context.Context) error
+	count      int
+}
+
+func (g *guardedSkipSource) SkipPlaylist(ctx context.Context, _ cloud.DriveFile) (cloud.DirectPlaylist, bool, error) {
+	g.count++
+	return cloud.DirectPlaylist{}, false, g.onPlaylist(ctx)
+}
+func (g *guardedSkipSource) ReadSkipPart(context.Context, cloud.DirectPlaylist, int, int64, *rate.Limiter) ([]byte, error) {
+	return nil, errors.New("不应读分片")
+}
+
+func TestTVSkipGuardInterruption(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("未安装 ffmpeg")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	db := avTestDB(t)
+	r := repository.NewVideoRepository(db)
+	id, user := uuid.New(), uuid.New()
+	check := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	_, err := db.Exec(ctx, "INSERT INTO users(id,username,email,password_hash) VALUES($1,'test','guard@x','')", user)
+	check(err)
+	check(r.CreateSeries(ctx, repository.SeriesInfo{ID: id, Title: "播放中断"}))
+	check(r.SaveEpisode(ctx, user, id, repository.EpisodeInput{Season: 1, Number: 1}, &cloud.DriveFile{Account: "115", ID: "123", Name: "剧.mp4", Pick: "pick"}))
+	check(r.ChangeTVSkip(ctx, id, repository.TVSkipChange{Season: 1, Action: "enable"}))
+	src := &guardedSkipSource{onPlaylist: func(sample context.Context) error {
+		check(r.TouchTVPlayback(ctx))
+		<-sample.Done()
+		return cloud.ErrLoginRequired
+	}}
+	check(processTVSkip(ctx, r, src, ""))
+	status, err := r.TVSkipStatus(ctx, id, 1)
+	check(err)
+	if status.Items[0].Status != "queued" || status.Items[0].Error != "" {
+		t.Fatal(status)
+	}
+	_, err = db.Exec(ctx, "UPDATE tv_skip_guard SET last_end=NULL,playing_until=NULL")
+	check(err)
+	src.onPlaylist = func(context.Context) error { return cloud.ErrLoginRequired }
+	if processTVSkip(ctx, r, src, "") == nil {
+		t.Fatal("账号异常应暂停")
+	}
+	_, err = db.Exec(ctx, "UPDATE tv_skip_guard SET last_end=NULL")
+	check(err)
+	if !errors.Is(processTVSkip(ctx, r, src, ""), pgx.ErrNoRows) || src.count != 2 {
+		t.Fatal("保护状态仍在读取")
+	}
+	g, err := r.TVSkipGuard(ctx)
+	check(err)
+	if g.Risk == "" || g.Attempts != 2 || g.Reserved != 0 {
+		t.Fatal(g)
+	}
+}
+
+func TestTVSkipLocal(t *testing.T) {
+	for _, app := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(app); err != nil {
+			t.Skip(app)
+		}
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "剧集.mp4")
+	cmd := exec.Command("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=blue:s=96x64:r=5", "-f", "lavfi", "-i", "anullsrc=r=11025:cl=mono", "-t", "720", "-c:a", "aac", "-c:v", "mpeg4", path)
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatal(err, string(b))
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := repository.TVSkipJob{LocalPath: path, File: cloud.DriveFile{Size: info.Size(), Duration: 720}}
+	src := &guardedSkipSource{onPlaylist: func(context.Context) error { return cloud.ErrLoginRequired }}
+	out := analyzeTVSkip(context.Background(), src, job, dir)
+	if src.count != 0 || out.Failure != "" || out.Bytes != 0 || !out.Fingerprint.Visual || out.Fingerprint.TailMS != 420000 {
+		t.Fatal(src.count, out.Failure, out.Bytes, out.Fingerprint.TailMS)
+	}
+	if _, ok := localTVSkip(context.Background(), job, t.TempDir()); ok {
+		t.Fatal("允许跨目录")
+	}
+	job.File.Size++
+	if _, ok := localTVSkip(context.Background(), job, dir); ok {
+		t.Fatal("来源大小不符")
 	}
 }

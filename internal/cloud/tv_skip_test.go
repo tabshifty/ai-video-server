@@ -3,10 +3,14 @@ package cloud
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/time/rate"
 )
 
 func TestTVSkipQuality(t *testing.T) {
@@ -38,7 +42,7 @@ func TestTVSkipPart(t *testing.T) {
 	})
 	read := func(index, limit int, want bool) {
 		t.Helper()
-		data, err := skipPart(context.Background(), client, p, index, int64(limit))
+		data, err := skipPart(context.Background(), client, p, index, int64(limit), nil)
 		if (err == nil) != want || err != nil && strings.Contains(err.Error(), "secret") || want && !bytes.Equal(payload, data) {
 			t.Fatal("取片或脱敏错误")
 		}
@@ -59,4 +63,56 @@ func TestTVSkipPart(t *testing.T) {
 	status = 200
 	payload[0] = 0
 	read(0, 4096, false)
+}
+
+func TestTVSkipRisk(t *testing.T) {
+	for _, e := range []error{skipResponseError([]byte(`{"msg":"\u8d26\u53f7\u5f02\u5e38"}`)), mediaStatus(429), mediaStatus(401), mediaStatus(403), errDriveAccount, errDriveLogin, ErrLoginRequired, skipResponseError([]byte("{\"message\":\"账号异常，请完成验证\"}"))} {
+		if SkipRisk(e) == "" {
+			t.Fatal(e)
+		}
+	}
+	for _, e := range []error{context.Canceled, mediaStatus(500), errMedia, io.ErrUnexpectedEOF} {
+		if SkipRisk(e) != "" {
+			t.Fatal(e)
+		}
+	}
+}
+
+func TestTVSkipRate(t *testing.T) {
+	l := rate.NewLimiter(10000, 100)
+	payload := bytes.Repeat([]byte{0x47}, 1100)
+	r := &pacedSkipReader{context.Background(), l, bytes.NewReader(payload)}
+	start := time.Now()
+	b, err := io.ReadAll(r)
+	if err != nil || !bytes.Equal(b, payload) || time.Since(start) < 90*time.Millisecond {
+		t.Fatal(err, len(b), time.Since(start))
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	r = &pacedSkipReader{ctx, l, bytes.NewReader(payload)}
+	if _, err = r.Read(payload); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
+
+func TestTVSkipCloudBudgetAndWarning(t *testing.T) {
+	p := DirectPlaylist{Agent: "test", Parts: []string{"https://cpats2.115.com/video.ts?secret=abc"}}
+	for _, tc := range []struct {
+		status       int
+		body         string
+		length       int64
+		risk, budget bool
+	}{
+		{429, "", -1, true, false}, {200, "请完成安全验证", -1, true, false}, {200, "", 300, false, true},
+		{200, strings.Repeat("a", 300), -1, false, true}, {500, "", -1, false, false},
+	} {
+		client := skipClient()
+		client.Transport = skipTransport(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: tc.status, ContentLength: tc.length, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+		})
+		b, e := skipPart(context.Background(), client, p, 0, 188, rate.NewLimiter(10000, 1024))
+		if len(b) > 188 || e == nil || (SkipRisk(e) != "") != tc.risk || errors.Is(e, ErrSkipBudget) != tc.budget {
+			t.Error(tc, e)
+		}
+	}
 }

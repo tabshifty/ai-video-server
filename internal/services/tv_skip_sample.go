@@ -12,15 +12,16 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/time/rate"
+
 	"video-server/internal/cloud"
+	"video-server/internal/repository"
 	"video-server/internal/tvskip"
 )
 
-const maxSkipBytes int64 = 512 << 20
-
 type tvSkipSource interface {
 	SkipPlaylist(context.Context, cloud.DriveFile) (cloud.DirectPlaylist, bool, error)
-	ReadSkipPart(context.Context, cloud.DirectPlaylist, int, int64) ([]byte, error)
+	ReadSkipPart(context.Context, cloud.DirectPlaylist, int, int64, *rate.Limiter) ([]byte, error)
 }
 
 type skipWindow struct {
@@ -82,7 +83,9 @@ type skipStream struct {
 	index, last int
 	buf         []byte
 	bytes       int64
-	failed      bool
+	err         error
+	budget      int64
+	limiter     *rate.Limiter
 }
 
 func (s *skipStream) Read(dst []byte) (int, error) {
@@ -90,10 +93,13 @@ func (s *skipStream) Read(dst []byte) (int, error) {
 		if s.index == s.last {
 			return 0, io.EOF
 		}
-		b, err := s.source.ReadSkipPart(s.ctx, s.playlist, s.index, maxSkipBytes-s.bytes)
+		b, err := s.source.ReadSkipPart(s.ctx, s.playlist, s.index, s.budget-s.bytes, s.limiter)
 		s.bytes += int64(len(b))
-		if err != nil || len(b) == 0 || s.bytes > maxSkipBytes {
-			s.failed = true
+		if err != nil || len(b) == 0 || s.bytes > s.budget {
+			s.err = err
+			if err == nil {
+				s.err = io.ErrUnexpectedEOF
+			}
 			return 0, io.ErrUnexpectedEOF
 		}
 		s.buf = b
@@ -104,48 +110,113 @@ func (s *skipStream) Read(dst []byte) (int, error) {
 	return n, nil
 }
 
-func analyzeTVSkip(ctx context.Context, source tvSkipSource, file cloud.DriveFile) (tvskip.Fingerprint, int64, string) {
-	var empty tvskip.Fingerprint
+func analyzeTVSkip(ctx context.Context, source tvSkipSource, job repository.TVSkipJob, downloadDir string) (out repository.TVSkipResult) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		return empty, 0, "缺少 FFmpeg，无法提取指纹"
+		out.Failure = "缺少 FFmpeg，无法提取指纹"
+		return
 	}
-	p, audioOnly, err := source.SkipPlaylist(ctx, file)
-	if err != nil {
-		return empty, 0, "无法读取 115 转码清单，请检查登录状态或转码进度"
+	if job.LocalPath != "" {
+		if fp, ok := localTVSkip(ctx, job, downloadDir); ok {
+			out.Fingerprint = fp
+			return
+		}
+		if ctx.Err() != nil {
+			return
+		}
 	}
-	windows, duration, err := skipWindows(p, file.Duration)
+	p, audioOnly, err := source.SkipPlaylist(ctx, job.File)
 	if err != nil {
-		return empty, 0, "分集不足 12 分钟或播放时间轴异常"
+		if ctx.Err() == nil {
+			out.Risk = cloud.SkipRisk(err)
+		}
+		out.Failure = "无法读取 115 转码清单，请检查登录状态或转码进度"
+		return
+	}
+	windows, duration, err := skipWindows(p, job.File.Duration)
+	if err != nil {
+		out.Failure = "分集不足 12 分钟或播放时间轴异常"
+		return
 	}
 	var sample [2]tvskip.Sample
-	stream := skipStream{ctx: ctx, source: source, playlist: p}
+	stream := skipStream{ctx: ctx, source: source, playlist: p, budget: job.Budget, limiter: rate.NewLimiter(rate.Limit(job.Mbps*125000), 32<<10)}
 	for i, w := range windows {
 		stream.index, stream.last = w.first, w.last
 		part, e := decodeTVSkip(ctx, &stream, audioOnly)
-		if stream.failed {
-			return empty, stream.bytes, "读取 115 分片失败或超出取样上限"
+		out.Bytes = stream.bytes
+		if stream.err != nil {
+			out.Risk = cloud.SkipRisk(stream.err)
+			if errors.Is(stream.err, cloud.ErrSkipBudget) && job.Budget < repository.TVSkipMaxBytes {
+				out.Deferred, out.Insufficient = true, true
+			} else {
+				out.Failure = "读取 115 分片失败或超出取样上限"
+			}
+			return
 		}
 		if e != nil || stream.index != w.last || len(stream.buf) > 0 {
-			return empty, stream.bytes, "无法解码首尾分片"
+			out.Failure = "无法解码首尾分片"
+			return
 		}
 		if math.Abs(float64(len(part.PCM))/22.05-float64(w.end-w.offset)) > 2000 {
-			return empty, stream.bytes, "解码时长与播放时间轴不符"
+			out.Failure = "解码时长与播放时间轴不符"
+			return
 		}
 		part.OffsetMS = w.offset
 		sample[i] = part
 	}
-	fp, err := tvskip.Build(sample[0], sample[1], duration)
+	out.Fingerprint, err = tvskip.Build(sample[0], sample[1], duration)
 	if err != nil {
-		return empty, stream.bytes, "音画样本不完整或不同步"
+		out.Failure = "音画样本不完整或不同步"
 	}
-	return fp, stream.bytes, ""
+	return
+}
+
+// 仅复用下载任务中身份匹配、仍在受管目录内且大小和时长相符的本地文件。
+func localTVSkip(ctx context.Context, job repository.TVSkipJob, dir string) (tvskip.Fingerprint, bool) {
+	var empty tvskip.Fingerprint
+	path, err := resolveManagedLocalPath(dir, job.LocalPath)
+	if err != nil {
+		return empty, false
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != job.File.Size {
+		return empty, false
+	}
+	const formats = "mov,matroska,webm,mpegts,avi,asf,flv,mpeg,rm"
+	b, err := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", formats,
+		"-show_entries", "format=duration", "-of", "default=nw=1:nk=1", path).Output()
+	if err != nil {
+		return empty, false
+	}
+	duration, err := strconv.ParseFloat(strings.TrimSpace(string(b)), 64)
+	if err != nil || !(duration >= 720 && duration <= 86400) || job.File.Duration > 0 && math.Abs(duration-float64(job.File.Duration)) > 2 {
+		return empty, false
+	}
+	ms := int64(math.Round(duration * 1000))
+	var parts [2]tvskip.Sample
+	for i, start := range []int64{0, ms - 300000} {
+		input := []string{"-protocol_whitelist", "file", "-format_whitelist", formats, "-ss", strconv.FormatFloat(float64(start)/1000, 'f', 3, 64), "-t", "300", "-i", path}
+		part, e := decodeSkipInput(ctx, nil, false, input)
+		if e != nil || math.Abs(float64(len(part.PCM))/22.05-300000) > 2000 {
+			return empty, false
+		}
+		part.OffsetMS = start
+		parts[i] = part
+	}
+	fp, err := tvskip.Build(parts[0], parts[1], ms)
+	return fp, err == nil
+}
+
+func decodeTVSkip(ctx context.Context, input io.Reader, audioOnly bool) (tvskip.Sample, error) {
+	return decodeSkipInput(ctx, input, audioOnly, []string{"-protocol_whitelist", "pipe", "-f", "mpegts", "-i", "pipe:0"})
 }
 
 // 两路输出分别传给标准输出和匿名管道。只解码一次，限制输出时长和大小，退出不留媒体文件。
-func decodeTVSkip(ctx context.Context, input io.Reader, audioOnly bool) (tvskip.Sample, error) {
+func decodeSkipInput(ctx context.Context, input io.Reader, audioOnly bool, inputArgs []string) (tvskip.Sample, error) {
 	var s tvskip.Sample
-	args := []string{"-nostdin", "-v", "error", "-xerror", "-threads", "4", "-filter_threads", "2", "-protocol_whitelist", "pipe", "-f", "mpegts", "-i", "pipe:0",
-		"-map", "0:a:0", "-ac", "1", "-ar", "11025", "-t", "361", "-fs", "8388608", "-f", "s16le", "pipe:1"}
+	args := []string{"-nostdin", "-v", "error", "-xerror", "-threads", "4", "-filter_threads", "2"}
+	args = append(args, inputArgs...)
+	args = append(args,
+		"-map", "0:a:0", "-ac", "1", "-ar", "11025", "-t", "361", "-fs", "8388608", "-f", "s16le", "pipe:1")
 	if !audioOnly {
 		args = append(args, "-map", "0:v:0", "-vf", "setpts=PTS-STARTPTS,fps=5:round=near,scale=80:48:flags=area", "-pix_fmt", "gray", "-threads", "1", "-t", "361", "-fs", "8388608", "-f", "rawvideo", "pipe:3")
 	}

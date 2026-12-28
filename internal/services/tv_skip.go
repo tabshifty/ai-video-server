@@ -14,9 +14,9 @@ import (
 )
 
 // RunTVSkip 优先复用已有指纹。无任务时低频检查，读取失败不自动重试。
-func RunTVSkip(ctx context.Context, repo *repository.VideoRepository, drive *cloud.Drive, logger *slog.Logger) {
+func RunTVSkip(ctx context.Context, repo *repository.VideoRepository, drive *cloud.Drive, downloadDir string, logger *slog.Logger) {
 	for ctx.Err() == nil {
-		err := processTVSkip(ctx, repo, drive)
+		err := processTVSkip(ctx, repo, drive, downloadDir)
 		if err == nil {
 			continue
 		}
@@ -34,7 +34,7 @@ func RunTVSkip(ctx context.Context, repo *repository.VideoRepository, drive *clo
 	}
 }
 
-func processTVSkip(ctx context.Context, repo *repository.VideoRepository, source tvSkipSource) error {
+func processTVSkip(ctx context.Context, repo *repository.VideoRepository, source tvSkipSource, downloadDir string) error {
 	match, err := repo.NextTVSkipMatch(ctx)
 	if err == nil {
 		var previous *tvskip.Fingerprint
@@ -52,18 +52,22 @@ func processTVSkip(ctx context.Context, repo *repository.VideoRepository, source
 	}
 
 	start := time.Now()
-	sampling, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	sampling, cancel := context.WithDeadline(ctx, job.Deadline)
 	defer cancel()
 	// 避免换源后继续消耗旧片源流量。网络请求和数据库事务互不占用对方的连接。
+	done := make(chan struct{})
 	go func() {
-		ticker := time.NewTicker(4 * time.Second)
+		defer close(done)
+		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-sampling.Done():
 				return
 			case <-ticker.C:
-				active, e := repo.TVSkipActive(sampling, job.Ticket)
+				probe, stop := context.WithTimeout(sampling, 2*time.Second)
+				active, e := repo.TVSkipActive(probe, job.Ticket)
+				stop()
 				if e != nil || !active {
 					cancel()
 					return
@@ -71,19 +75,29 @@ func processTVSkip(ctx context.Context, repo *repository.VideoRepository, source
 			}
 		}
 	}()
-	fp, size, reason := analyzeTVSkip(sampling, source, job.File)
-	if errors.Is(sampling.Err(), context.DeadlineExceeded) {
-		reason = "取样超过 10 分钟，请稍后重试"
+	result := analyzeTVSkip(sampling, source, job, downloadDir)
+	if result.Risk != "" {
+		result.Failure = ""
+	} else if errors.Is(sampling.Err(), context.Canceled) || job.Midnight && sampling.Err() != nil {
+		// 播放让行、停机或跨日：丢弃未完成的指纹，保留实际开销，重新排队。
+		result.Deferred = true
+		result.Failure = ""
+	} else if errors.Is(sampling.Err(), context.DeadlineExceeded) {
+		result.Failure = "取样超时，请稍后重试"
 	}
 	cancel()
-	// 关闭 worker 时也保留本次已完成的统计。旧票据无法修改新绑定。
+	<-done
+	result.ElapsedMS = time.Since(start).Milliseconds()
 	finish, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer stop()
-	if err = repo.FinishTVSkip(finish, job.Ticket, fp, size, time.Since(start).Milliseconds(), reason); err != nil {
+	if err = repo.EndTVSkip(finish, job.Ticket, result); err != nil {
 		return err
 	}
-	if reason != "" {
-		return errors.New(reason)
+	if result.Risk != "" {
+		return errors.New(result.Risk)
+	}
+	if result.Failure != "" {
+		return errors.New(result.Failure)
 	}
 	return nil
 }

@@ -72,6 +72,11 @@ func TestSeriesHTTP(t *testing.T) {
 	r := gin.New()
 	r.Use(func(c *gin.Context) { c.Set("auth_user_id", owner); c.Set("auth_role", c.GetHeader("Role")) })
 	group := r.Group("/admin/tv/series", middleware.AdminRequired())
+	r.POST("/tv/playback-heartbeat", api.tvPlaybackHeartbeat)
+	guard := r.Group("/admin/tv/skip-guard", middleware.AdminRequired())
+	guard.GET("", api.adminTVSkipGuard)
+	guard.POST("", api.saveTVSkipGuard)
+	guard.POST("/resume", api.resumeTVSkip)
 	group.POST("", api.adminCreateSeries)
 	group.GET("/:id", api.adminSeriesDetail)
 	group.GET("/:id/skip", api.adminTVSkip)
@@ -96,6 +101,28 @@ func TestSeriesHTTP(t *testing.T) {
 			t.Fatalf("响应码 %d，期望 %d", result.Code, want)
 		}
 		return result.Data
+	}
+	const config = "/admin/tv/skip-guard"
+	call("GET", config, "user", nil, 403)
+	call("POST", config, "user", nil, 403)
+	call("POST", config+"/resume", "user", nil, 403)
+	call("POST", config, "admin", gin.H{}, 1)
+	call("POST", config+"/resume", "admin", gin.H{"risk_id": uuid.New()}, 409)
+	var current repository.TVSkipGuard
+	check(json.Unmarshal(call("GET", config, "admin", nil, 0), &current))
+	cfg := current.Config
+	cfg.Mbps = 0
+	call("POST", config, "admin", cfg, 1)
+	cfg.Mbps = 4
+	cfg.PreferLocal = false
+	check(json.Unmarshal(call("POST", config, "admin", cfg, 0), &current))
+	if current.Config != cfg {
+		t.Fatal(current)
+	}
+	call("POST", "/tv/playback-heartbeat", "user", nil, 0)
+	check(json.Unmarshal(call("GET", config, "admin", nil, 0), &current))
+	if !current.Playing {
+		t.Fatal("电视播放未生效")
 	}
 	info := repository.SeriesInfo{ID: id, Title: "预览测试"}
 	root := "/admin/tv/series"
