@@ -22,7 +22,10 @@ def patch(source):
     helper = Path(__file__).with_name('forum-tabs.js').read_text(encoding='utf-8').strip()
     new_import = IMPORT.replace('spawn', 'spawn, spawnSync')
     new_page = helper + "\n\nasync function findPage(targetUrl = '') {\n  const tabs = await forumTabs();"
-    if (source.count(new_page) == 1 and source.count(new_import) == 1 and GUARD not in source):
+    # 兼容后续轻量补丁对受管实例的额外校验。
+    base = source.replace('forumChromeListening(managed = false)', 'forumChromeListening()').replace(
+        "return !managed || (command + ' ').includes(' --disable-extensions ');", 'return true;')
+    if (base.count(new_page) == 1 and source.count(new_import) == 1 and GUARD not in source):
         return source
     if (source.count(IMPORT) != 1 or source.count(PAGE) != 1 or source.count(GUARD) != 2
             or 'forumTabs' in source or 'spawnSync' in source):

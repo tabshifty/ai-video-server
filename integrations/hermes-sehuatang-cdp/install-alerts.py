@@ -29,7 +29,8 @@ def main():
     before = (root / 'cdp-fetch-before.py').read_text().rstrip() + '\n\n'
     after = patched(before, (root / 'alert-wrapper.py').read_text())
     current = target.read_text()
-    installed = current.count(after) == 1
+    # 轻量采集在发送验证提醒前暂停自动退出。
+    installed = current.replace('        sehuatang_idle.hold()\n', '').count(after) == 1
     if not installed and (current.count(before) != 1 or '_cdp_fetch_without_verification_alert' in current):
         raise SystemExit('监控脚本版本不兼容，未修改文件')
     module_source = (root / module.name).read_text()

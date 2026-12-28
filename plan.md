@@ -1,5 +1,27 @@
 # plan.md
 
+## 2026-12-28 10:10 +0800 完成论坛轻量化、后台调度实测和收尾
+- 10:09 新帖任务由网关自然调度，从无监听冷启动，约 12.7 秒内完成 1 条新帖检查入库及通知，下载按钮绑定 Telegram 消息 ID，通知队列归零。专用浏览器采样峰值 367 MB，从计时器开始到监听消失约 60.3 秒，两项任务均已回到 scheduled。真实任务均未触发人工验证，该分支由模拟与回归测试覆盖。
+- 提交范围为 integrations/hermes-sehuatang-cdp/ 本次启动项、补丁、安装器、测试与 README.md，以及 CONTEXT.md、plan.md。Node 24 项、Python 12 项、安装兼容检查、启动项语法与差异编码检查通过。保留原有未跟踪 docs/examples/。
+
+## 2026-12-28 10:06 +0800 确认真实历史补漏、Telegram 发送与空闲退出
+- 真实补漏登记 30 条，沿用单轮 8 条上限，余 22 条待处理。8 条均走 chrome-cdp-fetch，入库 10 个附件和 3 个 ED2K。按原页面路径只读回查全部 8 条，链接逐项一致。8 条通知均得到发送成功确认，3 条下载按钮消息另有消息 ID 绑定，未触发下载。专用浏览器从计时器启动到端口释放约 60.7 秒，日常 Chrome 保持运行。
+- 在 light.js 和 light.test.mjs 补齐版块过滤会话异常时原始导航兜底及临时页清理验证，先复现失败后修复。24 项 Node、12 项 Python 测试通过，含旧版提醒、权限和并发保护。README.md 和 CONTEXT.md 记录安装、回滚与浏览器生命周期。已从初始备份重建并核对安装结果一致，等待新帖任务自然调度。
+
+## 2026-12-28 10:02 +0800 安装轻量采集并校正后台焦点判断
+- 临时副本验证安装两次、备份逐字节一致、旧安装器仍能识别。已备份并安装到本机 ~/.hermes/scripts 与 ~/Library/LaunchAgents，重载后无自启动。用本机独立配置冷启动读到 26 条主题，正文同源读取、WebP 预览图一次成功。
+- 正常版块也有密码框且隐藏窗口会报告 hasFocus。light.js 改为核对 macOS 前台 PID、活动输入控件与实际验证提示，light.test.mjs 补前台保护。复测已能创建计时器，待确认真实退出和调度。
+
+## 2026-12-28 10:00 +0800 完成轻量浏览器补丁与临时安装校验
+- integrations/hermes-sehuatang-cdp/ 的 install-light.py 按原有脚本结构接入 light-watch.py、light.js 与 sehuatang_idle.py，兼容旧安装器检查。未识别帖子、缺资源、权限提示等均沿用原抓取；临时页获取预览图失败可退回旧路径。
+
+## 2026-12-28 09:58 +0800 补充轻量采集与退出保护
+- 在 integrations/hermes-sehuatang-cdp/ 增加 light.test.mjs 和 test_light.py，先确认缺少实现时失败。light.js、sehuatang_idle.py 与启动项开始接入同源正文请求、预览图临时页、空闲检查和禁用扩展。初步 4 项测试通过，待补齐脚本安装、兜底和实机验证。
+
+## 2026-12-28 09:56 +0800 计划实施 Hermes 论坛专用 Chrome 按需运行与轻量抓取
+- 仅改 integrations/hermes-sehuatang-cdp/、CONTEXT.md 和 plan.md。调整登录启动项为按需调用，禁用扩展，保留独立配置和本机监听。版块保留验证处理，正文优先同源读取，无法确认完整性时退回原流程。预览图复用首帖地址，保留图文推送与文字兜底。
+- 拟在站点锁内登记本轮浏览器，空闲 60 秒后重新校验实例、锁及验证状态再退出。先做定向测试，再备份安装，实测新帖、补漏、入库、Telegram 回执及退出。保留已有 docs/examples/。
+
 ## 2026-12-28 09:13 +0800 完成 TV 文本字幕透明背景与回归验证
 - 定向 TvLongFormMedia3PlayerTest、TvMedia3TrackSupportTest、TvSupIndexTest 共 22 项通过。TV 的 :tv-app:testDebugUnitTest 全量 674 项通过，无跳过。图片字幕验证使用生成的 SUP 样本，未在实机上检查画面，未打包或发布。
 - 提交限 TvLongFormMedia3Player.kt、TvSubtitlePlayback.kt、TvLongFormMedia3PlayerTest.kt、tv-app/build.gradle.kts、CONTEXT.md 与 plan.md。原有 docs/examples/ 未纳入。

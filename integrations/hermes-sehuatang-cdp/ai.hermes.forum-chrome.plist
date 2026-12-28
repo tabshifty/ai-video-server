@@ -7,7 +7,7 @@
     <key>LimitLoadToSessionType</key>
     <string>Aqua</string>
     <key>RunAtLoad</key>
-    <true/>
+    <false/>
     <key>ProgramArguments</key>
     <array>
         <string>/bin/sh</string>
@@ -22,7 +22,7 @@ if pid=$(/usr/sbin/lsof -nP -t -iTCP:9222 -sTCP:LISTEN); then
 fi
 exec /usr/bin/open -n -g -j -a "/Applications/Google Chrome.app" --args \
     --user-data-dir="$profile" --remote-debugging-address=127.0.0.1 \
-    --remote-debugging-port=9222 --no-first-run --no-default-browser-check about:blank</string>
+    --remote-debugging-port=9222 --no-first-run --no-default-browser-check --disable-extensions about:blank</string>
     </array>
 </dict>
 </plist>
