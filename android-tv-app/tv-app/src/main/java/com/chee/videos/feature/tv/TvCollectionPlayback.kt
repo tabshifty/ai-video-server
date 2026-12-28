@@ -1,26 +1,21 @@
 package com.chee.videos.feature.tv
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chee.videos.core.ui.AppChrome
-import com.chee.videos.core.ui.LaunchedTvInitialFocus
-import com.chee.videos.core.ui.tryRequestFocus
 import kotlinx.coroutines.flow.first
 import kotlin.random.Random
 
@@ -43,6 +38,10 @@ internal suspend fun TvAvCatalogViewModel.awaitMember(index: Int): TvAvCard? {
     }
 }
 
+internal fun TvMedia3PlaybackSnapshot.drawerProgress(fallback: Int): Int =
+    if (durationMs > 0) (positionMs.coerceIn(0L, durationMs) * 100.0 / durationMs).toInt()
+    else fallback
+
 @Composable
 internal fun TvCollectionDrawer(
     catalog: TvAvCatalogViewModel,
@@ -52,57 +51,50 @@ internal fun TvCollectionDrawer(
     onShuffle: (Boolean) -> Unit,
     onSelect: (Int) -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier,
+    baseUrl: String,
+    token: String,
+    snapshot: TvMedia3PlaybackSnapshot,
 ) {
-    BackHandler(onBack = onClose)
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = current)
-    val requester = remember { FocusRequester() }
-    LaunchedTvInitialFocus(current) { requester.tryRequestFocus() }
-    val accent = AppChrome.AccentStrong
-    Column(
-        modifier.fillMaxHeight().fillMaxWidth(.36f).background(AppChrome.Canvas.copy(alpha = .94f))
-            .padding(horizontal = 22.dp, vertical = 28.dp).onPreviewKeyEvent { event ->
-                when (event.key) {
-                    Key.DirectionLeft, Key.DirectionRight -> {
-                        if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
-                            onShuffle(!shuffle)
-                        }
-                        true
-                    }
-                    else -> false
-                }
-            },
+    val active = state.items[current]
+    TvPlaybackDrawer(
+        heading = "合集列表",
+        summary = "${catalog.title} · ${state.total} 部",
+        title = active.code,
+        subtitle = "${catalog.title}　·　${active.actors}",
+        hint = "↑↓ 选片　←→ 切换模式　确定播放　返回关闭",
+        onClose = onClose,
     ) {
-        Text("正在播放  ·  18+ 合集", color = accent, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp))
-        Text(catalog.title, color = AppChrome.TextPrimary, fontSize = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text("←  ${if (shuffle) "随机播放" else "顺序播放"}  →     ${current + 1} / ${state.total}",
-            color = accent, fontSize = 15.sp, modifier = Modifier.padding(vertical = 10.dp))
-        LazyColumn(Modifier.weight(1f), state = list) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            TvDrawerButton({ onShuffle(!shuffle) }) {
+                Icon(if (shuffle) Icons.Default.Shuffle else Icons.AutoMirrored.Filled.PlaylistPlay,
+                    null, Modifier.size(18.dp), tint = AppChrome.Accent)
+                Text(if (shuffle) "随机播放" else "顺序播放", color = AppChrome.TextPrimary, fontSize = 13.sp)
+            }
+            Text("正在播放　${current + 1} / ${state.total}", fontSize = 12.sp, color = AppChrome.TextSecondary)
+        }
+        TvDrawerList(current) { requester ->
             itemsIndexed(state.items, key = { _, card -> card.id }) { index, card ->
                 var focused by remember { mutableStateOf(false) }
-                val playing = current == index
-                Column(
-                    Modifier.fillMaxWidth()
-                        .then(if (playing) Modifier.focusRequester(requester) else Modifier)
+                val playing = index == current
+                TvDrawerRow(
+                    title = card.code,
+                    supporting = card.actors + if (playing) " · 正在播放" else "",
+                    playing = playing,
+                    progress = if (playing) snapshot.drawerProgress(card.progress) else card.progress,
+                    onClick = { onSelect(index) },
+                    modifier = Modifier.then(if (playing) Modifier.focusRequester(requester) else Modifier)
                         .onFocusChanged { focused = it.isFocused }
+                        .drawerHorizontalKeys { onShuffle(!shuffle) }
                         .onPreviewKeyEvent {
                             val atEnd = it.key == Key.DirectionDown && index == state.items.lastIndex
                             if (atEnd && state.error != null && it.type == KeyEventType.KeyDown) catalog.retry()
-                            atEnd || (it.key == Key.DirectionUp && index == 0)
-                        }
-                        .background(if (focused) accent else Color.Transparent, androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
-                        .clickable { onSelect(index) }.padding(10.dp),
-                ) {
-                    Text("${if (playing) "▶" else index + 1}  ${card.code}", maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, color = if (focused) Color.Black else if (playing) accent else Color.White)
-                    Text(card.actors, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        color = if (focused) Color.DarkGray else Color.LightGray)
-                }
+                            atEnd
+                        },
+                ) { TvAvDrawerArtwork(card, baseUrl, token) }
                 if (focused && index >= state.items.size - 5) LaunchedEffect(state.page) { catalog.more() }
             }
         }
-        if (state.error != null) Text("加载失败，在末项按 ↓ 重试", color = accent, fontSize = 13.sp)
-        Text("上下选片   左右切换模式   返回关闭", fontSize = 13.sp, color = Color.White,
-            modifier = Modifier.padding(top = 10.dp))
+        if (state.error != null) Text("加载失败，在末项按 ↓ 重试", color = AppChrome.Accent, fontSize = 13.sp)
     }
 }

@@ -876,7 +876,8 @@ private fun LongFormContent(
                 onShuffle = onShuffle,
                 onSelect = { index -> selectMember(index, members.items[index].id) },
                 onClose = { drawer = false },
-                modifier = Modifier.align(Alignment.CenterEnd),
+                baseUrl = uiState.baseUrl, token = uiState.accessToken,
+                snapshot = media3Snapshot,
             )
         }
     }

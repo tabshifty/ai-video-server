@@ -546,7 +546,7 @@ private fun TvAuthenticatedNav(
                             navController.previousBackStackEntry?.destination?.route == TvSeriesDetailRoute
                         }
                         TvSeriesPlayerScreen(
-                            seriesAccount, seriesId,
+                            seriesAccount, seriesId, baseUrl = baseUrl,
                             quickPlay = entry.arguments?.getBoolean(TvQuickPlayArg) == true,
                             onExit = { showDetail ->
                                 if (showDetail && !fromDetail) {

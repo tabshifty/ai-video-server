@@ -1,5 +1,18 @@
 # plan.md
 
+## 2026-12-28 15:11 +0800 完成 TV 电视剧与合集播放侧栏方案 A
+- TvPlaybackDrawer 根据可用播放区域缩放背景、文字与图片，单季不再展示无法切换的按钮，自动连播补充无障碍状态。TvPlaybackDrawerTest 将检查范围收窄到选集弹层，避免与原有片尾倒计时背景混淆。CONTEXT.md 记录原型选择、模糊范围及遥控约定。
+- TV :tv-app:testDebugUnitTest 定向 144 项、全量 678 项通过，无跳过。验证覆盖焦点初值、跨季、缺集、图片来源、播放进度及原有长视频回归。未在模拟器或实体电视检查磨砂、遥控和真实图片加载，未构建或发布 APK。
+- 提交限 TvPlaybackDrawer、TvSeriesPlayerScreen、TvCollectionPlayback、TvLongFormPlaybackChrome、TvLongFormPlayerScreen、TvAvCatalog、TvShellApp、TvPlaybackDrawerTest、tv-app/build.gradle.kts 及根级 CONTEXT.md、plan.md。保留原有 docs/examples/，HTML 留在原型分支。
+
+## 2026-12-28 15:09 +0800 接入 TV 播放侧栏并核对原有选集调用
+- TvPlaybackDrawerTest 在改动前验证两个入口尚未共享侧栏，1 项失败。新增 TvPlaybackDrawer.kt，TvSeriesPlayerScreen、TvCollectionPlayback 统一使用有限大小的右侧窗口。TvLongFormPlaybackChrome 复用行样式并支持跨季切换。TvShellApp、TvLongFormPlayerScreen 提供图片上下文，TvAvCatalog 复用原有鉴权和图片回退。TV 升至 0.1.183（183）。
+- 首轮主代码编译通过，测试编译发现 TvSeriesPolicyTest 仍通过单参数调用 episodeOptions。图片地址改用可省略的服务地址与统一资源解析，保留旧接口，复测中。
+
+## 2026-12-28 15:05 +0800 计划将选集与合集方案 A 接入 TV 长视频播放
+- 依据原型分支 codex/tv-playlist-prototype 的 c7073b0，统一 TvSeriesPlayerScreen 与 TvCollectionPlayback 的右侧悬浮面板、缩略图、进度及当前播放信息。局限窗口模糊范围，旧设备回退蓝灰半透明渐变。保留换季、缺集、连播、跳过设置、分页、重试及顺序切换。短剧及其他功能面板不变。
+- 相关文件为 TV 播放器、路由、封面、共享组件、测试、tv-app/build.gradle.kts、CONTEXT.md 与 plan.md。先运行定向回归，再跑 TV JVM 单测与差异检查。按模块约定不打包，保留原有 docs/examples/。
+
 ## 2026-12-28 10:10 +0800 完成论坛轻量化、后台调度实测和收尾
 - 10:09 新帖任务由网关自然调度，从无监听冷启动，约 12.7 秒内完成 1 条新帖检查入库及通知，下载按钮绑定 Telegram 消息 ID，通知队列归零。专用浏览器采样峰值 367 MB，从计时器开始到监听消失约 60.3 秒，两项任务均已回到 scheduled。真实任务均未触发人工验证，该分支由模拟与回归测试覆盖。
 - 提交范围为 integrations/hermes-sehuatang-cdp/ 本次启动项、补丁、安装器、测试与 README.md，以及 CONTEXT.md、plan.md。Node 24 项、Python 12 项、安装兼容检查、启动项语法与差异编码检查通过。保留原有未跟踪 docs/examples/。

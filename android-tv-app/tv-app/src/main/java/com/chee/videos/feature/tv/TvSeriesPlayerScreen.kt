@@ -5,6 +5,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -15,9 +18,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.chee.videos.core.model.TvSeries
 import com.chee.videos.core.model.TvSeriesEpisode
@@ -47,6 +51,7 @@ internal data class SeriesPlayback(
 internal fun TvSeriesPlayerScreen(
     account: String,
     seriesId: String,
+    baseUrl: String,
     quickPlay: Boolean,
     onExit: (showDetail: Boolean) -> Unit,
     model: TvSeriesViewModel = hiltViewModel(),
@@ -146,37 +151,54 @@ internal fun TvSeriesPlayerScreen(
     }
     if (drawer && show != null) {
         var settingsOpen by remember { mutableStateOf(false) }
-        Dialog(onDismissRequest = { if (settingsOpen) settingsOpen = false else drawer = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
-                Column(Modifier.fillMaxHeight().width(420.dp).background(AppChrome.Canvas.copy(.98f)).padding(24.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (settingsOpen) {
-                        SkipSettingsPanel(skipSettings) { next ->
-                            skipSettings = next
-                            preferences.edit().putString(prefix + "intro", next.intro.name)
-                                .putString(prefix + "recap", next.recap.name)
-                                .putString(prefix + "credits", next.credits.name)
-                                .putBoolean(prefix + "keepFirst", next.keepFirst).apply()
-                        }
-                        return@Column
-                    }
-                    val seasons = remember(show, current, opened) {
-                        show.episodeOptions(if (current != null && opened != null) opened.current(current) else current)
-                    }
-                    var selected by remember {
-                        mutableIntStateOf(current?.season ?: seasons.first { s -> s.episodes.any { it.playable } }.number)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TvActionButton(if (autoplay) "自动连播 · 开" else "自动连播 · 关", {
-                            autoplay = !autoplay
-                            preferences.edit().putBoolean("autoplay", autoplay).apply()
-                        }, tone = TvActionButtonTone.Secondary)
-                        TvActionButton("跳过设置", { settingsOpen = true }, tone = TvActionButtonTone.Secondary)
-                    }
-                    TvLongFormEpisodePanel(seasons, selected, current?.id, { selected = it }) { option ->
+        val seasons = remember(show, current, opened, baseUrl) {
+            show.episodeOptions(if (current != null && opened != null) opened.current(current) else current, baseUrl)
+        }
+        var selected by remember {
+            mutableIntStateOf(current?.season ?: seasons.first { s -> s.episodes.any { it.playable } }.number)
+        }
+        val count = seasons.firstOrNull { it.number == selected }?.episodes?.size ?: 0
+        TvPlaybackDrawer(
+            heading = if (settingsOpen) "跳过设置" else "选集",
+            summary = if (settingsOpen) "" else "共 $count 集",
+            title = if (failure || current == null) "" else show.title,
+            subtitle = current?.let { "${it.label}　${it.title}".trim() }.orEmpty(),
+            hint = when {
+                settingsOpen -> ""
+                seasons.size > 1 -> "↑↓ 选集　←→ 换季　确定播放　返回关闭"
+                else -> "↑↓ 选集　确定播放　返回关闭"
+            },
+            onClose = { if (settingsOpen) settingsOpen = false else drawer = false },
+        ) {
+            if (settingsOpen) {
+                SkipSettingsPanel(skipSettings) { next ->
+                    skipSettings = next
+                    preferences.edit().putString(prefix + "intro", next.intro.name)
+                        .putString(prefix + "recap", next.recap.name)
+                        .putString(prefix + "credits", next.credits.name)
+                        .putBoolean(prefix + "keepFirst", next.keepFirst).apply()
+                }
+            } else {
+                TvLongFormEpisodePanel(seasons, selected, current?.id, { selected = it },
+                    onSelectEpisode = { option ->
                         drawer = false
-                        if (!option.current) switch(show.episodes.first { it.id == option.id }, false)
+                        if (!option.current || failure) switch(show.episodes.first { it.id == option.id }, false)
+                    },
+                ) {
+                    TvDrawerButton({
+                        autoplay = !autoplay
+                        preferences.edit().putBoolean("autoplay", autoplay).apply()
+                    }, Modifier.semantics { stateDescription = if (autoplay) "已开启" else "已关闭" }) {
+                        Text("自动连播", color = Color.White, fontSize = 12.sp)
+                        Box(Modifier.size(23.dp, 14.dp).background(if (autoplay) AppChrome.Accent else AppChrome.TextSubtle,
+                            AppChrome.PillShape).padding(2.dp),
+                            contentAlignment = if (autoplay) Alignment.CenterEnd else Alignment.CenterStart) {
+                            Box(Modifier.size(10.dp).background(if (autoplay) AppChrome.Canvas else Color.White, AppChrome.PillShape))
+                        }
+                    }
+                    TvDrawerButton({ settingsOpen = true }) {
+                        Icon(Icons.Default.Tune, null, Modifier.size(15.dp), tint = Color.White)
+                        Text("跳过设置", color = Color.White, fontSize = 12.sp)
                     }
                 }
             }
@@ -189,7 +211,6 @@ private fun SkipSettingsPanel(settings: TvSkipSettings, update: (TvSkipSettings)
     val first = remember { FocusRequester() }
     LaunchedTvInitialFocus(first) { first.tryRequestFocus() }
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("跳过设置", color = Color.White, style = MaterialTheme.typography.headlineSmall)
         Text("确定键切换选项，返回键回到选集", color = AppChrome.TextSecondary)
         val button = Modifier.fillMaxWidth()
         val tone = TvActionButtonTone.Secondary
@@ -206,12 +227,13 @@ private fun SkipSettingsPanel(settings: TvSkipSettings, update: (TvSkipSettings)
     }
 }
 
-internal fun TvSeries.episodeOptions(current: TvSeriesEpisode?) =
+internal fun TvSeries.episodeOptions(current: TvSeriesEpisode?, baseUrl: String = "") =
     episodes.groupBy { it.season }.map { (season, items) ->
         TvLongFormSeasonOption(season, "第 $season 季", items.map { row ->
             val ep = if (current?.id == row.id) current else row
             TvLongFormEpisodeOption(ep.id, ep.season, ep.number, ep.title, ep.watchProgress.percent,
-                ep.playable, ep.id == current?.id, ep.watchLabel)
+                ep.playable, ep.id == current?.id, ep.watchLabel,
+                resolveTvResourceUrl(baseUrl, ep.still.ifBlank { backdrop.ifBlank { poster } }))
         })
     }
 

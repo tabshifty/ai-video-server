@@ -558,10 +558,15 @@ private fun AvInfoIcon(icon: ImageVector, label: String, enabled: Boolean = true
 }
 
 @Composable
+internal fun TvAvDrawerArtwork(item: TvAvCard, baseUrl: String, token: String) {
+    AvPoster(item, baseUrl, token, compact = true, artworkOnly = true)
+}
+
+@Composable
 private fun AvPoster(
     item: TvAvCard, baseUrl: String, token: String, compact: Boolean = false,
     modifier: Modifier = Modifier.fillMaxWidth(),
-    showFooter: Boolean = false, onAspect: (Boolean) -> Unit = {},
+    showFooter: Boolean = false, artworkOnly: Boolean = false, onAspect: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val preferred = item.coverFor(compact)
@@ -582,7 +587,7 @@ private fun AvPoster(
         val footer = showFooter && (item.date.isNotBlank() || item.duration > 0)
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxWidth().weight(1f)) {
-                if (request == null) EmptyPoster()
+                if (request == null) EmptyPoster(artworkOnly)
                 else SubcomposeAsyncImage(model = request, contentDescription = null, modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
                     onSuccess = {
@@ -592,7 +597,7 @@ private fun AvPoster(
                         }
                     },
                     onError = { if (!retry && alternate != null) retry = true },
-                    error = { EmptyPoster() })
+                    error = { EmptyPoster(artworkOnly) })
             }
             if (footer) Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
                 horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -602,17 +607,23 @@ private fun AvPoster(
                     fontSize = 12.sp, color = AppChrome.TextSecondary, maxLines = 1)
             }
         }
-        if (!footer && item.duration > 0) Text(formatTvLongFormTime(item.duration * 1000L),
+        if (!artworkOnly && !footer && item.duration > 0) Text(formatTvLongFormTime(item.duration * 1000L),
             modifier = Modifier.align(Alignment.BottomEnd).padding(9.dp)
                 .background(Color.Black.copy(alpha = .72f), AppChrome.ChipShape).padding(horizontal = 6.dp),
             fontSize = 12.sp, color = Color.White)
-        if (item.progress > 0) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(item.progress / 100f)
+        if (!artworkOnly && item.progress > 0) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(item.progress / 100f)
             .height(4.dp).background(accent))
     }
 }
 
 @Composable
-private fun EmptyPoster() {
+private fun EmptyPoster(artworkOnly: Boolean = false) {
+    if (artworkOnly) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.LiveTv, null, Modifier.size(22.dp), tint = AppChrome.TextMuted)
+        }
+        return
+    }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(Icons.Default.LiveTv, null, Modifier.size(31.dp), tint = AppChrome.TextSubtle)

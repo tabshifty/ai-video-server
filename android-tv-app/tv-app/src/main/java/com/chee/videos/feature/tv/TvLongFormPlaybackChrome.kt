@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -28,8 +30,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -55,6 +55,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,14 +70,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.chee.videos.core.model.SubtitleTrackDto
 import com.chee.videos.core.model.TvSubtitlePreferenceMode
 import com.chee.videos.core.ui.AppChrome
 import com.chee.videos.core.ui.CloudPlayback
+import com.chee.videos.core.ui.LaunchedTvInitialFocus
 import com.chee.videos.core.ui.LongFormAudioTrack
 import com.chee.videos.core.ui.TvIconActionButton
 import com.chee.videos.core.ui.subtitleTrackDisplayLabel
@@ -103,6 +107,7 @@ internal data class TvLongFormEpisodeOption(
     val playable: Boolean,
     val current: Boolean,
     val status: String = "",
+    val artwork: String? = null,
 )
 
 internal data class TvLongFormSeasonOption(
@@ -1182,76 +1187,68 @@ private fun TvLongFormOptionList(
     }
 }
 
+internal fun TvLongFormSeasonOption.drawerFocusIndex(currentEpisodeId: String?): Int {
+    val playing = episodes.indexOfFirst { it.playable && (it.id == currentEpisodeId || it.current) }
+    return if (playing >= 0) playing else episodes.indexOfFirst { it.playable }
+}
+
+internal fun List<TvLongFormSeasonOption>.stepSeason(number: Int, step: Int): Int {
+    val index = indexOfFirst { it.number == number }
+    return this[Math.floorMod(index + step, size)].number
+}
+
 @Composable
-internal fun TvLongFormEpisodePanel(
+internal fun ColumnScope.TvLongFormEpisodePanel(
     seasons: List<TvLongFormSeasonOption>,
     selectedSeasonNumber: Int?,
     currentEpisodeId: String?,
     onSelectSeason: (Int) -> Unit,
     onSelectEpisode: (TvLongFormEpisodeOption) -> Unit,
+    actions: @Composable RowScope.() -> Unit = {},
 ) {
-    Text("选集", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-    val seasonState = rememberLazyListState(seasons.indexOfFirst { it.number == selectedSeasonNumber }.coerceAtLeast(0))
-    LazyRow(state = seasonState, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-        items(seasons, key = { it.number }) { season ->
-            val selected = season.number == selectedSeasonNumber
-            var focused by remember { mutableStateOf(false) }
-            Surface(
-                color = if (selected) AppChrome.Accent else AppChrome.SurfaceElevated,
-                contentColor = if (selected) AppChrome.Canvas else Color.White,
-                shape = AppChrome.ChipShape,
-                border = if (focused) BorderStroke(2.dp, Color.White) else null,
-                modifier = Modifier
-                    .onFocusChanged { focused = it.hasFocus }
-                    .clickable { onSelectSeason(season.number) },
-            ) {
-                Text(
-                    text = season.title.ifBlank { "第 ${season.number} 季" },
-                    color = if (selected) AppChrome.Canvas else Color.White,
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
-                    maxLines = 1,
-                )
+    val season = seasons.firstOrNull { it.number == selectedSeasonNumber } ?: seasons.firstOrNull() ?: return
+    val initial = season.drawerFocusIndex(currentEpisodeId)
+    val picker = remember { FocusRequester() }
+    fun step(delta: Int) {
+        if (seasons.size > 1) onSelectSeason(seasons.stepSeason(season.number, delta))
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (seasons.size > 1) {
+            TvDrawerButton({ step(1) }, Modifier.focusRequester(picker)) {
+                Text("‹  ${season.title}  ›", color = Color.White, fontSize = 13.sp, maxLines = 1)
             }
+        } else {
+            Text(season.title, Modifier.padding(start = 6.dp), color = Color.White, fontSize = 13.sp, maxLines = 1)
         }
+        Spacer(Modifier.weight(1f))
+        actions()
     }
-    val episodes = seasons.firstOrNull { it.number == selectedSeasonNumber }?.episodes.orEmpty()
-    val initialEpisodeIndex = episodes.indexOfFirst { it.id == currentEpisodeId || it.current }
-        .takeIf { it >= 0 && episodes[it].playable }
-        ?: episodes.indexOfFirst { it.playable }.coerceAtLeast(0)
-    val initialFocusRequester = remember(selectedSeasonNumber) { FocusRequester() }
-    val episodeListState = rememberLazyListState(initialFirstVisibleItemIndex = initialEpisodeIndex)
-    LaunchedEffect(episodes, initialEpisodeIndex) {
-        if (episodes.getOrNull(initialEpisodeIndex)?.playable == true) {
-            episodeListState.scrollToItem(initialEpisodeIndex)
-            delay(32L)
-            initialFocusRequester.tryRequestFocus()
-        }
-    }
-    LazyColumn(
-        state = episodeListState,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        itemsIndexed(episodes, key = { _, episode -> episode.id }) { index, episode ->
-            TvLongFormPanelRow(
-                title = "第 ${episode.episodeNumber} 集  ${episode.title}".trim(),
-                supporting = when {
-                    episode.status.isNotBlank() -> (if (episode.current) "当前集 · " else "") + episode.status
-                    !episode.playable -> "暂不可播放"
-                    episode.progressPercent > 0 -> "已观看 ${episode.progressPercent.coerceIn(0, 100)}%"
-                    else -> ""
-                },
-                selected = episode.id == currentEpisodeId || episode.current,
-                enabled = episode.playable,
-                onClick = { onSelectEpisode(episode) },
-                progressPercent = episode.progressPercent,
-                modifier = if (index == initialEpisodeIndex && episode.playable) {
-                    Modifier.focusRequester(initialFocusRequester)
-                } else {
-                    Modifier
-                },
-            )
+    key(season.number) {
+        if (initial < 0 && seasons.size > 1) LaunchedTvInitialFocus(season.number) { picker.tryRequestFocus() }
+        TvDrawerList(initial) { requester ->
+            itemsIndexed(season.episodes, key = { _, episode -> episode.id }) { index, episode ->
+                val playing = episode.current || episode.id == currentEpisodeId
+                TvDrawerRow(
+                    title = "第 ${episode.episodeNumber} 集  ${episode.title}".trim(),
+                    supporting = when {
+                        !episode.playable -> "暂不可播放"
+                        playing -> if (episode.progressPercent in 1..99) "正在播放 · ${episode.progressPercent}%" else "正在播放"
+                        else -> episode.status.ifBlank { "未观看" }
+                    },
+                    playing = playing,
+                    progress = episode.progressPercent,
+                    enabled = episode.playable,
+                    onClick = { onSelectEpisode(episode) },
+                    modifier = Modifier.drawerHorizontalKeys(::step)
+                        .then(if (index == initial) Modifier.focusRequester(requester) else Modifier),
+                ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("第 ${episode.episodeNumber} 集", color = AppChrome.TextMuted, fontSize = 12.sp)
+                        AsyncImage(episode.artwork, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    }
+                }
+            }
         }
     }
 }
@@ -1263,7 +1260,6 @@ private fun TvLongFormPanelRow(
     selected: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
-    progressPercent: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -1314,21 +1310,6 @@ private fun TvLongFormPanelRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-            }
-            if (progressPercent > 0) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .background(Color.White.copy(alpha = 0.18f), AppChrome.PillShape),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(progressPercent.coerceIn(0, 100) / 100f)
-                            .fillMaxHeight()
-                            .background(AppChrome.Accent, AppChrome.PillShape),
-                    )
-                }
             }
         }
     }
