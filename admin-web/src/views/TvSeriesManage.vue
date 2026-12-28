@@ -10,6 +10,7 @@ import SubtitleBadges from '../components/SubtitleBadges.vue'
 import CloudSubtitles from '../components/CloudSubtitles.vue'
 import CloudPicker from '../components/CloudPicker.vue'
 import CloudPlayer from '../components/CloudPlayer.vue'
+import TvSkipGuard from '../components/TvSkipGuard.vue'
 import TvSkipDialog from '../components/TvSkipDialog.vue'
 import TvBatchDialog from './TvBatchDialog.vue'
 import TvMetadataDialog from './TvMetadataDialog.vue'
@@ -221,6 +222,7 @@ onMounted(() => load())
       <el-button type="primary" :icon="Plus" aria-label="添加电视剧" @click="create"><span class="create-label">添加电视剧</span></el-button>
     </template>
     <div class="page-shell">
+      <TvSkipGuard v-if="!skipOpen" />
       <el-alert v-if="error" type="error" :title="error" :closable="false" />
       <div class="workspace">
         <SectionCard dense>

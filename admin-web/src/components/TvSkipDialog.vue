@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
+import TvSkipGuard from './TvSkipGuard.vue'
 import { confirmAction } from '../utils/confirmAction'
 import type { TvSkipChange, TvSkipEpisode, TvSkipSegment } from '../api/tvSkip'
 import { draftSegments, formatTime, parseSegments, segmentLabels, useTvSkip } from './tvSkip'
@@ -125,6 +126,7 @@ onMounted(refresh)
         </div>
       </template>
       <template v-else-if="data">
+        <TvSkipGuard />
         <div class="toolbar">
           <el-tag :type="data.enabled ? 'success' : 'info'">{{ data.enabled ? '分析已开启' : '分析未开启' }}</el-tag>
           <b>已分析 {{ stats.ready }} / {{ data.items.length }} 集</b>
