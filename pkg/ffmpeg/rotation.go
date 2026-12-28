@@ -120,7 +120,7 @@ func ProbeRotation(ctx context.Context, path string) (RotationProbe, error) {
 	return p, nil
 }
 
-func pureRotationMatrix(raw string) bool {
+func matrixValues(raw string) []int64 {
 	var values []int64
 	for _, line := range strings.Split(raw, "\n") {
 		_, right, ok := strings.Cut(line, ":")
@@ -130,11 +130,16 @@ func pureRotationMatrix(raw string) bool {
 		for _, s := range strings.Fields(right) {
 			v, err := strconv.ParseInt(s, 10, 64)
 			if err != nil {
-				return false
+				return nil
 			}
 			values = append(values, v)
 		}
 	}
+	return values
+}
+
+func pureRotationMatrix(raw string) bool {
+	values := matrixValues(raw)
 	if len(values) != 9 || values[2] != 0 || values[5] != 0 || values[6] != 0 || values[7] != 0 || values[8] != 1073741824 {
 		return false
 	}

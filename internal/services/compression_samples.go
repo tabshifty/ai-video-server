@@ -110,12 +110,19 @@ func (d *compressionDecision) tryClip(ctx context.Context, input, path string, a
 	opts := d.opts
 	opts.SampleStart, opts.SampleDuration = at, d.samples.Length
 	opts.VideoBitrateKbps = rate
-	if err := ffmpeg.TranscodeVideo(ctx, input, path, d.profile.FFmpegProfile, opts); err != nil {
-		return 0, 0, fmt.Errorf("硬件试压失败")
-	}
-	size, err := RequiredRegularFileSize(path)
-	if err != nil {
-		return 0, 0, err
+	var size int64
+	for {
+		opts.Decode = d.opts.Decode
+		err := ffmpeg.TranscodeVideo(ctx, input, path, d.profile.FFmpegProfile, opts)
+		if err == nil {
+			size, err = RequiredRegularFileSize(path)
+		}
+		if err == nil {
+			break
+		}
+		if !d.retrySoftwareDecode(ctx, path, err) {
+			return 0, 0, fmt.Errorf("硬件试压失败")
+		}
 	}
 	score, err := ffmpeg.VMAFWithReference(ctx, input, path, at, opts.SampleDuration, true, d.samples.UHD, opts.SDRFilter)
 	return size, score, err

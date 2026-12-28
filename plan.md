@@ -1,5 +1,21 @@
 # plan.md
 
+## 2026-12-28 18:01 +0800 完成转码硬件解码与回退验证
+- 增加普通 SDR 成片丢失原有色彩标记时的回退，9 个服务层场景覆盖试压、正式成片与错误分支。更新 CONTEXT.md 的解码选择、矩阵与统计约定。提交范围限 pkg/ffmpeg 的 ffmpeg.go、rotation.go、decode.go、decode_test.go，internal/services 的 compression.go、compression_samples.go、compression_decode_test.go 和两份根级文档。
+- go test ./... -count=1、go vet ./...、本机 TEST_VIDEO_HARDWARE=1 的长片试压和 4K 等级测试通过。最终 M4 复测 4 个约 3 秒片段，均未回退且与原流程文件逐字节一致。未测完整真实长片或其他 HDR 格式。未更改并发、部署或重启服务，未纳入已有 docs/examples/。
+
+## 2026-12-28 18:00 +0800 试压与正式转码接入同一硬解回退
+- internal/services/compression.go、compression_samples.go 让试压和正式转码共用解码选择，硬解或成片检查失败清理独立文件后同档软解一次，取消、存储错误及缺失编码器不触发解码重试。记录实际硬解与回退，累计重试耗时。补充测试覆盖静默少帧、失败清理和试压降级。
+- 实机 FFprobe 的 JSON 会省略未知场序，调整 pkg/ffmpeg 探测及测试。首轮 Go 全量、8 项回退场景、本机真实硬件长片试压与 AVC 5.2 通过。临时测试程序在 M4 上对 4 条原片各截取约 3 秒，AVC、HEVC、1080p 和 4K 杜比视界 8.4 成片均命中硬解且与软解输出完全相同。待最终复核。
+
+## 2026-12-28 17:57 +0800 限定硬解输入并验证参数
+- pkg/ffmpeg 的探测增加场序、颜色范围和矩阵信息，复用 rotation.go 的矩阵解析。decode.go 对普通 8 位直连及杜比视界 8.4 回传分别构建参数。保留软件旋转、10 位滤镜输入和原编码选项。
+- decode_test.go 先因缺少硬解选择方法失败，接入后参数、探测及旋转测试通过。internal/services/compression_decode_test.go 在接入前 8 个场景均只调用软解，待补试压和成片校验回退。
+
+## 2026-12-28 17:55 +0800 计划启用入库转码硬件解码
+- 依据家用 M4 实测，普通 H.264/HEVC 8 位 SDR 直连 VideoToolbox 编码器，已验证的杜比视界 8.4 HLG 10 位片源硬解后回到原有软件旋转和 SDR 映射。保留两路并发、码率、时基、音轨、长片评分和成片校验，跳过复用、特殊矩阵、缩放及未经验证的色彩路径。硬解或成片校验失败只回退一次，取消不重试。
+- 范围为 pkg/ffmpeg、internal/services 压缩流程、定向测试及根级 CONTEXT.md 和 plan.md。先验证原流程缺少硬解，再测参数、试压与正式回退、真实 M4 片段和 Go 回归。只提交代码，不改线上配置，不部署。
+
 ## 2026-12-28 15:11 +0800 完成 TV 电视剧与合集播放侧栏方案 A
 - TvPlaybackDrawer 根据可用播放区域缩放背景、文字与图片，单季不再展示无法切换的按钮，自动连播补充无障碍状态。TvPlaybackDrawerTest 将检查范围收窄到选集弹层，避免与原有片尾倒计时背景混淆。CONTEXT.md 记录原型选择、模糊范围及遥控约定。
 - TV :tv-app:testDebugUnitTest 定向 144 项、全量 678 项通过，无跳过。验证覆盖焦点初值、跨季、缺集、图片来源、播放进度及原有长视频回归。未在模拟器或实体电视检查磨砂、遥控和真实图片加载，未构建或发布 APK。

@@ -90,6 +90,20 @@ func outputDisplaySize(src ffmpeg.VideoProbe, limit int) (int, int) {
 }
 
 func validatePlayback(src, out ffmpeg.VideoProbe, opts ffmpeg.TranscodeOptions) error {
+	if opts.Decode != "" {
+		// 原有帧率容差可能放过少数丢帧。索引不可靠时也先交回软件路径复核。
+		if src.VideoFrames > 0 && src.VideoFrames != out.VideoFrames {
+			return fmt.Errorf("硬解前后帧数不一致")
+		}
+		if out.Rotation != 0 || out.Compatibility.PixelFormat != "yuv420p" {
+			return fmt.Errorf("硬解成片方向或像素格式异常")
+		}
+		a, b := src.Compatibility, out.Compatibility
+		if opts.SDRFilter == "" && (a.ColorPrimaries != "" && a.ColorPrimaries != b.ColorPrimaries ||
+			a.ColorSpace != "" && a.ColorSpace != b.ColorSpace || a.ColorTransfer != "" && a.ColorTransfer != b.ColorTransfer) {
+			return fmt.Errorf("硬解成片未保留原有色彩标记")
+		}
+	}
 	w, h := outputDisplaySize(src, opts.MaxVideoDimension)
 	ow, oh := out.DisplaySize()
 	if opts.AVCLevel52 && out.Codec == "h264" && out.Level < 52 {
@@ -176,6 +190,25 @@ type compressionDecision struct {
 	retryLimit       int
 	retryable        bool
 	playbackFallback bool
+	decodeFallback   bool
+}
+
+// 同一任务只回退一次。试压发现硬解不可用时，后续样段和正式编码都用软件解码。
+func (d *compressionDecision) retrySoftwareDecode(ctx context.Context, path string, err error) bool {
+	if err == nil || d.opts.Decode == "" || ctx.Err() != nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "no space left on device") || strings.Contains(msg, "permission denied") ||
+		strings.Contains(msg, "read-only file system") || strings.Contains(msg, "hardware encoder unavailable") {
+		return false
+	}
+	if e := os.Remove(path); e != nil && !os.IsNotExist(e) {
+		return false
+	}
+	d.opts.Decode = ""
+	d.decodeFallback = true
+	return true
 }
 
 func (s *TranscodeService) chooseCompression(p ffmpeg.VideoProbe, typ string, existing bool) (compressionDecision, error) {
@@ -277,6 +310,7 @@ func (d *compressionDecision) copyStream(p ffmpeg.VideoProbe, reason string) {
 		d.reason += "，无损修正 AVC 等级至 5.2"
 	}
 	d.opts.CopyVideo = true
+	d.opts.Decode = ""
 	d.opts.MaxVideoDimension = 0
 	d.setRate(0)
 	d.plan.BitrateCapped = false
@@ -377,6 +411,9 @@ func (s *TranscodeService) prepare(ctx context.Context, id uuid.UUID, input, typ
 	if err != nil {
 		return result, err
 	}
+	if !s.Legacy {
+		d.opts.PreferHardwareDecode(src)
+	}
 	if optimization != nil {
 		// 仅已发布的存量文件可退回原播放路径，首次导入仍须完成格式转换。
 		d.compatible = true
@@ -422,7 +459,7 @@ func (s *TranscodeService) prepare(ctx context.Context, id uuid.UUID, input, typ
 			start := time.Now()
 			err = ffmpeg.TranscodeVideo(ctx, input, dst, d.profile.FFmpegProfile, d.opts)
 			if !d.opts.CopyVideo {
-				encode = time.Since(start)
+				encode += time.Since(start)
 			}
 		}
 		if err == nil {
@@ -463,6 +500,10 @@ func (s *TranscodeService) prepare(ctx context.Context, id uuid.UUID, input, typ
 			if d.plan.Mode == "reuse" && errors.Is(err, ffmpeg.ErrInvalidMediaData) {
 				err = fmt.Errorf("源文件可能已损坏，请换用完整文件重新上传。%w", err)
 			}
+		}
+		if d.retrySoftwareDecode(ctx, dst, err) {
+			err = nil
+			continue
 		}
 		// 只允许画质评分触发兼容回退。编码、格式、音轨、色彩和解码错误始终阻止发布。
 		if err == nil && !d.opts.CopyVideo && d.samples != nil {
@@ -535,6 +576,7 @@ func (s *TranscodeService) prepare(ctx context.Context, id uuid.UUID, input, typ
 	}
 	meta["compression"] = map[string]any{
 		"mode": mode, "reason": d.reason, "codec": out.Codec,
+		"hardware_decode": d.opts.Decode != "", "decode_fallback": d.decodeFallback,
 		"playback_fallback": d.playbackFallback,
 		"input_bytes":       size, "output_bytes": bytes, "saved_bytes": size - bytes,
 		"saved_percent": float64(size-bytes) * 100 / float64(size),

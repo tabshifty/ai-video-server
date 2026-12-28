@@ -38,6 +38,9 @@ type VideoProbe struct {
 	BitrateSource string
 	Compatibility PlaybackCompatibilityProbe
 
+	unsupportedDecode bool
+	hasDisplayMatrix  bool
+
 	Duration        float64 `json:"duration"`
 	Width           int     `json:"width"`
 	Height          int     `json:"height"`
@@ -89,6 +92,7 @@ type SubtitleProbe struct {
 
 // TranscodeOptions controls video transcoding behavior.
 type TranscodeOptions struct {
+	Decode                      DecodeMode
 	KeepTSPackets               bool
 	CopyVideo, CopyAudio        bool
 	AudioKbps                   int
@@ -159,8 +163,21 @@ func buildTranscodeVideoArgs(inputPath, outputPath string, profile TranscodeProf
 	if options.CopyVideo && options.KeepTSPackets {
 		packetFlags = "-discardcorrupt"
 	}
+	decode := options.Decode
+	if options.CopyVideo {
+		decode = ""
+	}
+	maxErrorRate := "1.0"
+	if decode != "" {
+		// 硬解丢帧可能仍以成功退出，先严格检查，回退时恢复原容错策略。
+		maxErrorRate = "0"
+		args = append(args, "-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld")
+		if decode == decodeHLGClockwise {
+			args = append(args, "-display_rotation:v:0", "0")
+		}
+	}
 	args = append(args,
-		"-max_error_rate", "1.0",
+		"-max_error_rate", maxErrorRate,
 		"-fflags", packetFlags,
 		"-err_detect", "ignore_err",
 		// 丢弃音频参数突变帧，避免损坏的 AAC 触发无法完成的声道重采样。
@@ -176,6 +193,17 @@ func buildTranscodeVideoArgs(inputPath, outputPath string, profile TranscodeProf
 		}
 	} else {
 		var filters []string
+		pixelFormat := "yuv420p"
+		switch decode {
+		case decodeDirect:
+			pixelFormat = "videotoolbox_vld"
+		case decodeHLG, decodeHLGClockwise:
+			// 先恢复 10 位平面帧，旋转、色调映射与评分参考仍使用软件路径。
+			filters = append(filters, "hwdownload", "format=p010le", "format=yuv420p10le")
+			if decode == decodeHLGClockwise {
+				filters = append(filters, "transpose=clock")
+			}
+		}
 		if options.SDRFilter != "" {
 			filters = append(filters, options.SDRFilter)
 			args = append(args, "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv")
@@ -191,7 +219,7 @@ func buildTranscodeVideoArgs(inputPath, outputPath string, profile TranscodeProf
 			// 保留源时间戳精度，避免混合帧率视频的密集帧被舍入到同一时刻。
 			"-fps_mode:v", "vfr",
 			"-enc_time_base:v", "demux",
-			"-pix_fmt", "yuv420p",
+			"-pix_fmt", pixelFormat,
 			"-allow_sw", "0",
 		)
 		switch profile {
@@ -447,7 +475,7 @@ func ProbePacketDurations(ctx context.Context, inputPath string) (VideoProbe, er
 func probeMedia(ctx context.Context, inputPath string, countPackets bool) (VideoProbe, error) {
 	args := []string{
 		"-v", "error",
-		"-show_entries", "stream=codec_type,width,height,codec_name,bit_rate,channels,duration,start_time,avg_frame_rate,nb_frames,codec_tag_string,profile,level,pix_fmt,color_transfer,color_primaries,color_space:stream_disposition=attached_pic,timed_thumbnails,still_image:stream_side_data=side_data_type,rotation,crop_left,crop_right,crop_top,crop_bottom,dv_profile,dv_level,dv_bl_signal_compatibility_id:format=duration,start_time,bit_rate,format_name:format_tags=major_brand",
+		"-show_entries", "stream=codec_type,width,height,codec_name,bit_rate,channels,duration,start_time,avg_frame_rate,nb_frames,codec_tag_string,profile,level,pix_fmt,field_order,color_range,color_transfer,color_primaries,color_space:stream_disposition=attached_pic,timed_thumbnails,still_image:stream_side_data=side_data_type,rotation,displaymatrix,crop_left,crop_right,crop_top,crop_bottom,dv_profile,dv_level,dv_bl_signal_compatibility_id:format=duration,start_time,bit_rate,format_name:format_tags=major_brand",
 		"-of", "json",
 	}
 	if countPackets {
@@ -486,6 +514,8 @@ func parseProbeOutput(raw []byte) (VideoProbe, error) {
 			CodecType   string      `json:"codec_type"`
 			Disposition disposition `json:"disposition"`
 			FPS         string      `json:"avg_frame_rate"`
+			FieldOrder  string      `json:"field_order"`
+			ColorRange  string      `json:"color_range"`
 			Level       int         `json:"level"`
 			Frames      string      `json:"nb_frames"`
 			Duration    string      `json:"duration"`
@@ -493,6 +523,7 @@ func parseProbeOutput(raw []byte) (VideoProbe, error) {
 			Side        []struct {
 				Type     string `json:"side_data_type"`
 				Rotation int    `json:"rotation"`
+				Matrix   string `json:"displaymatrix"`
 				Left     int    `json:"crop_left"`
 				Right    int    `json:"crop_right"`
 				Top      int    `json:"crop_top"`
@@ -555,7 +586,15 @@ func parseProbeOutput(raw []byte) (VideoProbe, error) {
 			if _, e := fmt.Sscanf(stream.FPS, "%d/%d", &num, &den); e == nil && num > 0 && den > 0 {
 				probe.FPS = float64(num) / float64(den)
 			}
+			probe.unsupportedDecode = (stream.FieldOrder != "" && stream.FieldOrder != "progressive" && stream.FieldOrder != "unknown") ||
+				(stream.ColorRange != "" && stream.ColorRange != "tv" && stream.ColorRange != "unknown")
 			for _, side := range stream.Side {
+				if side.Type == "Display Matrix" {
+					if probe.hasDisplayMatrix || !clockwiseMatrix(side.Matrix, stream.Height) {
+						probe.unsupportedDecode = true
+					}
+					probe.hasDisplayMatrix = true
+				}
 				// MOV 的 clap 在未旋转的帧上定义可见区域，ffprobe 的宽高仍包含被裁去的边缘。
 				if side.Type == "Frame Cropping" {
 					if min(side.Left, side.Right, side.Top, side.Bottom) < 0 ||
