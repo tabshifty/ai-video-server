@@ -74,7 +74,7 @@ func TestCloudDownloadRetryAndReopen(t *testing.T) {
 CREATE TEMP TABLE cloud_download_tasks (
  id bigint PRIMARY KEY, ingest_batch_id uuid DEFAULT gen_random_uuid(), status text, retry_count int DEFAULT 0, blocked_reason text, error_message text,
  progress_percent double precision DEFAULT 100, progress_updated_at timestamptz DEFAULT now(), cloud_status text DEFAULT 'finished',
- local_path text, local_file_deleted_at timestamptz DEFAULT now(), local_file_deleted_by uuid DEFAULT gen_random_uuid(),
+ local_path text, guard_transfer uuid, local_file_deleted_at timestamptz DEFAULT now(), local_file_deleted_by uuid DEFAULT gen_random_uuid(),
  download_triggered_at timestamptz DEFAULT now()-interval '1 hour', finished_at timestamptz, updated_at timestamptz,
  source text NOT NULL DEFAULT 'forum_post'
 );
