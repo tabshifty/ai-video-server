@@ -352,6 +352,7 @@ func runServer(cfg config.Config, pool *pgxpool.Pool, repo *repository.VideoRepo
 	var telegramForumDownload *forumdownload.Service
 	if cfg.CloudDownloadEnabled {
 		cloudClient := cloud.NewClient(cfg.CloudBrowserCDP, cfg.CloudBrowserApp)
+		cloudClient.Guard = repo.CloudGuard()
 		cloudRepo := repository.NewCloudDownloadRepository(pool)
 		cloudImportRepo := repository.NewCloudDownloadImportRepository(pool)
 		cloudSvc := services.NewCloudDownloadService(cloudRepo, cloudClient, cfg.DownloadDir, enqueuer, logger)
@@ -480,6 +481,7 @@ func runWorker(cfg config.Config, repo *repository.VideoRepository, transSvc *se
 	go services.RunLTXMatching(workspaceCtx, repo, logger)
 	if cfg.CloudDownloadEnabled {
 		cloudClient := cloud.NewClient(cfg.CloudBrowserCDP, cfg.CloudBrowserApp)
+		cloudClient.Guard = repo.CloudGuard()
 		cloudRepo := repository.NewCloudDownloadRepository(pool)
 		cloudImportRepo := repository.NewCloudDownloadImportRepository(pool)
 		cloudSvc := services.NewCloudDownloadService(cloudRepo, cloudClient, cfg.DownloadDir, enqueuer, logger)
@@ -504,6 +506,7 @@ func runWorker(cfg config.Config, repo *repository.VideoRepository, transSvc *se
 		processor.SetCloudDownloadService(cloudSvc)
 		drive := cloud.NewDrive(cloudClient)
 		scrapeSvc.SetAVDrive(drive)
+		go cloudClient.Guard.RunNotifications(workspaceCtx, sessionCipher)
 		go services.RunMagnetScans(workspaceCtx, repo, cloudRepo, drive, logger)
 		go services.RunTVSkip(workspaceCtx, repo, drive, cfg.DownloadDir, logger)
 		go cloudSvc.RunLTXDownloads(workspaceCtx, repo, drive, logger)

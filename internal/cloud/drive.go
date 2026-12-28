@@ -39,16 +39,17 @@ type selection struct {
 	previewOnly bool
 }
 type Drive struct {
-	client    *Client
-	original  originalCache
-	slots     chan struct{}
-	mu        sync.Mutex
-	files     map[string]selection
-	playlists map[string]*Playlist
+	client        *Client
+	original      originalCache
+	slots         chan struct{}
+	playbackSlots chan struct{}
+	mu            sync.Mutex
+	files         map[string]selection
+	playlists     map[string]*Playlist
 }
 
 func NewDrive(c *Client) *Drive {
-	return &Drive{client: c, slots: make(chan struct{}, 4), files: map[string]selection{}, playlists: map[string]*Playlist{}}
+	return &Drive{client: c, slots: make(chan struct{}, 4), playbackSlots: make(chan struct{}, 4), files: map[string]selection{}, playlists: map[string]*Playlist{}}
 }
 
 // 部分 115 网页会替换全局 Number，不能依赖页面提供的 isSafeInteger。
@@ -75,14 +76,21 @@ func (f DriveFile) Recyclable() bool {
 }
 
 func (d *Drive) session(ctx context.Context, account string, run func(*Session, string) error) error {
+	slots := d.slots
+	if playing(ctx) && d.playbackSlots != nil {
+		slots = d.playbackSlots
+	}
 	select {
-	case d.slots <- struct{}{}:
-		defer func() { <-d.slots }()
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 	s, state, err := d.client.EnsureSession(ctx)
 	if err != nil {
+		if RiskStop(err) {
+			return err
+		}
 		return errDriveLogin
 	}
 	defer s.Close()
@@ -356,7 +364,7 @@ func fetchMedia(ctx context.Context, s *Session, raw string, part bool) ([]byte,
 
 // Read 使用服务端持有的文件身份和分片序号。每次取片前校验账号，失效只重取一次。
 func (d *Drive) Read(ctx context.Context, f DriveFile, index int) (*Playlist, []byte, error) {
-	return d.read(ctx, f, index, false, "", "")
+	return d.read(context.WithValue(ctx, localCopyKey{}, true), f, index, false, "", "")
 }
 
 // ReadPlayback 在取片并发限制内按需修正音频。转本地仍使用原始输入。
@@ -367,6 +375,10 @@ func (d *Drive) ReadPlayback(ctx context.Context, f DriveFile, index int, qualit
 func (d *Drive) ReadPlaybackTrack(ctx context.Context, f DriveFile, index int, quality, track string) (*Playlist, []byte, error) {
 	if !validPlaybackStream(quality, track) {
 		return nil, nil, errMedia
+	}
+	// 管理端预览与播放器都从此处取片，不能依赖各入口自行标记。
+	if !playing(ctx) {
+		ctx = d.Playback(ctx)
 	}
 	p, data, err := d.read(ctx, f, index, true, quality, track)
 	if err != nil && index >= 0 {
@@ -434,7 +446,13 @@ func (d *Drive) read(ctx context.Context, f DriveFile, index int, playback bool,
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if err != nil && (attempt == 1 || errors.Is(err, ErrSegmentTooLarge)) {
+			if !playback && d.Guard() != nil {
+				if err != nil {
+					return err
+				}
+				return errMedia
+			}
+			if err != nil && (attempt == 1 || errors.Is(err, ErrSegmentTooLarge) || (!playback && RiskStop(err))) {
 				return err
 			}
 		}

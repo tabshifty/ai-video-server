@@ -367,7 +367,7 @@ WHERE id = $1`, id, deletedBy)
 func (r *CloudDownloadRepository) SetLocalPath(ctx context.Context, id int64, localPath string) error {
 	_, err := r.pool.Exec(ctx, `
 UPDATE cloud_download_tasks SET
-    local_path = NULLIF($2, ''),
+    local_path = NULLIF($2, ''), guard_transfer=NULL,
     local_file_deleted_at = NULL,
     local_file_deleted_by = NULL,
     status = $3,

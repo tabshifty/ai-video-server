@@ -306,6 +306,8 @@ func (a *API) Register(r *gin.Engine) {
 			admin.GET("/drama-imports/:id", a.AdminDramaImportBatch)
 			a.registerTVBatches(admin)
 			a.registerTVMetadata(v1, admin)
+			admin.GET("/cloud-guard", a.cloudGuard)
+			admin.POST("/cloud-guard", a.setCloudGuard)
 			admin.GET("/tv/skip-guard", a.adminTVSkipGuard)
 			admin.POST("/tv/skip-guard", a.saveTVSkipGuard)
 			admin.POST("/tv/skip-guard/resume", a.resumeTVSkip)

@@ -3,12 +3,14 @@ package repository
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"video-server/internal/cloud"
+	"video-server/internal/cloudguard"
 	"video-server/internal/tvskip"
 )
 
@@ -19,6 +21,7 @@ type TVSkipJob struct {
 	LocalPath string
 	Budget    int64
 	Mbps      int
+	Lease     *cloudguard.Lease
 	Deadline  time.Time
 	Midnight  bool
 }
@@ -45,13 +48,6 @@ func (r *VideoRepository) ClaimTVSkip(ctx context.Context) (TVSkipJob, error) {
 		c := guard.Config
 		job.Budget = min(TVSkipMaxBytes, int64(c.DailyGB)*1e9-guard.Used)
 		job.Mbps = c.Mbps
-		// 最低带宽下也允许读完整个预算。跨日停止旧任务，不把前一天的额度带到第二天。
-		timeout := 10*time.Minute + time.Duration(job.Budget*8/int64(c.Mbps))*time.Microsecond
-		job.Deadline = time.Now().Add(timeout)
-		if !job.Deadline.Before(guard.midnight) {
-			job.Deadline = guard.midnight
-			job.Midnight = true
-		}
 		var episode, video uuid.UUID
 		f := &job.File
 		err = tx.QueryRow(ctx, `SELECT e.id,e.video_id,c.account_id,c.file_id,c.pick_code,c.file_name,c.file_size,c.sha1,coalesce(v.duration_seconds,0)
@@ -74,11 +70,30 @@ func (r *VideoRepository) ClaimTVSkip(ctx context.Context) (TVSkipJob, error) {
 				return err
 			}
 		}
+		job.Ticket = uuid.New()
+		job.Lease, err = r.CloudGuard().AcquireTx(ctx, tx, job.Ticket, "片头片尾", job.Budget)
+		if errors.Is(err, cloudguard.ErrBudget) || errors.Is(err, cloudguard.ErrWait) {
+			return pgx.ErrNoRows
+		}
+		if err != nil {
+			return err
+		}
+		speed := c.Mbps * 125000
+		if n := job.Lease.BytesPerSecond; n > 0 {
+			speed = min(speed, n)
+		}
+		// 最低带宽下也允许读完整个预算。跨日停止旧任务，不把前一天的额度带到第二天。
+		timeout := 10*time.Minute + time.Duration(job.Budget*1e6/int64(speed))*time.Microsecond
+		job.Deadline = time.Now().Add(timeout)
+		if !job.Deadline.Before(guard.midnight) {
+			job.Deadline = guard.midnight
+			job.Midnight = true
+		}
 		until := job.Deadline.Add(2 * time.Minute)
-		err = tx.QueryRow(ctx, `INSERT INTO tv_skip_samples (episode_id,video_id,state,lease_until)
- VALUES($1,$2,'running',$3)
+		err = tx.QueryRow(ctx, `INSERT INTO tv_skip_samples (episode_id,video_id,state,lease_until,ticket)
+ VALUES($1,$2,'running',$3,$4)
  ON CONFLICT(episode_id) DO UPDATE SET ticket=excluded.ticket,state=excluded.state,lease_until=excluded.lease_until
- RETURNING ticket`, episode, video, until).Scan(&job.Ticket)
+ RETURNING ticket`, episode, video, until, job.Ticket).Scan(&job.Ticket)
 		if err != nil {
 			return err
 		}
@@ -129,6 +144,9 @@ func (r *VideoRepository) EndTVSkip(ctx context.Context, ticket uuid.UUID, resul
 			ticket, result.Bytes, result.Insufficient, result.Risk)
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
+		}
+		if e := cloudguard.EndTx(ctx, tx, ticket, result.Bytes); e != nil && !errors.Is(e, cloudguard.ErrChanged) {
+			return e
 		}
 		_, err = tx.Exec(ctx, `UPDATE tv_skip_samples SET state=$2,lease_until=NULL,error=$3,
 		bytes=bytes+$4,elapsed_ms=elapsed_ms+$5,fingerprint=$6,duration_ms=$7

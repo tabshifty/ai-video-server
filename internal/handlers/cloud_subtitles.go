@@ -17,6 +17,9 @@ func (a *API) RunSubtitleScans(ctx context.Context, logger *slog.Logger) {
 	var dir services.SubtitleDirectory
 	var until time.Time
 	for ctx.Err() == nil {
+		if !a.drive.Guard().Wait(ctx) {
+			return
+		}
 		id, lease, err := a.repo.ClaimSubtitleScan(ctx)
 		if err != nil {
 			if !errors.Is(err, pgx.ErrNoRows) && ctx.Err() == nil {

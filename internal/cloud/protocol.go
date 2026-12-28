@@ -583,6 +583,9 @@ func WaitForTask(ctx context.Context, s *Session, infoHash string, interval time
 	}
 	var last *Task
 	for {
+		if s.client != nil && !s.client.Guard.Wait(ctx) {
+			return last, ctx.Err()
+		}
 		task, err := FindTask(ctx, s, infoHash)
 		if err != nil {
 			return last, err

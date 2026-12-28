@@ -136,7 +136,7 @@ func TestTVSkipLifecycle(t *testing.T) {
 	second = claim("200")
 	_, err = db.Exec(ctx, "UPDATE tv_skip_samples SET lease_until=now()-interval '1 second' WHERE ticket=$1", second.Ticket)
 	must(err)
-	_, err = db.Exec(ctx, "UPDATE tv_skip_guard SET active_until=now()-interval '6 minutes'")
+	_, err = db.Exec(ctx, "UPDATE cloud_guard_leases SET expires=now(); UPDATE tv_skip_guard SET active_until=now()-interval '6 minutes'")
 	must(err)
 	lease := claim("200")
 	finish(second)
@@ -311,6 +311,10 @@ func TestTVSkipGuard(t *testing.T) {
 	check(r.EndTVSkip(ctx, j.Ticket, TVSkipResult{Deferred: true, Bytes: 345}))
 	exec("UPDATE tv_skip_guard SET playing_until=NULL")
 	blocked()
+	shared, err := r.CloudGuard().State(ctx)
+	if err != nil || shared.Used != 345 || shared.Reserved != 0 {
+		t.Fatal(shared, err)
+	}
 	if g := guard(); g.Used != 345 || g.Reserved != 0 || g.Attempts != 1 {
 		t.Fatal(g)
 	}
@@ -361,6 +365,8 @@ func TestTVSkipGuard(t *testing.T) {
 	cfg.PausePlaying = false
 	check(r.SaveTVSkipConfig(ctx, cfg))
 	check(r.TouchTVPlayback(ctx))
+	blocked() // 任一层要求让行都不能领取。
+	exec(`UPDATE cloud_guard SET config=config||'{"pause_playing":false}'`)
 	j, e = r.ClaimTVSkip(ctx)
 	check(e)
 	if active, err := r.TVSkipActive(ctx, j.Ticket); err != nil || !active {
@@ -371,7 +377,7 @@ func TestTVSkipGuard(t *testing.T) {
 	blocked()
 	exec("UPDATE tv_skip_guard SET active_until=now()-interval '1 minute'")
 	blocked()
-	exec("UPDATE tv_skip_guard SET active_until=now()-interval '6 minutes'")
+	exec("UPDATE cloud_guard_leases SET expires=now(); UPDATE tv_skip_guard SET active_until=now()-interval '6 minutes'")
 	next, e := NewVideoRepository(db).ClaimTVSkip(ctx)
 	check(e)
 	check(r.EndTVSkip(ctx, j.Ticket, TVSkipResult{Bytes: 5, Deferred: true}))

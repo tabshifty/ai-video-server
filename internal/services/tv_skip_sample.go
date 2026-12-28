@@ -138,7 +138,11 @@ func analyzeTVSkip(ctx context.Context, source tvSkipSource, job repository.TVSk
 		return
 	}
 	var sample [2]tvskip.Sample
-	stream := skipStream{ctx: ctx, source: source, playlist: p, budget: job.Budget, limiter: rate.NewLimiter(rate.Limit(job.Mbps*125000), 32<<10)}
+	speed := job.Mbps * 125000
+	if job.Lease != nil && job.Lease.BytesPerSecond > 0 {
+		speed = min(speed, job.Lease.BytesPerSecond)
+	}
+	stream := skipStream{ctx: ctx, source: source, playlist: p, budget: job.Budget, limiter: rate.NewLimiter(rate.Limit(speed), 32<<10)}
 	for i, w := range windows {
 		stream.index, stream.last = w.first, w.last
 		part, e := decodeTVSkip(ctx, &stream, audioOnly)

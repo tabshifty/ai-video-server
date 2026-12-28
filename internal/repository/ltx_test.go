@@ -67,6 +67,7 @@ func TestLTXBackfill(t *testing.T) {
 	ctx := context.Background()
 	r := NewVideoRepository(pool)
 	_, err := pool.Exec(ctx, `UPDATE ltx_sync_settings SET enabled=false;
+ UPDATE cloud_guard SET config=config||'{"ltx_daily":30,"allow_history":true}';
  UPDATE ltx_settings SET daily_limit=30,quota_total=2000,quota_remaining=2000,quota_checked_at=now(),
  auto_history=true,auto_new=true,concurrency=8,owner_id=gen_random_uuid(), target='{"id":"13","account":"9","path":"云盘链接/daily-ltx"}';
  INSERT INTO ltx_resources(code,historical) SELECT 'ABC-'||i, i<>50 FROM generate_series(11,43)i UNION ALL SELECT 'ABC-50',false;
@@ -154,7 +155,7 @@ func TestLTXLongWait(t *testing.T) {
 				}
 				return w
 			}
-			exec(`UPDATE ltx_settings SET auto_history=true,concurrency=1,owner_id=gen_random_uuid(),
+			exec(`UPDATE cloud_guard SET config=config||'{"allow_history":true}'; UPDATE ltx_settings SET auto_history=true,concurrency=1,owner_id=gen_random_uuid(),
  quota_total=2000,quota_remaining=2000,quota_checked_at=now(),
  target='{"id":"13","account":"9","path":"云盘链接/daily-ltx"}';
  INSERT INTO ltx_resources(code,historical) VALUES('ABC-11',true),('ABC-12',true),('ABC-13',false);
@@ -248,7 +249,7 @@ func TestLTXRecoveryAndSourceGuard(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`UPDATE ltx_settings SET auto_history=true,concurrency=1,owner_id=gen_random_uuid(),target='{"id":"13","account":"9","path":"云盘链接/daily-ltx"}',
+	exec(`UPDATE cloud_guard SET config=config||'{"allow_history":true}'; UPDATE ltx_settings SET auto_history=true,concurrency=1,owner_id=gen_random_uuid(),target='{"id":"13","account":"9","path":"云盘链接/daily-ltx"}',
  quota_total=2000,quota_remaining=2000,quota_checked_at=now();
  INSERT INTO ltx_resources(code) VALUES('ABC-11');
  INSERT INTO ltx_links(resource_id,protocol,info_hash,raw_url,file_name)

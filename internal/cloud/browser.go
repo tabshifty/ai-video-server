@@ -123,6 +123,7 @@ func (b *Browser) getJSON(ctx context.Context, path string, out any) error {
 
 // Session is one attached page connection.
 type Session struct {
+	client  *Client
 	conn    *websocket.Conn
 	mu      sync.Mutex
 	seq     int64
@@ -152,6 +153,10 @@ func (s *Session) Close() {
 // Evaluate runs a JavaScript expression in the page and decodes its JSON value
 // into out. The expression may return a promise when awaitPromise is useful.
 func (s *Session) Evaluate(ctx context.Context, expression string, out any) error {
+	watch := s.client != nil && s.client.Guard != nil && strings.Contains(expression, "fetch(")
+	if watch {
+		expression = watchFetch(expression)
+	}
 	raw, err := s.call(ctx, "Runtime.evaluate", map[string]any{
 		"expression":    expression,
 		"returnByValue": true,
@@ -181,6 +186,20 @@ func (s *Session) Evaluate(ctx context.Context, expression string, out any) erro
 			detail = result.ExceptionDetails.Exception.Description
 		}
 		return fmt.Errorf("evaluate: %s", detail)
+	}
+	if watch && len(result.Result.Value) > 0 {
+		var x struct {
+			Status  int
+			Value   json.RawMessage
+			Warning bool
+		}
+		if err := json.Unmarshal(result.Result.Value, &x); err != nil {
+			return err
+		}
+		result.Result.Value = x.Value
+		if err := s.client.observeResponse(ctx, x.Status, x.Warning); err != nil {
+			return err
+		}
 	}
 	if out == nil || len(result.Result.Value) == 0 {
 		return nil

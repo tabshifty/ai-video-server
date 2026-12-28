@@ -31,6 +31,7 @@ func (r *VideoRepository) LTXOverview(ctx context.Context) (models.LTXOverview, 
  WHERE i.state='available' GROUP BY i.code
  )
  SELECT jsonb_build_object(
+ 'history_protected',(SELECT CASE WHEN history THEN 0 ELSE 1 END FROM cloud_guard_ltx),
  'total',count(*),'distinct_codes',count(distinct code),'task_count',count(distinct task_id),
  'covered_codes',count(distinct code) FILTER(WHERE state IN ('linked','matched')),
  'today_new',count(*) FILTER(WHERE NOT historical AND (first_seen_at AT TIME ZONE 'Asia/Shanghai')::date=`+ltxToday+`),

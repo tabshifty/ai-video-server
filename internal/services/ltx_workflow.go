@@ -40,6 +40,9 @@ func (s *CloudDownloadService) RunLTXDownloads(ctx context.Context, r *repositor
 			return
 		case <-ticker.C:
 		}
+		if !d.Guard().Wait(ctx) {
+			return
+		}
 		select {
 		case slots <- struct{}{}:
 		default:
@@ -69,6 +72,9 @@ func (s *CloudDownloadService) runLTXQuota(ctx context.Context, r *repository.Vi
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
+		if s.client != nil && !s.client.Guard.Wait(ctx) {
+			return
+		}
 		job, cancel := context.WithTimeout(ctx, 25*time.Second)
 		err := s.refreshLTXQuota(job, r)
 		cancel()

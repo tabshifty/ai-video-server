@@ -24,6 +24,9 @@ import (
 // 每个 worker 串行处理显式请求的转本地任务。播放流量优先，后台只占一个取片槽。
 func RunCloudLocalizer(ctx context.Context, repo *repository.VideoRepository, d *cloud.Drive, root string, logger *slog.Logger) {
 	for ctx.Err() == nil {
+		if !d.Guard().Wait(ctx) {
+			return
+		}
 		id, attempt, err := repo.ClaimCloudCopy(ctx)
 		if err != nil {
 			if !errors.Is(err, pgx.ErrNoRows) && ctx.Err() == nil {
@@ -131,7 +134,7 @@ func encodeCloud(ctx context.Context, d segmentReader, f cloud.DriveFile, path s
 		if err = heartbeat(); err != nil {
 			break
 		}
-		p, buf, e := d.Read(ctx, f, i)
+		p, buf, e := readLocalPart(ctx, d, f, i, heartbeat)
 		if e != nil {
 			err = e
 			break
@@ -163,4 +166,48 @@ func encodeCloud(ctx context.Context, d segmentReader, f cloud.DriveFile, path s
 		return empty, errors.New("输出时长与播放清单不符")
 	}
 	return probe, ffmpeg.CheckSegments(ctx, path, probe)
+}
+
+// 本地转码沿用网页端混流。按分片计费和控制平均速率，分片之间让行，避免丢弃已读数据。
+func readLocalPart(ctx context.Context, d segmentReader, f cloud.DriveFile, i int, heartbeat func() error) (*cloud.Playlist, []byte, error) {
+	live, ok := d.(*cloud.Drive)
+	if !ok || live.Guard() == nil {
+		return d.Read(ctx, f, i)
+	}
+	const ceiling = 32 << 20
+	l, err := live.Guard().Take(ctx, "转本地", ceiling, heartbeat)
+	if err != nil {
+		return nil, nil, err
+	}
+	start := time.Now()
+	p, data, err := d.Read(ctx, f, i)
+	n := int64(len(data))
+	if err != nil {
+		if cloud.RiskStop(err) {
+			live.Observe(ctx, err)
+		}
+		// 浏览器中断时已接收字节数未知，按本次上限保守计费。
+		return nil, nil, errors.Join(err, l.End(ceiling))
+	}
+	if l.BytesPerSecond > 0 {
+		until := start.Add(time.Duration(n) * time.Second / time.Duration(l.BytesPerSecond))
+		for time.Now().Before(until) {
+			delay := time.Until(until)
+			if delay > 10*time.Second {
+				delay = 10 * time.Second
+			}
+			select {
+			case <-ctx.Done():
+				return nil, nil, errors.Join(ctx.Err(), l.End(n))
+			case <-time.After(delay):
+			}
+			if !l.Active(ctx) {
+				break
+			}
+			if e := heartbeat(); e != nil {
+				return nil, nil, errors.Join(e, l.End(n))
+			}
+		}
+	}
+	return p, data, l.End(n)
 }

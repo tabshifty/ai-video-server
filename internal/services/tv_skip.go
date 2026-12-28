@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"video-server/internal/cloud"
+	"video-server/internal/cloudguard"
 	"video-server/internal/repository"
 	"video-server/internal/tvskip"
 )
@@ -50,7 +51,6 @@ func processTVSkip(ctx context.Context, repo *repository.VideoRepository, source
 	if err != nil {
 		return err
 	}
-
 	start := time.Now()
 	sampling, cancel := context.WithDeadline(ctx, job.Deadline)
 	defer cancel()
@@ -67,6 +67,9 @@ func processTVSkip(ctx context.Context, repo *repository.VideoRepository, source
 			case <-ticker.C:
 				probe, stop := context.WithTimeout(sampling, 2*time.Second)
 				active, e := repo.TVSkipActive(probe, job.Ticket)
+				if active && e == nil {
+					active = job.Lease.Active(probe)
+				}
 				stop()
 				if e != nil || !active {
 					cancel()
@@ -87,11 +90,20 @@ func processTVSkip(ctx context.Context, repo *repository.VideoRepository, source
 	}
 	cancel()
 	<-done
+	var billErr error
+	if result.Risk != "" {
+		if e := repo.CloudGuard().Report(context.WithoutCancel(ctx), cloudguard.Verification); e != nil {
+			billErr = e
+		}
+	}
 	result.ElapsedMS = time.Since(start).Milliseconds()
 	finish, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer stop()
 	if err = repo.EndTVSkip(finish, job.Ticket, result); err != nil {
 		return err
+	}
+	if billErr != nil {
+		return billErr
 	}
 	if result.Risk != "" {
 		return errors.New(result.Risk)

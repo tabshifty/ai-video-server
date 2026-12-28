@@ -88,7 +88,7 @@ var (
 // ltxSubmissionAllowed 在外部检查结束后、提交权生效前最后复核，已发出的任务不受暂停影响。
 func ltxSubmissionAllowed(ctx context.Context, tx pgx.Tx, t models.CloudDownloadTask) error {
 	var enabled, manual bool
-	err := tx.QueryRow(ctx, `SELECT e.origin='manual' OR e.origin='new' AND s.auto_new OR e.origin='history' AND s.auto_history,e.origin='manual'
+	err := tx.QueryRow(ctx, `SELECT e.origin='manual' OR e.origin='new' AND s.auto_new OR e.origin='history' AND s.auto_history AND (SELECT history FROM cloud_guard_ltx),e.origin='manual'
  FROM ltx_settings s JOIN ltx_entries e ON e.target=s.target JOIN ltx_resources r ON r.id=e.resource_id
  JOIN ltx_links l ON l.resource_id=r.id AND l.id=e.link_id
  WHERE e.task_id=$1 AND s.target=$2 AND r.active AND l.active AND l.error=''

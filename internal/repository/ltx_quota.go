@@ -31,9 +31,9 @@ const ltxQuotaFresh = `quota_checked_at > now()-interval '10 minutes'
 // 管理端、认领与发出前的复核使用同一口径。调度写操作先锁定设置行。
 const ltxQuotaQuery = `SELECT ` + ltxToday + `, coalesce(s.quota_total,0),
  CASE WHEN ` + ltxQuotaFresh + ` THEN coalesce(s.quota_remaining,-1) ELSE -1 END,
- s.daily_limit,s.monthly_total,s.quota_percent,s.reserve_percent,
+ coalesce(least(nullif(s.daily_limit,0),(SELECT daily FROM cloud_guard_ltx)),0),s.monthly_total,s.quota_percent,s.reserve_percent,
  a.used,a.today,c.added,c.history,
- s.auto_new AND s.auto_history AND (
+ s.auto_new AND s.auto_history AND (SELECT history FROM cloud_guard_ltx) AND (
    (sync.enabled AND sync.last_schedule IS DISTINCT FROM ` + ltxToday + `)
    OR EXISTS(SELECT FROM ltx_sync_runs WHERE status IN ('queued','running'))
    OR EXISTS(SELECT FROM ltx_resources r LEFT JOIN ltx_entries e ON r.id=e.resource_id
@@ -107,7 +107,7 @@ func (q ltxQuota) overview(o *models.LTXOverview) {
 // LTXQuotaTarget 仅在自动入库已开启且需要刷新额度时请求对应的 115 账号。
 func (r *VideoRepository) LTXQuotaTarget(ctx context.Context) (models.CloudTarget, error) {
 	var t models.CloudTarget
-	err := r.pool.QueryRow(ctx, `SELECT target FROM ltx_settings WHERE (auto_new OR auto_history)
+	err := r.pool.QueryRow(ctx, `SELECT target FROM ltx_settings WHERE (auto_new OR auto_history AND (SELECT history FROM cloud_guard_ltx))
  AND target->>'account'<>'' AND target->>'id'<>''
  AND (quota_checked_at IS NULL OR quota_remaining IS NULL OR quota_checked_at<=now()-interval '5 minutes'
  OR (quota_checked_at AT TIME ZONE 'Asia/Shanghai')::date<>`+ltxToday+`)`).Scan(&t)

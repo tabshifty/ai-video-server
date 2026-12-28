@@ -100,6 +100,7 @@ func (a *API) cloudVideoPart(c *gin.Context) {
 		return
 	}
 	c.Header("Cache-Control", "private, no-store")
+	c.Request = c.Request.WithContext(a.drive.Playback(c.Request.Context()))
 	switch c.Param("part") {
 	case "direct.json":
 		playlist, err := a.drive.DirectTrack(c.Request.Context(), file, c.Query("quality"), c.Query("track"))
@@ -222,6 +223,9 @@ func (a *API) driveShortIngest(c *gin.Context) {
 			files[i] = file
 		}
 		in.Links = append(in.Links, models.CloudIngestBatchLink{Title: item.Title})
+	}
+	if !a.confirmLocalBatch(c, nil, files) {
+		return
 	}
 	batch, result, err := a.cloudDownload.SubmitDriveIngestBatch(c.Request.Context(), in.CloudIngestBatchInput, files, owner)
 	if errors.Is(err, models.ErrCloudIngestBatchInvalidInput) {

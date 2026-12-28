@@ -175,6 +175,9 @@ func processMagnetScan(ctx context.Context, repo *repository.VideoRepository, ta
 // RunMagnetScans 按数据库租约串行处理，关闭管理端或重启 worker 后仍可继续。
 func RunMagnetScans(ctx context.Context, repo *repository.VideoRepository, tasks *repository.CloudDownloadRepository, drive *cloud.Drive, logger *slog.Logger) {
 	for ctx.Err() == nil {
+		if !drive.Guard().Wait(ctx) {
+			return
+		}
 		id, lease, err := repo.ClaimMagnetScan(ctx)
 		if err != nil {
 			if !errors.Is(err, pgx.ErrNoRows) && ctx.Err() == nil {

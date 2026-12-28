@@ -273,6 +273,7 @@ func TestLTXDailyWorkflow(t *testing.T) {
 	settings := models.LTXSettings{AutoNew: true, AutoHistory: true, AutoTranslate: true, Concurrency: 2, Interval: 30, WaitMinutes: 15,
 		DailyLimit: 30, QuotaPercent: 60, ReservePercent: 30}
 	check(r.SaveLTXSettings(ctx, settings, owner))
+	exec(`UPDATE cloud_guard SET config=config||'{"ltx_daily":30,"ltx_concurrency":2,"allow_history":true}'`)
 	exec("UPDATE ltx_sync_settings SET enabled=false")
 	session := &fakeCloudSession{quota: cloud.Quota{Total: 2000, SurplusKnown: true, Surplus: 2000}, submitResult: cloud.SubmitResult{State: true}}
 	svc := &CloudDownloadService{ensureSession: func(context.Context) (cloudSession, cloud.State, error) {
@@ -477,6 +478,7 @@ func TestLTXLinkRecoveryAndConcurrency(t *testing.T) {
 	check := func(err error) { t.Helper(); run.check(t, err) }
 	exec := func(sql string) { t.Helper(); _, err := run.db.Exec(ctx, sql); check(err) }
 	// 从有历史基线但还未发起下载的状态开始。
+	exec(`UPDATE cloud_guard SET config=config||'{"allow_history":true}'`)
 	exec("UPDATE ltx_entries SET state='available',origin=''; UPDATE ltx_settings SET auto_history=true,owner_id=(SELECT id FROM users LIMIT 1),monthly_total=200")
 	check(run.svc.refreshLTXQuota(ctx, r))
 	syncLTXFixture(t, r, sampleHeader+"ABC-001,原题,中文,甲乙,2025-01-01,片商,,,4.1,2,失效链接,,,导演\n")
@@ -539,6 +541,11 @@ func TestLTXLargeIncrement(t *testing.T) {
 	syncLTXFixture(t, r, body)
 	exec(`UPDATE ltx_settings SET auto_new=true,owner_id=gen_random_uuid(),target='{"account":"56","id":"13","path":"云盘链接/daily-ltx"}',
  daily_limit=30,quota_total=2000,quota_remaining=2000,quota_checked_at=now()`)
+	o0, err := r.LTXOverview(ctx)
+	if err != nil || o0.Stats["daily_limit"] != 20 {
+		t.Fatal("保护中心限制未生效", err, o0.Stats)
+	}
+	exec(`UPDATE cloud_guard SET config=config||'{"ltx_daily":30}'`)
 	for i := 0; i < 112; i++ {
 		if i > 0 && i%30 == 0 {
 			w, err := r.ClaimLTX(ctx, RecognizeAVCode)

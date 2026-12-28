@@ -247,6 +247,9 @@ func (a *API) tvScanAction(c *gin.Context) {
 // RunTVScans 单实例顺序访问 115，跨实例靠数据库租约互斥。
 func (a *API) RunTVScans(ctx context.Context, logger *slog.Logger) {
 	for ctx.Err() == nil {
+		if !a.drive.Guard().Wait(ctx) {
+			return
+		}
 		j, e := a.repo.ClaimTVScan(ctx)
 		if e != nil {
 			if !errors.Is(e, pgx.ErrNoRows) && ctx.Err() == nil {

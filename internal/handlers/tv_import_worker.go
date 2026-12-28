@@ -16,6 +16,9 @@ import (
 // 任意节点重启后仍可领取过期任务，整个流程没有再次转存或重新发起下载的入口。
 func (a *API) RunTVImports(ctx context.Context, logger *slog.Logger) {
 	for ctx.Err() == nil {
+		if !a.drive.Guard().Wait(ctx) {
+			return
+		}
 		j, err := a.repo.ClaimTVImport(ctx)
 		if err != nil {
 			if ctx.Err() == nil && !errors.Is(err, pgx.ErrNoRows) {

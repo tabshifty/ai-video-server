@@ -155,6 +155,9 @@ func submitLTX(ctx context.Context, r ltxTaskStore, d ltxPollDrive, session clou
 			return ltxHold(t, "115 剩余空间不足，已触发空间保护"), nil
 		}
 	}
+	if drive, ok := d.(*cloud.Drive); ok && !drive.Guard().Allowed(ctx) {
+		return ltxHold(t, "115 账号保护中，等待恢复"), nil
+	}
 	// 先持久化提交权。超时、进程中断或回执丢失后，仅按原哈希核对，不能盲目重投。
 	next := t
 	next.Status = models.CloudDownloadSubmitting

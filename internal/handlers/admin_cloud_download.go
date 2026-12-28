@@ -175,6 +175,9 @@ func (a *API) AdminCloudDownloadBatchCreate(c *gin.Context) {
 	}
 	// Keep the request 1:1 with the response: empty entries are invalid items,
 	// not silently removed (their indexes are used in duplicate messages).
+	if !a.confirmLocalBatch(c, req.Links, nil) {
+		return
+	}
 	result, err := a.cloudDownload.SubmitBatch(c.Request.Context(), req.Links, createdBy)
 	if err != nil {
 		response.Error(c, 500, err.Error())
@@ -289,9 +292,21 @@ func (a *API) AdminCloudDownloadBrowser(c *gin.Context) {
 	if !a.requireCloudDownload(c) {
 		return
 	}
+	interval := 300
+	if a.repo != nil && a.drive != nil && a.drive.Guard() != nil {
+		g, err := a.repo.CloudGuard().State(c.Request.Context())
+		if err == nil {
+			interval = g.Config.PollSeconds
+			if c.Query("automatic") == "1" && (g.Risk != "" || g.WaitSeconds > 0 || g.Paused) {
+				ok(c, gin.H{"suspended": true, "poll_seconds": interval})
+				return
+			}
+		}
+	}
 	state := a.cloudDownload.BrowserState(c.Request.Context())
 	c.Header("Cache-Control", "no-store")
 	ok(c, gin.H{
+		"poll_seconds":  interval,
 		"up":            state.Up,
 		"logged_in":     state.LoggedIn,
 		"page_url":      state.PageURL,
@@ -361,6 +376,15 @@ func (a *API) createIngestBatch(c *gin.Context, magnet bool) {
 	}
 	if req.CloudOnly && !a.confirmDriveTarget(c, req.Target) {
 		return
+	}
+	if !req.CloudOnly {
+		var links []string
+		for _, item := range req.Links {
+			links = append(links, item.Link)
+		}
+		if !a.confirmLocalBatch(c, links, nil) {
+			return
+		}
 	}
 	batch, result, err := a.cloudDownload.SubmitIngestBatch(c.Request.Context(), req, createdBy)
 	if err != nil {

@@ -105,8 +105,10 @@ func TestLTXQuotaScheduleAndRollover(t *testing.T) {
 	if o.Stats["daily_used"] != 2 || o.Stats["history_used"] != 0 || o.Stats["history_pending"] != 1 || o.WaitingForSync {
 		t.Fatal(o)
 	}
-	// 调高上限即放行，不需要下一次同步。
+	// 业务设置和账号保护须同时放行历史。
 	exec("UPDATE ltx_settings SET daily_limit=3")
+	claim("")
+	exec(`UPDATE cloud_guard SET config=config||'{"allow_history":true}'`)
 	w = claim("ABC-11")
 	check(r.FinishLTX(ctx, w, "failed", "无来源"))
 	// 模拟旧版本，验证已启动的新增及历史在迁移后共同记账。
@@ -158,6 +160,7 @@ func TestLTXQuotaReserveAndConcurrentSubmission(t *testing.T) {
 		}
 		return w
 	}
+	exec(`UPDATE cloud_guard SET config=config||'{"ltx_concurrency":2}'`)
 	record(0, 100)
 	claim(false)
 	exec("UPDATE ltx_settings SET monthly_total=101")

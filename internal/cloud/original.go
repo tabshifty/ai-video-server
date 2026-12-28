@@ -3,6 +3,7 @@ package cloud
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,10 +15,13 @@ import (
 	"github.com/SheltonZhu/115driver/pkg/crypto/m115"
 	"github.com/google/uuid"
 	"golang.org/x/sync/singleflight"
+
+	"video-server/internal/cloudguard"
 )
 
 // OriginalSource 只在服务端内存中使用。每份地址和 CDN 凭据必须配套使用。
 type OriginalSource struct {
+	client           *Client
 	Size             int64
 	addr, ua, cookie string
 	expires          time.Time
@@ -177,6 +181,7 @@ func loadOriginal(ctx context.Context, s *Session, f DriveFile) (*OriginalSource
 	if err != nil {
 		return nil, err
 	}
+	src.client = s.client
 	src.ua = ua
 	var pairs []string
 	for _, c := range rsp.Cookies() {
@@ -210,6 +215,39 @@ func parseOriginal(f DriveFile, decoded []byte) (*OriginalSource, error) {
 }
 
 func (src *OriginalSource) Open(ctx context.Context, start, end int64) (io.ReadCloser, error) {
+	var lease *cloudguard.Lease
+	if !playing(ctx) && src.client != nil && src.client.Guard != nil {
+		var err error
+		lease, err = src.client.Guard.Acquire(ctx, "原文件读取", end-start+1)
+		if err != nil {
+			return nil, err
+		}
+	}
+	client := originalClient
+	if lease != nil && lease.BytesPerSecond > 0 {
+		// 字幕文件最大 128 MiB，默认限速下读取时间可能已超过原画的 90 秒。
+		// 只给本次后台读取留出限速时间，仍受调用方的上下文截止时间约束。
+		extra := min((end-start+1)/int64(lease.BytesPerSecond), int64(180))
+		client = &http.Client{
+			Timeout:   originalClient.Timeout + time.Duration(extra)*time.Second,
+			Transport: originalClient.Transport, CheckRedirect: originalClient.CheckRedirect,
+		}
+	}
+	body, err := src.open(ctx, start, end, client)
+	if err != nil {
+		src.client.observe(ctx, err)
+		if lease != nil {
+			return nil, errors.Join(err, lease.End(0))
+		}
+		return nil, err
+	}
+	if lease != nil {
+		return lease.Reader(ctx, body), nil
+	}
+	return body, nil
+}
+
+func (src *OriginalSource) open(ctx context.Context, start, end int64, client *http.Client) (io.ReadCloser, error) {
 	if start < 0 || end < start || end >= src.Size {
 		return nil, errMedia
 	}
@@ -221,7 +259,7 @@ func (src *OriginalSource) Open(ctx context.Context, start, end int64) (io.ReadC
 	req.Header.Set("Cookie", src.cookie)
 	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
 	req.Header.Set("Accept-Encoding", "identity")
-	res, err := originalClient.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
 		return nil, mediaFailure("原文件分段请求失败")
 	}

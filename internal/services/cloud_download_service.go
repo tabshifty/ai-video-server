@@ -845,6 +845,16 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 		// blocked needs an explicit user retry, which resets the row to pending.
 		return nil
 	}
+	// 保留非终态，等待协调器在保护解除后重投。额度不足时避免重复向 115 核对同一任务。
+	if s.client != nil && s.client.Guard != nil {
+		g, e := s.client.Guard.State(ctx)
+		if e != nil || g.Reason != "" {
+			return nil
+		}
+		if g.Config.Enabled && !task.CloudOnly && !task.DriveMagnet() && task.MagnetState == "" && g.Used+g.Reserved >= int64(g.Config.DailyGB)*1e9 {
+			return nil
+		}
+	}
 	// Refresh updated_at while this worker owns the task. The reconciler uses
 	// that lease to distinguish a live long wait from an abandoned queue job.
 	stopHeartbeat := s.startHeartbeat(ctx, id)
@@ -894,6 +904,9 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 		quota, quotaErr := session.Quota(ctx)
 		if quotaErr == nil && quota.Known && quota.SurplusKnown && quota.Surplus <= 0 {
 			return s.block(ctx, id, models.CloudBlockedQuotaExhausted, "115 云下载配额已用尽")
+		}
+		if s.client != nil && !s.client.Guard.Allowed(ctx) {
+			return nil
 		}
 		if cloudTaskUnusable(existing) {
 			// 115 keeps failed tasks forever and add_task_urls returns 10008
@@ -1021,6 +1034,7 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 		}
 		return nil
 	}
+	task.CloudFileID, task.CloudUserID = cloudTask.DeleteFileID, state.UserID
 	name = local115Name(name, task.ID)
 	target := localDownloadTarget{
 		name:       name,
@@ -1033,6 +1047,29 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 
 func (s *CloudDownloadService) downloadToLocal(ctx context.Context, task models.CloudDownloadTask, session cloudSession, pick string, target localDownloadTarget) error {
 	id := task.ID
+	if s.client != nil && s.client.Guard != nil {
+		g, e := s.client.Guard.State(ctx)
+		if e != nil {
+			return e
+		}
+		if g.Reason != "" {
+			return nil
+		}
+		if g.Config.Enabled && g.Used+g.Reserved >= int64(g.Config.DailyGB)*1e9 {
+			return nil
+		}
+		ticket, e := s.client.Guard.Transfer(ctx, id, g.Config.Enabled)
+		if e != nil {
+			return e
+		}
+		if ticket != uuid.Nil {
+			return s.guardedDownload(ctx, task, pick, target, ticket)
+		}
+		if g.Config.Enabled {
+			// 旧原生下载只等待落盘，绝不跨机制再次触发。
+			return s.finishLocalDownload(ctx, id, target, nil)
+		}
+	}
 	claimed, err := s.claimLocalDownload(ctx, task, target)
 	if err != nil {
 		return err
@@ -1067,6 +1104,9 @@ func (s *CloudDownloadService) finishLocalDownload(ctx context.Context, id int64
 		}
 		return s.fail(ctx, id, fmt.Sprintf("等待文件落盘失败: %v", err))
 	}
+	return s.completeDownload(ctx, id, path)
+}
+func (s *CloudDownloadService) completeDownload(ctx context.Context, id int64, path string) error {
 	completeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	if err := s.repo.SetLocalPath(completeCtx, id, path); err != nil {

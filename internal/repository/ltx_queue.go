@@ -129,7 +129,7 @@ func (r *VideoRepository) ClaimLTX(ctx context.Context, norm func(string) string
 		var owner *uuid.UUID
 		var allowNew, allowHistory, canSubmit bool
 		var reserve int64
-		err := tx.QueryRow(ctx, `SELECT target,owner_id,auto_new,auto_history,reserve_gb,
+		err := tx.QueryRow(ctx, `SELECT target,owner_id,auto_new,auto_history AND (SELECT history FROM cloud_guard_ltx),reserve_gb,
  next_submit<=now()
  FROM ltx_settings FOR UPDATE SKIP LOCKED`).Scan(&target, &owner, &allowNew, &allowHistory, &reserve, &canSubmit)
 		if err != nil {
@@ -152,7 +152,7 @@ func (r *VideoRepository) ClaimLTX(ctx context.Context, norm func(string) string
 			}
 			candidate, claimErr := loadLTX(tx.QueryRow(ctx, ltxItemSelect+`
  WHERE (SELECT count(*) FROM ltx_entries busy LEFT JOIN cloud_download_tasks t ON t.id=busy.task_id
-        WHERE busy.state='downloading' AND NOT `+ltxBackgroundWait+`)<(SELECT concurrency FROM ltx_settings)
+        WHERE busy.state='downloading' AND NOT `+ltxBackgroundWait+`)<(SELECT least(concurrency,slots) FROM ltx_settings CROSS JOIN cloud_guard_ltx)
  AND r.active AND e.due<=now() AND e.lease IS NULL AND (
    (e.state IN ('queued','blocked') AND (e.origin='manual' OR (e.origin='new' AND $1) OR (e.origin='history' AND $2)))
    OR (e.state='available' AND (($1 AND NOT r.historical) OR ($2 AND r.historical)))

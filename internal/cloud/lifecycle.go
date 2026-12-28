@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"video-server/internal/cloudguard"
 )
 
 var (
@@ -19,6 +21,8 @@ var (
 
 // Client owns the lifecycle of the local 115 browser session.
 type Client struct {
+	Guard        *cloudguard.Guard
+	cache        sessionCache
 	Browser      *Browser
 	AppPath      string
 	SpawnTimeout time.Duration
@@ -53,7 +57,15 @@ func (c *Client) EnsureSession(ctx context.Context) (*Session, State, error) {
 	var last State
 	enteredPan := false
 	for {
-		state, probeErr := Probe(ctx, session)
+		state, probeErr := c.checkSession(ctx, session, target.ID, false)
+		if probeErr != nil && !playing(ctx) && c.Guard != nil && !c.Guard.Allowed(ctx) {
+			session.Close()
+			return nil, state, probeErr
+		}
+		if RiskStop(probeErr) {
+			session.Close()
+			return nil, state, probeErr
+		}
 		last = state
 		if probeErr == nil && state.LoggedIn {
 			return session, state, nil
@@ -71,6 +83,7 @@ func (c *Client) EnsureSession(ctx context.Context) (*Session, State, error) {
 			if probeErr != nil {
 				return nil, last, probeErr
 			}
+			c.observe(ctx, ErrLoginRequired)
 			return nil, last, ErrLoginRequired
 		}
 		select {
@@ -111,7 +124,7 @@ func (c *Client) Inspect(ctx context.Context) State {
 		return State{Up: true, SessionError: "115 浏览器连接失败，请稍后刷新"}
 	}
 	defer session.Close()
-	state, err := Probe(ctx, session)
+	state, err := c.checkSession(ctx, session, target.ID, true)
 	if onLandingPage && !state.LoggedIn {
 		// 扫码成功但 115 停在登录落地页：cookie 已生效，自动进入网盘页，
 		// 等价于用户点击页面上的“进入网盘”，随后原生桥才可用。
@@ -123,10 +136,10 @@ func (c *Client) Inspect(ctx context.Context) State {
 	if err != nil {
 		return State{Up: true, PageURL: state.PageURL, SessionError: err.Error()}
 	}
-	state.Quota = nil
-	if state.LoggedIn {
+	if state.LoggedIn && state.Quota == nil {
 		if quota, qErr := QuotaInfo(ctx, session); qErr == nil && quota.Known {
 			state.Quota = &quota
+			c.rememberQuota(target.ID, state)
 		}
 	}
 	return state
