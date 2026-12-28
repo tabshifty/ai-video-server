@@ -17,7 +17,15 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import retrofit2.Retrofit
 import retrofit2.http.Body
 import retrofit2.http.Header
@@ -81,7 +89,33 @@ internal fun tvFailure(
         status ?: 0, diagnostics?.sanitized())
 }
 
+// 前台播放器准备或播放时向服务器让出后台取样带宽，遥控器交互不会重新计时。
+internal suspend fun playbackHeartbeats(
+    runtime: Flow<TvScreensaverRuntime>,
+    session: String,
+    send: suspend () -> Unit,
+) {
+    runtime.map { it.sessionKey == session && it.foreground && it.playbackBusy }
+        .distinctUntilChanged()
+        .collectLatest { playing ->
+            if (!playing) return@collectLatest
+            while (currentCoroutineContext().isActive) {
+                try {
+                    withTimeoutOrNull(5_000L) { send() }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // 旧服务或离线时不打断播放，也不立即重试。
+                }
+                delay(20_000L)
+            }
+        }
+}
+
 internal interface PlaybackErrorApi {
+    @POST
+    suspend fun heartbeat(@Url url: String, @Header("Authorization") auth: String): ApiEnvelope<Map<String, Boolean>>
+
     @POST
     suspend fun send(
         @Url url: String,
@@ -94,6 +128,12 @@ internal interface PlaybackErrorApi {
 @HiltViewModel
 internal class TvPlaybackErrors @Inject constructor(retrofit: Retrofit) : ViewModel() {
     private val api = retrofit.create(PlaybackErrorApi::class.java)
+
+    suspend fun observePlayback(base: String, token: String, runtime: Flow<TvScreensaverRuntime>) {
+        val session = screensaverSessionKey(base, token) ?: return
+        val url = UrlBuilder.normalizeBaseUrl(base) + "/api/v1/tv/playback-heartbeat"
+        playbackHeartbeats(runtime, session) { api.heartbeat(url, "Bearer $token") }
+    }
 
     fun report(base: String, token: String, failure: TvFailure) {
         if (!failure.videoId.matches(videoIdPattern)) return

@@ -203,6 +203,9 @@ private fun TvAuthenticatedNav(
     val activity = LocalContext.current.findActivity()
     val lifecycleOwner = LocalLifecycleOwner.current
     val screensaver = LocalTvScreensaverController.current
+    LaunchedEffect(screensaver, baseUrl, accessToken) {
+        if (screensaver != null) playbackErrors.observePlayback(baseUrl, accessToken, screensaver.runtime)
+    }
     var rootExitPromptAtMillis by remember { mutableStateOf<Long?>(null) }
     var showRootExitPrompt by remember { mutableStateOf(false) }
 
