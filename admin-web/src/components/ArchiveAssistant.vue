@@ -30,7 +30,15 @@ let controller: AbortController | undefined
 let timer: ReturnType<typeof setInterval> | undefined
 const label = computed(() => loading.value ? '整理中 · ' + seconds.value + ' 秒' : review.value ? '查看整理建议' : '智能整理')
 const total = computed(() => plan.value?.groups.reduce((n, row) => n + row.count, 0))
-const createCount = computed(() => plan.value?.groups.filter(row => !row.reuse).length || 0)
+const targets = computed(() => {
+  const unique = new Map<string, ArchivePlan['groups'][number]['targets'][number]>()
+  for (const row of plan.value?.groups || []) {
+    for (const target of row.targets || []) unique.set(target.kind + ':' + target.name.toLowerCase(), target)
+  }
+  return [...unique.values()]
+})
+const createCount = computed(() => targets.value.filter(t => !t.reuse).length)
+const hasPair = computed(() => plan.value?.groups.some(row => row.images && row.videos))
 const usage = computed(() => plan.value?.usage)
 
 function open() {
@@ -102,6 +110,10 @@ async function generate() {
       error.value = '草稿已变化，请重新生成预览。'
       return
     }
+    if (result.groups.some(group => !group.targets || !group.sources.every(s => s.files))) {
+      error.value = '服务端仍使用旧版整理规则，请更新后再试。'
+      return
+    }
     review.value = titleReview(source, '', result.groups)
     snapshot.value = { version: result.version, ...result.cursor }
     plan.value = result
@@ -167,7 +179,7 @@ onUnmounted(() => { stop(); window.removeEventListener('focus', refresh) })
         <template v-if="plan && !showTitles">
           <div class="plan-summary">
             <b>原有 {{ plan.original }} 组 → 建议 {{ plan.groups.length }} 组</b>
-            <span>共 {{ total }} 个文件 · 新建 {{ createCount }} 个合集</span>
+            <span>共 {{ total }} 个文件 · 复用 {{ targets.length - createCount }} 个合集 · 新建 {{ createCount }} 个</span>
           </div>
           <div v-if="plan.skipped" class="note">另有 {{ plan.skipped }} 个文件受保护或未分组，将保持原样。</div>
           <div class="plan-list">
@@ -175,17 +187,24 @@ onUnmounted(() => { stop(); window.removeEventListener('focus', refresh) })
               <div>
                 <strong>{{ row.name }}</strong>
                 <el-tag v-if="row.review" type="warning" size="small">需核对</el-tag>
-                <div class="note">组内标题 · {{ selections[index]?.uniform || (selections[index] ? '按文件名' : '保持原样') }}</div>
+                <div class="note">组内标题 · {{ selections[index]?.uniform || row.title }}</div>
                 <div class="note">来自 {{ row.from.join('、') }}</div>
               </div>
-              <span>{{ row.count }} {{ row.kind === 'video' ? '个视频' : '张图片' }}</span>
-              <div><el-tag size="small" :type="row.reuse ? 'info' : 'success'">{{ row.reuse ? '复用' : '新建' }}</el-tag>{{ row.collection }}</div>
+              <div>
+                <div v-if="row.videos">{{ row.videos }} 个视频</div>
+                <div v-if="row.images">{{ row.images }} 张图片</div>
+              </div>
+              <div>
+                <div v-for="target in row.targets" :key="target.kind + target.name">
+                  <el-tag size="small" :type="target.reuse ? 'info' : 'success'">{{ target.reuse ? '复用' : '新建' }}{{ target.kind === 'video' ? '视频合集' : '图集' }}</el-tag>{{ target.name }}
+                </div>
+                <div v-if="row.reason" class="note">{{ row.reason }}</div>
+              </div>
             </article>
           </div>
           <div class="details">
-            <div v-if="plan.retained_videos?.length">视频仍加入 {{ plan.retained_videos.join('、') }}</div>
-            <div v-if="plan.retained_images?.length">图片仍加入 {{ plan.retained_images.join('、') }}</div>
-            <div>视频和图片分开入组。整理范围内每组只保留本类型合集，不新增图文配对。已有配对不会解除。</div>
+            <div>多个工作组可以共用同一合集。仅有明确无关的主题才建议独立合集，请核对上面的实际去向。</div>
+            <div v-if="hasPair">正式入库时，同组的视频合集与图片合集将两两关联，涉及合集内已有成员。已有关系不会解除。</div>
           </div>
           <div class="note usage">
             <span>{{ plan.cached ? '复用上次结果，未再次请求' : '本次请求' }} · {{ (plan.elapsed_ms / 1000).toFixed(2) }} 秒</span>
@@ -207,7 +226,7 @@ onUnmounted(() => { stop(); window.removeEventListener('focus', refresh) })
       </template>
       <template v-else>
         <template v-if="enabled">
-          <p>一次请求生成分组、合集和标题建议。只发送匿名编号、目录类别、命名统计与同名合集匹配结果。入库标题、文件名、路径和媒体内容留在本地。</p>
+          <p>生成预览会把清洗后的真实入库标题、相关合集名、目录名和文件名发送给上方渠道，一次请求生成分组、合集和标题建议。会过滤常见网址、广告和联系方式，名称中仍可能有个人信息。不会发送媒体或磁盘路径。</p>
           <p class="note">仅整理使用默认配置的待入库分组。手动标题和已处理的文件会保留。生成预览可能产生费用。</p>
         </template>
         <p v-else>第三方整理未启用，可按本地规则预览标题。分组和合集保持原样。</p>
@@ -245,7 +264,7 @@ onUnmounted(() => { stop(); window.removeEventListener('focus', refresh) })
 .plan-summary{justify-content:space-between;font-variant-numeric:tabular-nums;}
 .plan-summary b{font-size:16px;color:var(--text-primary);}
 .plan-list{max-height:36vh;overflow:auto;border:1px solid var(--line-soft);border-radius:8px;}
-.plan-list article{display:grid;grid-template-columns:minmax(0,1.6fr) 86px minmax(0,1fr);padding:12px;align-items:center;gap:8px;}
+.plan-list article{display:grid;grid-template-columns:minmax(0,1.3fr) 88px minmax(0,1fr);padding:12px;align-items:center;gap:8px;}
 .plan-list article + article{border-top:1px solid var(--line-soft);}
 .plan-list article .el-tag{margin-right:6px;}
 .plan-list strong+.el-tag{margin-left:6px;}

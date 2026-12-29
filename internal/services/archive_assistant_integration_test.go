@@ -38,8 +38,8 @@ func TestArchiveAssistantPostgres(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		if r.URL.Path != "/v1/responses" || strings.Contains(string(raw), "隐私") || strings.Contains(string(raw), "内部标题") || strings.Contains(string(raw), "EP01") || strings.Contains(string(raw), "channel-secret") {
-			t.Fatal("请求协议或匿名处理错误")
+		if r.URL.Path != "/v1/responses" || !strings.Contains(string(raw), "隐私") || !strings.Contains(string(raw), "内部标题") || !strings.Contains(string(raw), "EP01") || strings.Contains(string(raw), "channel-secret") {
+			t.Fatal("请求协议或名称发送范围错误")
 		}
 		var body struct {
 			Input string `json:"input"`
@@ -47,16 +47,26 @@ func TestArchiveAssistantPostgres(t *testing.T) {
 		if e = json.Unmarshal(raw, &body); e != nil {
 			t.Fatal(e)
 		}
-		var units []assistantUnit
-		if e = json.Unmarshal([]byte(body.Input), &units); e != nil {
+		var manifest assistantManifest
+		if e = json.Unmarshal([]byte(body.Input), &manifest); e != nil {
 			t.Fatal(e)
 		}
-		var groups []map[string]any
-		for _, u := range units {
-			groups = append(groups, map[string]any{"ids": []string{u.ID}, "scope": "source",
-				"title": map[string]string{"base": "source", "episode": "prefix", "generic": "uniform"}})
+		if manifest.Title != "内部标题" || !slices.Equal(manifest.Videos, []string{"总合集"}) {
+			t.Fatal(manifest)
 		}
-		content, e := json.Marshal(map[string]any{"groups": groups})
+		groups := []assistantPartition{{Name: "隐私甲", Collection: "隐私甲", Reason: "独立题材"}, {Name: "隐私甲图片", Collection: "隐私甲", Reason: "独立题材"}, {Name: "隐私乙", Collection: "隐私乙", Reason: "独立题材"}}
+		titles := map[string]string{}
+		for _, u := range manifest.Units {
+			target := 0
+			if u.Kind == "image" {
+				target = 1
+			} else if u.Dirs[0] == "隐私乙" {
+				target = 2
+			}
+			groups[target].IDs = append(groups[target].IDs, u.ID)
+			titles[u.ID] = "{总} · {主体} · {号}"
+		}
+		content, e := json.Marshal(map[string]any{"groups": groups, "titles": titles})
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -218,12 +228,12 @@ func TestArchiveAssistantPostgres(t *testing.T) {
 	titles := make([]*ArchiveAITitleSelection, len(p.Groups))
 	var photoID string
 	for i, group := range p.Groups {
-		if group.Title != "内部标题 · "+group.Collection || group.Sources[0].Rules["episode"] != "prefix" {
+		if group.Title == "" || len(group.Suggestions) == 0 || len(group.Targets) != 1 {
 			t.Fatal("缓存或目标重匹配丢失标题建议", group)
 		}
 		choices := map[string]string{}
 		for _, f := range current.Files {
-			if group.Kind != f.MediaKind || !strings.Contains(f.RelativePath, group.Collection) {
+			if group.Targets[0].Kind != f.MediaKind || !strings.Contains(f.RelativePath, group.Targets[0].Name) {
 				continue
 			}
 			switch {
@@ -231,7 +241,7 @@ func TestArchiveAssistantPostgres(t *testing.T) {
 				photoID = f.ID.String()
 				choices[photoID] = "uniform"
 			case strings.Contains(f.RelativePath, "EP01"):
-				choices[f.ID.String()] = "prefix"
+				choices[f.ID.String()] = "suggested"
 			case strings.Contains(f.RelativePath, "隐私乙"):
 				choices[f.ID.String()] = "filename"
 			}
@@ -239,7 +249,7 @@ func TestArchiveAssistantPostgres(t *testing.T) {
 		titles[i] = &ArchiveAITitleSelection{Uniform: group.Title, Choices: choices}
 	}
 	for i, group := range p.Groups {
-		if group.Kind != "video" {
+		if group.Videos == 0 {
 			continue
 		}
 		invalid := slices.Clone(titles)
@@ -259,7 +269,7 @@ func TestArchiveAssistantPostgres(t *testing.T) {
 	if count("SELECT count(*) FROM collections_images") != 1 || count("SELECT count(*) FROM collections") != 3 || count("SELECT count(*) FROM archive_import_workspace_jobs") != 0 {
 		t.Fatal("unexpected writes")
 	}
-	expected := map[string]string{"EP01.mp4": "内部标题 · 隐私甲 · EP01", "p.jpg": "内部标题 · 隐私甲", "b.mp4": "内部标题", "c.mp4": "c"}
+	expected := map[string]string{"EP01.mp4": "隐私甲 · EP01", "p.jpg": "隐私甲图片", "b.mp4": "内部标题", "c.mp4": "c"}
 	for _, file := range saved.Files {
 		v := saved.Effective[file.ID.String()]
 		node := saved.Draft.Files[file.ID.String()]
@@ -267,7 +277,7 @@ func TestArchiveAssistantPostgres(t *testing.T) {
 			t.Fatalf("保存与预览不符 %s: %+v", node.Name, v)
 		}
 		if file.MediaKind == "video" {
-			if !slices.Contains(v.VideoCollectionIDs, all) || len(v.VideoCollectionIDs) != 2 || len(v.ImageCollectionIDs) > 0 {
+			if slices.Contains(v.VideoCollectionIDs, all) || len(v.VideoCollectionIDs) != 1 || len(v.ImageCollectionIDs) > 0 {
 				t.Fatal("video assignment", v)
 			}
 			if strings.Contains(file.RelativePath, "隐私甲") && !slices.Contains(v.VideoCollectionIDs, reuse) {
@@ -292,5 +302,142 @@ func TestArchiveAssistantPostgres(t *testing.T) {
 	clear, err := a.SaveSettings(ctx, ArchiveAIInput{ArchiveAISettings: off, Clear: true})
 	if err != nil || clear.HasKey || clear.Enabled {
 		t.Fatal("clear", err)
+	}
+}
+
+func TestArchiveAssistantMixedPostgres(t *testing.T) {
+	ctx := context.Background()
+	db := workspaceIntegrationDB(t)
+	svc := &ArchiveImportService{db: db, repo: repository.NewVideoRepository(db)}
+	cipher, err := NewPasswordVaultCipher("fixture-only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := NewArchiveAssistant(svc, cipher)
+	batch, video := uuid.New(), uuid.New()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, e := db.Exec(ctx, q, args...); e != nil {
+			t.Fatal(e)
+		}
+	}
+	exec(`INSERT INTO collections(id,name,normalized_name) VALUES($1,'旅行','旅行'),($2,'无关相册','无关相册')`, video, uuid.New())
+	exec(`INSERT INTO archive_import_batches(id,title,original_filename,archive_format,original_path,extracted_dir,status,workspace_generation,default_video_collection_ids)
+ VALUES($1,'www.example.org@旅行视频合集','原始包.zip','zip','/private/test.zip','/private/test','ready',true,$2)`, batch, []uuid.UUID{video})
+	ids := map[string]string{}
+	for _, p := range []string{"www.example.com@海边/V/日落 05.mp4", "www.example.com@海边/V/雨林 07.mp4", "TP/海边 02.jpg", "TP/雨林 03.jpg", "TP/雨林 09.jpg"} {
+		kind := "video"
+		if strings.HasSuffix(p, ".jpg") {
+			kind = "image"
+		}
+		id := uuid.New()
+		ids[p] = id.String()
+		exec(`INSERT INTO archive_import_files(id,batch_id,relative_path,file_path,entry_type,media_kind,file_size,title)
+ VALUES($1,$2,$3,'/private/'||$3,'file',$4,10,'默认标题')`, id, batch, p, kind)
+	}
+	ws, err := svc.GetArchiveWorkspace(ctx, batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manualID := ids["TP/雨林 09.jpg"]
+	manualTitle := "专用手工标题"
+	node := ws.Draft.Files[manualID]
+	node.Config.Title = &manualTitle
+	ws.Draft.Files[manualID] = node
+	ws, err = svc.SaveArchiveWorkspace(ctx, batch, ArchiveWorkspaceSave{Version: ws.Version, Cursor: &ws.ArchiveCursor, Draft: ws.Draft})
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	a.client.Transport = adviceTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/v1/models" {
+			return adviceReply("application/json", `{"data":[{"id":"fixture"}]}`), nil
+		}
+		calls++
+		var body struct{ Messages []struct{ Content string } }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Messages) != 2 {
+			t.Fatal(err)
+		}
+		input := body.Messages[1].Content
+		for _, forbidden := range []string{"example.", "private", "原始包", "无关相册", "专用手工标题", "fixture-only", video.String(), batch.String(), manualID, ".jpg"} {
+			if strings.Contains(input, forbidden) {
+				t.Fatal("不应发送", forbidden)
+			}
+		}
+		var m assistantManifest
+		if err := json.Unmarshal([]byte(input), &m); err != nil || m.Title != "旅行视频合集" || len(m.Units) != 4 || !slices.Equal(m.Videos, []string{"旅行"}) {
+			t.Fatal(m, err)
+		}
+		groups := []assistantPartition{{Name: "海边"}, {Name: "雨林"}}
+		titles := map[string]string{}
+		for _, u := range m.Units {
+			idx := 0
+			if strings.Contains(u.Names[0], "雨林") {
+				idx = 1
+			}
+			groups[idx].IDs = append(groups[idx].IDs, u.ID)
+			titles[u.ID] = "{总} · {主体} {号}"
+		}
+		out, e := json.Marshal(map[string]any{"root": "旅行", "groups": groups, "titles": titles})
+		if e != nil {
+			t.Fatal(e)
+		}
+		quoted, e := json.Marshal(string(out))
+		if e != nil {
+			t.Fatal(e)
+		}
+		return adviceReply("application/json", `{"choices":[{"message":{"content":`+string(quoted)+`},"finish_reason":"stop"}]}`), nil
+	})
+	cfg, err := a.SaveSettings(ctx, ArchiveAIInput{ArchiveAISettings: ArchiveAISettings{Protocol: "chat", BaseURL: "https://channel.example", Model: "fixture", Enabled: true}, Key: "fixture-only"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := a.Preview(ctx, batch, ArchiveAIRequest{Version: ws.Version, Cursor: ws.ArchiveCursor, SettingsRevision: cfg.Revision})
+	if err != nil || calls != 1 || p.Original != 2 || len(p.Groups) != 2 {
+		t.Fatal(p, err)
+	}
+	titles := make([]*ArchiveAITitleSelection, len(p.Groups))
+	for i, g := range p.Groups {
+		if len(g.Targets) != 2 || g.Targets[0].existing != video || g.Targets[1].Reuse || g.Targets[1].Name != "旅行" {
+			t.Fatal(g.Targets)
+		}
+		titles[i] = &ArchiveAITitleSelection{Choices: map[string]string{}}
+		for id := range g.Suggestions {
+			if id != manualID {
+				titles[i].Choices[id] = "suggested"
+			}
+		}
+	}
+	wrong := ids["TP/雨林 03.jpg"]
+	titles[0].Choices[wrong] = "suggested"
+	if _, err := a.Apply(ctx, batch, p.ID, titles); !errors.Is(err, ErrArchiveWorkspaceConflict) {
+		t.Fatal("同一目录也禁止跨组选择", err)
+	}
+	delete(titles[0].Choices, wrong)
+	saved, err := a.Apply(ctx, batch, p.ID, titles)
+	if err != nil || calls != 1 {
+		t.Fatal(err, calls)
+	}
+	var image uuid.UUID
+	if err = db.QueryRow(ctx, "SELECT id FROM collections_images WHERE name='旅行'").Scan(&image); err != nil {
+		t.Fatal(err)
+	}
+	for path, id := range ids {
+		values := saved.Effective[id]
+		g := p.Groups[0]
+		if strings.Contains(path, "雨林") {
+			g = p.Groups[1]
+		}
+		want := g.Suggestions[id]
+		if id == manualID {
+			want = manualTitle
+		}
+		if values.Title != want || values.Title == "" || saved.Draft.Files[id].Name != ws.Draft.Files[id].Name || !slices.Equal(values.VideoCollectionIDs, []uuid.UUID{video}) || !slices.Equal(values.ImageCollectionIDs, []uuid.UUID{image}) {
+			t.Fatal(path, values, want)
+		}
+	}
+	var count int
+	if err = db.QueryRow(ctx, "SELECT (SELECT count(*) FROM collections_images)+(SELECT count(*) FROM archive_import_workspace_jobs)").Scan(&count); err != nil || count != 1 {
+		t.Fatal(count, err)
 	}
 }

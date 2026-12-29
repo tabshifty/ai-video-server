@@ -159,3 +159,21 @@ describe('按组推荐入库标题', () => {
     expect(titleChanges(rows).changes).toEqual([{ id: '2', fields: { title_mode: 'filename' } }])
   })
 })
+
+describe('按预览文件归属确认标题', () => {
+  it('同一原组可拆开，图文同组时逐文件显示并只提交服务端的建议选择', () => {
+    const data = fixture(['甲原片.mp4', '乙原片.mp4', '01.jpg', '不参与.mp4'])
+    const plan = [
+      { name: '甲', title: '春游 · 甲', sources: [{ id: 'a', files: ['0', '2'] }], suggestions: { 0: '春游 · 甲 · 原片', 2: '春游 · 甲 · 图片 01' } },
+      { name: '乙', title: '春游 · 乙', sources: [{ id: 'a', files: ['1'] }], suggestions: { 1: '春游 · 乙 · 原片' } }
+    ]
+    const { rows, skipped } = titleReview(data, '', plan)
+    expect(rows.map(previewTitle)).toEqual(['春游 · 甲 · 原片', '春游 · 甲 · 图片 01', '春游 · 乙 · 原片'])
+    expect(skipped).toBe(1)
+    rows[0].choice = 'keep'
+    expect(planTitleSelections(rows, plan)).toEqual([
+      { uniform: '', choices: { 2: 'suggested' } },
+      { uniform: '', choices: { 1: 'suggested' } }
+    ])
+  })
+})

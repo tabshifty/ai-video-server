@@ -12,7 +12,7 @@ export type ArchiveSettings = {
 }
 export type ArchiveSettingsInput = Omit<ArchiveSettings, 'has_key'> & { api_key: string; clear_key?: boolean }
 export type ArchiveSnapshot = { version: number; revision: number; attempt: string }
-export type ArchiveTitleSelection = { uniform: string; choices: Record<string, 'uniform' | 'filename' | 'prefix'> } | null
+export type ArchiveTitleSelection = { uniform: string; choices: Record<string, 'uniform' | 'filename' | 'prefix' | 'suggested'> } | null
 export type ArchiveConfirmation = { snapshot: ArchiveSnapshot } & (
   { planID: string; titles: ArchiveTitleSelection[] } |
   { changes: { id: string; fields: { title_mode: string; title?: string } }[] }
@@ -24,9 +24,11 @@ export type ArchivePlan = {
   model: string
   protocol: ArchiveSettings['protocol']
   groups: {
-    name: string; kind: 'video' | 'image'; from: string[]; count: number
-    collection: string; reuse: boolean; review: boolean
-    title: string; sources: { id: string; rules?: Record<string, string> }[]
+    name: string; from: string[]; count: number; videos: number; images: number
+    targets: { kind: 'video' | 'image'; name: string; reuse: boolean }[]
+    review: boolean; reason?: string; title: string
+    sources: { id: string; files: string[] }[]
+    suggestions: Record<string, string>
   }[]
   original: number
   skipped: number
@@ -45,7 +47,7 @@ export const saveArchiveSettings = (input: ArchiveSettingsInput) => request.put<
 export const listArchiveModels = (input: ArchiveSettingsInput) => request.post<never, string[]>(settings + '/models', input)
 export const previewArchivePlan = (id: string, snapshot: ArchiveSnapshot, revision: number, signal: AbortSignal) =>
   request.post<never, ArchivePlan>(workspace(id) + '/preview', {
-    version: snapshot.version, cursor: { attempt: snapshot.attempt, revision: snapshot.revision }, settings_revision: revision
+    version: snapshot.version, cursor: { attempt: snapshot.attempt, revision: snapshot.revision }, settings_revision: revision, cleaned_names: true
   }, { signal, timeout: 375000 })
 export const applyArchivePlan = (id: string, previewID: string, titles: ArchiveTitleSelection[]) =>
   request.post<never, any>(workspace(id) + '/apply', { id: previewID, titles })

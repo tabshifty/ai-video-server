@@ -6,7 +6,7 @@ const props = defineProps<{ rows: any[]; manual: number; skipped: number; applyi
 const rows = computed(() => props.rows)
 const page = ref(1), filter = ref('all'), list = ref<HTMLElement>()
 const pageSize = 12
-const labels: Record<string, string> = { prefix: '组合标题', uniform: '统一标题', filename: '按文件名', review: '待核对' }
+const labels: Record<string, string> = { suggested: '智能标题', prefix: '组合标题', uniform: '统一标题', filename: '按文件名', review: '待核对' }
 const tabs = computed(() => [
   { id: 'all', label: '全部', count: rows.value.length },
   ...Object.entries(labels).map(([id, label]) => ({ id, label, count: rows.value.filter(r => r.suggestion === id).length }))
@@ -32,7 +32,7 @@ function setChoices(keep: boolean) {
           @click="filter = tab.id">{{ tab.label }} {{ tab.count }}</button>
       </nav>
       <div class="actions">
-        <span class="hint">统一标题和组合标题共用本组的标题文本。</span>
+        <span class="hint">编辑组内标题仅影响统一标题和组合标题。智能标题已按文件展开。</span>
         <div v-if="filtered.length">
           <el-button text size="small" @click="setChoices(true)">筛选结果全部保留原样</el-button>
           <el-button text size="small" @click="setChoices(false)">恢复推荐</el-button>
@@ -53,6 +53,7 @@ function setChoices(keep: boolean) {
               <small>{{ row.modeled ? '模型建议' : '本地规则' }} · {{ row.kind === 'image' ? '图片' : '视频' }} · {{ labels[row.suggestion] }} · {{ row.reason }}</small>
             </div>
             <el-radio-group v-model="row.choice" size="small" :aria-label="row.name + '标题处理方式'">
+              <el-radio-button v-if="row.suggested" value="suggested">智能标题</el-radio-button>
               <el-radio-button value="prefix" :disabled="!row.fromName">组合标题</el-radio-button>
               <el-radio-button value="uniform">统一标题</el-radio-button>
               <el-radio-button value="filename" :disabled="!row.fromName">按文件名</el-radio-button>
@@ -90,5 +91,5 @@ article{display:grid;grid-template-columns:minmax(0,1.3fr) auto minmax(0,1fr);ga
 .changed{color:var(--el-color-primary)}
 .empty{text-align:center;padding:20px;color:var(--text-muted)}
 @media(max-width:500px){.title-review :deep(.el-radio-button__inner){padding:6px 5px}.list article{padding:8px 0}.group label{flex:1 1 100%}}
-@media(max-width:840px){article{grid-template-columns:1fr;gap:6px;padding:8px}.title-review{gap:6px;max-height:none}.list{overflow:visible}.el-radio-group{row-gap:4px}.preview{display:flex;flex-wrap:wrap;gap:8px}.group{padding:6px}.actions{gap:4px}nav{gap:0}nav button{padding:4px 6px}}
+@media(max-width:900px){article{grid-template-columns:1fr;gap:6px;padding:8px}.title-review{gap:6px;max-height:none}.list{overflow:visible}.el-radio-group{row-gap:4px}.preview{display:flex;flex-wrap:wrap;gap:8px}.group{padding:6px}.actions{gap:4px}nav{gap:0}nav button{padding:4px 6px}}
 </style>

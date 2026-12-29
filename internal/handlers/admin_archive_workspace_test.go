@@ -26,6 +26,11 @@ func TestArchiveAssistantTitleRequestLimits(t *testing.T) {
 	router := gin.New()
 	(&API{archiveAssistant: services.NewArchiveAssistant(nil, nil)}).registerArchiveAssistant(router.Group("/admin"))
 	path := "/admin/archive-import/batches/" + uuid.NewString() + "/workspace/assistant/"
+	oldPage := httptest.NewRecorder()
+	router.ServeHTTP(oldPage, httptest.NewRequest("POST", path+"preview", strings.NewReader(`{"version":1}`)))
+	if !strings.Contains(oldPage.Body.String(), "请刷新页面") {
+		t.Fatal("旧版匿名页面不能发送真实名称", oldPage.Body.String())
+	}
 	choices := map[string]string{}
 	for i := 0; i < 500; i++ {
 		choices[uuid.NewString()] = "prefix"
