@@ -37,13 +37,53 @@ func (s *workspaceHandlerStub) GenerateArchiveWorkspaceGroups(_ context.Context,
 	s.version = v
 	return services.ArchiveWorkspaceResponse{Version: v + 1}, s.err
 }
-func (s *workspaceHandlerStub) PreviewArchiveOrganization(_ context.Context, _ uuid.UUID, in services.ArchiveOrganizationRequest) (services.ArchiveOrganization, error) {
-	s.version = in.Version
-	return services.ArchiveOrganization{Version: in.Version}, s.err
-}
 func (s *workspaceHandlerStub) AcquireLegacyWorkspaceGuard(_ context.Context, kind string, _ uuid.UUID) (func(), error) {
 	s.guardKind = kind
 	return func() { s.released = true }, s.guardErr
+}
+
+func TestArchiveWorkspaceRoutesWithoutOrganization(t *testing.T) {
+	router := gin.New()
+	(&API{}).Register(router)
+	const workspace = "/api/v1/admin/archive-import/batches/:id/workspace"
+	routes := make(map[string]bool)
+	for _, route := range router.Routes() {
+		routes[route.Method+" "+route.Path] = true
+	}
+	if routes["POST "+workspace+"/organize"] {
+		t.Fatal("智能整理和千问复核已暂停，不应注册预览接口")
+	}
+	for _, key := range []string{
+		"GET " + workspace,
+		"PUT " + workspace,
+		"POST " + workspace + "/submit",
+		"POST " + workspace + "/generate-groups",
+		"POST /api/v1/admin/archive-import/upload",
+	} {
+		if !routes[key] {
+			t.Errorf("缺少压缩包接口 %s", key)
+		}
+	}
+}
+
+func TestArchiveWorkspaceRejectsOrganizationChanges(t *testing.T) {
+	for _, tc := range []struct{ name, body string }{
+		{"合并分组", `{"version":7,"cursor":{},"merge_ids":["g"]}`},
+		{"追加配置", `{"version":7,"cursor":{},"group_additions":[{"group_id":"g","tags":["示例"]}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stub := &workspaceHandlerStub{}
+			r := gin.New()
+			r.PUT("/:id/workspace", (&API{archiveImportSvc: stub}).AdminSaveArchiveWorkspace)
+			req := httptest.NewRequest("PUT", "/"+uuid.NewString()+"/workspace", strings.NewReader(tc.body))
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			got := decodeAdminArchiveImportResponse(t, w)
+			if got.Code != 1071 || !strings.Contains(got.Msg, "智能整理已暂停") || stub.version != 0 {
+				t.Fatalf("应在保存前拦截旧页面整理请求，服务收到版本 %d，响应 %s", stub.version, w.Body.String())
+			}
+		})
+	}
 }
 
 func TestArchiveWorkspaceHandlerConflictAndVersion(t *testing.T) {
@@ -53,9 +93,7 @@ func TestArchiveWorkspaceHandlerConflictAndVersion(t *testing.T) {
 		want                     int
 	}{
 		{name: "加载工作区", method: "GET", path: "/workspace", want: 0},
-		{name: "预览分组", method: "POST", path: "/workspace/organize", body: `{"version":7}`, want: 0},
-		{name: "预览缺少版本", method: "POST", path: "/workspace/organize", body: `{}`, want: 1},
-		{name: "过期预览", method: "POST", path: "/workspace/organize", body: `{"version":3}`, err: services.ErrArchiveWorkspaceConflict, want: 409},
+		{name: "保留标题草稿保存和撤销", method: "PUT", path: "/workspace", body: `{"version":7,"cursor":{},"draft":{"directories":[],"groups":[],"files":{}}}`, want: 0},
 		{name: "保存版本", method: "PUT", path: "/workspace", body: `{"version":7,"draft":{"directories":[],"groups":[],"files":{}}}`, want: 0},
 		{name: "冲突保留版本", method: "PUT", path: "/workspace", body: `{"version":6}`, err: services.ErrArchiveWorkspaceConflict, want: 409},
 		{name: "后台提交失败", method: "POST", path: "/submit", body: `{"version":7,"file_ids":[]}`, err: errors.New("入库队列不可用"), want: 1071},
@@ -66,7 +104,6 @@ func TestArchiveWorkspaceHandlerConflictAndVersion(t *testing.T) {
 			r := gin.New()
 			r.GET("/:id/workspace", a.AdminArchiveWorkspace)
 			r.PUT("/:id/workspace", a.AdminSaveArchiveWorkspace)
-			r.POST("/:id/workspace/organize", a.AdminPreviewArchiveOrganization)
 			r.POST("/:id/submit", a.AdminSubmitArchiveWorkspace)
 			req := httptest.NewRequest(tc.method, "/"+uuid.NewString()+tc.path, strings.NewReader(tc.body))
 			req.Header.Set("Content-Type", "application/json")
@@ -81,7 +118,7 @@ func TestArchiveWorkspaceHandlerConflictAndVersion(t *testing.T) {
 			if got.Code != tc.want {
 				t.Fatalf("响应 %s", w.Body.String())
 			}
-			if (tc.method == "PUT" || tc.path == "/workspace/organize") && tc.want == 0 && stub.version != 7 {
+			if tc.method == "PUT" && tc.want == 0 && stub.version != 7 {
 				t.Fatal("未传递版本")
 			}
 		})

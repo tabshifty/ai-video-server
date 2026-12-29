@@ -53,7 +53,6 @@ type Config struct {
 	HEVCTypes                   string
 	AsynqQueue                  string
 	ArchiveExtractQueue         string
-	ArchiveOllamaPort           int
 	CloudDownloadQueue          string
 	CloudIngestQueue            string
 	CloudDownloadConcurrency    int
@@ -127,7 +126,6 @@ func Load() (Config, error) {
 		AVScraperThePornDBNoHash:    getBoolEnv("AV_SCRAPER_THEPORNDB_NO_HASH", false),
 		AsynqQueue:                  getEnv("ASYNQ_QUEUE", "transcode"),
 		ArchiveExtractQueue:         getEnv("ARCHIVE_EXTRACT_QUEUE", "archive"),
-		ArchiveOllamaPort:           getIntEnv("ARCHIVE_OLLAMA_PORT", 18089),
 		CloudDownloadQueue:          strings.TrimSpace(getEnv("CLOUD_DOWNLOAD_QUEUE", "cloud")),
 		CloudIngestQueue:            strings.TrimSpace(getEnv("CLOUD_INGEST_QUEUE", "cloud-ingest")),
 		CloudDownloadConcurrency:    getIntEnv("CLOUD_DOWNLOAD_CONCURRENCY", 2),
