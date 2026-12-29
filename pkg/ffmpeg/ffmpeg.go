@@ -39,6 +39,7 @@ type VideoProbe struct {
 
 	unsupportedDecode bool
 	hasDisplayMatrix  bool
+	videoTrack        mp4Track
 
 	Duration        float64 `json:"duration"`
 	Width           int     `json:"width"`
@@ -98,6 +99,7 @@ type TranscodeOptions struct {
 	SampleStart, SampleDuration float64
 	VideoBitrateKbps            int
 	SourceDuration              int
+	SourceTimeBase              string
 	SourceWidth                 int
 	SourceHeight                int
 	MaxVideoDimension           int
@@ -251,6 +253,7 @@ func buildTranscodeVideoArgs(inputPath, outputPath string, profile TranscodeProf
 		args = append(args, "-c:a", "aac", "-b:a", strconv.Itoa(options.AudioKbps)+"k")
 	}
 	args = append(args,
+		"-video_track_timescale", outputTimescale(options.SourceTimeBase),
 		"-movflags", "+faststart",
 		"-progress", "pipe:1",
 		"-nostats",
@@ -465,7 +468,7 @@ func ProbePacketDurations(ctx context.Context, inputPath string) (VideoProbe, er
 func probeMedia(ctx context.Context, inputPath string, countPackets bool) (VideoProbe, error) {
 	args := []string{
 		"-v", "error",
-		"-show_entries", "stream=codec_type,width,height,codec_name,bit_rate,channels,duration,start_time,avg_frame_rate,nb_frames,codec_tag_string,profile,level,pix_fmt,field_order,color_range,color_transfer,color_primaries,color_space:stream_disposition=attached_pic,timed_thumbnails,still_image:stream_side_data=side_data_type,rotation,displaymatrix,crop_left,crop_right,crop_top,crop_bottom,dv_profile,dv_level,dv_bl_signal_compatibility_id:format=duration,start_time,bit_rate,format_name:format_tags=major_brand",
+		"-show_entries", "stream=id,time_base,codec_type,width,height,codec_name,bit_rate,channels,duration,start_time,avg_frame_rate,nb_frames,codec_tag_string,profile,level,pix_fmt,field_order,color_range,color_transfer,color_primaries,color_space:stream_disposition=attached_pic,timed_thumbnails,still_image:stream_side_data=side_data_type,rotation,displaymatrix,crop_left,crop_right,crop_top,crop_bottom,dv_profile,dv_level,dv_bl_signal_compatibility_id:format=duration,start_time,bit_rate,format_name:format_tags=major_brand",
 		"-of", "json",
 	}
 	if countPackets {
@@ -491,7 +494,11 @@ func probeMedia(ctx context.Context, inputPath string, countPackets bool) (Video
 		}
 		return VideoProbe{}, fmt.Errorf("ffprobe failed: %w", err)
 	}
-	return parseProbeOutput(out)
+	probe, err := parseProbeOutput(out)
+	if err == nil {
+		err = probe.videoTrack.checkTiming(ctx, inputPath, probe.Format)
+	}
+	return probe, err
 }
 
 type disposition struct {
@@ -505,6 +512,7 @@ func (d disposition) cover() bool { return d.Picture != 0 || d.Thumbnails != 0 |
 func parseProbeOutput(raw []byte) (VideoProbe, error) {
 	var payload struct {
 		Streams []struct {
+			mp4Track
 			CodecType   string      `json:"codec_type"`
 			Disposition disposition `json:"disposition"`
 			FPS         string      `json:"avg_frame_rate"`
@@ -563,6 +571,7 @@ func parseProbeOutput(raw []byte) (VideoProbe, error) {
 				continue
 			}
 			found = true
+			probe.videoTrack = stream.mp4Track
 			probe.VideoFrames, _ = strconv.ParseInt(stream.Frames, 10, 64)
 			probe.VideoDuration, _ = strconv.ParseFloat(stream.Duration, 64)
 			start, videoErr := strconv.ParseFloat(stream.StartTime, 64)

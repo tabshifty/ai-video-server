@@ -3,6 +3,7 @@ package queue
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -134,6 +135,13 @@ func TestTranscodeMissingPackets(t *testing.T) {
 	if data, err := os.ReadFile(src); err != nil || !bytes.Equal(data, bad) {
 		t.Fatal("必须保留原件", err)
 	}
+	// 仅改合成样本的帧间隔，画面数据、声明时长和帧数都保留。
+	collapsed := bytes.Clone(good)
+	stts := bytes.Index(collapsed, []byte("stts"))
+	if stts < 0 || stts+20 > len(collapsed) || binary.BigEndian.Uint32(collapsed[stts+12:]) < 8 {
+		t.Fatal("合成样本缺少连续帧间隔")
+	}
+	binary.BigEndian.PutUint32(collapsed[stts+16:], 1)
 	for _, tc := range []struct {
 		name   string
 		data   []byte
@@ -141,6 +149,7 @@ func TestTranscodeMissingPackets(t *testing.T) {
 	}{
 		{"实际媒体数据截断", good[:len(good)/2], "截断"},
 		{"索引缺失", []byte("\x00\x00\x00\x10ftypisom0000\x00\x00\x00\x10mdat12345678"), "moov"},
+		{"视频时间轴压缩", collapsed, "时间轴"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := os.WriteFile(src, tc.data, 0600); err != nil {

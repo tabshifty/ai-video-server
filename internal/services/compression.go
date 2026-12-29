@@ -222,6 +222,7 @@ func (s *TranscodeService) chooseCompression(p ffmpeg.VideoProbe, typ string, ex
 	w, h := p.DisplaySize()
 	d := compressionDecision{profile: chooseTranscodeOutputProfile("", targetType), plan: buildTranscodePlan(p, nil, targetType), compatible: compatibleVideo(p, hevc)}
 	d.opts = ffmpeg.TranscodeOptions{SourceDuration: probeDurationSeconds(p.Duration), SourceWidth: w, SourceHeight: h, MaxVideoDimension: d.profile.MaxVideoDimension, AudioStreamIndex: p.AudioStreamIndex, VideoBitrateKbps: d.plan.TargetBitrateKbps}
+	d.opts.SourceTimeBase = p.VideoTimeBase()
 	if normalizeVideoType(typ) == "short" && !hevc {
 		ow, oh := outputDisplaySize(p, d.opts.MaxVideoDimension)
 		d.opts.AVCLevel52 = ffmpeg.RequiresAVCLevel52(ow, oh, p.FPS)

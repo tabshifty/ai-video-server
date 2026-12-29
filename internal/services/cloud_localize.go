@@ -122,7 +122,7 @@ func encodeCloud(ctx context.Context, d segmentReader, f cloud.DriveFile, path s
 	if count != len(manifest.Parts) {
 		return empty, errors.New("分片时长不完整")
 	}
-	cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "pipe", "-f", "mpegts", "-i", "pipe:0", "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", "-n", path)
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "pipe", "-f", "mpegts", "-i", "pipe:0", "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p", "-c:a", "aac", "-video_track_timescale", ffmpeg.MP4VideoTimescale, "-movflags", "+faststart", "-n", path)
 	input, err := cmd.StdinPipe()
 	if err != nil {
 		return empty, err

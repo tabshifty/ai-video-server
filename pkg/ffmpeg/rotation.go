@@ -21,6 +21,7 @@ type RotationProbe struct {
 	Bitrate     int     `json:"bitrate"`
 	AudioTracks int     `json:"audio_tracks"`
 	Lossless    bool    `json:"lossless"`
+	timeBase    string
 }
 
 // DisplaySize returns dimensions after applying the display matrix.
@@ -39,6 +40,7 @@ func ProbeRotation(ctx context.Context, path string) (RotationProbe, error) {
 	}
 	var data struct {
 		Streams []struct {
+			mp4Track
 			Type        string `json:"codec_type"`
 			Codec       string `json:"codec_name"`
 			Width       int    `json:"width"`
@@ -65,6 +67,7 @@ func ProbeRotation(ctx context.Context, path string) (RotationProbe, error) {
 	p := RotationProbe{Format: data.Format.Name, Lossless: true}
 	p.Duration, _ = strconv.ParseFloat(data.Format.Duration, 64)
 	videos := 0
+	var track mp4Track
 	for _, s := range data.Streams {
 		switch s.Type {
 		case "video":
@@ -75,6 +78,8 @@ func ProbeRotation(ctx context.Context, path string) (RotationProbe, error) {
 				return p, fmt.Errorf("暂不支持带内嵌封面的视频")
 			}
 			videos++
+			track = s.mp4Track
+			p.timeBase = s.TimeBase
 			p.Width = s.Width
 			p.Height = s.Height
 			p.Codec = s.Codec
@@ -117,7 +122,7 @@ func ProbeRotation(ctx context.Context, path string) (RotationProbe, error) {
 	if !strings.Contains(p.Format, "mov") && !strings.Contains(p.Format, "mp4") {
 		p.Lossless = false
 	}
-	return p, nil
+	return p, track.checkTiming(ctx, path, p.Format)
 }
 
 func matrixValues(raw string) []int64 {
@@ -183,7 +188,7 @@ func RotateVideo(ctx context.Context, input, output string, angle int, mode stri
 	} else {
 		return fmt.Errorf("处理方式无效")
 	}
-	args = append(args, "-movflags", "+faststart", "-progress", "pipe:1", "-nostats", output)
+	args = append(args, "-video_track_timescale", outputTimescale(p.timeBase), "-movflags", "+faststart", "-progress", "pipe:1", "-nostats", output)
 	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
