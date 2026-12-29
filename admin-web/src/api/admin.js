@@ -77,10 +77,10 @@ export const deleteAdminTVAppReleaseDraft = (id, clientType) =>
     params: clientType ? { client_type: clientType } : undefined,
     timeout: 0
   })
-export const downloadAdminTVAppReleaseURL = (id, abi, clientType) => {
-  const suffix = clientType ? `?client_type=${encodeURIComponent(clientType)}` : ''
-  return `/api/v1/admin/tv-app/releases/${id}/download/${abi}${suffix}`
-}
+export const downloadAdminTVAppAPK = (id, abi, clientType) =>
+  request.get(`/admin/tv-app/releases/${id}/download/${abi}`, {
+    params: { client_type: clientType }, responseType: 'blob', timeout: 0
+  })
 
 export const getAdminUsers = (params) => request.get('/admin/users', { params })
 export const createAdminUser = (payload) => request.post('/admin/users', payload)

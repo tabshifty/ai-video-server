@@ -10,7 +10,7 @@ const qrBlock = tvAppManage.match(/async function refreshDownloadQRCode\(\) \{[\
 const loadBlock = tvAppManage.match(/async function load\(\) \{[\s\S]*?\n\}(?=\n\nfunction resetQuery)/)?.[0] || ''
 const loadCatchBlock = loadBlock.match(/} catch \(error\) \{[\s\S]*?(?=\n  } finally \{)/)?.[0] || ''
 const loadFinallyBlock = loadBlock.match(/} finally \{[\s\S]*?(?=\n  \}\n\})/)?.[0] || ''
-const confirmActionBlock = tvAppManage.match(/async function confirmAction[\s\S]*?\n\}(?=\n\nfunction downloadHref)/)?.[0] || ''
+const confirmActionBlock = tvAppManage.match(/async function confirmAction[\s\S]*?\n\}(?=\n\nasync function downloadAPK)/)?.[0] || ''
 const template = tvAppManage.match(/<template>([\s\S]*?)<\/template>\s*\n\s*<style scoped>/)?.[1] || ''
 const style = tvAppManage.match(/<style scoped>([\s\S]*?)<\/style>/)?.[1] || ''
 
@@ -20,7 +20,9 @@ describe('TV app package management page', () => {
     expect(resetQueryBlock).toContain('query.current_published = false')
     expect(tvAppManage).toContain('active-text="只看家庭可见"')
     expect(tvAppManage).toContain('inactive-text="查看全部"')
-    expect(tvAppManage).toContain('默认查看全部记录')
+    expect(tvAppManage).toContain('const filtersVisible = ref(false)')
+    expect(template).toContain('v-show="filtersVisible"')
+    expect(template).toContain('清空筛选')
     expect(tvAppManage).not.toContain('默认只看家庭可见')
     expect(tvAppManage).not.toContain('默认先看当前家庭可见记录')
   })
@@ -37,18 +39,22 @@ describe('TV app package management page', () => {
     expect(uploadAPKBlock).not.toContain('query.current_published = true')
   })
 
-  it('renders a single client-scoped qr card above the upload section', () => {
-    const qrTitleIndex = tvAppManage.indexOf('<template #title>{{ downloadQRCodeTitle }}</template>')
-    const uploadTitleIndex = tvAppManage.indexOf('<template #title>上传 APK</template>')
-
-    expect(tvAppManage).toContain("getTVAppDownloadQRCodeTitle(clientType.value)")
+  it('下载二维码、上传和说明编辑按需打开，只有一个上传入口', () => {
+    expect(tvAppManage).toContain('getTVAppDownloadQRCodeTitle(clientType.value)')
     expect(qrHelper).toContain('TV 下载二维码')
     expect(qrHelper).toContain('手机端下载二维码')
-    expect(tvAppManage).toContain('downloadQRCodeDataURL')
-    expect(tvAppManage).toContain('download-qr-card')
-    expect(tvAppManage).toContain(':alt="downloadQRCodeTitle"')
-    expect(qrTitleIndex).toBeGreaterThanOrEqual(0)
-    expect(uploadTitleIndex).toBeGreaterThan(qrTitleIndex)
+    expect(template).toContain('@click="openQRCode"')
+    expect(template).toContain('<el-dialog v-model="qrVisible" :title="downloadQRCodeTitle"')
+    expect(template).toContain(':alt="downloadQRCodeTitle"')
+    expect(template).toContain('<el-dialog v-model="uploadVisible"')
+    expect(template.match(/@click="uploadAPK\(false\)"/g)).toHaveLength(1)
+    expect(template).toContain('草稿和已下线版本也计入')
+    expect(template).toContain('自动删除')
+    expect(template).toContain('<el-dialog v-model="editVisible"')
+    expect(template).toContain('@click="openNotes(row)"')
+    expect(template).toContain('v-model="editing.release_notes"')
+    expect(template).not.toContain('v-model="row.draft')
+    expect(tvAppManage).toContain('editing.value = { ...row }')
   })
 
   it('builds qr urls from the current origin and falls back to the dev api target when needed', () => {
@@ -79,7 +85,7 @@ describe('TV app package management page', () => {
     const mobileStyle = mobileStart >= 0 ? style.slice(mobileStart) : ''
 
     expect.soft(headerActions).toMatch(/class="app-package-header-action"[^>]*aria-label="刷新安装包列表"[^>]*title="刷新安装包列表"[^>]*:icon="Refresh"[^>]*:loading="loading"[^>]*@click="load"/)
-    expect.soft(headerActions).toMatch(/class="app-package-header-action"[^>]*aria-label="上传 APK"[^>]*title="上传 APK"[^>]*type="primary"[^>]*:icon="UploadFilled"[^>]*:loading="uploadLoading"[^>]*@click="uploadAPK\(false\)"/)
+    expect.soft(headerActions).toMatch(/class="app-package-header-action"[^>]*aria-label="上传 APK"[^>]*title="上传 APK"[^>]*type="primary"[^>]*:icon="UploadFilled"[^>]*:loading="uploadLoading"[^>]*@click="uploadVisible = true"/)
     expect.soft(mobileStart).toBeGreaterThanOrEqual(0)
     expect.soft(mobileStyle).toMatch(/\.app-package-header-action\s*\{[^}]*width:\s*44px;[^}]*min-width:\s*44px;[^}]*padding:\s*0;[^}]*font-size:\s*0;/s)
     expect.soft(mobileStyle).toMatch(/\.app-package-header-action\s+:deep\(\.el-icon\)\s*\{[^}]*margin-right:\s*0;[^}]*font-size:\s*var\(--el-font-size-base\);/s)
@@ -101,8 +107,8 @@ describe('TV app package management page', () => {
 
   it('读取失败只显示行内错误并在刷新时保留已有安装包', () => {
     const alertIndex = template.indexOf('<el-alert v-if="loadError"')
-    const qrIndex = template.indexOf('<template #title>{{ downloadQRCodeTitle }}</template>')
-    const uploadIndex = template.indexOf('<template #title>上传 APK</template>')
+    const qrIndex = template.indexOf('@click="openQRCode"')
+    const uploadIndex = template.indexOf('@click="uploadVisible = true"')
     const skeletonIndex = template.indexOf('<el-skeleton v-if="initialLoading"')
     const contentIndex = template.indexOf('<template v-else-if="!loadError || hasCurrentResult">')
     const dataContent = template.slice(contentIndex)
@@ -121,15 +127,14 @@ describe('TV app package management page', () => {
     expect(loadCatchBlock).not.toContain('data.total_count')
     expect(loadCatchBlock).not.toContain('ElMessage.error')
     expect(alertIndex).toBeGreaterThanOrEqual(0)
-    expect(qrIndex).toBeGreaterThan(alertIndex)
-    expect(uploadIndex).toBeGreaterThan(qrIndex)
+    expect(qrIndex).toBeGreaterThanOrEqual(0)
+    expect(qrIndex).toBeLessThan(skeletonIndex)
+    expect(uploadIndex).toBeGreaterThanOrEqual(0)
     expect(uploadIndex).toBeLessThan(skeletonIndex)
     expect(skeletonIndex).toBeGreaterThan(alertIndex)
     expect(contentIndex).toBeGreaterThan(skeletonIndex)
-    expect(dataContent).toContain('<MetricStrip :items="summaryMetrics" aria-label="安装包摘要" />')
-    expect(dataContent).toContain('<template #title>发布记录</template>')
-    expect(dataContent).not.toContain('<template #title>{{ downloadQRCodeTitle }}</template>')
-    expect(dataContent).not.toContain('<template #title>上传 APK</template>')
+    expect(dataContent).toContain('aria-label="安装包摘要"')
+    expect(dataContent).toContain('aria-label="发布记录"')
     expect(dataContent).toContain('<EmptyState v-if="currentTotalCount === 0"')
   })
 
@@ -151,7 +156,7 @@ describe('TV app package management page', () => {
     expect(tvAppManage).toContain('const hasCurrentResult = computed(() => currentCollection.value.hasCurrentResult)')
     expect(tvAppManage).toContain('const currentItems = computed(() => currentCollection.value.items)')
     expect(tvAppManage).toContain('const currentTotalCount = computed(() => currentCollection.value.totalCount)')
-    expect(template).toContain(':data="currentItems"')
+    expect(template).toContain('v-for="row in currentItems"')
     expect(template).not.toContain(':data="data.items"')
 
     expect(requestIndex).toBeGreaterThanOrEqual(0)
@@ -171,25 +176,27 @@ describe('TV app package management page', () => {
   })
 
   it('按当前查询总数判断真正空态并保留非零总数的分页入口', () => {
-    const releaseSection = template.slice(template.indexOf('<template #title>发布记录</template>'))
+    const releaseSection = template.slice(template.indexOf('aria-label="发布记录"'))
 
     expect(releaseSection).toContain('<EmptyState v-if="currentTotalCount === 0"')
-    expect(releaseSection).toContain('<template v-else>')
-    expect(releaseSection).toContain(':data="currentItems"')
+    expect(releaseSection).toContain('v-for="row in currentItems"')
+    expect(releaseSection).toContain('currentTotalCount > query.page_size || query.page > 1')
     expect(releaseSection).toContain(':total="currentTotalCount"')
     expect(releaseSection).not.toContain('v-if="data.items.length === 0"')
     expect(releaseSection).not.toContain('v-if="!data.total_count"')
   })
 
-  it('摘要只展示既有事实并逐项标明当前筛选或当前页口径', () => {
-    expect(tvAppManage).toContain("import MetricStrip from '../components/base/MetricStrip.vue'")
-    expect(tvAppManage).toContain('<MetricStrip :items="summaryMetrics" aria-label="安装包摘要" />')
-    expect(tvAppManage).toContain("{ key: 'total', label: '记录总数', value: currentTotalCount.value, scope: '当前筛选·全部页' }")
-    expect(tvAppManage).toContain("{ key: 'visible', label: '家庭可见', value: visibleCount.value, scope: '当前页' }")
-    expect(tvAppManage).toContain("scope: '当前页'")
-    expect(tvAppManage).toContain("{ key: 'recommended', label: '推荐版本', value: latestItem.value ? `${latestItem.value.version_name} (${latestItem.value.version_code})` : '暂无', scope: '当前页' }")
-    expect(tvAppManage).not.toContain('健康度')
-    expect(tvAppManage).not.toContain('告警')
+  it('仅保留行内摘要，记录在窄屏重排且不需要横向滚动', () => {
+    expect(template).toContain('aria-label="安装包摘要"')
+    expect(template).toContain('{{ currentTotalCount }} 个版本')
+    expect(template).toContain('当前页家庭可见 {{ visibleCount }}')
+    expect(template).toContain('保留最新 3 版')
+    expect(template).not.toContain('<el-table')
+    expect(template).not.toContain('<MetricStrip')
+    expect(style).toContain('grid-template-areas:')
+    expect(template).toContain('row.release_notes')
+    expect(template).toContain('row.missing_abis')
+    expect(template).toContain('formatBytes(abi.file_size)')
   })
 
   it('状态有文字且四项发布命令进入更多操作菜单', () => {
@@ -201,42 +208,32 @@ describe('TV app package management page', () => {
     expect(template).toContain("@click=\"confirmAction(row, 'offline')\"")
     expect(template).toContain("@click=\"confirmAction(row, 'restore')\"")
     expect(template).toContain("@click=\"confirmAction(row, 'delete')\"")
-    expect(template).toContain(':href="downloadHref(row, abi.abi)"')
+    expect(template).toContain('@click="downloadAPK(row, abi)"')
   })
 
-  it('下载链接的可见名称不重复暴露装饰图标', () => {
-    const downloadLink = template.match(/<a\b(?=[^>]*class="download-link")[\s\S]*?<\/a>/)?.[0] || ''
-
-    expect(downloadLink).toContain("{{ clientMeta.supportsAbi ? `下载 ${abi.abi}` : '下载 APK' }}")
-    expect(downloadLink).toContain('<el-icon aria-hidden="true"><Download /></el-icon>')
+  it('下载使用带认证的请求和原始文件名，手机端隐藏架构槽位', () => {
+    expect(template).toContain('class="download-link"')
+    expect(template).toMatch(/<el-tooltip[^>]*:content="abi.file_name"[^>]*:trigger-keys="\[\]"/)
+    expect(template).toContain("clientMeta.supportsAbi ? abi.abi : '下载 APK'")
+    expect(template).toContain('<el-icon aria-hidden="true"><Download /></el-icon>')
+    expect(tvAppManage).toContain('await downloadAdminTVAppAPK(row.id, abi.abi, clientType.value)')
+    expect(tvAppManage).toContain('link.download = abi.file_name')
+    expect(tvAppManage).toContain('URL.revokeObjectURL')
+    expect(tvAppManage).not.toContain('access_token')
   })
 
-  it('长版本与 ABI 文本独立收敛且保留完整值提示', () => {
+  it('长版本、说明和文件名保留完整值，缺包在列表可见', () => {
     const compactTextRule = style.match(/\.compact-text\s*\{[^}]*\}/s)?.[0] || ''
-    const tableRowRule = style.match(/\.package-table\s+:deep\(\.el-table__row\)\s*\{[^}]*\}/s)?.[0] || ''
-
-    expect(template).toContain('<el-tooltip :content="row.version_name || \'--\'" placement="top">')
-    expect(template).toMatch(
-      /class="compact-text version-name"\s+tabindex="0"\s+:aria-label="`版本名称：\$\{row\.version_name \|\| '--'\}`"/
-    )
-    expect(template).toContain('<el-tooltip :content="`版本号：${row.version_code ?? \'--\'}`" placement="top">')
-    expect(template).toMatch(
-      /class="compact-text version-code"\s+tabindex="0"\s+:aria-label="`版本号：\$\{row\.version_code \?\? '--'\}`"/
-    )
-    expect(template).toContain('<el-tag v-if="row.latest_recommended" size="small" type="success">推荐</el-tag>')
-    expect(template).toContain('<el-tooltip :content="abiLine(row)" placement="top">')
-    expect(template).toMatch(
-      /class="abi-line compact-text"\s+tabindex="0"\s+:aria-label="`ABI 概览：\$\{abiLine\(row\)\}`"/
-    )
-    expect(template).toContain(':content="`${abi.abi} ${formatBytes(abi.file_size)}`"')
-    expect(template).toMatch(
-      /class="abi-entry compact-text"\s+tabindex="0"\s+:aria-label="`ABI 文件：\$\{abi\.abi\}，大小 \$\{formatBytes\(abi\.file_size\)\}`"/
-    )
+    expect(template).toContain(':aria-label="`版本名称：${row.version_name}`"')
+    expect(template).toContain(':aria-label="`版本号：${row.version_code}`"')
+    expect(template).toContain('v-if="row.latest_recommended"')
+    expect(template).toContain(':content="abi.file_name"')
+    expect(template).toContain('缺少 {{ abi }}')
+    expect(template).toContain(':title="row.release_notes"')
     expect(compactTextRule).toContain('min-width: 0;')
     expect(compactTextRule).toContain('overflow: hidden;')
     expect(compactTextRule).toContain('text-overflow: ellipsis;')
     expect(compactTextRule).toContain('white-space: nowrap;')
-    expect(tableRowRule).not.toContain('overflow: hidden;')
   })
 
   it('危险确认取消或关闭时终止动作且不产生未处理拒绝', () => {

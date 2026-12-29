@@ -85,13 +85,9 @@ func (a *API) AdminUploadTVAppAPK(c *gin.Context) {
 		writeTVAPKError(c, 2403, err)
 		return
 	}
-	detail, err := a.tvAPKSvc.AdminDetail(c.Request.Context(), release.ID)
-	if err != nil {
-		writeTVAPKError(c, 2403, err)
-		return
-	}
+	// 直接返回上传事务的快照，避免提交后再次查询失败或读到后续上传的结果。
 	ok(c, gin.H{
-		"release": detail,
+		"release": repository.BuildAdminTVAppReleaseListItem(release),
 		"abi": gin.H{
 			"id":            abiInfo.ID,
 			"release_id":    abiInfo.ReleaseID,

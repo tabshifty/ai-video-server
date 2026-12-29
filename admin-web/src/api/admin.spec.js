@@ -27,6 +27,7 @@ import {
   createCloudDownloadBatch,
   setCloudDownloadsArchived,
   deleteAdminTVAppReleaseDraft,
+  downloadAdminTVAppAPK,
   deleteAdminPasswordVaultEntry,
   deleteAdminImage,
   deleteAdminVideo,
@@ -509,6 +510,13 @@ describe('tv app release apis', () => {
       params: { client_type: 'android_phone' },
       headers: { 'Content-Type': 'multipart/form-data' },
       timeout: 0
+    })
+  })
+
+  it('安装包下载使用管理员请求客户端并保留端和架构参数', async () => {
+    await downloadAdminTVAppAPK(12, 'arm64-v8a', 'android_tv')
+    expect(get).toHaveBeenCalledWith('/admin/tv-app/releases/12/download/arm64-v8a', {
+      params: { client_type: 'android_tv' }, responseType: 'blob', timeout: 0
     })
   })
 

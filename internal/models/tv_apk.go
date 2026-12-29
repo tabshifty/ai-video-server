@@ -24,8 +24,15 @@ const (
 	TVABIArmV7 = "armeabi-v7a"
 	TVABIArm64 = "arm64-v8a"
 
-	AppAPKSlotSingle = "single"
+	AppAPKSlotSingle    = "single"
+	AppReleaseRetention = 3
 )
+
+// AppAPKCleanupFile 标识已从版本记录解除关联的安装包。
+type AppAPKCleanupFile struct {
+	VersionCode int64
+	StoredPath  string
+}
 
 var TVSupportedABIs = []string{TVABIArm64, TVABIArmV7}
 
