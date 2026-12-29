@@ -202,7 +202,7 @@ onMounted(load)
           <span class="mode-label">当前生效</span>
           <h3>{{ saved.enabled ? '第三方模型' : '本地规则' }}</h3>
           <p v-if="saved.enabled" class="model-name">{{ saved.model }} · {{ saved.protocol === 'chat' ? 'Chat' : 'Responses' }}</p>
-          <p>{{ saved.enabled ? '生成预览时按主体分组，优先复用默认合集。标题建议缺失时由本地规则补齐。' : '按文件名和同组命名规律推荐标题，保留原有分组和合集。' }}</p>
+          <p>{{ saved.enabled ? '按主题分组，保留总合集并匹配主题合集。已整理的草稿可在本地补齐合集。' : '按文件名和同组命名规律推荐标题，保留原有分组和合集。' }}</p>
         </template>
         <p v-else>{{ error ? '暂时无法读取当前配置。' : '正在读取当前配置…' }}</p>
         <RouterLink to="/toolbox/archive-import">前往压缩包入库 <el-icon aria-hidden="true"><ArrowRight /></el-icon></RouterLink>

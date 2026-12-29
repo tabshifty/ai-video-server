@@ -143,9 +143,10 @@ export function resolveWorkspaceValues(draft, fileID, kind, byID = new Map(draft
   while (id && byID.has(id) && !seen.has(id)) { seen.add(id); const group = byID.get(id); chain.unshift(group); id = group.parent_id }
   let values = { title_mode: 'uniform', title: '', description: '', tags: [], video_type: 'short', video_collection_ids: [], image_collection_ids: [] }
   for (const group of chain) Object.assign(values, group.config)
-  if (byID.get(file?.group_id)?.separate_collections) {
-    values.shared_videos = draft.template?.video_collection_ids || []
-    values.shared_images = draft.template?.image_collection_ids || []
+  const target = byID.get(file?.group_id)
+  if (target?.separate_collections) {
+    values.shared_videos = [...new Set([...(draft.template?.video_collection_ids || []), ...(target.shared_videos || [])])]
+    values.shared_images = [...new Set([...(draft.template?.image_collection_ids || []), ...(target.shared_images || [])])]
   }
   if (kind === 'image') values.title_mode = 'filename'
   const config = { ...file?.config }

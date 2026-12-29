@@ -228,12 +228,12 @@ func TestArchiveAssistantPostgres(t *testing.T) {
 	titles := make([]*ArchiveAITitleSelection, len(p.Groups))
 	var photoID string
 	for i, group := range p.Groups {
-		if group.Title == "" || len(group.Suggestions) == 0 || len(group.Targets) != 1 {
+		if group.Title == "" || len(group.Suggestions) == 0 || len(group.Targets) != 2 || !group.Targets[0].Shared || group.Targets[1].Shared {
 			t.Fatal("缓存或目标重匹配丢失标题建议", group)
 		}
 		choices := map[string]string{}
 		for _, f := range current.Files {
-			if group.Targets[0].Kind != f.MediaKind || !strings.Contains(f.RelativePath, group.Targets[0].Name) {
+			if group.Targets[1].Kind != f.MediaKind || !strings.Contains(f.RelativePath, group.Targets[1].Name) {
 				continue
 			}
 			switch {
@@ -266,10 +266,10 @@ func TestArchiveAssistantPostgres(t *testing.T) {
 	if err != nil || saved.Version != 2 || len(saved.Draft.Groups) != 3 {
 		t.Fatalf("apply: %v v%d", err, saved.Version)
 	}
-	if count("SELECT count(*) FROM collections_images") != 1 || count("SELECT count(*) FROM collections") != 3 || count("SELECT count(*) FROM archive_import_workspace_jobs") != 0 {
+	if count("SELECT count(*) FROM collections_images") != 2 || count("SELECT count(*) FROM collections") != 3 || count("SELECT count(*) FROM archive_import_workspace_jobs") != 0 {
 		t.Fatal("unexpected writes")
 	}
-	expected := map[string]string{"EP01.mp4": "隐私甲 · EP01", "p.jpg": "隐私甲图片", "b.mp4": "内部标题", "c.mp4": "c"}
+	expected := map[string]string{"EP01.mp4": "内部标题 · 隐私甲 · EP01", "p.jpg": "内部标题 · 隐私甲图片", "b.mp4": "内部标题", "c.mp4": "c"}
 	for _, file := range saved.Files {
 		v := saved.Effective[file.ID.String()]
 		node := saved.Draft.Files[file.ID.String()]
@@ -277,13 +277,13 @@ func TestArchiveAssistantPostgres(t *testing.T) {
 			t.Fatalf("保存与预览不符 %s: %+v", node.Name, v)
 		}
 		if file.MediaKind == "video" {
-			if slices.Contains(v.VideoCollectionIDs, all) || len(v.VideoCollectionIDs) != 1 || len(v.ImageCollectionIDs) > 0 {
+			if !slices.Contains(v.VideoCollectionIDs, all) || len(v.VideoCollectionIDs) != 2 || len(v.ImageCollectionIDs) > 0 {
 				t.Fatal("video assignment", v)
 			}
 			if strings.Contains(file.RelativePath, "隐私甲") && !slices.Contains(v.VideoCollectionIDs, reuse) {
 				t.Fatal("missing existing collection")
 			}
-		} else if len(v.VideoCollectionIDs) != 0 || len(v.ImageCollectionIDs) != 1 {
+		} else if len(v.VideoCollectionIDs) != 0 || len(v.ImageCollectionIDs) != 2 {
 			t.Fatal("unexpected photo pairing", v)
 		}
 	}
@@ -291,7 +291,7 @@ func TestArchiveAssistantPostgres(t *testing.T) {
 		t.Fatal("replayed")
 	}
 	undo, err := svc.SaveArchiveWorkspace(ctx, batch, ArchiveWorkspaceSave{Version: saved.Version, Cursor: &saved.ArchiveCursor, Draft: current.Draft})
-	if err != nil || !reflect.DeepEqual(undo.Draft, current.Draft) || calls != 2 || count("SELECT count(*) FROM collections_images") != 1 {
+	if err != nil || !reflect.DeepEqual(undo.Draft, current.Draft) || calls != 2 || count("SELECT count(*) FROM collections_images") != 2 {
 		t.Fatal("撤销应恢复分组和标题，保留已建合集且不请求模型", err)
 	}
 	form.Enabled = false
@@ -398,7 +398,7 @@ func TestArchiveAssistantMixedPostgres(t *testing.T) {
 	}
 	titles := make([]*ArchiveAITitleSelection, len(p.Groups))
 	for i, g := range p.Groups {
-		if len(g.Targets) != 2 || g.Targets[0].existing != video || g.Targets[1].Reuse || g.Targets[1].Name != "旅行" {
+		if len(g.Targets) != 4 || g.Targets[0].existing != video || g.Targets[1].Name != g.Name || g.Targets[2].Reuse || g.Targets[2].Name != "旅行" || g.Targets[3].Name != g.Name {
 			t.Fatal(g.Targets)
 		}
 		titles[i] = &ArchiveAITitleSelection{Choices: map[string]string{}}
@@ -432,12 +432,12 @@ func TestArchiveAssistantMixedPostgres(t *testing.T) {
 		if id == manualID {
 			want = manualTitle
 		}
-		if values.Title != want || values.Title == "" || saved.Draft.Files[id].Name != ws.Draft.Files[id].Name || !slices.Equal(values.VideoCollectionIDs, []uuid.UUID{video}) || !slices.Equal(values.ImageCollectionIDs, []uuid.UUID{image}) {
+		if values.Title != want || values.Title == "" || saved.Draft.Files[id].Name != ws.Draft.Files[id].Name || len(values.VideoCollectionIDs) != 2 || len(values.ImageCollectionIDs) != 2 || values.VideoCollectionIDs[0] != video || values.ImageCollectionIDs[0] != image || !slices.Equal(values.SharedVideos, []uuid.UUID{video}) || !slices.Equal(values.SharedImages, []uuid.UUID{image}) {
 			t.Fatal(path, values, want)
 		}
 	}
 	var count int
-	if err = db.QueryRow(ctx, "SELECT (SELECT count(*) FROM collections_images)+(SELECT count(*) FROM archive_import_workspace_jobs)").Scan(&count); err != nil || count != 1 {
+	if err = db.QueryRow(ctx, "SELECT (SELECT count(*) FROM collections_images)+(SELECT count(*) FROM archive_import_workspace_jobs)").Scan(&count); err != nil || count != 3 {
 		t.Fatal(count, err)
 	}
 }

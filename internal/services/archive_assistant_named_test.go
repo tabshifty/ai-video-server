@@ -138,12 +138,17 @@ func TestArchiveAssistantMixedSubjects(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	targets := map[uuid.UUID]bool{}
+	topics := map[string]bool{}
 	for i, want := range []int{46, 4, 17, 61} {
 		r := rows[i]
-		if r.Count != want || len(r.Suggestions) != want || i == 0 && (r.Images != 19 || r.Videos != 27 || len(r.Targets) != 2) || i == 1 && len(r.Sources) != 2 {
+		if r.Count != want || len(r.Suggestions) != want || i == 0 && (r.Images != 19 || r.Videos != 27 || len(r.Targets) != 4) || i == 1 && len(r.Sources) != 2 {
 			t.Fatalf("第%d组数量错误 %d, %d", i, r.Count, len(r.Suggestions))
 		}
 		for _, dest := range r.Targets {
+			if dest.Name == r.Name && !dest.Reuse {
+				topics[dest.Kind+"/"+dest.Name] = true
+				continue
+			}
 			if !dest.Reuse || dest.Name != "旅行" {
 				t.Fatal(dest)
 			}
@@ -159,24 +164,37 @@ func TestArchiveAssistantMixedSubjects(t *testing.T) {
 			seen[title] = true
 		}
 	}
+	if len(topics) != 5 || !topics["image/西湖"] {
+		t.Fatalf("需 4 个主题视频合集和 1 个图集，实际 %v", topics)
+	}
 	if len(seen) != 128 || len(targets) != 2 || !seen["旅行视频合集 · 西湖 · 长片 05"] || !seen["旅行视频合集 · 西湖 · 长片 10"] || !seen["旅行视频合集 · 南湖 · 5月4日 02"] {
 		t.Fatal("遗失原始编号、日期或合集", len(seen), len(targets))
 	}
 }
 
-func TestArchiveAssistantSeparateRequiresEvidence(t *testing.T) {
+func TestArchiveAssistantTopicEvidence(t *testing.T) {
 	d, files := namedFiles("春游/V/课程 01.mp4")
 	units, _ := assistantUnits(d, files, nil)
-	for _, tc := range []struct{ collection, reason, want string }{
-		{"课程", "独立课程与春游不相关", "课程"},
-		{"课程", "", "旅行视频合集"},
-		{"不存在的主题", "目录不同", "旅行视频合集"},
-		{"V", "介质不同", "旅行视频合集"},
+	for _, tc := range []struct {
+		group, collection, reason, want string
+		review                          bool
+	}{
+		{"课程", "课程", "独立题材", "课程", false},
+		{"课程", "", "", "课程", false},
+		{"课程", "不存在的主题", "目录不同", "课程", true},
+		{"课程", "V", "介质不同", "课程", true},
+		{"V", "", "", "", true},
+		{"V", "V", "V 是本批次独立作品名称", "V", true},
+		{"虚构组", "虚构主题", "缺少证据", "", true},
 	} {
-		body := fmt.Sprintf(`{"groups":[{"name":"课程","ids":["G1"],"collection":%q,"reason":%q}]}`, tc.collection, tc.reason)
+		body := fmt.Sprintf(`{"groups":[{"name":%q,"ids":["G1"],"collection":%q,"reason":%q}]}`, tc.group, tc.collection, tc.reason)
 		rows, err := assistantGroups(units, body)
-		if err != nil || bindAssistantTargets(rows, d, nil) != nil || len(rows[0].Targets) != 1 || rows[0].Targets[0].Name != tc.want || !rows[0].Review {
-			t.Fatalf("%+v %+v %v", tc, rows, err)
+		if err != nil || bindAssistantTargets(rows, d, nil) != nil {
+			t.Fatal(tc, err)
+		}
+		r := rows[0]
+		if !r.Targets[0].Shared || r.Targets[0].Name != "旅行视频合集" || r.Review != tc.review || (tc.want == "" && len(r.Targets) != 1) || (tc.want != "" && (len(r.Targets) != 2 || r.Targets[1].Shared || r.Targets[1].Name != tc.want)) {
+			t.Fatalf("%+v %+v", tc, r)
 		}
 	}
 }

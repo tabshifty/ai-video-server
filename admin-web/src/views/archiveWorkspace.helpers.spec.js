@@ -8,6 +8,15 @@ const draft = {
 }
 const files = [{ id: 'v', media_kind: 'video', status: 'pending' }, { id: 'i', media_kind: 'image', status: 'pending' }]
 describe('压缩包全屏工作台规则', () => {
+  it('补齐时匹配出的同名总图集也和主题图集分开配对', () => {
+    const d = structuredClone(draft)
+    d.template = { video_collection_ids: ['旅行'] }
+    Object.assign(d.groups[1], { separate_collections: true, shared_images: ['图集1'] })
+    const values = resolveWorkspaceValues(d, 'v', 'video')
+    expect(values.shared_videos).toEqual(['旅行'])
+    expect(values.shared_images).toEqual(['图集1'])
+    expect(values.image_collection_ids).toEqual(['图集1', '图集2'])
+  })
   it('从分开配对的组移入普通分组时需要补齐关系', () => {
     const d = structuredClone(draft)
     d.template = { video_collection_ids: ['整包'] }

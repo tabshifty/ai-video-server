@@ -6,7 +6,6 @@ import (
 	"errors"
 	"reflect"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -21,27 +20,33 @@ type ArchiveAIRequest struct {
 	SettingsRevision int64         `json:"settings_revision"`
 }
 
+type assistantPreviewKey struct {
+	batch           uuid.UUID
+	collectionsOnly bool
+}
+
 // ArchiveAIPreview is read-only. The client can apply only the exact plan identified by ID.
 type ArchiveAIPreview struct {
 	ArchiveAIRequest
-	ID             uuid.UUID        `json:"id"`
-	Model          string           `json:"model"`
-	Protocol       string           `json:"protocol"`
-	Groups         []ArchiveAIGroup `json:"groups"`
-	Skipped        int              `json:"skipped"`
-	Original       int              `json:"original"`
-	RetainedVideos []string         `json:"retained_videos"`
-	RetainedImages []string         `json:"retained_images"`
-	ElapsedMS      int64            `json:"elapsed_ms"`
-	Usage          *ArchiveAIUsage  `json:"usage,omitempty"`
-	Cached         bool             `json:"cached"`
-	units          []assistantUnit
-	proposed       []ArchiveAIGroup
-	titles         []*ArchiveAITitleSelection
-	expires        time.Time
+	ID              uuid.UUID        `json:"id"`
+	Model           string           `json:"model"`
+	Protocol        string           `json:"protocol"`
+	Groups          []ArchiveAIGroup `json:"groups"`
+	Skipped         int              `json:"skipped"`
+	Original        int              `json:"original"`
+	RetainedVideos  []string         `json:"retained_videos"`
+	RetainedImages  []string         `json:"retained_images"`
+	ElapsedMS       int64            `json:"elapsed_ms"`
+	Usage           *ArchiveAIUsage  `json:"usage,omitempty"`
+	Cached          bool             `json:"cached"`
+	CollectionsOnly bool             `json:"collections_only,omitempty"`
+	units           []assistantUnit
+	proposed        []ArchiveAIGroup
+	titles          []*ArchiveAITitleSelection
+	expires         time.Time
 }
 
-func (a *ArchiveAssistant) snapshot(ctx context.Context, id uuid.UUID, in ArchiveAIRequest) (ArchiveWorkspaceDraft, []assistantUnit, int, error) {
+func (a *ArchiveAssistant) snapshot(ctx context.Context, id uuid.UUID, in ArchiveAIRequest, collectionsOnly bool) (ArchiveWorkspaceDraft, []assistantUnit, int, error) {
 	var d ArchiveWorkspaceDraft
 	var files []models.ArchiveImportFileListItem
 	var active map[string]bool
@@ -74,7 +79,10 @@ func (a *ArchiveAssistant) snapshot(ctx context.Context, id uuid.UUID, in Archiv
 	if err != nil {
 		return d, nil, 0, err
 	}
-	units, skipped := assistantUnits(d, files, active)
+	units, skipped := assistantPlanUnits(d, files, active, collectionsOnly)
+	if len(units) == 0 && collectionsOnly {
+		return d, nil, 0, errors.New("没有可补齐的待入库主题分组，请检查组名和文件状态")
+	}
 	if len(units) == 0 {
 		return d, nil, 0, errors.New("没有可整理的默认待入库分组，已保留手动调整和处理中的文件")
 	}
@@ -91,7 +99,7 @@ func (a *ArchiveAssistant) Preview(ctx context.Context, id uuid.UUID, in Archive
 		return nil, errors.New("已有整理请求进行中，请稍后再试")
 	}
 	a.running[id] = cancel
-	prev := a.previews[id]
+	prev := a.previews[assistantPreviewKey{batch: id}]
 	a.mu.Unlock()
 	defer func() { a.mu.Lock(); delete(a.running, id); a.mu.Unlock() }()
 	cfg, err := assistantSettings(ctx, a.svc.db, false)
@@ -104,7 +112,7 @@ func (a *ArchiveAssistant) Preview(ctx context.Context, id uuid.UUID, in Archive
 	if cfg.Revision != in.SettingsRevision {
 		return nil, errAssistantConfig
 	}
-	d, units, skipped, err := a.snapshot(ctx, id, in)
+	d, units, skipped, err := a.snapshot(ctx, id, in, false)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +125,7 @@ func (a *ArchiveAssistant) Preview(ctx context.Context, id uuid.UUID, in Archive
 		seen[u.groupID] = true
 	}
 	out.Original = len(seen)
-	manifest, names, err := a.manifest(ctx, d, units)
+	manifest, err := a.manifest(ctx, d, units)
 	if err != nil {
 		return nil, err
 	}
@@ -129,10 +137,7 @@ func (a *ArchiveAssistant) Preview(ctx context.Context, id uuid.UUID, in Archive
 		return nil, err
 	}
 	out.RetainedVideos, out.RetainedImages = manifest.Videos, manifest.Images
-	for _, r := range out.proposed {
-		names = append(names, strings.ToLower(r.separate), strings.ToLower(r.Name))
-	}
-	catalog, err := a.svc.workspaceCatalog(ctx, d, names)
+	catalog, err := a.targetCatalog(ctx, d, out.proposed)
 	if err != nil {
 		return nil, err
 	}
@@ -164,6 +169,10 @@ func (a *ArchiveAssistant) Preview(ctx context.Context, id uuid.UUID, in Archive
 	if settings.Revision != in.SettingsRevision || !settings.Enabled {
 		return nil, errAssistantConfig
 	}
+	return a.remember(ctx, id, out)
+}
+
+func (a *ArchiveAssistant) remember(ctx context.Context, id uuid.UUID, out *ArchiveAIPreview) (*ArchiveAIPreview, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if ctx.Err() != nil {
@@ -177,7 +186,7 @@ func (a *ArchiveAssistant) Preview(ctx context.Context, id uuid.UUID, in Archive
 	if !out.Cached {
 		out.expires = time.Now().Add(15 * time.Minute)
 	}
-	a.previews[id] = out
+	a.previews[assistantPreviewKey{id, out.CollectionsOnly}] = out
 	return out, nil
 }
 
@@ -210,10 +219,18 @@ func (a *ArchiveAssistant) infer(ctx context.Context, cfg assistantConfig, manif
 // Apply accepts a one-batch preview ID and rechecks the settings and workspace under transaction locks.
 func (a *ArchiveAssistant) Apply(ctx context.Context, id, previewID uuid.UUID, titles []*ArchiveAITitleSelection) (ArchiveWorkspaceResponse, error) {
 	a.mu.Lock()
-	p := a.previews[id]
+	key := assistantPreviewKey{batch: id}
+	p := a.previews[key]
+	if p == nil || p.ID != previewID {
+		key.collectionsOnly = true
+		p = a.previews[key]
+	}
 	a.mu.Unlock()
 	if p == nil || p.ID != previewID || time.Now().After(p.expires) {
 		return ArchiveWorkspaceResponse{}, errors.New("建议已过期，请重新预览")
+	}
+	if p.CollectionsOnly && len(titles) > 0 {
+		return ArchiveWorkspaceResponse{}, errors.New("补齐合集时不能提交标题修改")
 	}
 	in := ArchiveWorkspaceSave{Version: p.Version, Cursor: &p.Cursor}
 	// 请求独立的选择不能写回共享预览或影响后续重试。
@@ -222,8 +239,8 @@ func (a *ArchiveAssistant) Apply(ctx context.Context, id, previewID uuid.UUID, t
 	result, err := a.svc.saveArchiveWorkspace(ctx, id, in, &confirmed)
 	if err == nil {
 		a.mu.Lock()
-		if a.previews[id] == p {
-			delete(a.previews, id)
+		if a.previews[key] == p {
+			delete(a.previews, key)
 		}
 		a.mu.Unlock()
 	}
@@ -231,6 +248,12 @@ func (a *ArchiveAssistant) Apply(ctx context.Context, id, previewID uuid.UUID, t
 }
 
 func checkAssistantEnabled(ctx context.Context, tx pgx.Tx, p *ArchiveAIPreview) error {
+	if p.CollectionsOnly {
+		if time.Now().After(p.expires) {
+			return errors.New("建议已过期，请重新预览")
+		}
+		return nil
+	}
 	cfg, err := assistantSettings(ctx, tx, true)
 	if err != nil {
 		return err

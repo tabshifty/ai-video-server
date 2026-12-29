@@ -27,7 +27,7 @@ type ArchiveAssistant struct {
 	client   *http.Client
 	mu       sync.Mutex
 	running  map[uuid.UUID]context.CancelFunc
-	previews map[uuid.UUID]*ArchiveAIPreview
+	previews map[assistantPreviewKey]*ArchiveAIPreview
 }
 
 // NewArchiveAssistant wires the admin-only client without loading credentials at startup.
@@ -41,7 +41,7 @@ func NewArchiveAssistant(s *ArchiveImportService, c *PasswordVaultCipher) *Archi
 	}}
 	// 在拨号时检查实际目标，不跟随重定向，也不经环境代理转发密钥。
 	client := &http.Client{Transport: &http.Transport{DialContext: dialer.DialContext, TLSHandshakeTimeout: 12 * time.Second, IdleConnTimeout: 30 * time.Second, MaxResponseHeaderBytes: 64 << 10}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return &ArchiveAssistant{svc: s, cipher: c, client: client, running: make(map[uuid.UUID]context.CancelFunc), previews: make(map[uuid.UUID]*ArchiveAIPreview)}
+	return &ArchiveAssistant{svc: s, cipher: c, client: client, running: make(map[uuid.UUID]context.CancelFunc), previews: make(map[assistantPreviewKey]*ArchiveAIPreview)}
 }
 
 func publicAssistantIP(ip netip.Addr) bool {
@@ -258,7 +258,11 @@ func (a *ArchiveAssistant) SaveSettings(ctx context.Context, in ArchiveAIInput) 
 	for _, cancel := range a.running {
 		cancel()
 	}
-	clear(a.previews)
+	for k := range a.previews {
+		if !k.collectionsOnly {
+			delete(a.previews, k)
+		}
+	}
 	a.mu.Unlock()
 	return c.ArchiveAISettings, nil
 }
