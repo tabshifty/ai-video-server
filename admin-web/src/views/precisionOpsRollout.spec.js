@@ -215,6 +215,22 @@ describe('Precision Ops 第一阶段 rollout', () => {
     expect(pendingShellViews).toEqual([])
   })
 
+  it('系统设置按用途切换并保留编辑内容，从同片任务直达播放错误', () => {
+    const source = readView('SystemSettings.vue')
+    const template = extractTemplate(source)
+    expect(template).toContain('role="tablist"')
+    expect(template).toContain('role="tab"')
+    expect(template).toContain(':aria-selected=')
+    expect(template).toContain(':aria-controls=')
+    expect(template.match(/role="tabpanel"/g)).toHaveLength(4)
+    expect(source).toContain('route.query.video_id')
+    expect(source).toContain('ArrowRight')
+    expect(source).toContain('ArrowLeft')
+    expect(template).toMatch(/<ArchiveAssistantSettings v-if="visited\.has\('assistant'\)"/)
+    expect(template).toMatch(/<PlaybackErrors v-if="visited\.has\('playback'\)"/)
+    expect(template).not.toContain('page-context-note')
+  })
+
   it('系统设置使用无阴影表单区块并在清理与日志区分别保留可恢复错误', () => {
     const source = readView('SystemSettings.vue')
     const template = extractTemplate(source)
@@ -223,8 +239,9 @@ describe('Precision Ops 第一阶段 rollout', () => {
     const runCleanup = functionBlock(source, 'async function runCleanup()')
 
     expect.soft(template).toContain('class="page-shell settings-page" data-density="form"')
-    expect.soft(template).toContain('<p class="page-context-note">配置压缩包智能整理、查看播放错误和系统日志，或清理上传暂存文件。清理不会删除日志。</p>')
-    expect(template).toContain('<ArchiveAssistantSettings />')
+    expect(runCleanup.indexOf('await previewSystemCleanup()')).toBeGreaterThan(-1)
+    expect(runCleanup.indexOf('await confirmAction(')).toBeGreaterThan(runCleanup.indexOf('await previewSystemCleanup()'))
+    expect(runCleanup.indexOf('await systemCleanup({ older_than_hours: 24, revision: preview.revision })')).toBeGreaterThan(runCleanup.indexOf('await confirmAction('))
     expect.soft(template).not.toContain('<PageHeader')
     expect(template.match(/<SectionCard\b/g)).toHaveLength(2)
     expect(source).toContain("const logsError = ref('')")
