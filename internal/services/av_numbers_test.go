@@ -58,6 +58,36 @@ func TestAVCatalogueSerialBoundaries(t *testing.T) {
 	}
 }
 
+func TestAVNumberLTXSourceSuffix(t *testing.T) {
+	for _, tc := range []struct {
+		input, original, key string
+		ambiguous            bool
+	}{
+		{"IPX-553_LTX_60FPS.VFI_98T.mp4", "IPX-553", "IPX-553", false},
+		{"www.98T.la@abc-001_ltx_98t.MKV", "ABC-001", "ABC-1", false},
+		{"ABC-001-LTX-98T.mp4", "ABC-001", "ABC-1", false},
+		{"ABC-001-LTX-BD-98T.mp4", "ABC-001", "ABC-1", false},
+		{"ABC-001_LTX_60FPS_98T.mp4", "ABC-001", "ABC-1", false},
+		{"010115_001_LTX_98T.mp4", "010115_001", "010115_001", false},
+		{"ABC-001_LTX_98T", "ABC-001", "ABC-1", false},
+		{"ABC-98T.mp4", "ABC-98T", "ABC-98T", false},
+		{"VFI-98T", "VFI-98T", "VFI-98T", false},
+		{"ABC-001_XYZ-456_LTX_60FPS.VFI_98T.mp4", "", "", true},
+		{"ABC-001_XYZ-98T.mp4", "", "", true},
+		{"ABC-001_LTX_XYZ-98T.mp4", "", "", true},
+		{"ABC-001_LTX_98T_XYZ-456.mp4", "", "", true},
+		{"ABC-001_LTX_98T.XY99", "", "", true},
+		{"ABC-001_LTX_99T.mp4", "", "", true},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			orig, key, ambiguous := OriginalAVCode(tc.input), RecognizeAVCode(tc.input), AmbiguousAVCode(tc.input)
+			if orig != tc.original || key != tc.key || ambiguous != tc.ambiguous {
+				t.Errorf("原号 %q，查重键 %q，冲突 %v", orig, key, ambiguous)
+			}
+		})
+	}
+}
+
 func TestAVNumberOriginalAndProfileKey(t *testing.T) {
 	for _, tc := range []struct{ input, original, key string }{
 		{"avfan09.com@SONE-573_restored_wm.mp4", "SONE-573", "SONE-573"},
