@@ -22,6 +22,27 @@ type workspaceHandlerStub struct {
 	released  bool
 }
 
+func TestArchiveAssistantTitleRequestLimits(t *testing.T) {
+	router := gin.New()
+	(&API{archiveAssistant: services.NewArchiveAssistant(nil, nil)}).registerArchiveAssistant(router.Group("/admin"))
+	path := "/admin/archive-import/batches/" + uuid.NewString() + "/workspace/assistant/"
+	choices := map[string]string{}
+	for i := 0; i < 500; i++ {
+		choices[uuid.NewString()] = "prefix"
+	}
+	body, err := json.Marshal(map[string]any{"id": uuid.NewString(), "titles": []services.ArchiveAITitleSelection{{Uniform: "旅行合集", Choices: choices}}})
+	if err != nil || len(body) <= 16<<10 {
+		t.Fatal("测试清单过短", err)
+	}
+	for endpoint, want := range map[string]string{"apply": "建议已过期", "preview": "批次或草稿版本无效"} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest("POST", path+endpoint, strings.NewReader(string(body))))
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Fatalf("%s: %s", endpoint, rec.Body.String())
+		}
+	}
+}
+
 func (s *workspaceHandlerStub) GetArchiveWorkspace(context.Context, uuid.UUID) (services.ArchiveWorkspaceResponse, error) {
 	return services.ArchiveWorkspaceResponse{Version: 7}, s.err
 }

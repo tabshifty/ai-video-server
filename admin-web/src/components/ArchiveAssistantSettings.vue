@@ -91,7 +91,7 @@ onMounted(load)
 <template>
   <SectionCard id="archive-assistant" class="archive-settings">
     <template #title>压缩包智能整理</template>
-    <template #description>仅在工作台主动生成预览时发送匿名目录摘要。原始文件名、路径、图片和视频留在本地。</template>
+    <template #description>主动生成预览时，一次请求获取分组、合集和标题建议。只发送匿名目录与命名统计，标题、文件名、路径和媒体均留在本地。关闭后仍可按本地规则整理标题。</template>
     <template #actions>
       <el-switch v-model="form.enabled" :disabled="!saved || !!status" active-text="启用整理" aria-label="启用压缩包智能整理" />
     </template>

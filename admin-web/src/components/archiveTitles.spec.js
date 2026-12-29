@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { resolveWorkspaceValues } from '../views/archiveWorkspace.helpers'
-import { titleReview, titleChanges, draftWithTitles, applyTitleAdvice } from './archiveTitles'
+import { titleReview, titleChanges, draftWithTitles, planTitleSelections, previewTitle } from './archiveTitles'
 
 function fixture(names) {
   const groups = [
@@ -15,6 +15,60 @@ function fixture(names) {
 }
 
 describe('按组推荐入库标题', () => {
+  it('本地兜底以入库默认标题为父级，逐层补充组名和有意义的文件名并去重', () => {
+    const data = fixture(['001.mp4', '日落.mp4', '旅行合集-海边-日出.mp4', '海边 · 冲浪.mp4', 'EP03.mp4', '旅行合集海边日落.mp4'])
+    data.draft.template = { title: '旅行合集' }
+    Object.assign(data.draft.groups[0], { name: '海边', config: { title: '旅行合集', title_mode: 'uniform' } })
+    const { rows } = titleReview(data)
+    expect(rows.map(previewTitle)).toEqual(['旅行合集 · 海边', '旅行合集 · 海边 · 日落', '旅行合集 · 海边 · 日出', '旅行合集 · 海边 · 冲浪', '旅行合集', '旅行合集 · 海边日落'])
+    expect(rows[4].choice).toBe('keep')
+    const saved = draftWithTitles(data.draft, titleChanges(rows).changes)
+    expect(resolveWorkspaceValues(saved, '1', 'video').title).toBe('旅行合集 · 海边 · 日落')
+  })
+  it('已有相同生效值时不额外写入文件模式', () => {
+    const data = fixture(['001.mp4', 'IMG_001.jpg'])
+    const groups = [
+      { name: '视频', kind: 'video', title: '湖边春游', sources: [{ id: 'a' }] },
+      { name: '图片', kind: 'image', title: '湖边春游', sources: [{ id: 'a' }] }
+    ]
+    const { rows } = titleReview(data, '', groups)
+    expect(planTitleSelections(rows, groups)).toEqual([null, { uniform: '湖边春游', choices: { 1: 'uniform' } }])
+  })
+  it('按即将合并的组和媒体类型推荐，模型缺项用合并后的本地规律，保留原始草稿和手工标题', () => {
+    const data = fixture(['EP01.mp4', '001.jpg', '湖畔01.mp4', '湖畔02.mp4', '湖畔03.mp4', '日出.mp4', '002.mp4'])
+    data.draft.files[4].group_id = 'b'
+    data.draft.files[5].config.title = '人工'
+    const before = structuredClone(data)
+    const groups = [
+      { name: '夏日 · 视频', kind: 'video', title: '夏日', sources: [{ id: 'a', rules: { episode: 'prefix', number: 'prefix' } }, { id: 'b' }] },
+      { name: '春游 · 图片', kind: 'image', title: '春游', sources: [{ id: 'a' }] }
+    ]
+    const { rows, manual } = titleReview(data, '', groups)
+    expect(manual).toBe(1)
+    expect(rows.map(r => r.choice)).toEqual(['prefix', 'keep', 'keep', 'keep', 'prefix', 'uniform'])
+    expect(rows[0].current).toBe('湖边春游')
+    expect(rows[0].modeled).toBe(true)
+    expect(previewTitle(rows[0])).toBe('夏日 · EP01')
+    expect(previewTitle(rows[5])).toBe('春游')
+    rows[0].group.uniform = '初夏'
+    rows[4].choice = 'keep'
+    expect(previewTitle(rows[0])).toBe('初夏 · EP01')
+    expect(planTitleSelections(rows, groups)).toEqual([
+      { uniform: '初夏', choices: { 0: 'prefix' } }, { uniform: '春游', choices: { 1: 'uniform' } }
+    ])
+    expect(data).toEqual(before)
+  })
+  it('缺少有效标题策略、站点标记和未参与整理的组不会误用模型建议', () => {
+    const data = fixture(['001.mp4', 'www.example.org@旅行.mp4', '室外.mp4', 'EP01.mp4', '002.mp4'])
+    data.draft.files[4].group_id = 'b'
+    const groups = [{ name: '新组', title: '夏日', kind: 'video', sources: [{ id: 'a', rules: { number: '编造', text: 'uniform', episode: 'prefix' } }] }]
+    const { rows } = titleReview(data, '', groups)
+    expect(rows.map(r => r.choice)).toEqual(['uniform', 'keep', 'filename', 'prefix'])
+    rows[0].group.uniform = '春'.repeat(200)
+    expect(titleChanges(rows).error).toContain('200')
+    for (const row of rows) row.choice = 'keep'
+    expect(planTitleSelections(rows, groups)).toEqual([null])
+  })
   it.each([
     '001.mp4', '2025-03-10_14-35-22.jpg', 'IMG_0802.jpg', 'VID_20250101_150000.mp4',
     'DSC00442.jpg', '微信图片_20250614110001.jpg', '视频 (2).mp4', '未命名.mp4', 'www.98T.la@.mp4',
@@ -89,15 +143,19 @@ describe('按组推荐入库标题', () => {
     rows[0].group.uniform = '春'.repeat(201)
     expect(titleChanges(rows).error).toContain('200')
   })
-  it('标题为空时拦截，手动选择与已确定规则不被迟到或无效的模型结果覆盖', () => {
-    const { rows } = titleReview(fixture(['www.98T.la@.mp4', 'X7a9.mp4', 'EP01.mp4', 'EP02.mp4', 'EP03.mp4']))
+  it('模型与本地建议生成后允许逐项改选，空文件名不可作为组合标题', () => {
+    const data = fixture(['www.98T.la@.mp4', 'X7a9.mp4', 'EP01.mp4', 'EP02.mp4', 'EP03.mp4'])
+    const groups = [{ name: '春游', title: '湖边春游', kind: 'video', sources: [{ id: 'a', rules: { episode: 'prefix' } }] }]
+    const { rows } = titleReview(data, '', groups)
     rows[0].choice = 'filename'
     expect(titleChanges(rows).error).toContain('文件名')
+    rows[0].choice = 'prefix'
+    expect(titleChanges(rows).error).toContain('文件名')
     rows[0].choice = 'keep'
-    rows[1].edited = true
-    applyTitleAdvice(rows, { 0: 'filename', 1: 'filename', 2: 'filename', 3: '随意编写的标题', 4: 'review' })
-    expect(rows.map(r => r.choice)).toEqual(['keep', 'keep', 'filename', 'keep', 'keep'])
+    rows[2].choice = 'filename'
+    rows[3].choice = rows[4].choice = 'keep'
     expect(rows[2].modeled).toBe(true)
+    expect(planTitleSelections(rows, groups)).toEqual([{ uniform: '', choices: { 2: 'filename' } }])
     expect(titleChanges(rows).changes).toEqual([{ id: '2', fields: { title_mode: 'filename' } }])
   })
 })

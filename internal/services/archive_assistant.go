@@ -37,6 +37,7 @@ type ArchiveAIPreview struct {
 	Cached         bool             `json:"cached"`
 	units          []assistantUnit
 	proposed       []ArchiveAIGroup
+	titles         []*ArchiveAITitleSelection
 	expires        time.Time
 }
 
@@ -220,7 +221,7 @@ func (a *ArchiveAssistant) infer(ctx context.Context, cfg assistantConfig, units
 }
 
 // Apply accepts a one-batch preview ID and rechecks the settings and workspace under transaction locks.
-func (a *ArchiveAssistant) Apply(ctx context.Context, id, previewID uuid.UUID) (ArchiveWorkspaceResponse, error) {
+func (a *ArchiveAssistant) Apply(ctx context.Context, id, previewID uuid.UUID, titles []*ArchiveAITitleSelection) (ArchiveWorkspaceResponse, error) {
 	a.mu.Lock()
 	p := a.previews[id]
 	a.mu.Unlock()
@@ -228,7 +229,10 @@ func (a *ArchiveAssistant) Apply(ctx context.Context, id, previewID uuid.UUID) (
 		return ArchiveWorkspaceResponse{}, errors.New("建议已过期，请重新预览")
 	}
 	in := ArchiveWorkspaceSave{Version: p.Version, Cursor: &p.Cursor}
-	result, err := a.svc.saveArchiveWorkspace(ctx, id, in, p)
+	// 请求独立的选择不能写回共享预览或影响后续重试。
+	confirmed := *p
+	confirmed.titles = titles
+	result, err := a.svc.saveArchiveWorkspace(ctx, id, in, &confirmed)
 	if err == nil {
 		a.mu.Lock()
 		if a.previews[id] == p {

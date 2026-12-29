@@ -51,6 +51,9 @@ func TestArchiveAssistantProtocols(t *testing.T) {
 				if body["stream"] != true || body["model"] != "chosen" {
 					t.Fatalf("model selection: %v", body)
 				}
+				if !strings.Contains(string(raw), "episode") || !strings.Contains(string(raw), "prefix") {
+					t.Fatal("同一次生成请求必须包含分组和标题策略")
+				}
 				if protocol == "chat" {
 					if r.URL.Path != "/v1/chat/completions" || body["messages"] == nil || body["input"] != nil {
 						t.Fatal("chat request")
@@ -116,6 +119,103 @@ func TestArchiveAssistantAnonymousPlan(t *testing.T) {
 	units, skipped = assistantUnits(d, files, map[string]bool{files[3].ID.String(): true})
 	if len(units) != 0 || skipped != 4 {
 		t.Fatal("protected groups")
+	}
+}
+
+func TestArchiveAssistantTitleRules(t *testing.T) {
+	d, files := assistantFixture()
+	node := d.Files[files[1].ID.String()]
+	node.Name = "EP0098.mp4"
+	d.Files[files[1].ID.String()] = node
+	units, _ := assistantUnits(d, files, nil)
+	raw, err := json.Marshal(units)
+	if err != nil || !strings.Contains(string(raw), `"episodes":1`) || strings.Contains(string(raw), "0098") {
+		t.Fatalf("只发送计数: %s %v", raw, err)
+	}
+	for _, tc := range []struct{ name, title, mode string }{
+		{"完整", `{"base":"source","episode":"prefix","number":"uniform"}`, "prefix"},
+		{"部分非法", `{"base":"随意编造","episode":"filename","text":"随意编造","bad":33}`, "filename"},
+		{"遗漏", `null`, ""},
+		{"格式不符", `"随意编造"`, ""},
+		{"禁止抹掉分集", `{"episode":"uniform","text":"uniform"}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			content := `{"groups":[{"ids":["G1"],"scope":"source"},{"ids":["G2"],"scope":"source","title":` + tc.title + `},{"ids":["G3"],"scope":"source"},{"ids":["G4"],"scope":"source"}]}`
+			rows, err := assistantGroups(units, content)
+			if err != nil || len(rows) != 3 || rows[1].Title != "内部标题 · 秘密甲" || len(rows[1].Sources) != 2 {
+				t.Fatalf("标题无效时仍保留合法分组: %+v %v", rows, err)
+			}
+			s := rows[1].Sources
+			if s[0].ID != units[1].groupID || s[0].Rules["episode"] != tc.mode || len(s[1].Rules) != 0 || s[0].Rules["text"] != "" {
+				t.Fatalf("不得将错误建议或相邻目录的规则带入: %+v", s)
+			}
+			got, err := json.Marshal(rows)
+			if err != nil || strings.Contains(string(got), "随意编造") {
+				t.Fatal("模型自由文本进入了预览")
+			}
+		})
+	}
+}
+
+func TestArchiveAssistantSubsetTitle(t *testing.T) {
+	for _, tc := range []struct{ parent, child, want string }{
+		{"旅行合集", "海边", "旅行合集 · 海边"},
+		{"旅行合集 · 海边", "海边 · EP01", "旅行合集 · 海边 · EP01"},
+		{"旅行合集 · 海边", "旅行合集-海边-日落", "旅行合集 · 海边 · 日落"},
+		{"旅行合集 · 海边", "海边日落", "旅行合集 · 海边日落"},
+		{"旅行合集 · 海边", "旅行合集海边日落", "旅行合集 · 海边日落"},
+		{"旅行合集 · 海边", "旅行合集", "旅行合集 · 海边"},
+		{"海边", "海边", "海边"},
+		{"", "湖畔", "湖畔"},
+	} {
+		if got := assistantChildTitle(tc.parent, tc.child); got != tc.want {
+			t.Errorf("%q + %q: %q", tc.parent, tc.child, got)
+		}
+	}
+}
+
+func TestArchiveAssistantProtectedTitles(t *testing.T) {
+	parent, mode, custom := "旅行合集", "uniform", "手工标题"
+	for _, tc := range []struct {
+		name, id, choice, base string
+		valid                  bool
+	}{
+		{"保护已有标题", "custom", "prefix", "海边", false},
+		{"保护显式继承模式", "manual", "uniform", "海边", false},
+		{"拒绝未知文件", "missing", "filename", "海边", false},
+		{"拒绝未知模式", "target", "任意标题", "海边", false},
+		{"拒绝控制符", "target", "uniform", "海\n边", false},
+		{"拒绝拼接后超长", "target", "prefix", strings.Repeat("长", 198), false},
+		{"保留继承的手工模式", "target", "uniform", "旅行合集 · 海边", true},
+		{"组合后的标题", "target", "prefix", "旅行合集 · 海边", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := ArchiveWorkspaceDraft{
+				Groups: []ArchiveWorkspaceGroup{{ID: "new", Config: ArchiveWorkspaceConfig{Title: &parent}}},
+				Files: map[string]ArchiveWorkspaceFile{
+					"custom": {GroupID: "new", Config: ArchiveWorkspaceConfig{Title: &custom}},
+					"manual": {GroupID: "new", Config: ArchiveWorkspaceConfig{TitleMode: &mode}},
+					"target": {GroupID: "new", Name: "海边日落.mp4"},
+				},
+			}
+			p := &ArchiveAIPreview{Groups: []ArchiveAIGroup{{Kind: "video"}}, titles: []*ArchiveAITitleSelection{{
+				Uniform: tc.base, Choices: map[string]string{tc.id: tc.choice},
+			}}}
+			err := applyAssistantTitles(&d, p)
+			if (err == nil) != tc.valid {
+				t.Fatalf("校验结果不符: %v", err)
+			}
+			if tc.valid {
+				want := tc.base
+				if tc.choice == "prefix" {
+					want = "旅行合集 · 海边日落"
+				}
+				got := d.Files["target"].Config.Title
+				if got == nil || *got != want || *d.Groups[0].Config.Title != parent || d.Files["manual"].Config.Title != nil || *d.Files["custom"].Config.Title != custom {
+					t.Fatalf("单文件建议不应影响手工标题或原先继承的标题: %+v", d)
+				}
+			}
+		})
 	}
 }
 

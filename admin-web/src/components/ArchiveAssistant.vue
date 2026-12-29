@@ -2,38 +2,68 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { MagicStick } from '@element-plus/icons-vue'
 import { getArchiveSettings, previewArchivePlan } from '../api/archiveAssistant'
-import type { ArchivePlan, ArchiveSettings, ArchiveSnapshot } from '../api/archiveAssistant'
+import type { ArchiveConfirmation, ArchivePlan, ArchiveSettings, ArchiveSnapshot } from '../api/archiveAssistant'
+import ArchiveTitleSuggestions from './ArchiveTitleSuggestions.vue'
+import { planTitleSelections, titleReview, titleChanges } from './archiveTitles'
 import { sameOrganizationSnapshot } from '../views/archiveWorkspace.helpers'
 
 const props = defineProps<{
   batchId: string
-  workspace: ArchiveSnapshot
+  workspace: ArchiveSnapshot & { draft: { layout_version: number; groups: { id: string; name: string }[] } }
   disabled: boolean
-  applyPlan: (plan: ArchivePlan) => Promise<void>
+  currentGroup: string
+  applyPlan: (confirmation: ArchiveConfirmation) => Promise<void>
 }>()
 const settings = shallowRef<ArchiveSettings>()
 const plan = shallowRef<ArchivePlan>()
+const snapshot = shallowRef<ArchiveSnapshot>()
+const review = ref<ReturnType<typeof titleReview>>()
+const scope = ref(''), showTitles = ref(false)
+const enabled = computed(() => settings.value?.enabled && props.workspace.draft.layout_version >= 2)
+const answer = computed(() => titleChanges(review.value?.rows || []))
+const modeled = computed(() => review.value?.rows.filter(row => row.modeled).length || 0)
+const selections = computed(() => plan.value && review.value ? planTitleSelections(review.value.rows, plan.value.groups, answer.value) : [])
+const canSave = computed(() => !props.disabled && !answer.value.error && (!!plan.value || answer.value.changes.length > 0))
 const shown = ref(false), loading = ref(false), applying = ref(false)
 const error = ref(''), seconds = ref(0)
 let controller: AbortController | undefined
 let timer: ReturnType<typeof setInterval> | undefined
-const label = computed(() => loading.value ? '整理中 · ' + seconds.value + ' 秒' : plan.value ? '查看整理建议' : '智能整理')
+const label = computed(() => loading.value ? '整理中 · ' + seconds.value + ' 秒' : review.value ? '查看整理建议' : '智能整理')
 const total = computed(() => plan.value?.groups.reduce((n, row) => n + row.count, 0))
 const createCount = computed(() => plan.value?.groups.filter(row => !row.reuse).length || 0)
 const usage = computed(() => plan.value?.usage)
 
+function open() {
+  if (!review.value && !loading.value) scope.value = props.currentGroup
+  shown.value = true
+}
+function reset() {
+  plan.value = undefined
+  review.value = undefined
+  snapshot.value = undefined
+  showTitles.value = false
+  error.value = ''
+}
+function previewLocal(group: string) {
+  if (props.disabled) return
+  snapshot.value = props.workspace
+  scope.value = group
+  review.value = titleReview(props.workspace, group)
+  showTitles.value = true
+  error.value = ''
+}
 async function refresh() {
   try {
     const current = await getArchiveSettings()
     if (applying.value || current.revision < (settings.value?.revision || 0)) return
-    if (settings.value && current.revision !== settings.value.revision) {
+    if ((plan.value || (loading.value && !review.value)) && settings.value && current.revision !== settings.value.revision) {
       stop()
-      plan.value = undefined
+      reset()
       error.value = current.enabled ? '整理设置已更新，请核对当前模型。' : '压缩包智能整理已关闭。'
     }
     settings.value = current
   } catch {
-    if (shown.value) error.value = '暂时无法读取整理设置，请稍后重试。'
+    if (!settings.value) error.value = '暂时无法读取整理设置，仍可使用本地规则。'
   }
 }
 function stop() {
@@ -48,13 +78,16 @@ function cancel() {
 }
 watch(() => [props.workspace.version, props.workspace.attempt, props.workspace.revision], (next, prev) => {
   if (applying.value || next.every((x, i) => x === prev[i])) return
-  if (plan.value || loading.value) error.value = '草稿或任务进度已变化，请重新生成预览。'
-  stop()
-  plan.value = undefined
+  if (review.value || loading.value) {
+    stop()
+    reset()
+    error.value = '草稿或任务进度已变化，请重新生成预览。'
+  }
+  scope.value = ''
 })
 async function generate() {
-  if (props.disabled || loading.value || !settings.value?.enabled) return
-  const snapshot = props.workspace
+  if (props.disabled || loading.value || !enabled.value || !settings.value) return
+  const source = props.workspace
   const request = new AbortController()
   controller = request
   error.value = ''
@@ -63,32 +96,42 @@ async function generate() {
   const start = Date.now()
   timer = setInterval(() => { seconds.value = Math.floor((Date.now() - start) / 1000) }, 1000)
   try {
-    const result = await previewArchivePlan(props.batchId, snapshot, settings.value.revision, request.signal)
+    const result = await previewArchivePlan(props.batchId, source, settings.value.revision, request.signal)
     if (request.signal.aborted) return
     if (!sameOrganizationSnapshot({ version: result.version, ...result.cursor }, props.workspace)) {
       error.value = '草稿已变化，请重新生成预览。'
       return
     }
+    review.value = titleReview(source, '', result.groups)
+    snapshot.value = { version: result.version, ...result.cursor }
     plan.value = result
   } catch (e: any) {
     if (request.signal.aborted) return
-    error.value = e.message || '未获得有效建议，草稿未改动。'
-    if (error.value.includes('设置已更新') || error.value.includes('未启用')) await refresh()
+    const message = e.message || '未获得有效建议，草稿未改动。'
+    if (e.code !== 409 && !props.disabled && sameOrganizationSnapshot(source, props.workspace)) {
+      previewLocal('')
+      error.value = message.replace(/。$/, '') + '。已改用本地规则，仅预览原分组的标题。'
+    } else {
+      error.value = message
+    }
+    if (message.includes('设置已更新') || message.includes('未启用')) await refresh()
   } finally {
     if (controller === request) stop()
   }
 }
 async function confirm() {
-  if (applying.value || !plan.value || props.disabled) return
+  if (applying.value || !review.value || !snapshot.value || !canSave.value) return
   applying.value = true
   try {
-    await props.applyPlan(plan.value)
-    plan.value = undefined
-    error.value = ''
+    const saved = snapshot.value
+    await props.applyPlan(plan.value
+      ? { snapshot: saved, planID: plan.value.id, titles: selections.value }
+      : { snapshot: saved, changes: answer.value.changes })
+    reset()
     shown.value = false
   } catch (e: any) {
+    if (e.code === 409 || /已过期|设置已更新/.test(e.message)) reset()
     error.value = e.message || '应用失败，请刷新工作台后核对'
-    plan.value = undefined
   } finally { applying.value = false }
 }
 onMounted(() => { void refresh(); window.addEventListener('focus', refresh) })
@@ -96,71 +139,106 @@ onUnmounted(() => { stop(); window.removeEventListener('focus', refresh) })
 </script>
 
 <template>
-  <el-button v-if="settings?.enabled" :icon="MagicStick" type="primary" plain :disabled="disabled"
-    @click="shown = true">{{ label }}</el-button>
-  <el-dialog v-model="shown" title="智能整理" width="min(760px, 94vw)" append-to-body
+  <el-button :icon="MagicStick" type="primary" plain :disabled="disabled"
+    @click="open">{{ label }}</el-button>
+  <el-dialog v-model="shown" title="智能整理" width="min(960px, 96vw)" align-center append-to-body
     :close-on-click-modal="false" :show-close="!applying" :close-on-press-escape="!applying">
-    <div v-if="settings" class="plan-body">
-      <div class="channel-line">
+    <div class="plan-body">
+      <div v-if="enabled && settings && !review" class="channel-line">
         <el-tag>{{ settings.protocol === 'responses' ? 'Responses' : 'Chat' }}</el-tag>
         <strong>{{ settings.model }}</strong><span>{{ settings.base_url }}</span>
       </div>
       <el-alert v-if="error" :title="error" type="warning" :closable="false" show-icon />
-      <template v-if="plan">
+      <template v-if="review">
         <div class="plan-summary">
-          <b>原有 {{ plan.original }} 组 → 建议 {{ plan.groups.length }} 组</b>
-          <span>共 {{ total }} 个文件 · 新建 {{ createCount }} 个合集</span>
+          <el-radio-group v-if="plan" v-model="showTitles" size="small" aria-label="查看整理建议">
+            <el-radio-button :value="false">分组与合集 · {{ plan.groups.length }}</el-radio-button>
+            <el-radio-button :value="true">标题建议 · {{ review.rows.length }}</el-radio-button>
+          </el-radio-group>
+          <b v-else>本地规则 · {{ scope ? '单组' : '全部' }}标题建议</b>
+          <span v-if="review.parent" class="note">入库标题 · {{ review.parent }}</span>
         </div>
-        <div v-if="plan.skipped" class="note">另有 {{ plan.skipped }} 个文件受保护或未分组，将保持原样。</div>
-        <div class="plan-list">
-          <article v-for="row in plan.groups" :key="row.name">
-            <div>
-              <strong>{{ row.name }}</strong>
-              <el-tag v-if="row.review" type="warning" size="small">需核对</el-tag>
-              <div class="note">来自 {{ row.from.join('、') }}</div>
-            </div>
-            <span>{{ row.count }} {{ row.kind === 'video' ? '个视频' : '张图片' }}</span>
-            <div><el-tag size="small" :type="row.reuse ? 'info' : 'success'">{{ row.reuse ? '复用' : '新建' }}</el-tag>{{ row.collection }}</div>
-          </article>
+        <div class="note">
+          <template v-if="plan">模型建议 {{ modeled }} 项 · 本地规则 {{ review.rows.length - modeled }} 项 · </template>
+          标题变更 {{ answer.changes.length }} 项，所有页一起保存。
         </div>
-        <div class="details">
-          <div v-if="plan.retained_videos?.length">视频仍加入 {{ plan.retained_videos.join('、') }}</div>
-          <div v-if="plan.retained_images?.length">图片仍加入 {{ plan.retained_images.join('、') }}</div>
-          <div>视频和图片分开入组。整理范围内每组只保留本类型合集，不新增图文配对。已有配对不会解除。</div>
-        </div>
-        <div class="note usage">
-          <span>{{ plan.cached ? '复用上次结果，未再次请求' : '本次请求' }} · {{ (plan.elapsed_ms / 1000).toFixed(2) }} 秒</span>
-          <template v-if="usage">
-            <span>输入 {{ usage.input }} · 输出 {{ usage.output }} token（含推理 {{ usage.reasoning }}）</span>
-            <span v-if="usage.cache_read || usage.cache_write">缓存读 {{ usage.cache_read }} · 写 {{ usage.cache_write }}</span>
-            <span v-if="usage.cost != null">估算 ¥{{ usage.cost.toFixed(8) }}</span>
-          </template>
-          <span v-else>渠道未提供完整用量</span>
-        </div>
-        <el-alert type="info" :closable="false" :title="createCount ? '确认后将新建合集并保存草稿，暂不入库。撤销整理时会保留已创建的合集。' : '确认后将复用已有合集并保存草稿，暂不入库。'" />
+        <ArchiveTitleSuggestions v-show="showTitles" :rows="review.rows" :manual="review.manual"
+          :skipped="review.skipped" :applying="applying" />
+        <template v-if="plan && !showTitles">
+          <div class="plan-summary">
+            <b>原有 {{ plan.original }} 组 → 建议 {{ plan.groups.length }} 组</b>
+            <span>共 {{ total }} 个文件 · 新建 {{ createCount }} 个合集</span>
+          </div>
+          <div v-if="plan.skipped" class="note">另有 {{ plan.skipped }} 个文件受保护或未分组，将保持原样。</div>
+          <div class="plan-list">
+            <article v-for="(row, index) in plan.groups" :key="row.name">
+              <div>
+                <strong>{{ row.name }}</strong>
+                <el-tag v-if="row.review" type="warning" size="small">需核对</el-tag>
+                <div class="note">组内标题 · {{ selections[index]?.uniform || (selections[index] ? '按文件名' : '保持原样') }}</div>
+                <div class="note">来自 {{ row.from.join('、') }}</div>
+              </div>
+              <span>{{ row.count }} {{ row.kind === 'video' ? '个视频' : '张图片' }}</span>
+              <div><el-tag size="small" :type="row.reuse ? 'info' : 'success'">{{ row.reuse ? '复用' : '新建' }}</el-tag>{{ row.collection }}</div>
+            </article>
+          </div>
+          <div class="details">
+            <div v-if="plan.retained_videos?.length">视频仍加入 {{ plan.retained_videos.join('、') }}</div>
+            <div v-if="plan.retained_images?.length">图片仍加入 {{ plan.retained_images.join('、') }}</div>
+            <div>视频和图片分开入组。整理范围内每组只保留本类型合集，不新增图文配对。已有配对不会解除。</div>
+          </div>
+          <div class="note usage">
+            <span>{{ plan.cached ? '复用上次结果，未再次请求' : '本次请求' }} · {{ (plan.elapsed_ms / 1000).toFixed(2) }} 秒</span>
+            <template v-if="usage">
+              <span>输入 {{ usage.input }} · 输出 {{ usage.output }} token（含推理 {{ usage.reasoning }}）</span>
+              <span v-if="usage.cache_read || usage.cache_write">缓存读 {{ usage.cache_read }} · 写 {{ usage.cache_write }}</span>
+              <span v-if="usage.cost != null">估算 ¥{{ usage.cost.toFixed(8) }}</span>
+            </template>
+            <span v-else>渠道未提供完整用量</span>
+          </div>
+        </template>
+        <div v-if="answer.error" class="error" role="alert">{{ answer.error }}</div>
+        <div v-if="plan" class="note">确认后一起保存分组、合集和标题，不自动入库。{{ createCount ? '撤销整理时会保留已创建的合集。' : '' }}</div>
+        <div v-else class="note">只保存标题草稿，不改变文件名、分组或合集，不自动入库。</div>
       </template>
       <template v-else-if="loading">
-        <div role="status"><strong>正在生成分组和合集建议 · {{ seconds }} 秒</strong></div>
+        <div role="status"><strong>正在生成分组、合集和标题建议 · {{ seconds }} 秒</strong></div>
         <p>可以收起窗口继续查看文件。修改草稿会使本次建议失效，最长等待 6 分钟。</p>
       </template>
-      <template v-else-if="settings.enabled">
-        <p>将向上方渠道发送匿名编号、目录类别、文件数量、命名统计和同名合集匹配结果。不会发送真实名称、路径或媒体内容。</p>
-        <p class="note">只整理仍使用默认配置的待入库分组。手动调整过的分组、排除项及已入库文件保持原样。生成预览可能产生费用。</p>
+      <template v-else>
+        <template v-if="enabled">
+          <p>一次请求生成分组、合集和标题建议。只发送匿名编号、目录类别、命名统计与同名合集匹配结果。入库标题、文件名、路径和媒体内容留在本地。</p>
+          <p class="note">仅整理使用默认配置的待入库分组。手动标题和已处理的文件会保留。生成预览可能产生费用。</p>
+        </template>
+        <p v-else>第三方整理未启用，可按本地规则预览标题。分组和合集保持原样。</p>
+        <div class="local">
+          <span>仅整理标题</span>
+          <el-select v-model="scope" filterable :empty-values="[null, undefined]" aria-label="本地标题范围">
+            <el-option label="全部分组" value="" />
+            <el-option v-for="g in workspace.draft.groups" :key="g.id" :value="g.id" :label="g.name" />
+          </el-select>
+          <el-button :disabled="disabled" @click="previewLocal(scope)">使用本地规则</el-button>
+          <span class="note">不请求模型</span>
+        </div>
       </template>
     </div>
     <template #footer>
       <el-button v-if="loading" @click="cancel">取消请求</el-button>
-      <el-button :disabled="applying" @click="shown = false">{{ loading ? '收起' : '关闭' }}</el-button>
-      <el-button v-if="plan" type="primary" :loading="applying" :disabled="disabled" @click="confirm">
-        {{ createCount ? '确认创建并保存草稿' : '确认保存草稿' }}
+      <el-button v-if="review" :disabled="applying" @click="reset">返回</el-button>
+      <el-button :disabled="applying" @click="shown = false">{{ loading || review ? '收起' : '关闭' }}</el-button>
+      <el-button v-if="review" type="primary" :loading="applying" :disabled="!canSave" @click="confirm">
+        {{ !plan ? '保存标题草稿' : createCount ? '确认创建并保存草稿' : '确认保存草稿' }}
       </el-button>
-      <el-button v-else-if="!loading && settings?.enabled" type="primary" :disabled="disabled" @click="generate">生成预览</el-button>
+      <el-button v-else-if="!loading && enabled" type="primary" :disabled="disabled" @click="generate">生成预览</el-button>
     </template>
   </el-dialog>
 </template>
 
 <style scoped>
-.plan-body{display:grid;gap:14px;line-height:1.6;overflow-wrap:anywhere;}
+.error{color:var(--el-color-danger);}
+.local{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px;border-radius:8px;background:var(--bg-surface-muted);}
+.local .el-select{width:180px;max-width:100%;}
+.plan-body{display:grid;grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;gap:10px;max-height:72dvh;overflow:auto;line-height:1.6;overflow-wrap:anywhere;}
 .channel-line,.plan-summary,.usage{display:flex;gap:6px 12px;align-items:center;flex-wrap:wrap;}
 .channel-line span,.note{color:var(--text-muted);font-size:13px;}
 .plan-body p{margin:0;}
