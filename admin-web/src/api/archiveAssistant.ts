@@ -1,0 +1,45 @@
+import request from './request'
+
+export type ArchivePrices = { input: number; output: number; cache_read: number; cache_write: number }
+export type ArchiveSettings = {
+  revision: number
+  enabled: boolean
+  protocol: 'chat' | 'responses'
+  base_url: string
+  model: string
+  has_key: boolean
+  prices: ArchivePrices | null
+}
+export type ArchiveSettingsInput = Omit<ArchiveSettings, 'has_key'> & { api_key: string; clear_key?: boolean }
+export type ArchiveSnapshot = { version: number; revision: number; attempt: string }
+export type ArchivePlan = {
+  id: string
+  version: number
+  cursor: Pick<ArchiveSnapshot, 'attempt' | 'revision'>
+  model: string
+  protocol: ArchiveSettings['protocol']
+  groups: {
+    name: string; kind: 'video' | 'image'; from: string[]; count: number
+    collection: string; reuse: boolean; review: boolean
+  }[]
+  original: number
+  skipped: number
+  retained_videos: string[] | null
+  retained_images: string[] | null
+  elapsed_ms: number
+  cached: boolean
+  usage?: { input: number; output: number; reasoning: number; cache_read: number; cache_write: number; cost?: number }
+}
+
+const settings = '/admin/archive-import/assistant'
+const workspace = (id: string) => `/admin/archive-import/batches/${id}/workspace/assistant`
+
+export const getArchiveSettings = () => request.get<never, ArchiveSettings>(settings)
+export const saveArchiveSettings = (input: ArchiveSettingsInput) => request.put<never, ArchiveSettings>(settings, input)
+export const listArchiveModels = (input: ArchiveSettingsInput) => request.post<never, string[]>(settings + '/models', input)
+export const previewArchivePlan = (id: string, snapshot: ArchiveSnapshot, revision: number, signal: AbortSignal) =>
+  request.post<never, ArchivePlan>(workspace(id) + '/preview', {
+    version: snapshot.version, cursor: { attempt: snapshot.attempt, revision: snapshot.revision }, settings_revision: revision
+  }, { signal, timeout: 375000 })
+export const applyArchivePlan = (id: string, previewID: string) =>
+  request.post<never, any>(workspace(id) + '/apply', { id: previewID })

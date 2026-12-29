@@ -5,6 +5,9 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Back, Refresh, Folder, Document, Plus, Delete, UploadFilled, MoreFilled } from '@element-plus/icons-vue'
 import ArchiveViewport from '../components/ArchiveViewport.vue'
 import ArchiveTitleSuggestions from '../components/ArchiveTitleSuggestions.vue'
+import ArchiveAssistant from '../components/ArchiveAssistant.vue'
+import { applyArchivePlan } from '../api/archiveAssistant'
+import type { ArchivePlan } from '../api/archiveAssistant'
 import { draftWithTitles } from '../components/archiveTitles'
 import ArchiveWorkspaceConfig from '../components/ArchiveWorkspaceConfig.vue'
 import { getAdminArchiveProgress, cancelAdminArchiveExtract, getAdminArchiveWorkspace, saveAdminArchiveWorkspace, submitAdminArchiveWorkspace, generateAdminArchiveWorkspaceGroups, retryAdminArchiveImportExtract, getAdminCollections, getAdminImageCollections, createAdminCollection, createAdminImageCollection, getAdminVideoTags, getAdminPopularVideoTags } from '../api/admin'
@@ -21,6 +24,8 @@ const operation = ref(''), busy = computed(() => !!operation.value)
 const titleSnapshot = shallowRef<any>(null)
 const titleScope = ref('')
 const titleUndo = shallowRef<any>(null)
+const planUndo = shallowRef<any>(null)
+const canUndoPlan = computed(() => !dirty.value && !conflict.value && sameOrganizationSnapshot(planUndo.value, data.value))
 const canUndoTitles = computed(() => !dirty.value && !conflict.value && sameOrganizationSnapshot(titleUndo.value, data.value))
 const bulkConfig = ref<Record<string, any>>({})
 const search = ref(''), cut = ref<{ ids: string[]; dirs: string[] } | null>(null), targetGroup = ref('')
@@ -126,6 +131,7 @@ function applyResponse(result: any, replaceDraft = true) {
   if (replaceDraft) draft.value = result.draft
 }
 function clearWorkspace() {
+  planUndo.value = null
   titleUndo.value = null
   draft.value = null
   collapsed.clear()
@@ -170,6 +176,7 @@ async function load(initial = false) {
   }
 }
 function markDirty() {
+  planUndo.value = null
   titleUndo.value = null
   editSerial++; dirty.value = true
   clearTimeout(timer); timer = setTimeout(() => { void save() }, 600)
@@ -378,6 +385,36 @@ async function persistTitles(nextDraft: Record<string, any>, action: 'save' | 'u
     if (operation.value !== 'titles') closeTitles()
   }
 }
+async function persistPlan(plan?: ArchivePlan) {
+  const snapshot = plan ? { version: plan.version, ...plan.cursor } : planUndo.value
+  if (busy.value || dirty.value || saving.value || conflict.value || !sameOrganizationSnapshot(snapshot, data.value)) {
+    throw new Error('草稿或任务进度已变化，请重新核对')
+  }
+  const cursor = { revision: snapshot.revision, attempt: snapshot.attempt }
+  const before = toRaw(draft.value)
+  operation.value = 'save-plan'
+  ++requestEpoch
+  try {
+    const result = plan
+      ? await applyArchivePlan(batchID, plan.id)
+      : await saveAdminArchiveWorkspace(batchID, { version: snapshot.version, cursor, draft: snapshot.draft })
+    planUndo.value = plan ? { ...cursor, version: result.version, draft: before } : null
+    titleUndo.value = null
+    currentGroup.value = ''; targetGroup.value = ''; memberSelection.value = []
+    editor.value = 'group'; groupView.value = 'desktop'; groupMenu.open = false
+    applyResponse(result)
+    ElMessage.success(plan ? '已保存整理草稿，尚未入库' : '已撤销分组调整，保留已创建的合集')
+  } catch (e: any) {
+    if (e.code === 409) {
+      conflict.value = true
+      saveError.value = '草稿或任务进度已变化，请重新加载后再整理'
+    }
+    throw e
+  } finally { operation.value = '' }
+}
+async function undoPlan() {
+  try { await persistPlan() } catch (e: any) { ElMessage.error(e.message || '撤销失败') }
+}
 async function generateGroups() {
   if (busy.value || saving.value) return
   operation.value = 'generate'; contextMenu.open = false
@@ -548,6 +585,9 @@ onUnmounted(() => { clearTimeout(timer); clearInterval(poll); window.removeEvent
         <div class="pane-heading organize-heading">
           <div><h2>入库分组</h2><small>拖入文件或文件夹，按媒体类型进入所选合集</small></div>
           <div class="organize-actions">
+            <el-button v-if="canUndoPlan" text :disabled="busy || saving" @click="undoPlan">撤销整理</el-button>
+            <ArchiveAssistant v-if="draft.layout_version >= 2" :batch-id="batchID" :workspace="data"
+              :disabled="dirty || saving || conflict || busy" :apply-plan="persistPlan" />
             <el-button v-if="canUndoTitles" text :disabled="busy || saving" @click="undoTitles">撤销标题</el-button>
             <el-button :disabled="dirty || saving || conflict || busy" @click="previewTitles()">智能标题</el-button>
             <el-button :icon="Plus" @click="editGroup()">新建分组</el-button>

@@ -249,6 +249,10 @@ func workspaceActiveJobs(ctx context.Context, tx pgx.Tx, id uuid.UUID) (map[stri
 
 // SaveArchiveWorkspace rejects stale writes and validates protected membership on the server.
 func (s *ArchiveImportService) SaveArchiveWorkspace(ctx context.Context, id uuid.UUID, in ArchiveWorkspaceSave) (ArchiveWorkspaceResponse, error) {
+	return s.saveArchiveWorkspace(ctx, id, in, nil)
+}
+
+func (s *ArchiveImportService) saveArchiveWorkspace(ctx context.Context, id uuid.UUID, in ArchiveWorkspaceSave, plan *ArchiveAIPreview) (ArchiveWorkspaceResponse, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return ArchiveWorkspaceResponse{}, err
@@ -295,6 +299,14 @@ func (s *ArchiveImportService) SaveArchiveWorkspace(ctx context.Context, id uuid
 		return ArchiveWorkspaceResponse{}, fmt.Errorf("请选择要配置的分组")
 	}
 	switch {
+	case plan != nil:
+		if err = checkAssistantEnabled(ctx, tx, plan); err != nil {
+			return ArchiveWorkspaceResponse{}, err
+		}
+		in.Draft, err = applyAssistantGroups(ctx, tx, old, files, active, plan)
+		if err != nil {
+			return ArchiveWorkspaceResponse{}, err
+		}
 	case len(in.MergeIDs) > 0:
 		in.Draft, err = mergeOrganizeItems(old, organizeItems(old, files, active), in.MergeIDs)
 		if err != nil {
@@ -312,7 +324,12 @@ func (s *ArchiveImportService) SaveArchiveWorkspace(ctx context.Context, id uuid
 		return ArchiveWorkspaceResponse{}, err
 	}
 	// 已有配置沿用原校验。后续新增的目标由同一事务逐一校验或创建。
-	if err = s.validateWorkspaceCollections(ctx, in.Draft, len(in.GroupAdditions) > 0); err != nil {
+	check := in.Draft
+	if plan != nil {
+		// 新建合集在提交前对事务外的仓储不可见，已在事务内检查所有新增目标。
+		check = old
+	}
+	if err = s.validateWorkspaceCollections(ctx, check, len(in.GroupAdditions) > 0 || plan != nil); err != nil {
 		return ArchiveWorkspaceResponse{}, err
 	}
 	if len(in.GroupAdditions) > 0 {

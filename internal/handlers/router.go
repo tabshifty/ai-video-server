@@ -78,6 +78,7 @@ type API struct {
 	imageSvc               *services.ImageService
 	subtitleSvc            *services.SubtitleService
 	archiveImportSvc       archiveImportService
+	archiveAssistant       *services.ArchiveAssistant
 	hermesForumSvc         hermesForumService
 	telegramManagementSvc  telegramManagementService
 	cloudDownload          cloudDownloadService
@@ -111,7 +112,7 @@ type API struct {
 }
 
 func NewAPI(repo *repository.VideoRepository, uploadSvc *services.UploadService, chunkUpload *services.ChunkUploadService, recSvc *services.RecommendService, scrapeSvc *services.ScraperService, appSvc *services.AppService, imageSvc *services.ImageService, subtitleSvc *services.SubtitleService, archiveImportSvc archiveImportService, hermesForumSvc hermesForumService, telegramManagementSvc telegramManagementService, enqueuer taskEnqueuer, logger *slog.Logger, redisClient *redis.Client, redisAddr, redisPassword, asynqQueue, jwtSecret, playSignSecret, hermesAPIToken string, accessTTL, refreshTTL time.Duration, maxVideoSize int64, storageRoot, uploadTempDir, serverLogPath, adminWebDistPath string, enableSwagger bool, imageGenerationConfig ImageGenerationConfig, passwordVaultCipher *services.PasswordVaultCipher) *API {
-	return &API{
+	api := &API{
 		repo:                  repo,
 		orphanFileScanRepo:    repo,
 		uploadSvc:             uploadSvc,
@@ -147,6 +148,10 @@ func NewAPI(repo *repository.VideoRepository, uploadSvc *services.UploadService,
 		passwordVaultCipher:   passwordVaultCipher,
 		hermesAPIToken:        hermesAPIToken,
 	}
+	if svc, ok := archiveImportSvc.(*services.ArchiveImportService); ok && svc != nil {
+		api.archiveAssistant = services.NewArchiveAssistant(svc, passwordVaultCipher)
+	}
+	return api
 }
 
 func (a *API) Register(r *gin.Engine) {
@@ -389,6 +394,7 @@ func (a *API) Register(r *gin.Engine) {
 			admin.POST("/image-collections/cleanup-empty", a.AdminCleanupEmptyImageCollections)
 			admin.PUT("/image-collections/:id", a.AdminUpdateImageCollection)
 			admin.DELETE("/image-collections/:id", a.AdminDeleteImageCollection)
+			a.registerArchiveAssistant(admin)
 			admin.GET("/archive-import/batches/:id/workspace", a.AdminArchiveWorkspace)
 			admin.PUT("/archive-import/batches/:id/workspace", a.AdminSaveArchiveWorkspace)
 			admin.POST("/archive-import/batches/:id/workspace/submit", a.AdminSubmitArchiveWorkspace)
