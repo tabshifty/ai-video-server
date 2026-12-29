@@ -1,6 +1,6 @@
 import { fileTitle, resolveWorkspaceValues, workspaceJobIndex } from '../views/archiveWorkspace.helpers'
 
-// 只用规范化文本比较命名模式，实际标题始终由工作台原有的文件名规则生成。
+// 本地兜底只用规范化文本比较命名模式，智能标题由服务端逐文件展开。
 const key = text => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
 const device = /^(?:img|image|pic|photo|dscf?|dscn|pxl|mvimg|vid|video|mov|mvi|mp4|mmexport|wxid|wxcamera|screenshot|screenrecording|微信图片|微信视频|屏幕截图|截屏|录屏|录像|相机|图片|照片|视频|文件|剪辑|片段|短视频|新建(?:视频|图片|文件)?|未命名|无标题|默认|untitled|default|file|clip|export|output|copy|download|temp)(?:\d|copy|副本|edited|hdr|原图|修复)*$/
 const sequence = /^(?:s\d+e|ep?|part|pt|vol|第)\d+(?:集|期|话|章|季|部|段|课)?$/
@@ -57,9 +57,16 @@ export function titleReview(data, scope = '', planGroups = null) {
   const { lockedGroups } = workspaceJobIndex(data)
   const groups = new Map(draft.groups.map(g => [g.id, g]))
   // 规则以预览中的新组统计尾号。“当前标题”仍从原草稿读取。
-  const targets = new Map()
+  const targets = new Map(), files = new Map()
   planGroups?.forEach((group, index) => {
-    for (const source of group.sources || []) targets.set(group.kind + ':' + source.id, { index, group, rules: source.rules })
+    for (const source of group.sources || []) {
+      if (source.files) {
+        for (const id of source.files) files.set(id, { index, group, origin: source.id, suggested: group.suggestions?.[id] })
+      } else {
+        // 兼容仍按来源组与媒体类型返回策略的旧服务端。
+        targets.set(group.kind + ':' + source.id, { index, group, rules: source.rules })
+      }
+    }
   })
   const buckets = new Map()
   let manual = 0, skipped = 0
@@ -68,7 +75,8 @@ export function titleReview(data, scope = '', planGroups = null) {
     if (!file || (scope && file.group_id !== scope) || source.entry_type !== 'file' || !['image', 'video'].includes(source.media_kind)) continue
     const group = groups.get(file.group_id)
     const kind = source.media_kind
-    const target = targets.get(kind + ':' + file.group_id)
+    const exact = files.get(source.id)
+    const target = exact && exact.origin === file.group_id ? exact : targets.get(kind + ':' + file.group_id)
     if ((planGroups && !target) || !group || !file.group_id || lockedGroups.has(file.group_id) || file.excluded ||
         source.status !== 'pending' || source.linked_video_id || source.linked_image_id) {
       skipped++
@@ -93,13 +101,17 @@ export function titleReview(data, scope = '', planGroups = null) {
       bucket.stems.get(stemKey).add(match[2])
     }
     const effective = resolveWorkspaceValues(draft, source.id, kind, groups)
-    bucket.rows.push({ id: source.id, name: file.name, kind, group: bucket.group, fromName, stem, rules: target?.rules,
+    bucket.rows.push({ id: source.id, name: file.name, kind, group: bucket.group, fromName, stem, rules: target?.rules, suggested: target?.suggested,
       current: effective.title, currentMode: effective.title_mode })
   }
   const rows = []
   const ordered = planGroups ? planGroups.map((_, i) => buckets.get(i)).filter(Boolean) : buckets.values()
   for (const bucket of ordered) {
     for (const row of bucket.rows) {
+      if (row.suggested) {
+        rows.push({ ...row, suggestion: 'suggested', choice: 'suggested', modeled: true, reason: '按内容归属和文件特征生成' })
+        continue
+      }
       const [local, reason, pattern] = recommend(row, bucket.stems)
       const mode = row.rules?.[pattern]
       const modeled = !!allowed[pattern]?.includes(mode)
@@ -120,6 +132,7 @@ export function titleReview(data, scope = '', planGroups = null) {
 
 export function previewTitle(row) {
   if (row.choice === 'keep') return row.current
+  if (row.choice === 'suggested') return row.suggested
   if (row.choice === 'prefix') return subsetTitle(row.group.uniform, row.fromName)
   return row.choice === 'filename' ? row.fromName : row.group.uniform.trim()
 }
@@ -130,7 +143,7 @@ export function planTitleSelections(rows, groups, answer = titleChanges(rows)) {
   for (const row of rows) {
     if (!changed.has(row.id)) continue
     const selection = selections[row.group.id] ??= { uniform: '', choices: {} }
-    if (row.choice !== 'filename') selection.uniform = row.group.uniform.trim()
+    if (['prefix', 'uniform'].includes(row.choice)) selection.uniform = row.group.uniform.trim()
     selection.choices[row.id] = row.choice
   }
   return selections
@@ -142,11 +155,12 @@ export function titleChanges(rows) {
     if (row.choice === 'keep') continue
     const title = previewTitle(row)
     const prefix = '「' + row.group.name + ' / ' + row.name + '」'
-    if (row.choice !== 'uniform' && !row.fromName) return { changes, error: prefix + '文件名清理后为空' }
-    if (row.choice !== 'filename' && !row.group.uniform.trim()) return { changes, error: prefix + '请填写统一标题' }
+    if (['prefix', 'filename'].includes(row.choice) && !row.fromName) return { changes, error: prefix + '文件名清理后为空' }
+    if (['prefix', 'uniform'].includes(row.choice) && !row.group.uniform.trim()) return { changes, error: prefix + '请填写统一标题' }
+    if (!title) return { changes, error: prefix + '标题不能为空' }
     if (/\p{Cc}/u.test(title)) return { changes, error: prefix + '标题不能包含控制字符' }
     if ([...title].length > 200) return { changes, error: prefix + '标题不能超过 200 字' }
-    const mode = row.choice === 'prefix' ? 'uniform' : row.choice
+    const mode = row.choice === 'filename' ? 'filename' : 'uniform'
     if (row.currentMode === mode && title === row.current) continue
     const fields = { title_mode: mode }
     // 优先继承组内标题，只在使用替代文本时写入单文件标题。

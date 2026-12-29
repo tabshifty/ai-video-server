@@ -202,14 +202,14 @@ onMounted(load)
           <span class="mode-label">当前生效</span>
           <h3>{{ saved.enabled ? '第三方模型' : '本地规则' }}</h3>
           <p v-if="saved.enabled" class="model-name">{{ saved.model }} · {{ saved.protocol === 'chat' ? 'Chat' : 'Responses' }}</p>
-          <p>{{ saved.enabled ? '仅在工作台生成预览时请求模型。未返回的标题建议由本地规则补齐。' : '按文件名和同组命名规律推荐标题，保留原有分组和合集。' }}</p>
+          <p>{{ saved.enabled ? '生成预览时按主体分组，优先复用默认合集。标题建议缺失时由本地规则补齐。' : '按文件名和同组命名规律推荐标题，保留原有分组和合集。' }}</p>
         </template>
         <p v-else>{{ error ? '暂时无法读取当前配置。' : '正在读取当前配置…' }}</p>
         <RouterLink to="/toolbox/archive-import">前往压缩包入库 <el-icon aria-hidden="true"><ArrowRight /></el-icon></RouterLink>
       </div>
       <div class="privacy">
         <h3><el-icon aria-hidden="true"><Lock /></el-icon>数据与隐私</h3>
-        <p>模型只接收匿名目录和命名统计。文件名、标题、路径和媒体内容均留在本地。</p>
+        <p>生成预览会发送清洗后的真实入库标题、相关合集名、目录名和文件名。常见网址、广告和联系方式会被过滤，仍可能含个人信息。媒体和磁盘路径留在本地。</p>
       </div>
     </aside>
   </div>

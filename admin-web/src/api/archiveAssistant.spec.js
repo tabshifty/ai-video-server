@@ -19,7 +19,7 @@ describe('压缩包智能整理接口', () => {
     const { signal } = new AbortController()
     previewArchivePlan('batch', { version: 2, revision: 3, attempt: 'A', draft: { files: ['不能外发'] } }, 4, signal)
     expect(api.post).toHaveBeenLastCalledWith('/admin/archive-import/batches/batch/workspace/assistant/preview', {
-      version: 2, cursor: { revision: 3, attempt: 'A' }, settings_revision: 4
+      version: 2, cursor: { revision: 3, attempt: 'A' }, settings_revision: 4, cleaned_names: true
     }, { signal, timeout: 375000 })
     const titles = [{ uniform: '亲子旅行 · 海边', choices: { f1: 'prefix' } }, null]
     applyArchivePlan('batch', 'plan', titles)

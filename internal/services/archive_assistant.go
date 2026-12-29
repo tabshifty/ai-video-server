@@ -81,7 +81,7 @@ func (a *ArchiveAssistant) snapshot(ctx context.Context, id uuid.UUID, in Archiv
 	return d, units, skipped, nil
 }
 
-// Preview sends only the anonymous summary. No transaction or batch lock spans the network request.
+// Preview sends cleaned names on explicit request. No database transaction spans inference.
 func (a *ArchiveAssistant) Preview(ctx context.Context, id uuid.UUID, in ArchiveAIRequest) (*ArchiveAIPreview, error) {
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
 	defer cancel()
@@ -109,52 +109,39 @@ func (a *ArchiveAssistant) Preview(ctx context.Context, id uuid.UUID, in Archive
 		return nil, err
 	}
 	if len(units) > 360 {
-		return nil, errors.New("本次目录分组过多，未向渠道发送请求，请先手动整理")
+		return nil, errors.New("本次命名单元过多，未向渠道发送请求，请先手动整理")
 	}
 	out := &ArchiveAIPreview{ArchiveAIRequest: in, ID: uuid.New(), Model: cfg.Model, Protocol: cfg.Protocol, Skipped: skipped, units: units}
-	var names []string
 	seen := map[string]bool{}
 	for _, u := range units {
-		names = append(names, strings.ToLower(u.owner))
-		if u.topicName != "" {
-			names = append(names, strings.ToLower(u.topicName))
-		}
 		seen[u.groupID] = true
 	}
 	out.Original = len(seen)
+	manifest, names, err := a.manifest(ctx, d, units)
+	if err != nil {
+		return nil, err
+	}
+	// 同一份预览只重新匹配合集，不因同名合集刚被创建而再次请求模型。
+	if prev != nil && prev.ArchiveAIRequest == in && reflect.DeepEqual(prev.units, units) && slices.Equal(prev.RetainedVideos, manifest.Videos) && slices.Equal(prev.RetainedImages, manifest.Images) && time.Now().Before(prev.expires) {
+		out.Cached, out.expires, out.proposed = true, prev.expires, prev.proposed
+		out.ElapsedMS, out.Usage = prev.ElapsedMS, prev.Usage
+	} else if err = a.infer(ctx, cfg, manifest, out); err != nil {
+		return nil, err
+	}
+	out.RetainedVideos, out.RetainedImages = manifest.Videos, manifest.Images
+	for _, r := range out.proposed {
+		names = append(names, strings.ToLower(r.separate), strings.ToLower(r.Name))
+	}
 	catalog, err := a.svc.workspaceCatalog(ctx, d, names)
 	if err != nil {
 		return nil, err
 	}
-	var defaults ArchiveWorkspaceValues
-	applyWorkspaceConfig(&defaults, d.Template)
-	outbound := slices.Clone(units)
-	for _, opt := range catalog {
-		if opt.Kind == "video" && slices.Contains(defaults.VideoCollectionIDs, opt.ID) {
-			out.RetainedVideos = append(out.RetainedVideos, opt.Name)
-		}
-		if opt.Kind == "image" && slices.Contains(defaults.ImageCollectionIDs, opt.ID) {
-			out.RetainedImages = append(out.RetainedImages, opt.Name)
-		}
-		for i := range outbound {
-			u := &outbound[i]
-			if opt.Active && u.Kind == opt.Kind && strings.EqualFold(opt.Name, u.owner) {
-				u.Known = true
-			}
-		}
+	currentDefaults, err := selectedAssistantCollections(d, catalog)
+	if err != nil {
+		return nil, err
 	}
-	// 同名合集可能在另一个页面新增、停用或改名。仅复用模型分区，重新匹配本地目标。
-	if prev != nil && prev.ArchiveAIRequest == in && slices.Equal(prev.units, units) && time.Now().Before(prev.expires) {
-		out.Cached, out.expires, out.proposed = true, prev.expires, prev.proposed
-		out.ElapsedMS, out.Usage = prev.ElapsedMS, prev.Usage
-	} else {
-		if err = a.infer(ctx, cfg, outbound, out); err != nil {
-			return nil, err
-		}
-		catalog, err = a.svc.workspaceCatalog(ctx, d, names)
-		if err != nil {
-			return nil, err
-		}
+	if !slices.Equal(assistantCollectionNames(currentDefaults["video"]), manifest.Videos) || !slices.Equal(assistantCollectionNames(currentDefaults["image"]), manifest.Images) {
+		return nil, ErrArchiveWorkspaceConflict
 	}
 	out.Groups = slices.Clone(out.proposed)
 	if err = bindAssistantTargets(out.Groups, d, catalog); err != nil {
@@ -194,13 +181,13 @@ func (a *ArchiveAssistant) Preview(ctx context.Context, id uuid.UUID, in Archive
 	return out, nil
 }
 
-func (a *ArchiveAssistant) infer(ctx context.Context, cfg assistantConfig, units []assistantUnit, out *ArchiveAIPreview) error {
-	summary, err := json.Marshal(units)
+func (a *ArchiveAssistant) infer(ctx context.Context, cfg assistantConfig, manifest assistantManifest, out *ArchiveAIPreview) error {
+	summary, err := json.Marshal(manifest)
 	if err != nil {
 		return err
 	}
 	if len(summary) > 96<<10 {
-		return errors.New("目录摘要过大，未向渠道发送请求，请先手动整理")
+		return errors.New("清洗后的清单过大，未向渠道发送请求，请先手动整理")
 	}
 	key, err := a.credentials(cfg, cfg.BaseURL, "")
 	if err != nil {
@@ -216,7 +203,7 @@ func (a *ArchiveAssistant) infer(ctx context.Context, cfg assistantConfig, units
 		return err
 	}
 	out.Usage = usage
-	out.proposed, err = assistantGroups(units, content)
+	out.proposed, err = assistantGroups(manifest.Units, content)
 	return err
 }
 

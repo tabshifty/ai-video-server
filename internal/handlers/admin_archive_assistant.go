@@ -50,12 +50,20 @@ func (a *API) registerArchiveAssistant(admin *gin.RouterGroup) {
 	})
 	group.POST("/batches/:id/workspace/assistant/preview", func(c *gin.Context) {
 		id, ok := parseUUID(c.Param("id"))
-		var in services.ArchiveAIRequest
+		var in struct {
+			services.ArchiveAIRequest
+			CleanedNames bool `json:"cleaned_names"`
+		}
 		if !ok || c.ShouldBindJSON(&in) != nil || in.Version <= 0 {
 			bad(c, "批次或草稿版本无效")
 			return
 		}
-		plan, err := a.archiveAssistant.Preview(c.Request.Context(), id, in)
+		// 旧页面承诺仅发送匿名统计，不能用旧版请求触发真实名称外发。
+		if !in.CleanedNames {
+			bad(c, "整理将发送清洗后的真实名称，请刷新页面查看说明后再生成")
+			return
+		}
+		plan, err := a.archiveAssistant.Preview(c.Request.Context(), id, in.ArchiveAIRequest)
 		assistantResponse(c, plan, err)
 	})
 	group.POST("/batches/:id/workspace/assistant/apply", func(c *gin.Context) {

@@ -51,7 +51,7 @@ func TestArchiveAssistantProtocols(t *testing.T) {
 				if body["stream"] != true || body["model"] != "chosen" {
 					t.Fatalf("model selection: %v", body)
 				}
-				if !strings.Contains(string(raw), "episode") || !strings.Contains(string(raw), "prefix") {
+				if !strings.Contains(string(raw), "titles") || !strings.Contains(string(raw), "collection") || body["max_tokens"] != float64(16384) && body["max_output_tokens"] != float64(16384) {
 					t.Fatal("同一次生成请求必须包含分组和标题策略")
 				}
 				if protocol == "chat" {
@@ -87,26 +87,24 @@ func assistantFixture() (ArchiveWorkspaceDraft, []models.ArchiveImportFileListIt
 	return d, fs
 }
 
-func TestArchiveAssistantAnonymousPlan(t *testing.T) {
+func TestArchiveAssistantNamedPlan(t *testing.T) {
 	d, files := assistantFixture()
 	units, skipped := assistantUnits(d, files, nil)
 	raw, err := json.Marshal(units)
-	if err != nil || len(units) != 4 || skipped != 0 {
+	if err != nil || len(units) != 4 || skipped != 0 || !strings.Contains(string(raw), "隐私001") {
 		t.Fatalf("%s %v", raw, err)
 	}
-	for _, secret := range []string{"秘密", "隐私", "内部标题", "20260809", "mp4", "jpg", files[0].ID.String(), d.Groups[0].ID} {
+	for _, secret := range []string{"mp4", "jpg", files[0].ID.String(), d.Groups[0].ID} {
 		if strings.Contains(string(raw), secret) {
-			t.Fatalf("raw name leaked: %s", raw)
+			t.Fatalf("包含不需要的字段: %s", raw)
 		}
 	}
-	good := "{\"groups\":[{\"ids\":[\"G1\"],\"scope\":\"source\"},{\"ids\":[\"G2\"],\"scope\":\"source\"},{\"ids\":[\"G3\"],\"scope\":\"source\"},{\"ids\":[\"G4\"],\"scope\":\"source\"}]}"
+	good := `{"groups":[{"name":"秘密甲","ids":["G1","G2","G3"]},{"name":"秘密乙","ids":["G4"]}]}`
 	rows, err := assistantGroups(units, good)
-	if err != nil || len(rows) != 3 || rows[1].Count != 2 {
+	if err != nil || len(rows) != 2 || rows[0].Count != 3 || rows[0].Videos != 2 || rows[0].Images != 1 {
 		t.Fatalf("%+v %v", rows, err)
 	}
-	for _, wrong := range []string{"{}", strings.Replace(good, "G2", "G1", 1), strings.Replace(good, "G1", "G9", 1), strings.Replace(good, "source", "custom", 1),
-		"{\"groups\":[{\"ids\":[\"G1\",\"G2\",\"G3\",\"G4\"],\"scope\":\"source\"}]}",
-		"{\"groups\":[{\"ids\":[\"G1\"],\"scope\":\"source\"},{\"ids\":[\"G2\",\"G3\",\"G4\"],\"scope\":\"source\"}]}"} {
+	for _, wrong := range []string{"{}", strings.Replace(good, "G2", "G1", 1), strings.Replace(good, "G1", "G9", 1), strings.Replace(good, `"G1",`, "", 1), strings.Replace(good, "秘密甲", "../逃逸", 1), strings.Replace(good, `"name":`, `"id":1,"name":`, 1)} {
 		if _, err := assistantGroups(units, wrong); err == nil {
 			t.Fatal("accepted invalid grouping", wrong)
 		}
@@ -123,37 +121,22 @@ func TestArchiveAssistantAnonymousPlan(t *testing.T) {
 }
 
 func TestArchiveAssistantTitleRules(t *testing.T) {
-	d, files := assistantFixture()
-	node := d.Files[files[1].ID.String()]
-	node.Name = "EP0098.mp4"
-	d.Files[files[1].ID.String()] = node
+	d, files := namedFiles("海边/EP0098.mp4", "海边/景色.jpg")
 	units, _ := assistantUnits(d, files, nil)
-	raw, err := json.Marshal(units)
-	if err != nil || !strings.Contains(string(raw), `"episodes":1`) || strings.Contains(string(raw), "0098") {
-		t.Fatalf("只发送计数: %s %v", raw, err)
-	}
-	for _, tc := range []struct{ name, title, mode string }{
-		{"完整", `{"base":"source","episode":"prefix","number":"uniform"}`, "prefix"},
-		{"部分非法", `{"base":"随意编造","episode":"filename","text":"随意编造","bad":33}`, "filename"},
-		{"遗漏", `null`, ""},
-		{"格式不符", `"随意编造"`, ""},
-		{"禁止抹掉分集", `{"episode":"uniform","text":"uniform"}`, ""},
+	for _, tc := range []struct {
+		raw string
+		ok  bool
+	}{
+		{`"{总} · {主体} · {号}"`, true}, {`null`, false}, {`{"raw":"unknown"}`, false}, {`"{未知变量}"`, false}, {`"{总} · {日期}"`, false}, {`"无效\n文字"`, false}, {`"../路径"`, false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			content := `{"groups":[{"ids":["G1"],"scope":"source"},{"ids":["G2"],"scope":"source","title":` + tc.title + `},{"ids":["G3"],"scope":"source"},{"ids":["G4"],"scope":"source"}]}`
-			rows, err := assistantGroups(units, content)
-			if err != nil || len(rows) != 3 || rows[1].Title != "内部标题 · 秘密甲" || len(rows[1].Sources) != 2 {
-				t.Fatalf("标题无效时仍保留合法分组: %+v %v", rows, err)
-			}
-			s := rows[1].Sources
-			if s[0].ID != units[1].groupID || s[0].Rules["episode"] != tc.mode || len(s[1].Rules) != 0 || s[0].Rules["text"] != "" {
-				t.Fatalf("不得将错误建议或相邻目录的规则带入: %+v", s)
-			}
-			got, err := json.Marshal(rows)
-			if err != nil || strings.Contains(string(got), "随意编造") {
-				t.Fatal("模型自由文本进入了预览")
-			}
-		})
+		rows, err := assistantGroups(units, `{"root":"旅行","groups":[{"name":"海边","ids":["G1","G2"]}],"titles":{"G1":`+tc.raw+`,"G2":"{总} · {主体} · 景色"}}`)
+		if err != nil || len(rows) != 1 || rows[0].Suggestions[files[1].ID.String()] != "旅行 · 海边 · 景色" {
+			t.Fatal(rows, err)
+		}
+		got := rows[0].Suggestions[files[0].ID.String()]
+		if (got != "") != tc.ok || tc.ok && !strings.Contains(got, "EP0098") {
+			t.Fatal(got, tc)
+		}
 	}
 }
 
@@ -198,7 +181,7 @@ func TestArchiveAssistantProtectedTitles(t *testing.T) {
 					"target": {GroupID: "new", Name: "海边日落.mp4"},
 				},
 			}
-			p := &ArchiveAIPreview{Groups: []ArchiveAIGroup{{Kind: "video"}}, titles: []*ArchiveAITitleSelection{{
+			p := &ArchiveAIPreview{Groups: []ArchiveAIGroup{{Videos: 3}}, titles: []*ArchiveAITitleSelection{{
 				Uniform: tc.base, Choices: map[string]string{tc.id: tc.choice},
 			}}}
 			err := applyAssistantTitles(&d, p)
@@ -284,16 +267,16 @@ func TestArchiveAssistantBatchSummary(t *testing.T) {
 	if len(units) != 10 || skipped != 0 {
 		t.Fatalf("unexpected units: %+v / %d", units, skipped)
 	}
-	groups, err := assistantGroups(units, `{"groups":[{"ids":["G9","G10"],"scope":"source"},{"ids":["G4","G3","G2"],"scope":"source"},{"ids":["G5","G6","G7","G8"],"scope":"source"},{"ids":["G1"],"scope":"source","review":true}]}`)
-	if err != nil || len(groups) != 4 {
+	groups, err := assistantGroups(units, `{"groups":[{"name":"甲","ids":["G1","G4","G3","G2"],"review":true},{"name":"乙","ids":["G5","G6","G7","G8"]},{"name":"丙","ids":["G9","G10"]}]}`)
+	if err != nil || len(groups) != 3 {
 		t.Fatal(err, groups)
 	}
-	for i, n := range []int{19, 31, 17, 61} {
+	for i, n := range []int{50, 17, 61} {
 		if groups[i].Count != n {
 			t.Fatal(groups)
 		}
 	}
-	if !groups[0].Review || groups[0].Kind != "image" || groups[2].Collection != "乙" {
+	if !groups[0].Review || groups[0].Images != 19 || groups[0].Videos != 31 {
 		t.Fatal(groups)
 	}
 }
