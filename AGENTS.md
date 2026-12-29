@@ -12,6 +12,8 @@
   - `.codex/skills/ui-ux-pro-max` (UI/UX skill assets/scripts)
 
 ## Global Rules
+- 用户提出新功能时，先理清用户的目标、需求范围和预期效果，有疑问先向用户澄清。理解完整后，用自己的话向用户整体复述需求，**必须等用户明确确认后，才能开始编写或修改代码**。
+- 修复 Bug、常规部署、推送、重启等任务无需走上述需求复述和确认流程。
 - Keep changes minimal and scoped to the requested task.
 - Do not modify skill files under `.codex/skills/*` unless the task is explicitly about skill authoring.
 - 禁止使用 Superpowers 技能包及其工作流。即使相关 skill 出现在可用技能列表、自动触发规则或历史计划中，也不得读取或调用其 `SKILL.md`、脚本、`superpowers:` 命名空间或 `.superpowers/` 产物；除非更高优先级指令明确要求，否则统一使用仓库本地流程完成任务。

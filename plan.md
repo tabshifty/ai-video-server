@@ -1,5 +1,13 @@
 # plan.md
 
+## 2026-12-29 23:00 +0800 完成新功能需求确认规则
+- 根目录 `AGENTS.md` 已明确要求整体复述后等用户明确确认再写代码。修复 Bug 和常规部署等任务无需此步骤。
+- 已核对各模块规则，`git diff --check` 和中文乱码检查通过。仅提交 `AGENTS.md` 和 `plan.md`，纯文档变更无需构建。
+
+## 2026-12-29 23:00 +0800 计划补充新功能需求确认规则
+- 在根目录 `AGENTS.md` 明确新功能的需求澄清、整体复述和编码前确认要求，保留修复缺陷与常规部署等例外。
+- 本次仅涉及 `AGENTS.md` 和 `plan.md`，待核对规则适用范围、文档差异与中文编码。
+
 ## 2026-12-29 22:49 +0800 完成压缩包真实名称整理和逐文件标题验证
 - 更新 docs/design/2026-12-25-archive-classification.md 和 CONTEXT.md，记录输入范围、工作组与正式合集关系、模板展开、图文配对和本地回退。复核旧页面拦截、渠道字段、缓存重匹配、过期快照、跨组提交与事务回滚。
 - 使用临时 PostgreSQL 16 验证工作台。go test -p 1 ./... -count=1、go vet ./...、go build ./...、服务和处理器新增代码的 golangci-lint、go test -p 1 -race ./internal/services ./internal/handlers -run 'TestArchive(Assistant|Workspace)' -count=1 均通过。两种协议使用模拟渠道。上轮真实文件名在本地回放，无额外模型请求。
