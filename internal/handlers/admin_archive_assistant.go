@@ -1,0 +1,80 @@
+package handlers
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+
+	"video-server/internal/response"
+	"video-server/internal/services"
+)
+
+func (a *API) registerArchiveAssistant(admin *gin.RouterGroup) {
+	group := admin.Group("/archive-import", func(c *gin.Context) {
+		c.Header("Cache-Control", "no-store")
+		if a.archiveAssistant == nil {
+			response.Error(c, 503, "整理服务暂不可用")
+			c.Abort()
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
+	})
+	group.GET("/assistant", func(c *gin.Context) {
+		cfg, err := a.archiveAssistant.Settings(c.Request.Context())
+		assistantResponse(c, cfg, err)
+	})
+	group.PUT("/assistant", func(c *gin.Context) {
+		var in services.ArchiveAIInput
+		if c.ShouldBindJSON(&in) != nil {
+			bad(c, "整理配置格式无效")
+			return
+		}
+		cfg, err := a.archiveAssistant.SaveSettings(c.Request.Context(), in)
+		assistantResponse(c, cfg, err)
+	})
+	group.POST("/assistant/models", func(c *gin.Context) {
+		var in services.ArchiveAIInput
+		if c.ShouldBindJSON(&in) != nil {
+			bad(c, "请核对请求地址和密钥")
+			return
+		}
+		list, err := a.archiveAssistant.Models(c.Request.Context(), in)
+		assistantResponse(c, list, err)
+	})
+	group.POST("/batches/:id/workspace/assistant/preview", func(c *gin.Context) {
+		id, ok := parseUUID(c.Param("id"))
+		var in services.ArchiveAIRequest
+		if !ok || c.ShouldBindJSON(&in) != nil || in.Version <= 0 {
+			bad(c, "批次或草稿版本无效")
+			return
+		}
+		plan, err := a.archiveAssistant.Preview(c.Request.Context(), id, in)
+		assistantResponse(c, plan, err)
+	})
+	group.POST("/batches/:id/workspace/assistant/apply", func(c *gin.Context) {
+		id, ok := parseUUID(c.Param("id"))
+		var in struct {
+			ID uuid.UUID `json:"id"`
+		}
+		if !ok || c.ShouldBindJSON(&in) != nil || in.ID == uuid.Nil {
+			bad(c, "批次或建议编号无效")
+			return
+		}
+		result, err := a.archiveAssistant.Apply(c.Request.Context(), id, in.ID)
+		writeArchiveWorkspace(c, result, err)
+	})
+}
+
+func assistantResponse(c *gin.Context, data any, err error) {
+	if err == nil {
+		response.JSON(c, 0, "ok", data)
+		return
+	}
+	code := 1071
+	if errors.Is(err, services.ErrArchiveWorkspaceConflict) {
+		code = 409
+	}
+	response.Error(c, code, err.Error())
+}

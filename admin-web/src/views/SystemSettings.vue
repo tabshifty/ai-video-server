@@ -4,6 +4,7 @@ import { computed, ref } from 'vue'
 import { CopyDocument, RefreshRight } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import PlaybackErrors from '../components/PlaybackErrors.vue'
+import ArchiveAssistantSettings from '../components/ArchiveAssistantSettings.vue'
 import Layout from '../components/Layout.vue'
 import SectionCard from '../components/base/SectionCard.vue'
 import EmptyState from '../components/base/EmptyState.vue'
@@ -87,8 +88,9 @@ async function runCleanup() {
 <template>
   <Layout>
     <div class="page-shell settings-page" data-density="form">
-      <p class="page-context-note">查看播放错误和系统日志，或清理上传暂存文件。清理不会删除日志。</p>
+      <p class="page-context-note">配置压缩包智能整理、查看播放错误和系统日志，或清理上传暂存文件。清理不会删除日志。</p>
 
+      <ArchiveAssistantSettings />
       <PlaybackErrors />
 
       <SectionCard>

@@ -1,0 +1,247 @@
+package services
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"video-server/internal/repository"
+)
+
+func TestArchiveAssistantPostgres(t *testing.T) {
+	ctx := context.Background()
+	db := workspaceIntegrationDB(t)
+	svc := &ArchiveImportService{db: db, repo: repository.NewVideoRepository(db)}
+	cipher, err := NewPasswordVaultCipher("for-tests-only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := NewArchiveAssistant(svc, cipher)
+	calls := 0
+	a.client.Transport = adviceTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host != "channel.example" || r.Header.Get("Authorization") != "Bearer channel-secret" {
+			t.Fatal("凭据或渠道错误")
+		}
+		if r.URL.Path == "/v1/models" {
+			return adviceReply("application/json", `{"data":[{"id":"other"},{"id":"chosen"},{"id":"other"}]}`), nil
+		}
+		calls++
+		raw, e := io.ReadAll(r.Body)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if r.URL.Path != "/v1/responses" || strings.Contains(string(raw), "隐私") || strings.Contains(string(raw), "channel-secret") {
+			t.Fatal("请求协议或匿名处理错误")
+		}
+		var body struct {
+			Input string `json:"input"`
+		}
+		if e = json.Unmarshal(raw, &body); e != nil {
+			t.Fatal(e)
+		}
+		var units []assistantUnit
+		if e = json.Unmarshal([]byte(body.Input), &units); e != nil {
+			t.Fatal(e)
+		}
+		var groups []map[string]any
+		for _, u := range units {
+			groups = append(groups, map[string]any{"ids": []string{u.ID}, "scope": "source"})
+		}
+		content, e := json.Marshal(map[string]any{"groups": groups})
+		if e != nil {
+			t.Fatal(e)
+		}
+		reply, e := json.Marshal(map[string]any{"status": "completed", "output": []any{map[string]any{"type": "message", "content": []any{map[string]any{"type": "output_text", "text": string(content)}}}}})
+		if e != nil {
+			t.Fatal(e)
+		}
+		return adviceReply("application/json", string(reply)), nil
+	})
+	blank, err := a.Settings(ctx)
+	if err != nil || blank.Enabled || blank.HasKey || blank.Protocol != "chat" {
+		t.Fatalf("default: %+v %v", blank, err)
+	}
+	if _, e := a.Preview(ctx, uuid.New(), ArchiveAIRequest{}); e == nil || calls > 0 {
+		t.Fatal("disabled")
+	}
+	form := ArchiveAIInput{ArchiveAISettings: ArchiveAISettings{Protocol: "responses", BaseURL: "https://channel.example", Model: "chosen", Enabled: true}, Key: "channel-secret"}
+	ids, err := a.Models(ctx, form)
+	if err != nil || !slices.Equal(ids, []string{"chosen", "other"}) {
+		t.Fatal("models", ids, err)
+	}
+	form.Model = "unknown"
+	if _, e := a.SaveSettings(ctx, form); e == nil {
+		t.Fatal("accepted unknown model")
+	}
+	form.Model = "chosen"
+	cfg, err := a.SaveSettings(ctx, form)
+	if err != nil || cfg.Revision != 1 || !cfg.HasKey {
+		t.Fatal("save", cfg, err)
+	}
+	if _, e := a.SaveSettings(ctx, form); e == nil {
+		t.Fatal("stale revision")
+	}
+	var stored string
+	if err = db.QueryRow(ctx, "SELECT value::text FROM admin_settings WHERE key=$1", assistantSettingKey).Scan(&stored); err != nil || strings.Contains(stored, "channel-secret") {
+		t.Fatal("credential persisted in plaintext", err)
+	}
+	form = ArchiveAIInput{ArchiveAISettings: cfg}
+	form.BaseURL = "https://other.example"
+	if _, e := a.Models(ctx, form); e == nil {
+		t.Fatal("old credential used with new URL")
+	}
+	form.BaseURL = cfg.BaseURL
+	if _, err = a.Models(ctx, form); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, e := db.Exec(ctx, q, args...); e != nil {
+			t.Fatal(e)
+		}
+	}
+	batch, all, reuse := uuid.New(), uuid.New(), uuid.New()
+	exec(`INSERT INTO collections(id,name,normalized_name) VALUES($1,'总合集','总合集'),($2,'隐私甲','隐私甲')`, all, reuse)
+	exec(`INSERT INTO archive_import_batches(id,title,original_filename,archive_format,original_path,extracted_dir,status,workspace_generation,default_video_collection_ids)
+ VALUES($1,'内部标题','素材.zip','zip','/test.zip','/test','ready',true,$2)`, batch, []uuid.UUID{all})
+	for _, path := range []string{"隐私甲/短/a.mp4", "隐私甲/长/b.mp4", "隐私甲/短/p.jpg", "隐私乙/c.mp4"} {
+		kind := "video"
+		if strings.HasSuffix(path, "jpg") {
+			kind = "image"
+		}
+		exec(`INSERT INTO archive_import_files(id,batch_id,relative_path,file_path,entry_type,media_kind,file_size,title)
+ VALUES($1,$2,$3,$3,'file',$4,10,'标题')`, uuid.New(), batch, path, kind)
+	}
+	current, err := svc.GetArchiveWorkspace(ctx, batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := ArchiveAIRequest{Version: current.Version, Cursor: current.ArchiveCursor, SettingsRevision: cfg.Revision}
+	// 关闭配置要立即取消未完成的请求，不能让后台回复重新填入缓存。
+	original := a.client.Transport
+	started := make(chan struct{})
+	a.client.Transport = adviceTransport(func(r *http.Request) (*http.Response, error) {
+		close(started)
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})
+	work, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	finished := make(chan error, 1)
+	go func() {
+		_, e := a.Preview(work, batch, request)
+		finished <- e
+	}()
+	select {
+	case <-started:
+	case <-work.Done():
+		t.Fatal("模型请求未启动")
+	}
+	if _, e := a.Preview(ctx, batch, request); e == nil {
+		t.Fatal("同批次不能重复发送")
+	}
+	form.Enabled = false
+	disabled, err := a.SaveSettings(ctx, form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := <-finished; e == nil || work.Err() != nil {
+		t.Fatal("禁用没有取消请求", e)
+	}
+	a.client.Transport = original
+	form.Enabled, form.Revision = true, disabled.Revision
+	cfg, err = a.SaveSettings(ctx, form)
+	if err != nil {
+		t.Fatal(err)
+	}
+	form.Revision = cfg.Revision
+	if _, e := a.Preview(ctx, batch, request); !errors.Is(e, errAssistantConfig) || calls != 0 {
+		t.Fatal("旧设置不应继续发送", e)
+	}
+	request.SettingsRevision = cfg.Revision
+	p, err := a.Preview(ctx, batch, request)
+	if err != nil || len(p.Groups) != 3 || calls != 1 {
+		t.Fatalf("preview: %+v %v", p, err)
+	}
+	cached, err := a.Preview(ctx, batch, request)
+	if err != nil || !cached.Cached || cached.ID != p.ID || calls != 1 {
+		t.Fatal("cache miss", err)
+	}
+	count := func(q string) int {
+		var n int
+		if e := db.QueryRow(ctx, q).Scan(&n); e != nil {
+			t.Fatal(e)
+		}
+		return n
+	}
+	if count("SELECT count(*) FROM collections_images") != 0 || count("SELECT count(*) FROM collections") != 2 {
+		t.Fatal("preview wrote to library")
+	}
+	if _, e := a.Apply(ctx, uuid.New(), p.ID); e == nil {
+		t.Fatal("wrong batch accepted")
+	}
+	exec("UPDATE archive_import_batches SET progress_revision=progress_revision+1 WHERE id=$1", batch)
+	if _, e := a.Apply(ctx, batch, p.ID); !errors.Is(e, ErrArchiveWorkspaceConflict) {
+		t.Fatal("stale cursor", e)
+	}
+	request.Cursor.Revision++
+	p, err = a.Preview(ctx, batch, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 在预览后制造同名冲突，验证整笔事务回滚。
+	exec("INSERT INTO collections(id,name,normalized_name) VALUES($1,'隐私乙','隐私乙')", uuid.New())
+	if _, e := a.Apply(ctx, batch, p.ID); e == nil {
+		t.Fatal("expected creation conflict")
+	}
+	if count("SELECT count(*) FROM collections_images") != 0 || count("SELECT version FROM archive_import_workspaces") != 1 {
+		t.Fatal("partial write")
+	}
+	updated, err := a.Preview(ctx, batch, request)
+	if err != nil || updated.ID == p.ID || !updated.Cached || calls != 2 {
+		t.Fatal("同名冲突后应重新匹配本地合集，不重复请求渠道", err)
+	}
+	if _, e := a.Apply(ctx, batch, p.ID); e == nil {
+		t.Fatal("旧的创建计划已失效")
+	}
+	p = updated
+	saved, err := a.Apply(ctx, batch, p.ID)
+	if err != nil || saved.Version != 2 || len(saved.Draft.Groups) != 3 {
+		t.Fatalf("apply: %v v%d", err, saved.Version)
+	}
+	if count("SELECT count(*) FROM collections_images") != 1 || count("SELECT count(*) FROM collections") != 3 || count("SELECT count(*) FROM archive_import_workspace_jobs") != 0 {
+		t.Fatal("unexpected writes")
+	}
+	for _, file := range saved.Files {
+		v := saved.Effective[file.ID.String()]
+		if file.MediaKind == "video" {
+			if !slices.Contains(v.VideoCollectionIDs, all) || len(v.VideoCollectionIDs) != 2 || len(v.ImageCollectionIDs) > 0 {
+				t.Fatal("video assignment", v)
+			}
+			if strings.Contains(file.RelativePath, "隐私甲") && !slices.Contains(v.VideoCollectionIDs, reuse) {
+				t.Fatal("missing existing collection")
+			}
+		} else if len(v.VideoCollectionIDs) != 0 || len(v.ImageCollectionIDs) != 1 {
+			t.Fatal("unexpected photo pairing", v)
+		}
+	}
+	if _, e := a.Apply(ctx, batch, p.ID); e == nil {
+		t.Fatal("replayed")
+	}
+	form.Enabled = false
+	off, err := a.SaveSettings(ctx, form)
+	if err != nil || off.Enabled || !off.HasKey {
+		t.Fatal(err)
+	}
+	clear, err := a.SaveSettings(ctx, ArchiveAIInput{ArchiveAISettings: off, Clear: true})
+	if err != nil || clear.HasKey || clear.Enabled {
+		t.Fatal("clear", err)
+	}
+}

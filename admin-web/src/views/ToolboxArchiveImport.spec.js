@@ -30,10 +30,12 @@ describe('ToolboxArchiveImport', () => {
     expect(titles).toContain('保存标题草稿')
   })
 
-  it('工作台暂时移除智能整理，保留手动分组和独立的智能标题', () => {
+  it('仅在用户配置后允许第三方预览，保留手动分组和独立的智能标题', () => {
     const workspace = readFileSync(new URL('./ArchiveImportWorkspace.vue', import.meta.url), 'utf8')
     const template = extractTemplate(workspace)
-    expect(template).not.toMatch(/智能整理|撤销整理|<ArchiveOrganization\b/)
+    expect(template).toContain('<ArchiveAssistant')
+    expect(template).not.toMatch(/<ArchiveOrganization\b/)
+    expect(workspace).toContain('sameOrganizationSnapshot')
     expect(workspace).not.toMatch(/previewAdminArchiveOrganization|merge_ids|group_additions/)
     for (const label of ['新建分组', '加入分组', '智能标题', '本组智能标题', '撤销标题', '入库本组']) {
       expect(template).toContain(label)

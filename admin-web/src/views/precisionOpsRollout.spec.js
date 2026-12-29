@@ -223,7 +223,8 @@ describe('Precision Ops 第一阶段 rollout', () => {
     const runCleanup = functionBlock(source, 'async function runCleanup()')
 
     expect.soft(template).toContain('class="page-shell settings-page" data-density="form"')
-    expect.soft(template).toContain('<p class="page-context-note">查看播放错误和系统日志，或清理上传暂存文件。清理不会删除日志。</p>')
+    expect.soft(template).toContain('<p class="page-context-note">配置压缩包智能整理、查看播放错误和系统日志，或清理上传暂存文件。清理不会删除日志。</p>')
+    expect(template).toContain('<ArchiveAssistantSettings />')
     expect.soft(template).not.toContain('<PageHeader')
     expect(template.match(/<SectionCard\b/g)).toHaveLength(2)
     expect(source).toContain("const logsError = ref('')")

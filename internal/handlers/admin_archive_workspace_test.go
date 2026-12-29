@@ -42,7 +42,7 @@ func (s *workspaceHandlerStub) AcquireLegacyWorkspaceGuard(_ context.Context, ki
 	return func() { s.released = true }, s.guardErr
 }
 
-func TestArchiveWorkspaceRoutesWithoutOrganization(t *testing.T) {
+func TestArchiveWorkspaceRoutesWithoutLegacyOrganization(t *testing.T) {
 	router := gin.New()
 	(&API{}).Register(router)
 	const workspace = "/api/v1/admin/archive-import/batches/:id/workspace"
@@ -58,6 +58,11 @@ func TestArchiveWorkspaceRoutesWithoutOrganization(t *testing.T) {
 		"PUT " + workspace,
 		"POST " + workspace + "/submit",
 		"POST " + workspace + "/generate-groups",
+		"GET /api/v1/admin/archive-import/assistant",
+		"PUT /api/v1/admin/archive-import/assistant",
+		"POST /api/v1/admin/archive-import/assistant/models",
+		"POST " + workspace + "/assistant/preview",
+		"POST " + workspace + "/assistant/apply",
 		"POST /api/v1/admin/archive-import/upload",
 	} {
 		if !routes[key] {
@@ -197,5 +202,47 @@ func TestAdminArchiveProgressAndCancel(t *testing.T) {
 	}
 	if stub.version != 7 {
 		t.Fatal("游标没有传递")
+	}
+}
+
+func TestArchiveAssistantSettingsHTTP(t *testing.T) {
+	db := adminMediaTestDB(t)
+	cipher, err := services.NewPasswordVaultCipher("test-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := services.NewArchiveImportService(db, nil, nil, nil, nil, "", "", nil)
+	api := &API{archiveAssistant: services.NewArchiveAssistant(svc, cipher)}
+	r := gin.New()
+	api.registerArchiveAssistant(r.Group("/admin"))
+	request := func(method, path, body string, ok bool) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(method, "/admin/archive-import/"+path, strings.NewReader(body)))
+		envelope := decodeAdminArchiveImportResponse(t, w)
+		s := w.Body.String()
+		if w.Header().Get("Cache-Control") != "no-store" || strings.Contains(s, "test-credential") || strings.Contains(s, "sealed") || strings.Contains(s, "api_key") || (envelope.Code == 0) != ok {
+			t.Fatalf("%s %s 的响应不符合约定", method, path)
+		}
+		return s
+	}
+	first := request("GET", "assistant", "", true)
+	if !strings.Contains(first, `"enabled":false`) {
+		t.Fatal("must be off by default")
+	}
+	// 关闭状态仅写入本地。无须联系渠道，密钥不能回显。
+	request("PUT", "assistant", `{"revision":0,"base_url":"https://example.org","protocol":"responses","api_key":"test-credential","enabled":false}`, true)
+	saved := request("GET", "assistant", "", true)
+	if !strings.Contains(saved, `"has_key":true`) || !strings.Contains(saved, `"protocol":"responses"`) {
+		t.Fatal("saved settings missing")
+	}
+	request("POST", "assistant/models", `{"revision":1,"base_url":"https://changed.example.org","protocol":"chat"}`, false)
+	request("PUT", "assistant", `{"revision":1,"base_url":"https://example.org","protocol":"unsupported"}`, false)
+	path := "batches/" + uuid.NewString() + "/workspace/assistant/"
+	request("POST", path+"preview", `{"version":1,"settings_revision":1}`, false)
+	request("POST", path+"apply", `{"id":"`+uuid.NewString()+`"}`, false)
+	request("PUT", "assistant", `{"revision":1,"clear_key":true}`, true)
+	if cleared := request("GET", "assistant", "", true); !strings.Contains(cleared, `"has_key":false`) {
+		t.Fatal("key retained")
 	}
 }
