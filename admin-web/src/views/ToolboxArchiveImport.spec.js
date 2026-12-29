@@ -23,6 +23,23 @@ function cssDeclarationPattern(property, value) {
 }
 
 describe('ToolboxArchiveImport', () => {
+  it('智能标题仅在浏览器内按规则推荐，不再请求千问复核', () => {
+    const titles = readFileSync(new URL('../components/ArchiveTitleSuggestions.vue', import.meta.url), 'utf8')
+    expect(titles).not.toMatch(/千问|previewAdminArchiveOrganization|title_file_ids/)
+    expect(titles).toContain('titleReview(')
+    expect(titles).toContain('保存标题草稿')
+  })
+
+  it('工作台暂时移除智能整理，保留手动分组和独立的智能标题', () => {
+    const workspace = readFileSync(new URL('./ArchiveImportWorkspace.vue', import.meta.url), 'utf8')
+    const template = extractTemplate(workspace)
+    expect(template).not.toMatch(/智能整理|撤销整理|<ArchiveOrganization\b/)
+    expect(workspace).not.toMatch(/previewAdminArchiveOrganization|merge_ids|group_additions/)
+    for (const label of ['新建分组', '加入分组', '智能标题', '本组智能标题', '撤销标题', '入库本组']) {
+      expect(template).toContain(label)
+    }
+  })
+
   it('远程搜索只把当前已选值作为历史候选传入合并器', () => {
     expect(source).toContain('function selectedArchiveTagValues()')
     expect(source).toContain('function selectedArchiveCollectionValues()')

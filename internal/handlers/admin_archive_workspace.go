@@ -18,7 +18,6 @@ type archiveWorkspaceService interface {
 	SaveArchiveWorkspace(context.Context, uuid.UUID, services.ArchiveWorkspaceSave) (services.ArchiveWorkspaceResponse, error)
 	SubmitArchiveWorkspace(context.Context, uuid.UUID, services.ArchiveWorkspaceSubmit) (services.ArchiveWorkspaceResponse, error)
 	GenerateArchiveWorkspaceGroups(context.Context, uuid.UUID, int64) (services.ArchiveWorkspaceResponse, error)
-	PreviewArchiveOrganization(context.Context, uuid.UUID, services.ArchiveOrganizationRequest) (services.ArchiveOrganization, error)
 }
 
 func (a *API) archiveWorkspace(c *gin.Context) (archiveWorkspaceService, uuid.UUID, bool) {
@@ -56,29 +55,6 @@ func (a *API) AdminArchiveWorkspace(c *gin.Context) {
 	writeArchiveWorkspace(c, r, err)
 }
 
-// AdminPreviewArchiveOrganization returns suggestions without saving a draft or submitting media.
-func (a *API) AdminPreviewArchiveOrganization(c *gin.Context) {
-	svc, id, ok := a.archiveWorkspace(c)
-	if !ok {
-		return
-	}
-	var in services.ArchiveOrganizationRequest
-	if c.ShouldBindJSON(&in) != nil || in.Version < 1 {
-		bad(c, "草稿版本无效")
-		return
-	}
-	result, err := svc.PreviewArchiveOrganization(c.Request.Context(), id, in)
-	if errors.Is(err, services.ErrArchiveWorkspaceConflict) {
-		response.Error(c, 409, "草稿或任务进度已变化，请刷新后重新分析")
-		return
-	}
-	if err != nil {
-		response.Error(c, 1071, "无法分析当前批次，请刷新后重试")
-		return
-	}
-	response.JSON(c, 0, "ok", result)
-}
-
 // AdminSaveArchiveWorkspace saves a versioned draft.
 func (a *API) AdminSaveArchiveWorkspace(c *gin.Context) {
 	s, id, ok := a.archiveWorkspace(c)
@@ -88,6 +64,11 @@ func (a *API) AdminSaveArchiveWorkspace(c *gin.Context) {
 	var in services.ArchiveWorkspaceSave
 	if c.ShouldBindJSON(&in) != nil {
 		bad(c, "工作区草稿格式无效")
+		return
+	}
+	// 旧页面可能已完成预览。手动编辑、标题保存和撤销都使用完整草稿。
+	if in.MergeIDs != nil || in.GroupAdditions != nil {
+		response.Error(c, 1071, "压缩包智能整理已暂停，请手动编辑分组")
 		return
 	}
 	r, err := s.SaveArchiveWorkspace(c.Request.Context(), id, in)

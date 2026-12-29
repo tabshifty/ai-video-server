@@ -2,14 +2,13 @@
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, toRaw, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Back, Refresh, Folder, Document, Plus, Delete, UploadFilled, MoreFilled, MagicStick } from '@element-plus/icons-vue'
+import { Back, Refresh, Folder, Document, Plus, Delete, UploadFilled, MoreFilled } from '@element-plus/icons-vue'
 import ArchiveViewport from '../components/ArchiveViewport.vue'
-import ArchiveOrganization from '../components/ArchiveOrganization.vue'
 import ArchiveTitleSuggestions from '../components/ArchiveTitleSuggestions.vue'
 import { draftWithTitles } from '../components/archiveTitles'
 import ArchiveWorkspaceConfig from '../components/ArchiveWorkspaceConfig.vue'
-import { getAdminArchiveProgress, cancelAdminArchiveExtract, getAdminArchiveWorkspace, saveAdminArchiveWorkspace, submitAdminArchiveWorkspace, generateAdminArchiveWorkspaceGroups, previewAdminArchiveOrganization, retryAdminArchiveImportExtract, getAdminCollections, getAdminImageCollections, createAdminCollection, createAdminImageCollection, getAdminVideoTags, getAdminPopularVideoTags } from '../api/admin'
-import { organizationSelection, sameOrganizationSnapshot, applyArchiveProgress, archiveExtractMetrics, cloneWorkspace, descendantIDs, workspaceTree, directoryBreadcrumbs, selectedWorkspaceFiles, summarizeWorkspaceImport, resolveWorkspaceValues, fileTitle, newWorkspaceID, workspaceGroupStatuses, workspaceJobIndex, flattenWorkspaceTree } from './archiveWorkspace.helpers'
+import { getAdminArchiveProgress, cancelAdminArchiveExtract, getAdminArchiveWorkspace, saveAdminArchiveWorkspace, submitAdminArchiveWorkspace, generateAdminArchiveWorkspaceGroups, retryAdminArchiveImportExtract, getAdminCollections, getAdminImageCollections, createAdminCollection, createAdminImageCollection, getAdminVideoTags, getAdminPopularVideoTags } from '../api/admin'
+import { sameOrganizationSnapshot, applyArchiveProgress, archiveExtractMetrics, cloneWorkspace, descendantIDs, workspaceTree, directoryBreadcrumbs, selectedWorkspaceFiles, summarizeWorkspaceImport, resolveWorkspaceValues, fileTitle, newWorkspaceID, workspaceGroupStatuses, workspaceJobIndex, flattenWorkspaceTree } from './archiveWorkspace.helpers'
 
 const route = useRoute(), router = useRouter(), batchID = String(route.params.id)
 const data = shallowRef<any>(null), draft = ref<any>(null), batch = shallowRef<any>(null)
@@ -19,11 +18,10 @@ const directoryTreeVisible = ref(false)
 const groupView = ref<'desktop' | 'members'>('desktop'), memberSelection = ref<string[]>([])
 const groupMenu = reactive({ open: false, id: '', x: 0, y: 0 })
 const operation = ref(''), busy = computed(() => !!operation.value)
-const organization = shallowRef<any>(null)
+const titleSnapshot = shallowRef<any>(null)
 const titleScope = ref('')
-const lastOrganization = shallowRef<any>(null)
-const canUndoOrganization = computed(() => !dirty.value && !conflict.value && sameOrganizationSnapshot(lastOrganization.value, data.value))
-let analysis: AbortController | undefined
+const titleUndo = shallowRef<any>(null)
+const canUndoTitles = computed(() => !dirty.value && !conflict.value && sameOrganizationSnapshot(titleUndo.value, data.value))
 const bulkConfig = ref<Record<string, any>>({})
 const search = ref(''), cut = ref<{ ids: string[]; dirs: string[] } | null>(null), targetGroup = ref('')
 const newDirectory = reactive({ open: false, name: '' })
@@ -128,7 +126,7 @@ function applyResponse(result: any, replaceDraft = true) {
   if (replaceDraft) draft.value = result.draft
 }
 function clearWorkspace() {
-  lastOrganization.value = null
+  titleUndo.value = null
   draft.value = null
   collapsed.clear()
   data.value = null; selection.clear(); currentDirectory.value = ''; currentGroup.value = ''; editor.value = 'group'; fileID.value = ''
@@ -172,7 +170,7 @@ async function load(initial = false) {
   }
 }
 function markDirty() {
-  lastOrganization.value = null
+  titleUndo.value = null
   editSerial++; dirty.value = true
   clearTimeout(timer); timer = setTimeout(() => { void save() }, 600)
 }
@@ -330,10 +328,8 @@ async function deleteGroup(id = currentGroup.value) {
   if (targetGroup.value === id) targetGroup.value = ''
   if (currentGroup.value === id) { currentGroup.value = ''; groupView.value = 'desktop'; editor.value = 'group' }
 }
-function closeOrganization() {
-  analysis?.abort()
-  analysis = undefined
-  organization.value = null
+function closeTitles() {
+  titleSnapshot.value = null
   ++requestEpoch
   operation.value = ''
 }
@@ -342,87 +338,44 @@ function previewTitles(scope = '') {
   contextMenu.open = groupMenu.open = false
   ++requestEpoch
   titleScope.value = scope
-  organization.value = data.value
+  titleSnapshot.value = data.value
   operation.value = 'titles'
-}
-async function previewOrganization() {
-  if (busy.value || dirty.value || saving.value || conflict.value) return
-  contextMenu.open = false
-  groupMenu.open = false
-  operation.value = 'organize'
-  ++requestEpoch
-  const controller = new AbortController()
-  analysis = controller
-  try {
-    const plan = await previewAdminArchiveOrganization(batchID, data.value.version, controller.signal)
-    if (controller.signal.aborted) return
-    if (!sameOrganizationSnapshot(plan, data.value)) {
-      closeOrganization()
-      ElMessage.warning('任务进度已变化，请重新分析')
-      await load(true)
-      return
-    }
-    organization.value = plan
-  } catch (e: any) {
-    if (controller.signal.aborted) return
-    closeOrganization()
-    ElMessage.error(e.message || '分析失败，请重试')
-    if (e.code === 409) await load(true)
-  }
-}
-async function staleOrganization() {
-  closeOrganization()
-  ElMessage.warning('草稿或任务进度已变化，请重新分析')
-  await load(true)
 }
 function saveTitles(changes: any[]) {
   if (operation.value !== 'titles' || !changes.length) return
-  return persistOrganization({ draft: draftWithTitles(toRaw(draft.value), changes) }, 'titles')
+  return persistTitles(draftWithTitles(toRaw(draft.value), changes), 'save')
 }
-function saveOrganization(ids?: string[], additions?: any[]) {
-  if (!ids) {
-    if (canUndoOrganization.value && !busy.value) return persistOrganization({ draft: lastOrganization.value.draft }, 'undo')
-    return
-  }
-  if (operation.value !== 'organize') return
-  return persistOrganization({ merge_ids: organizationSelection(organization.value, ids).ids, group_additions: additions }, 'organize')
+function undoTitles() {
+  if (!canUndoTitles.value || busy.value) return
+  return persistTitles(titleUndo.value.draft, 'undo')
 }
-async function persistOrganization(change: Record<string, any>, action: 'organize' | 'titles' | 'undo') {
+async function persistTitles(nextDraft: Record<string, any>, action: 'save' | 'undo') {
   const undo = action === 'undo'
-  const snapshot = undo ? lastOrganization.value : organization.value
-  const titles = undo ? snapshot.titles : action === 'titles'
+  const snapshot = undo ? titleUndo.value : titleSnapshot.value
   if (dirty.value || saving.value || conflict.value || !sameOrganizationSnapshot(snapshot, data.value)) {
-    closeOrganization()
-    ElMessage.warning('草稿已变化，请重新分析')
+    closeTitles()
+    ElMessage.warning('草稿已变化，请重新核对标题')
     return
   }
   const cursor = { attempt: snapshot.attempt, revision: snapshot.revision }
   const before = toRaw(draft.value)
-  operation.value = undo ? 'undo' : titles ? 'save-titles' : 'merge'
+  operation.value = undo ? 'undo' : 'save-titles'
   ++requestEpoch
   try {
-    const result = await saveAdminArchiveWorkspace(batchID, { version: snapshot.version, cursor, ...change })
-    lastOrganization.value = undo ? null : { ...cursor, version: result.version, draft: before, titles }
+    const result = await saveAdminArchiveWorkspace(batchID, { version: snapshot.version, cursor, draft: nextDraft })
+    titleUndo.value = undo ? null : { ...cursor, version: result.version, draft: before }
     applyResponse(result)
-    if (titles) {
-      ElMessage.success(undo ? '已恢复调整前的标题' : '已保存标题草稿，尚未入库')
-      return
-    }
-    groupView.value = 'desktop'
-    editor.value = 'group'
-    currentGroup.value = targetGroup.value = fileID.value = ''
-    memberSelection.value = []
-    ElMessage.success(undo ? '已恢复整理前的分组配置，已创建的合集仍保留' : '已保存分组草稿，尚未入库')
+    ElMessage.success(undo ? '已恢复调整前的标题' : '已保存标题草稿，尚未入库')
   } catch (e: any) {
     if (e.code === 409) {
-      lastOrganization.value = null
+      titleUndo.value = null
       conflict.value = true
-      saveError.value = '草稿或任务进度已变化，请重新加载后再整理'
+      saveError.value = '草稿或任务进度已变化，请重新加载后再调整标题'
     }
     ElMessage.error(e.message || '草稿保存失败')
-    if (!undo && !conflict.value) operation.value = action
+    if (!undo && !conflict.value) operation.value = 'titles'
   } finally {
-    if (operation.value !== 'organize' && operation.value !== 'titles') closeOrganization()
+    if (operation.value !== 'titles') closeTitles()
   }
 }
 async function generateGroups() {
@@ -511,7 +464,7 @@ const canRetryExtract = computed(() => batch.value && !['uploaded', 'extracting'
 function beforeUnload(e: BeforeUnloadEvent) { if (dirty.value || saving.value) { e.preventDefault(); e.returnValue = '' } }
 onBeforeRouteLeave(async () => { if (!dirty.value && !saving.value) return true; if (await save()) return true; try { await ElMessageBox.confirm('当前草稿尚未保存，离开会丢失本地编辑。可取消并下载草稿。', '离开工作台', { type: 'warning' }); return true } catch { return false } })
 onMounted(() => { void load(true); void searchVideo(); void searchImage(); void searchTags(); poll = setInterval(() => { if (!document.hidden) void load() }, 4000); window.addEventListener('beforeunload', beforeUnload) })
-onUnmounted(() => { analysis?.abort(); clearTimeout(timer); clearInterval(poll); window.removeEventListener('beforeunload', beforeUnload) })
+onUnmounted(() => { clearTimeout(timer); clearInterval(poll); window.removeEventListener('beforeunload', beforeUnload) })
 </script>
 
 <template>
@@ -595,8 +548,7 @@ onUnmounted(() => { analysis?.abort(); clearTimeout(timer); clearInterval(poll);
         <div class="pane-heading organize-heading">
           <div><h2>入库分组</h2><small>拖入文件或文件夹，按媒体类型进入所选合集</small></div>
           <div class="organize-actions">
-            <el-button v-if="canUndoOrganization" text :disabled="busy || saving" @click="saveOrganization()">{{ lastOrganization.titles ? '撤销标题' : '撤销整理' }}</el-button>
-            <el-button type="primary" plain :icon="MagicStick" :disabled="dirty || saving || conflict || busy" @click="previewOrganization">智能整理</el-button>
+            <el-button v-if="canUndoTitles" text :disabled="busy || saving" @click="undoTitles">撤销标题</el-button>
             <el-button :disabled="dirty || saving || conflict || busy" @click="previewTitles()">智能标题</el-button>
             <el-button :icon="Plus" @click="editGroup()">新建分组</el-button>
           </div>
@@ -644,11 +596,8 @@ onUnmounted(() => { analysis?.abort(); clearTimeout(timer); clearInterval(poll);
         </div>
       </section>
     </div>
-    <ArchiveTitleSuggestions v-if="operation === 'titles' || operation === 'save-titles'" :data="organization"
-      :batch-id="batchID" :scope="titleScope" :applying="operation === 'save-titles'"
-      @close="closeOrganization" @stale="staleOrganization" @apply="saveTitles" />
-    <ArchiveOrganization v-if="operation === 'organize' || operation === 'merge'" :plan="organization"
-      :batch-id="batchID" :defaults="draft.template" @stale="staleOrganization" :groups="groups" :members="groupMembers" :applying="operation === 'merge'" @close="closeOrganization" @apply="saveOrganization" />
+    <ArchiveTitleSuggestions v-if="operation === 'titles' || operation === 'save-titles'" :data="titleSnapshot"
+      :scope="titleScope" :applying="operation === 'save-titles'" @close="closeTitles" @apply="saveTitles" />
     <el-dialog v-model="groupDialog.open" :title="groupDialog.id ? '编辑分组' : '新建分组'" width="min(820px, 94vw)" append-to-body destroy-on-close :close-on-click-modal="false" :close-on-press-escape="!saving && !collection.open" :show-close="!saving && !collection.open" :before-close="(done: () => void) => { if (!saving && !collection.open) done() }">
       <div class="group-dialog-form" :inert="busy || saving || collection.open">
         <el-form label-position="top"><el-form-item label="分组名称" required><el-input v-model="groupDialog.name" maxlength="200" aria-label="分组名称" placeholder="请输入分组名称" :disabled="groupLocked(groupDialog.id)" /></el-form-item></el-form>
