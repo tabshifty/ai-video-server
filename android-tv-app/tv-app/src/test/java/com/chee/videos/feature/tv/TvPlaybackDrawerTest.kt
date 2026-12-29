@@ -23,11 +23,21 @@ class TvPlaybackDrawerTest {
             assertFalse(screen.contains("AppChrome.Canvas.copy("))
         }
         val panel = dir.resolve("TvPlaybackDrawer.kt").readText()
-        assertTrue(panel.contains("window.setDimAmount(0f)"))
         assertTrue(panel.contains("window.setBackgroundBlurRadius("))
         assertFalse(panel.contains("Modifier.blur("))
         assertTrue(collection.contains("TvDrawerRow("))
         assertTrue(dir.resolve("TvLongFormPlaybackChrome.kt").readText().contains("TvDrawerRow("))
+    }
+
+    @Test fun drawerAppliesEndPositionSynchronouslyBeforeFirstLayout() {
+        val setup = File("src/main/java/com/chee/videos/feature/tv/TvPlaybackDrawer.kt").readText()
+            .substringAfter("as DialogWindowProvider).window")
+            .substringBefore("CompositionLocalProvider(")
+        assertFalse("窗口定位不能延迟到协程执行", setup.contains("LaunchedEffect("))
+        assertTrue(setup.contains("DisposableEffect(window, density)"))
+        assertTrue(setup.contains("gravity = Gravity.END or Gravity.CENTER_VERTICAL"))
+        assertTrue(setup.contains("x = with(density) { DrawerInset.roundToPx() }"))
+        assertTrue(setup.contains("dimAmount = 0f"))
     }
 
     @Test fun currentEpisodeWinsAndSeasonChangesSkipGaps() {

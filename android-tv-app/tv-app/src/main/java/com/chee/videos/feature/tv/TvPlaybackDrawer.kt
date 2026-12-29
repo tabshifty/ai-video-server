@@ -78,10 +78,13 @@ internal fun TvPlaybackDrawer(
     // 对话框只占侧栏本身。系统模糊作用于窗口后方，不给播放画面整体加暗幕或模糊文字。
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         val window = (LocalView.current.parent as DialogWindowProvider).window
-        LaunchedEffect(window, density) {
-            window.setDimAmount(0f)
-            window.setGravity(Gravity.END or Gravity.CENTER_VERTICAL)
-            window.attributes = window.attributes.apply { x = with(density) { DrawerInset.roundToPx() } }
+        // 首次布局前同步定位，避免协程启动时窗口已经按默认居中位置绘制了一帧。
+        DisposableEffect(window, density) {
+            window.attributes = window.attributes.apply {
+                gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                x = with(density) { DrawerInset.roundToPx() }
+                dimAmount = 0f
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 window.setBackgroundDrawable(GradientDrawable().apply {
                     cornerRadius = with(density) { DrawerRadius.toPx() }
@@ -89,6 +92,7 @@ internal fun TvPlaybackDrawer(
                 })
                 window.setBackgroundBlurRadius(with(density) { 26.dp.roundToPx() })
             }
+            onDispose { /* 窗口随 Dialog 一起销毁。 */ }
         }
         CompositionLocalProvider(LocalDensity provides density) {
             Column(Modifier.width(DrawerWidth).fillMaxHeight(.914f).clip(DrawerShape).background(Glass)

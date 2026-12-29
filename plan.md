@@ -1,5 +1,20 @@
 # plan.md
 
+## 2026-12-30 01:00 +0800 完成 TV 播放侧栏首帧定位修复与验证
+- `:tv-app:testDebugUnitTest` 全部 680 项通过，0 跳过。设备测试全量编译受三个旧用例阻塞，`TvCinemaHomeFocusTest` 引用了旧菜单，`TvCloudPlaybackTest` 与 `TvPlaybackErrorFocusTest` 缺少现有播放器参数。通过临时 Gradle 脚本仅排除这三个文件后，新增首帧坐标用例及其余设备测试编译通过。未改仓库测试配置，未构建 APK 或实机验证。
+- 提交仅包含 `TvPlaybackDrawer.kt`、`TvPlaybackDrawerTest.kt`、`TvPlaybackDrawerPositionTest.kt`、TV 版本文件、`CONTEXT.md` 与 `plan.md`。差异和中文编码检查通过。
+
+## 2026-12-30 00:59 +0800 同步定位电视剧和合集共用的播放侧栏
+- `TvPlaybackDrawer.kt` 在窗口首次组合时通过 `DisposableEffect` 同步设置对齐、缩放后的边距与暗幕强度，保留原有背景、列表和焦点逻辑。TV 版本更新为 185（0.1.185）。
+- 侧栏、电视剧、合集、长视频和焦点相关 193 项定向单测通过。补充 `TvPlaybackDrawerPositionTest.kt` 记录首次绘制的屏幕坐标，待检查设备测试编译及全量单测。
+
+## 2026-12-30 00:58 +0800 验证 TV 侧栏旧实现的定位时机
+- `TvPlaybackDrawerTest.kt` 定向测试共 5 项，新增的窗口定位检查在旧实现上按预期失败，原有 4 项通过。电视剧选集和合集列表均走同一段 `LaunchedEffect`。检查针对源码，没有连接电视录制画面。
+
+## 2026-12-30 00:56 +0800 排查 TV 播放中选集侧栏先居中再跳到右侧
+- 电视剧选集与合集列表都使用 `TvPlaybackDrawer.kt`。现有窗口在协程中设置对齐和边距，计划在首次布局时同步定位，保留侧栏尺寸、背景模糊、当前项焦点和遥控交互。
+- 范围为 TV 共用侧栏、对应回归测试、`android-tv-app/tv-app/build.gradle.kts`、`CONTEXT.md` 与本记录。先验证旧实现的定位时机，再执行侧栏和播放相关定向测试及 TV 全量单测。不构建或发布 APK。
+
 ## 2026-12-29 23:46 +0800 完成压缩包主题合集回归验证
 - 最终版本 Go 全量测试、压缩包整理和工作台定向竞态测试、go vet、go build、增量 golangci-lint 均通过。隔离 PostgreSQL 验证草稿事务、冲突保护及图文关联，未对线上批次执行写操作。
 - admin-web 的 102 个测试文件共 1234 项通过，生产构建成功，保留已有大文件提示。浏览器使用模拟接口在 1280 和 390 像素宽度验收，覆盖模型启用和停用时的本地补齐以及常规整理确认。差异与中文编码检查通过。
