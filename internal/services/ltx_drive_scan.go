@@ -30,6 +30,18 @@ const (
 var ltxSegment = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:cd|disc|disk|part|pt|vol)[_ .-]*[0-9a-z][0-9]*(?:[^a-z0-9]|$)|(?:[0-9][_ .-]+(?:0?[1-9]|[ab])|[0-9]{2,6}[ab])(?:\.[a-z0-9]+$|/)|合集|合辑|分段|[上下前后][篇集部卷]|第[一二三四五六七八九十0-9]+[段集部]`)
 var ltxAd = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])(?:advertisement|bonus|extras?|teaser)(?:[^a-z0-9]|$)|廣告|預告|樣片`)
 
+// 带来源后缀的目录和文件都可能在后缀前标注分段，如 ABC-001_2_LTX_98T。
+func hasLTXSegment(relative string) bool {
+	if strings.Contains(relative, "98") {
+		parts := strings.Split(relative, "/")
+		for i, part := range parts {
+			parts[i], _ = cloud.SplitLTXFilename(part)
+		}
+		relative = strings.Join(parts, "/")
+	}
+	return ltxSegment.MatchString(relative)
+}
+
 // ltxCandidate 保留视频和过滤理由。番号必须来自文件名，目录里的其他番号只作为冲突证据。
 func ltxCandidate(f cloud.DriveFile, relative, code string) models.LTXDriveFile {
 	name := path.Base(relative)
@@ -38,7 +50,7 @@ func ltxCandidate(f cloud.DriveFile, relative, code string) models.LTXDriveFile 
 	switch {
 	case magnetExtra.MatchString(relative) || ltxAd.MatchString(relative):
 		c.Reason = ltxExtra
-	case ltxSegment.MatchString(relative):
+	case hasLTXSegment(relative):
 		c.Reason = ltxParts
 	case expected == "" || AmbiguousAVCode(name) || c.Code != "" && RecognizeAVCode(c.Code) != expected:
 		c.Reason = ltxConflict

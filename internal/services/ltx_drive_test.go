@@ -147,6 +147,28 @@ func TestLTXSelection(t *testing.T) {
 		t.Fatal("过小视频误选")
 	}
 }
+func TestLTXTaggedCandidate(t *testing.T) {
+	for _, tc := range []struct{ name, reason string }{
+		{"IPX-553_LTX_60FPS.VFI_98T.mp4", ""},
+		{"IPX-553_2_LTX_98T.mp4", ltxParts},
+		{"IPX-553_CD1_LTX_98T.mp4", ltxParts},
+		{"IPX-553_XYZ-456_LTX_98T.mp4", ltxConflict},
+		{"XYZ-456_LTX_98T.mp4", ltxConflict},
+		{"预告 IPX-553_LTX_98T.mp4", ltxExtra},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := cloud.DriveFile{Name: tc.name, Size: 1 << 30, Duration: 1200}
+			c := ltxCandidate(f, "目录/"+tc.name, "IPX-553")
+			if c.Reason != tc.reason || c.File.Name != f.Name || c.Path != "目录/"+tc.name {
+				t.Fatal(c)
+			}
+			if got := pickLTXFile([]models.LTXDriveFile{c}); (got != uuid.Nil) != (tc.reason == "") {
+				t.Fatalf("选片结果异常 %v", got)
+			}
+		})
+	}
+}
+
 func TestLTXNoGenericRetry(t *testing.T) {
 	repo := &fakeCloudRepo{task: models.CloudDownloadTask{ID: 9, Status: "failed", Source: "ltx", CloudOnly: true}}
 	session := &fakeCloudSession{findTask: &cloud.Task{InfoHash: strings.Repeat("a", 32)}}
@@ -303,7 +325,7 @@ func TestLTXDriveScopeAndResult(t *testing.T) {
 			t.Fatal("越界扫描", dir)
 		}
 	}
-	for _, name := range []string{"ABC-001 合集", "ABC-001 上集", "DEF-099"} {
+	for _, name := range []string{"ABC-001 合集", "ABC-001 上集", "DEF-099", "ABC-001_2_LTX_98T", "DEF-099_LTX_98T"} {
 		folder.Name = name
 		d.entries["76"] = folder
 		files, e := scanLTX(ctx, d, task, "ABC-001")

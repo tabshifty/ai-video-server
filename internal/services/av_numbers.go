@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"video-server/internal/cloud"
 )
 
 var (
@@ -66,6 +68,8 @@ func parseOriginalAVCode(input string) (string, bool) {
 	raw = raw[strings.LastIndexAny(raw, "/\\")+1:]
 	// 仅移除文件名开头连续的“域名@”，保留正文中的多番号冲突检查。
 	raw = avDomainPrefix.ReplaceAllString(raw, "")
+	// 分隔符归一化前去掉完整来源后缀，否则 VFI_98T 等会被当成第二个番号。
+	raw, _ = cloud.SplitLTXFilename(raw)
 	var code string
 	if western := avWesternDate.FindStringSubmatch(raw); western != nil && !avFileNumber.MatchString(western[1]) {
 		code = avWesternCode(western)

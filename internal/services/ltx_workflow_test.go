@@ -627,6 +627,46 @@ func TestLTXJAVStashReview(t *testing.T) {
 	}
 }
 
+func TestLTXTaggedSource(t *testing.T) {
+	for _, tc := range []struct {
+		name, other string
+		review      bool
+	}{
+		{"ABC-001_LTX_60FPS.VFI_98T.mp4", "", false},
+		{"ABC-001_LTX_98T.mp4", "ABC-001-LTX-98T.mp4", false},
+		{"ABC-001_XYZ-456_LTX_98T.mp4", "", true},
+		{"ABC-001_2_LTX_98T.mp4", "", true},
+		{"ABC-001_LTX_98T", "", false},
+		{"ABC-001_XYZ-456_LTX_98T", "", true},
+		{"ABC-001_2_LTX_98T", "", true},
+		{"ABC-001_LTX_98T.mp4", "ABC-001_LTX_60FPS.VFI_98T.mp4", true},
+		{"ABC-001_LTX_98T.mp4", "ABC-001-LTX-BD-98T.mp4", true},
+		{"ABC-001_LTX_98T.mp4", "ABC-001-4K_LTX_98T.mp4", true},
+	} {
+		t.Run(tc.name+"+"+tc.other, func(t *testing.T) {
+			run := setupLTXDrive(t, "ed2k", false)
+			primary := "ed2k://|file|" + tc.name + "|8589934592|" + strings.Repeat("a", 32) + "|/"
+			if !strings.HasSuffix(tc.name, ".mp4") {
+				primary = strings.Replace(testMagnet, "ABC-001", tc.name, 1)
+			}
+			links := primary
+			if tc.other != "" {
+				links += " | ed2k://|file|" + tc.other + "|4294967296|" + strings.Repeat("b", 32) + "|/"
+			}
+			syncLTXFixture(t, run.r, sampleHeader+"ABC-001,原题,中文,甲乙,2025-01-01,片商,,,4.1,2,"+links+",,,导演\n")
+			w, err := run.r.ClaimLTX(run.ctx, RecognizeAVCode)
+			run.check(t, err)
+			if tc.review {
+				if e := run.entry(t); w != nil || e.State != "review" || e.TaskID != nil || len(e.Attempts) != 0 {
+					t.Fatal(e)
+				}
+			} else if w == nil || w.Task.DeclaredName != tc.name || w.Task.SourceURL != primary {
+				t.Fatal("未按原文件名和原链接选源")
+			}
+		})
+	}
+}
+
 func TestLTXChooseVersion(t *testing.T) {
 	run := setupLTXDrive(t, "ed2k", false)
 	ctx, r := run.ctx, run.r

@@ -28,7 +28,8 @@ type LTXWork struct {
 const ltxBackgroundWait = `(t.source='ltx' AND t.status IN ('submitting','queued') AND t.started_at IS NOT NULL
  AND t.started_at<=now()-(SELECT wait_minutes FROM ltx_settings WHERE singleton)*interval '1 minute')`
 
-var ltxParts = regexp.MustCompile(`(?i)(^|[^a-z0-9])(cd|disc|disk|part|pt|vol)[ _.-]*[0-9a-z]([0-9]*)([^a-z0-9]|$)|[0-9]([_ .-](0?[1-9]|[ab])|[ab])\.[a-z0-9]+$|[上下前后][集篇]|分段|合集|合辑|不同版本|加长版|导演剪辑|[无無]修正`)
+// 磁力链接的显示名可能是目录名，分段标记后不一定有扩展名。
+var ltxParts = regexp.MustCompile(`(?i)(^|[^a-z0-9])(cd|disc|disk|part|pt|vol)[ _.-]*[0-9a-z]([0-9]*)([^a-z0-9]|$)|[0-9]([_ .-](0?[1-9]|[ab])|[ab])(?:\.[a-z0-9]+)?$|[上下前后][集篇]|分段|合集|合辑|不同版本|加长版|导演剪辑|[无無]修正`)
 var ltxEdition = regexp.MustCompile(`(?i)4k|8k|2160p|1080p|720p|remux|uncensored|中字|字幕版|无字幕|無字幕|马赛克|馬賽克|[无無]码|[無无]碼`)
 var errLTXChanged = errors.New("资源或处理状态已变化，请刷新后核对")
 
@@ -92,13 +93,15 @@ func chooseLTXLink(ctx context.Context, tx pgx.Tx, e ltxItem, norm func(string) 
 			continue
 		}
 		nameCode := norm(link.Name)
-		if e.LinkID == 0 && (ltxParts.MatchString(link.Name) || nameCode != "" && nameCode != e.Key || link.Kind == cloud.KindED2K && nameCode == "") {
+		name, variant := cloud.SplitLTXFilename(link.Name)
+		requireCode := link.Kind == cloud.KindED2K || name != link.Name
+		if e.LinkID == 0 && (ltxParts.MatchString(name) || nameCode != "" && nameCode != e.Key || requireCode && nameCode == "") {
 			ambiguous = true
 			continue
 		}
 		if link.Name != "" {
 			edition := strings.ToLower(strings.Join(ltxEdition.FindAllString(link.Name, -1), ","))
-			editions[edition] = true
+			editions[edition+"|"+variant] = true
 		}
 		choices = append(choices, ltxSource{id, link})
 	}
