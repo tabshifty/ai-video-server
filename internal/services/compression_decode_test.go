@@ -26,6 +26,8 @@ func TestCompressionDecodeFallback(t *testing.T) {
 		{"both", "hw sw", true},
 		{"cancel", "hw", true},
 		{"disk", "hw", true},
+		{"io", "hw", true},
+		{"quota", "hw", true},
 		{"sample", "hw sw sw sw", false},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
@@ -62,6 +64,8 @@ case " $* " in
    echo progress=continue
    case "$MODE:$d" in
      disk:hw) echo 'No space left on device' >&2; exit 1 ;;
+     io:hw) echo 'Input/output error' >&2; exit 1 ;;
+     quota:hw) echo 'Disk quota exceeded' >&2; exit 1 ;;
      unsupported:hw|sample:hw|both:*|cancel:hw) exit 1 ;;
    esac ;;
  *) echo jpg > "$last" ;;
@@ -136,13 +140,21 @@ func TestHardwareDecodeReference(t *testing.T) {
 	if err := ffmpeg.TranscodeVideo(ctx, src, ref, d.profile.FFmpegProfile, d.opts); err != nil {
 		t.Fatal(err)
 	}
-	a, err := os.ReadFile(res.TranscodedPath)
-	if err != nil {
-		t.Fatal(err)
+	// VideoToolbox 可在 H.264 首包里写入每次不同的未注册 SEI。
+	// 对照时仅从编码包比较中去除 SEI，另用原始成片核对解码后的每帧和时间戳。
+	hashes := func(path string, options ...string) []byte {
+		t.Helper()
+		args := []string{"-v", "error", "-xerror", "-i", path, "-map", "0:V:0", "-map", "0:a:0?"}
+		args = append(args, options...)
+		out, err := exec.CommandContext(ctx, "ffmpeg", append(args, "-f", "framehash", "-")...).Output()
+		if err != nil || !bytes.Contains(out, []byte("\n0,")) {
+			t.Fatalf("无法核对音视频数据 %v", err)
+		}
+		return out
 	}
-	b, err := os.ReadFile(ref)
-	if err != nil || !bytes.Equal(a, b) {
-		t.Fatalf("软硬解成片不同 %d / %d 字节 %v", len(a), len(b), err)
+	for _, opts := range [][]string{{"-c", "copy", "-bsf:v", "filter_units=remove_types=6"}, {"-fps_mode", "passthrough"}} {
+		if !bytes.Equal(hashes(res.TranscodedPath, opts...), hashes(ref, opts...)) {
+			t.Fatalf("软硬解成片数据或时间戳不同 %v", opts)
+		}
 	}
-	t.Logf("两条路径输出一致 %d 字节", len(a))
 }

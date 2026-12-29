@@ -2,7 +2,6 @@ package ffmpeg
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -155,7 +154,7 @@ func buildTranscodeVideoArgs(inputPath, outputPath string, profile TranscodeProf
 		audioMap = fmt.Sprintf("0:a:%d", *options.AudioStreamIndex)
 		dropChanged = fmt.Sprintf("-drop_changed:a:%d", *options.AudioStreamIndex)
 	}
-	args := []string{"-y"}
+	args := []string{"-y", "-hide_banner", "-loglevel", "error"}
 	if options.SampleDuration > 0 {
 		args = append(args, "-ss", fmt.Sprint(options.SampleStart), "-t", fmt.Sprint(options.SampleDuration))
 	}
@@ -290,7 +289,7 @@ func TranscodeVideo(ctx context.Context, inputPath, outputPath string, profile T
 	if err != nil {
 		return fmt.Errorf("ffmpeg setup stdout pipe: %w", err)
 	}
-	var stderr bytes.Buffer
+	var stderr diagnosticBuffer
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("ffmpeg start failed: %w", err)
@@ -315,7 +314,7 @@ func buildTranscodeVideoError(profile TranscodeProfile, waitErr, progressErr err
 		if isEncoderUnavailableOutput(stderr, encoder) {
 			return fmt.Errorf("hardware encoder unavailable for %s: %s", profile, encoder)
 		}
-		return fmt.Errorf("ffmpeg transcode failed: %w, output=%s", waitErr, stderr)
+		return fmt.Errorf("ffmpeg transcode failed: %w，%s", waitErr, transcodeDiagnostic(stderr))
 	}
 	if progressErr != nil {
 		return fmt.Errorf("ffmpeg progress read failed: %w", progressErr)
@@ -427,18 +426,7 @@ func buildTranscodeProgress(processedSeconds, sourceDuration int) TranscodeProgr
 
 // Thumbnail captures first frame as thumbnail image.
 func Thumbnail(ctx context.Context, inputPath, outputPath string) error {
-	cmd := exec.CommandContext(ctx, "ffmpeg",
-		"-y",
-		"-i", inputPath,
-		"-map", "0:V:0",
-		"-frames:v", "1",
-		"-q:v", "2",
-		outputPath,
-	)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("ffmpeg thumbnail failed: %w, output=%s", err, string(out))
-	}
-	return nil
+	return thumbnail(ctx, inputPath, outputPath, "")
 }
 
 // ThumbnailAt captures a frame at target time (seconds) as thumbnail image.
@@ -446,18 +434,20 @@ func ThumbnailAt(ctx context.Context, inputPath, outputPath string, atSeconds fl
 	if atSeconds < 0 {
 		atSeconds = 0
 	}
-	timeArg := strconv.FormatFloat(atSeconds, 'f', 3, 64)
-	cmd := exec.CommandContext(ctx, "ffmpeg",
-		"-y",
-		"-ss", timeArg,
-		"-i", inputPath,
-		"-map", "0:V:0",
-		"-frames:v", "1",
-		"-q:v", "2",
-		outputPath,
-	)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("ffmpeg thumbnail at failed: %w, output=%s", err, string(out))
+	return thumbnail(ctx, inputPath, outputPath, strconv.FormatFloat(atSeconds, 'f', 3, 64))
+}
+
+func thumbnail(ctx context.Context, inputPath, outputPath, at string) error {
+	args := []string{"-y", "-hide_banner", "-loglevel", "error"}
+	if at != "" {
+		args = append(args, "-ss", at)
+	}
+	args = append(args, "-i", inputPath, "-map", "0:V:0", "-frames:v", "1", "-q:v", "2", outputPath)
+	var log diagnosticBuffer
+	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
+	cmd.Stderr = &log
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("ffmpeg thumbnail failed: %w，%s", err, transcodeDiagnostic(log.String()))
 	}
 	return nil
 }
@@ -489,7 +479,11 @@ func probeMedia(ctx context.Context, inputPath string, countPackets bool) (Video
 		}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
-			for _, line := range strings.Split(string(exit.Stderr), "\n") {
+			log := string(exit.Stderr)
+			if msg := storageDiagnostic(log); msg != "" {
+				return VideoProbe{}, fmt.Errorf("ffprobe failed: %w，%s", err, msg)
+			}
+			for _, line := range strings.Split(log, "\n") {
 				if damage := mediaDamage(strings.TrimSpace(line)); damage != nil {
 					return VideoProbe{}, damage
 				}

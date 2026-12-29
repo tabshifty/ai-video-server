@@ -134,6 +134,28 @@ func TestTranscodeMissingPackets(t *testing.T) {
 	if data, err := os.ReadFile(src); err != nil || !bytes.Equal(data, bad) {
 		t.Fatal("必须保留原件", err)
 	}
+	for _, tc := range []struct {
+		name   string
+		data   []byte
+		reason string
+	}{
+		{"实际媒体数据截断", good[:len(good)/2], "截断"},
+		{"索引缺失", []byte("\x00\x00\x00\x10ftypisom0000\x00\x00\x00\x10mdat12345678"), "moov"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(src, tc.data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			err := p.HandleTranscode(ctx, task)
+			if !errors.Is(err, asynq.SkipRetry) || !strings.Contains(err.Error(), tc.reason) {
+				t.Fatalf("已确认原件损坏，%v", err)
+			}
+			var kind string
+			if err := pool.QueryRow(ctx, "SELECT failure_kind FROM transcoding_jobs WHERE video_id=$1 AND status='failed' ORDER BY id DESC LIMIT 1", id).Scan(&kind); err != nil || kind != "source_damage" {
+				t.Fatal(kind, err)
+			}
+		})
+	}
 	// 替换为带合法 free 填充的完整片源，手动重试仍应成功。
 	good = append(good, 0, 0, 0, 0, 'f', 'r', 'e', 'e')
 	good = append(good, make([]byte, 1<<20)...)
@@ -345,7 +367,7 @@ func TestStorageOptimization(t *testing.T) {
 	}
 }
 
-// 仅模拟试压低分，使用真实 HEVC Main 10 输入、硬件编码、成片评分和事务发布。
+// 高动态噪声让必要转换在常规档下无法达到画质门槛，实测硬件编码、成片复验与事务发布。
 func TestPlaybackFallbackPublish(t *testing.T) {
 	if os.Getenv("TEST_VIDEO_HARDWARE") != "1" {
 		t.Skip("需启用硬编验证")
@@ -370,17 +392,8 @@ func TestPlaybackFallbackPublish(t *testing.T) {
 			t.Fatal(e, string(out))
 		}
 	}
-	run("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10", "-t", "5", "-c:v", "libx265", "-pix_fmt", "yuv420p10le", "-preset", "ultrafast", "-x265-params", "colorprim=1:transfer=1:colormatrix=1:keyint=10", seed)
+	run("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10,noise=alls=80:allf=t+u:all_seed=31", "-t", "5", "-c:v", "libx265", "-crf", "8", "-pix_fmt", "yuv420p10le", "-preset", "ultrafast", "-x265-params", "colorprim=1:transfer=1:colormatrix=1:keyint=10", seed)
 	run("-stream_loop", "60", "-i", seed, "-f", "lavfi", "-i", "sine=frequency=440", "-t", "301", "-c:v", "copy", "-tag:v", "hvc1", "-c:a", "aac", "-b:a", "80k", src)
-	t.Setenv("REAL_FFMPEG", tool)
-	wrapper := `#!/bin/sh
-case " $* " in *" -lavfi "*sample.mp4*|*sample.mp4*" -lavfi "*) echo 'VMAF score: 75'; exit 0 ;; esac
-exec "$REAL_FFMPEG" "$@"
-`
-	if err = os.WriteFile(filepath.Join(root, "ffmpeg"), []byte(wrapper), 0755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
 	if _, err = pool.Exec(ctx, "INSERT INTO users(id,username,email,password_hash) VALUES($1,'f','f@test.com','x')", user); err != nil {
 		t.Fatal(err)
 	}
@@ -400,6 +413,10 @@ exec "$REAL_FFMPEG" "$@"
 	m := decodeMetadataMap(v.Metadata)["compression"].(map[string]any)
 	if m["playback_fallback"] != true || m["codec"] != "h264" || m["mode"] != "compatibility" {
 		t.Fatal(m)
+	}
+	samples := m["samples"].(map[string]any)
+	if samples["direct_kbps"] == nil || len(samples["trials"].([]any)) != 1 || len(samples["final"].([]any)) != 2 {
+		t.Fatal("必须保留首档试压和全部成片复验结果", samples)
 	}
 	if _, err = os.Stat(src); !os.IsNotExist(err) {
 		t.Fatal("替换后原片未清理", err)

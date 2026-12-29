@@ -170,6 +170,13 @@ type AdminUserListItem struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+// TranscodeFailureSummary 独立于状态筛选与分页，可限定到一部视频。
+type TranscodeFailureSummary struct {
+	Attempts   int `json:"attempts"`
+	Videos     int `json:"videos"`
+	Unresolved int `json:"unresolved"`
+}
+
 type AdminTaskListItem struct {
 	CanRetry              bool            `json:"can_retry"`
 	VideoStatus           string          `json:"video_status"`
@@ -180,6 +187,8 @@ type AdminTaskListItem struct {
 	UserID                *uuid.UUID      `json:"user_id"`
 	Status                string          `json:"status"`
 	RetryCount            int             `json:"retry_count"`
+	VideoFailureCount     int             `json:"video_failure_count"`
+	FailureKind           string          `json:"failure_kind,omitempty"`
 	Error                 string          `json:"error"`
 	StartedAt             *time.Time      `json:"started_at"`
 	FinishedAt            *time.Time      `json:"finished_at"`

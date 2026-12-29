@@ -120,6 +120,9 @@ func videoCheckPoints(p VideoProbe) []float64 {
 // ErrInvalidMediaData 表示探测或严格解码时明确报告了无效的音视频数据。
 var ErrInvalidMediaData = errors.New("音视频数据无效")
 
+// ErrSourceDamage 仅用于已从原件本身取得的明确损坏证据。
+var ErrSourceDamage = errors.New("源文件损坏")
+
 var ErrNoVideoFrames = errors.New("没有视频帧")
 var ErrNoAudioFrames = errors.New("播放文件没有可解码的音频帧")
 
@@ -152,8 +155,13 @@ func decodeOutput(ctx context.Context, args ...string) ([]byte, error) {
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		log := string(exit.Stderr)
-		if strings.Contains(log, "Invalid NAL unit size") || strings.Contains(log, "Invalid data found when processing input") {
-			return nil, fmt.Errorf("%w（%w）", ErrInvalidMediaData, err)
+		if msg := storageDiagnostic(log); msg != "" {
+			return nil, fmt.Errorf("%w，%s", err, msg)
+		}
+		for _, line := range strings.Split(log, "\n") {
+			if strings.HasPrefix(line, "[") && (strings.Contains(line, "] Invalid NAL unit size") || strings.HasSuffix(line, "Invalid data found when processing input")) {
+				return nil, fmt.Errorf("%w（%w）", ErrInvalidMediaData, err)
+			}
 		}
 	}
 	return nil, err

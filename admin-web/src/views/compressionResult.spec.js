@@ -3,6 +3,12 @@ import { normalizeVideoViewSnapshot } from './videoList.helpers'
 import { compressionRows, storageMessage } from './compressionResult'
 
 describe('视频压缩结果', () => {
+  it('必要转换直接编码的档位不算试压，保留复验分数', () => {
+    const rows = compressionRows({mode:'compatibility',samples:{direct_kbps:1500,final:[92,96]}})
+    expect(rows).toContainEqual(['试压档位','无需试压'])
+    expect(rows).toContainEqual(['直接编码','1500 kbps · 保留成片复验'])
+    expect(rows).toContainEqual(['成片复验','最低 92.0 · 平均 94.0'])
+  })
   it('历史任务无数据时不显示为零收益', () => {
     expect(compressionRows(null)).toEqual([])
     expect(compressionRows({mode:'reuse'})).toContainEqual(['空间变化','未知'])

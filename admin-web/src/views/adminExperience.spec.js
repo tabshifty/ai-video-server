@@ -18,6 +18,9 @@ describe('后台排障与范围', () => {
     expect(playbackGroups([])).toEqual([])
   })
   it('本页仅统计失败行，优先识别具体原因，不根据进度宣称恢复', () => {
+    expect(taskDiagnosis({ failure_kind: 'source_damage', error: 'ffprobe failed' }).label).toBe('源文件异常')
+    expect(taskDiagnosis({ failure_kind: 'validation', error: 'ffmpeg' }).label).toBe('成片校验')
+    expect(taskDiagnosis({ failure_kind: 'unknown', error: 'permission denied' }).label).toBe('读写权限')
     const failed = {status: 'failed', error: 'ffprobe: no such file or directory'}
     expect(taskDiagnosis(failed).label).toContain('文件')
     expect(taskDiagnosis({ error: 'ffprobe: invalid data found' }).label).toContain('探测')

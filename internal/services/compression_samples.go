@@ -11,13 +11,14 @@ import (
 )
 
 type qualitySamples struct {
-	Starts   []float64     `json:"starts"`
-	Length   float64       `json:"length"`
-	Trials   []sampleTrial `json:"trials"`
-	Rejected []float64     `json:"rejected,omitempty"`
-	Final    []float64     `json:"final"`
-	Elapsed  int64         `json:"elapsed_ms"`
-	UHD      bool          `json:"uhd"`
+	Starts     []float64     `json:"starts"`
+	Length     float64       `json:"length"`
+	Trials     []sampleTrial `json:"trials"`
+	DirectRate int           `json:"direct_kbps,omitempty"`
+	Rejected   []float64     `json:"rejected,omitempty"`
+	Final      []float64     `json:"final"`
+	Elapsed    int64         `json:"elapsed_ms"`
+	UHD        bool          `json:"uhd"`
 }
 
 type sampleTrial struct {
@@ -67,6 +68,14 @@ func (d *compressionDecision) sample(ctx context.Context, input, base string, p 
 	for i, k := range d.trialRates {
 		if i == 1 {
 			k = d.retryRate(q.Trials[0].Scores)
+		}
+		// 必要转换的最后一档即使试压不达标也会用同一码率生成成片。
+		// 只省略这次试压，保留全部窗口的成片复验，由真实复验决定兼容标记。
+		if !d.compatible && i == len(d.trialRates)-1 && k == d.retryLimit {
+			d.setRate(k)
+			q.DirectRate = k
+			d.reason = fmt.Sprintf("必要转换直接使用 %d kbps，按成片复验画质", k)
+			return nil
 		}
 		trial := sampleTrial{Rate: k}
 		for _, at := range q.Starts {

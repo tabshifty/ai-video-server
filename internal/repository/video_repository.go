@@ -528,7 +528,7 @@ var ErrSharedPlayback = errors.New("旧主文件仍有其他引用，已取消�
 
 func commitTranscode(ctx context.Context, tx pgx.Tx, jobID int64, videoID uuid.UUID) error {
 	if jobID > 0 {
-		tag, err := tx.Exec(ctx, finishJobSQL+" AND video_id=$4 AND status='running'", jobID, "success", "", videoID)
+		tag, err := tx.Exec(ctx, finishJobSQL+" AND video_id=$5 AND status='running'", jobID, "success", "", "", videoID)
 		if err != nil {
 			return err
 		}
@@ -608,7 +608,7 @@ WHERE id = $1
 }
 
 func (r *VideoRepository) MarkVideoFailed(ctx context.Context, videoID uuid.UUID, reason string) error {
-	_, err := r.pool.Exec(ctx, `
+	tag, err := r.pool.Exec(ctx, `
 UPDATE videos
 SET status = 'failed',
     metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('error', $2::text),
@@ -616,6 +616,9 @@ SET status = 'failed',
 WHERE id = $1`, videoID, reason)
 	if err != nil {
 		return fmt.Errorf("mark video failed: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("mark video %s failed: %w", videoID, pgx.ErrNoRows)
 	}
 	return nil
 }
@@ -1226,11 +1229,11 @@ func (r *VideoRepository) attachCollectionsToRecommendedVideos(ctx context.Conte
 	return nil
 }
 
-func (r *VideoRepository) InsertTranscodingJob(ctx context.Context, videoID uuid.UUID, userID *uuid.UUID, status string) (int64, error) {
+func (r *VideoRepository) InsertTranscodingJob(ctx context.Context, videoID uuid.UUID, userID *uuid.UUID, status string, retries int) (int64, error) {
 	var id int64
 	err := r.pool.QueryRow(ctx, `
-INSERT INTO transcoding_jobs(video_id, user_id, status, started_at)
-VALUES ($1,$2,$3,NOW()) RETURNING id`, videoID, userID, status).Scan(&id)
+INSERT INTO transcoding_jobs(video_id, user_id, status, retry_count, started_at)
+VALUES ($1,$2,$3,$4,NOW()) RETURNING id`, videoID, userID, status, retries).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("insert transcoding job: %w", err)
 	}
@@ -1257,6 +1260,7 @@ const finishJobSQL = `
 UPDATE transcoding_jobs
 SET status = $2::text,
     error_message = $3::text,
+    failure_kind = NULLIF($4::text, ''),
     finished_at = NOW(),
     processed_seconds = CASE
         WHEN $2::text = 'success' THEN COALESCE(source_duration_seconds, processed_seconds)
@@ -1274,10 +1278,13 @@ SET status = $2::text,
     progress_updated_at = NOW()
 WHERE id = $1`
 
-func (r *VideoRepository) FinishTranscodingJob(ctx context.Context, jobID int64, status, errMsg string) error {
-	_, err := r.pool.Exec(ctx, finishJobSQL, jobID, status, errMsg)
+func (r *VideoRepository) FinishTranscodingJob(ctx context.Context, jobID int64, status, errMsg, kind string) error {
+	tag, err := r.pool.Exec(ctx, finishJobSQL, jobID, status, errMsg, kind)
 	if err != nil {
 		return fmt.Errorf("finish transcoding job: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("finish transcoding job %d: %w", jobID, pgx.ErrNoRows)
 	}
 	return nil
 }

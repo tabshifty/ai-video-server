@@ -1141,11 +1141,17 @@ func (a *API) AdminTasks(c *gin.Context) {
 		response.Error(c, 1018, err.Error())
 		return
 	}
+	summary, err := a.repo.AdminTranscodeFailures(c.Request.Context(), videoID)
+	if err != nil {
+		response.Error(c, 1018, err.Error())
+		return
+	}
 	ok(c, gin.H{
-		"items":       items,
-		"total_count": total,
-		"page":        page,
-		"page_size":   pageSize,
+		"failure_summary": summary,
+		"items":           items,
+		"total_count":     total,
+		"page":            page,
+		"page_size":       pageSize,
 	})
 }
 

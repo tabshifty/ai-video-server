@@ -177,6 +177,8 @@ func TestCheckSegmentsDecodeError(t *testing.T) {
 	}{
 		{"[h264] Invalid NAL unit size (-1 > 1234).", true},
 		{"[aac] Decoding error: Invalid data found when processing input", true},
+		{"[aac] Decoding error: Invalid data found when processing input\nInput/output error", false},
+		{"/private/Invalid NAL unit size.mov: Permission denied", false},
 		{"", false},
 		{"Permission denied", false},
 	} {
@@ -240,8 +242,10 @@ exit "$EXIT"
 		{"[h264 @ 0x100] Invalid NAL unit size (100 > 1).", "源文件", "视频数据块"},
 		{"[mpeg4 @ 0x200] slice end not reached\n[mpeg4 @ 0x200] header damaged", "成片", "帧头"},
 		{"[mov,mp4,m4a @ 0x300] moov atom not found", "探测", "moov"},
+		{"[mov,mp4,m4a @ 0x300] moov atom not found\nInput/output error", "探测", ""},
 		{"Permission denied", "探测", ""},
 		{"Input/output error", "源文件", ""},
+		{"[mpeg4 @ 0x200] header damaged\nInput/output error", "源文件", ""},
 	} {
 		t.Setenv("DIAGNOSTIC", tc.diagnostic)
 		var err error

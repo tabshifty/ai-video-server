@@ -36,6 +36,52 @@ func (q *retryQueue) EnqueueTranscode(p queue.TranscodePayload) error {
 	return q.err
 }
 
+func TestAdminTranscodeDiagnostics(t *testing.T) {
+	db := adminMediaTestDB(t)
+	ctx := context.Background()
+	repo := repository.NewVideoRepository(db)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	id, other := uuid.New(), uuid.New()
+	_, err := db.Exec(ctx, "INSERT INTO videos(id,title,type,status) VALUES ($1,'测试一','short','failed'),($2,'测试二','short','failed')", id, other)
+	check(err)
+	job, err := repo.InsertTranscodingJob(ctx, id, nil, "running", 2)
+	check(err)
+	raw := "开头" + strings.Repeat("错误", 4096) + "末尾"
+	check(repo.FinishTranscodingJob(ctx, job, "failed", raw, "validation"))
+	_, err = repo.InsertTranscodingJob(ctx, other, nil, "failed", 0)
+	check(err)
+	_, err = repo.InsertTranscodingJob(ctx, other, nil, "running", 1)
+	check(err)
+	summary, err := repo.AdminTranscodeFailures(ctx, "")
+	check(err)
+	items, total, err := repo.AdminListTranscodingTasks(ctx, "unresolved", "", 1, 20)
+	check(err)
+	if summary != (models.TranscodeFailureSummary{Attempts: 2, Videos: 2, Unresolved: 1}) ||
+		total != 1 || len(items) != 1 || items[0].ID != job || items[0].RetryCount != 2 || items[0].FailureKind != "validation" {
+		t.Fatalf("失败统计或重试序号不符，%+v，%d", summary, total)
+	}
+	if s := items[0].Error; !strings.HasPrefix(s, "开头") || !strings.HasSuffix(s, "末尾") || !strings.Contains(s, "截短") || len(s) > 8192 {
+		t.Fatal("未正确保留长日志首尾")
+	}
+	// 回滚和再次迁移不改历史内容，旧数据仍可查询。
+	for _, direction := range []string{"down", "up"} {
+		sql, err := os.ReadFile("../../migrations/0090_transcoding_diagnostics." + direction + ".sql")
+		check(err)
+		_, err = db.Exec(ctx, string(sql))
+		check(err)
+	}
+	var saved string
+	check(db.QueryRow(ctx, "SELECT error_message FROM transcoding_jobs WHERE id=$1 AND failure_kind IS NULL", job).Scan(&saved))
+	if saved != raw {
+		t.Fatal("历史报错被修改")
+	}
+}
+
 func TestAdminRetryTranscode(t *testing.T) {
 	db := adminMediaTestDB(t)
 	ctx := context.Background()
@@ -49,7 +95,7 @@ func TestAdminRetryTranscode(t *testing.T) {
 	}
 	job := func(video uuid.UUID, state string) int64 {
 		t.Helper()
-		n, err := repo.InsertTranscodingJob(ctx, video, nil, state)
+		n, err := repo.InsertTranscodingJob(ctx, video, nil, state, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -57,6 +103,31 @@ func TestAdminRetryTranscode(t *testing.T) {
 	}
 	old, latest := job(id, "failed"), job(id, "failed")
 	job(other, "failed")
+	checkFailures := func(want int) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest("GET", "/admin/tasks?video_id="+id.String()+"&status=unresolved&page_size=1", nil)
+		api.AdminTasks(c)
+		var payload struct {
+			Data struct {
+				Items []struct {
+					ID    int64
+					Count int `json:"video_failure_count"`
+				}
+				Total   int                                        `json:"total_count"`
+				Summary struct{ Attempts, Videos, Unresolved int } `json:"failure_summary"`
+			}
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		d := payload.Data
+		if d.Total != want || len(d.Items) != want || d.Summary.Attempts != 2 || d.Summary.Videos != 1 || d.Summary.Unresolved != want || want == 1 && (d.Items[0].ID != latest || d.Items[0].Count != 2) {
+			t.Fatal("同片失败统计或去重不符", rec.Body)
+		}
+	}
+	checkFailures(1)
 	list := func() []models.AdminTaskListItem {
 		t.Helper()
 		rec := httptest.NewRecorder()
@@ -108,6 +179,7 @@ func TestAdminRetryTranscode(t *testing.T) {
 	}
 	q.err = nil
 	retry(latest, id, true)
+	checkFailures(0)
 	retry(latest, id, false)
 	if list()[0].CanRetry || q.calls != 2 || q.payload.VideoID != id.String() || q.payload.InputPath != src {
 		t.Fatal("重复入队或目标错误")
@@ -128,6 +200,7 @@ func TestAdminRetryTranscode(t *testing.T) {
 			t.Fatal(err)
 		}
 		rows, total, err := repo.AdminListTranscodingTasks(ctx, "", id.String(), 1, 20)
+		checkFailures(0)
 		if err != nil || total != 3 || len(rows) != 3 || rows[0].ID <= latest || rows[0].Status != "success" || rows[0].VideoStatus != "ready" || rows[1].ID != latest || rows[1].Status != "failed" || rows[1].CanRetry {
 			t.Fatalf("重试结果与历史记录不符 %v %v", rows, err)
 		}

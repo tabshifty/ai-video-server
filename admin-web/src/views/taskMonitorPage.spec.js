@@ -213,13 +213,23 @@ describe('任务监控页', () => {
     expect(template).toContain('@click="load">重新加载</el-button>')
   })
 
-  it('提供全部五项状态筛选和诚实的空状态', () => {
+  it('把当前未恢复的视频与历史失败记录分开，统计不受分页影响', () => {
+    expect(script).toContain('data.failure_summary')
+    expect(template).toContain('row.video_failure_count')
+    expect(template).toContain('failureSummary.unresolved')
+    expect(template).toContain('failureSummary.videos')
+    expect(template).toContain('failureSummary.attempts')
+    expect(template).toContain('自动重试')
+  })
+
+  it('提供状态和未恢复筛选及诚实的空状态', () => {
     expect([...statusOptionsBlock.matchAll(/\{ label: '([^']+)', value: '([^']*)' \}/g)].map((match) => match.slice(1))).toEqual([
       ['全部', ''],
       ['排队', 'pending'],
       ['处理中', 'running'],
       ['已完成', 'success'],
-      ['失败', 'failed']
+      ['失败', 'failed'],
+      ['未恢复', 'unresolved']
     ])
     expect(script).toContain("const hasStatusFilter = computed(() => query.status !== '' || !!videoFilter)")
     expect(template).toContain('<el-segmented')

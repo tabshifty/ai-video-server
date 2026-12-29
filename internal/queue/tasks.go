@@ -165,7 +165,7 @@ func (p *Processor) Register(mux *asynq.ServeMux) {
 
 // 仅在自动重试得到相同的成片校验结果时提前结束。手工重转从零次开始。
 func repeatedPlaybackFailure(v models.Video, input string, retries int, cause error) bool {
-	if retries < 1 || v.Status != "failed" || !services.IsSameFilePath(input, v.OriginalPath) {
+	if retries < 1 || v.Status != "failed" || sourceDamage(cause) || !services.IsSameFilePath(input, v.OriginalPath) {
 		return false
 	}
 	var mismatch services.PlaybackValidationError
@@ -246,7 +246,8 @@ func (p *Processor) HandleTranscode(ctx context.Context, task *asynq.Task) error
 	}
 
 	started := time.Now()
-	jobID, err := p.repo.InsertTranscodingJob(ctx, videoID, video.UserID, "running")
+	retries, _ := asynq.GetRetryCount(ctx)
+	jobID, err := p.repo.InsertTranscodingJob(ctx, videoID, video.UserID, "running", retries)
 	if err != nil {
 		return err
 	}
@@ -258,10 +259,14 @@ func (p *Processor) HandleTranscode(ctx context.Context, task *asynq.Task) error
 	}
 	var (
 		lastProgressUpdated time.Time
+		backoff             progressBackoff
 		lastProcessed       = -1
 	)
 	progressHandler := func(progress services.TranscodeProgress) {
 		now := time.Now()
+		if backoff.blocked(now) {
+			return
+		}
 		if progress.ProcessedSeconds < 0 {
 			progress.ProcessedSeconds = 0
 		}
@@ -284,10 +289,15 @@ func (p *Processor) HandleTranscode(ctx context.Context, task *asynq.Task) error
 		sourceDuration := intPtrIfPositive(progress.SourceDurationSeconds)
 		processed := intPtr(progress.ProcessedSeconds)
 		remaining := intPtr(progress.RemainingSeconds)
-		if err := p.repo.UpdateTranscodingJobProgress(ctx, jobID, sourceDuration, processed, remaining, &progressPercent); err != nil {
-			p.logger.Warn("update transcode progress failed", "video_id", videoID, "job_id", jobID, "error", err)
+		writeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		err := p.repo.UpdateTranscodingJobProgress(writeCtx, jobID, sourceDuration, processed, remaining, &progressPercent)
+		cancel()
+		if err != nil {
+			backoff.failed(time.Now())
+			p.logger.Warn("update transcode progress failed", "video_id", videoID, "job_id", jobID, "error", err, "backoff", backoff.delay)
 			return
 		}
+		backoff = progressBackoff{}
 		lastProcessed = progress.ProcessedSeconds
 		lastProgressUpdated = now
 	}
@@ -295,24 +305,29 @@ func (p *Processor) HandleTranscode(ctx context.Context, task *asynq.Task) error
 	if optimizing {
 		return p.optimizeStorage(ctx, video, estimate, jobID, started, progressHandler)
 	}
-	sourcePlaybackProbe, sourcePlaybackProbeErr := services.ProbePlaybackCompatibility(ctx, inputPath)
-	if sourcePlaybackProbeErr != nil {
-		p.logger.Warn("source playback compatibility probe failed", "video_id", videoID, "input_path", inputPath, "error", sourcePlaybackProbeErr)
+	// 只有剧集需要预判杜比视界直拷。普通转码在 Prepare 中已探测并保存兼容信息。
+	var sourcePlaybackProbe ffmpegpkg.PlaybackCompatibilityProbe
+	var sourcePlaybackProbeErr error
+	if strings.EqualFold(strings.TrimSpace(video.Type), "episode") {
+		sourcePlaybackProbe, sourcePlaybackProbeErr = services.ProbePlaybackCompatibility(ctx, inputPath)
+		if sourcePlaybackProbeErr != nil {
+			p.logger.Warn("source playback compatibility probe failed", "video_id", videoID, "error", sourcePlaybackProbeErr)
+		}
 	}
 	if shouldPreserveEpisodeDolbyVisionSource(video.Type, sourcePlaybackProbe, sourcePlaybackProbeErr) {
 		result, directCopyErr := p.processEpisodeDolbyVisionDirectCopy(ctx, video, inputPath, sourcePlaybackProbe)
 		if directCopyErr != nil {
-			p.finalizeTranscodeFailure(ctx, videoID, jobID, directCopyErr.Error())
+			p.finalizeTranscodeFailure(ctx, videoID, jobID, directCopyErr)
 			p.logger.Error("dv direct copy failed", "video_id", videoID, "error", directCopyErr)
 			return directCopyErr
 		}
 		transcodedFileSize, sizeErr := services.RequiredRegularFileSize(result.TranscodedPath)
 		if sizeErr != nil {
-			p.finalizeTranscodeFailure(ctx, videoID, jobID, sizeErr.Error())
+			p.finalizeTranscodeFailure(ctx, videoID, jobID, sizeErr)
 			return sizeErr
 		}
 		if err := p.repo.UpdateTranscodeResult(ctx, videoID, result.TranscodedPath, result.ThumbnailPath, transcodedFileSize, result.Duration, result.Width, result.Height, result.Metadata); err != nil {
-			p.finalizeTranscodeFailure(ctx, videoID, jobID, err.Error())
+			p.finalizeTranscodeFailure(ctx, videoID, jobID, err)
 			return err
 		}
 		if p.subtitle != nil {
@@ -329,7 +344,7 @@ func (p *Processor) HandleTranscode(ctx context.Context, task *asynq.Task) error
 				p.logger.Warn("update dv direct copy progress failed", "video_id", videoID, "job_id", jobID, "error", err)
 			}
 		}
-		if err := p.repo.FinishTranscodingJob(ctx, jobID, "success", ""); err != nil {
+		if err := p.repo.FinishTranscodingJob(ctx, jobID, "success", "", ""); err != nil {
 			return err
 		}
 		if shouldDeleteSourceAfterTranscode(video) {
@@ -341,11 +356,11 @@ func (p *Processor) HandleTranscode(ctx context.Context, task *asynq.Task) error
 		return nil
 	}
 
+	before, _ := os.Stat(inputPath)
 	result, transcodeErr := p.trans.Prepare(ctx, video.ID, inputPath, video.Type, services.IsSameFilePath(inputPath, video.TranscodedPath), progressHandler)
 	if transcodeErr != nil {
 		recorded := p.failPrepared(ctx, video, jobID, transcodeErr)
-		retries, _ := asynq.GetRetryCount(ctx)
-		if recorded && (errors.Is(transcodeErr, ffmpegpkg.ErrMissingVideoData) ||
+		if recorded && ctx.Err() == nil && (stableSourceDamage(transcodeErr, inputPath, before) ||
 			repeatedPlaybackFailure(video, inputPath, retries, transcodeErr)) {
 			return fmt.Errorf("%w: %w", asynq.SkipRetry, transcodeErr)
 		}
@@ -710,7 +725,8 @@ func moveFilePreservingSource(srcPath, dstPath string) error {
 	return nil
 }
 
-func (p *Processor) finalizeTranscodeFailure(ctx context.Context, videoID uuid.UUID, jobID int64, reason string) bool {
+func (p *Processor) finalizeTranscodeFailure(ctx context.Context, videoID uuid.UUID, jobID int64, cause error) bool {
+	reason := cause.Error()
 	finalizeCtx := ctx
 	cancel := func() {}
 	if ctx == nil || ctx.Err() != nil {
@@ -722,7 +738,7 @@ func (p *Processor) finalizeTranscodeFailure(ctx context.Context, videoID uuid.U
 	if videoErr != nil {
 		p.logger.Error("mark video failed state failed", "video_id", videoID, "job_id", jobID, "error", videoErr)
 	}
-	jobErr := p.repo.FinishTranscodingJob(finalizeCtx, jobID, "failed", reason)
+	jobErr := p.repo.FinishTranscodingJob(finalizeCtx, jobID, "failed", reason, transcodeFailureKind(cause))
 	if jobErr != nil {
 		p.logger.Error("finish transcoding job failed state failed", "video_id", videoID, "job_id", jobID, "error", jobErr)
 	}

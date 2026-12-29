@@ -619,6 +619,9 @@ esac
 			if (mode == "low" || mode == "recheck") && (len(q.Final) != 3 || acceptable(q.Final)) {
 				t.Fatal("兼容版真实分数应保留", q)
 			}
+			if mode == "low" && (len(q.Trials) != 1 || q.Trials[0].Rate != 1600) {
+				t.Fatal("必要转换到达上限时不再重复试压", q)
+			}
 		})
 	}
 }

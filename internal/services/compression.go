@@ -195,12 +195,14 @@ type compressionDecision struct {
 
 // 同一任务只回退一次。试压发现硬解不可用时，后续样段和正式编码都用软件解码。
 func (d *compressionDecision) retrySoftwareDecode(ctx context.Context, path string, err error) bool {
-	if err == nil || d.opts.Decode == "" || ctx.Err() != nil {
+	if err == nil || d.opts.Decode == "" || ctx.Err() != nil || errors.Is(err, ffmpeg.ErrSourceDamage) {
 		return false
 	}
 	msg := strings.ToLower(err.Error())
 	if strings.Contains(msg, "no space left on device") || strings.Contains(msg, "permission denied") ||
-		strings.Contains(msg, "read-only file system") || strings.Contains(msg, "hardware encoder unavailable") {
+		strings.Contains(msg, "read-only file system") || strings.Contains(msg, "hardware encoder unavailable") ||
+		strings.Contains(msg, "disk quota exceeded") || strings.Contains(msg, "input/output error") ||
+		strings.Contains(msg, "cannot create compression session") || strings.Contains(msg, "timed out") {
 		return false
 	}
 	if e := os.Remove(path); e != nil && !os.IsNotExist(e) {
@@ -376,7 +378,7 @@ func (s *TranscodeService) prepare(ctx context.Context, id uuid.UUID, input, typ
 	src, err := ffmpeg.Probe(ctx, input)
 	if err != nil {
 		if errors.Is(err, ffmpeg.ErrInvalidMediaData) {
-			return result, fmt.Errorf("源文件%w，请换用完整原件重新上传", err)
+			return result, fmt.Errorf("%w，%w，请换用完整原件重新上传", ffmpeg.ErrSourceDamage, err)
 		}
 		return result, err
 	}
@@ -386,9 +388,6 @@ func (s *TranscodeService) prepare(ctx context.Context, id uuid.UUID, input, typ
 	if src.Rotation%90 != 0 {
 		return result, fmt.Errorf("未验证的旋转角度，保留输入")
 	}
-	if src.Width <= 0 || src.Height <= 0 || src.Codec == "" || src.Duration <= 0 || src.Compatibility.PixelFormat == "" {
-		return result, PlaybackValidationError("无法确认正片尺寸、时长或像素格式")
-	}
 	size, err := RequiredRegularFileSize(input)
 	if err != nil {
 		return result, err
@@ -397,6 +396,9 @@ func (s *TranscodeService) prepare(ctx context.Context, id uuid.UUID, input, typ
 		if err = ffmpeg.CheckSourcePackets(ctx, input, src, size); err != nil {
 			return result, err
 		}
+	}
+	if src.Width <= 0 || src.Height <= 0 || src.Codec == "" || src.Duration <= 0 || src.Compatibility.PixelFormat == "" {
+		return result, PlaybackValidationError("无法确认正片尺寸、时长或像素格式")
 	}
 	if optimization != nil {
 		estimate, e := s.storageEstimate(src, typ, size)
@@ -498,8 +500,11 @@ func (s *TranscodeService) prepare(ctx context.Context, id uuid.UUID, input, typ
 			err = ffmpeg.CheckSegmentsWithReference(ctx, dst, out, reference)
 			// 仅直接复用的文件与源文件逐字节一致，不能把重编码或转封装异常归因于源文件。
 			if d.plan.Mode == "reuse" && errors.Is(err, ffmpeg.ErrInvalidMediaData) {
-				err = fmt.Errorf("源文件可能已损坏，请换用完整文件重新上传。%w", err)
+				err = fmt.Errorf("%w，请换用完整文件重新上传。%w", ffmpeg.ErrSourceDamage, err)
 			}
+		}
+		if errors.Is(err, ffmpeg.ErrSourceDamage) {
+			return result, err
 		}
 		if d.retrySoftwareDecode(ctx, dst, err) {
 			err = nil

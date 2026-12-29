@@ -48,7 +48,7 @@ func VerifyDisplayTimeline(ctx context.Context, input, dst string, src, out Vide
 		x, moreA := a.next()
 		y, moreB := b.next()
 		if a.damage != nil {
-			return 0, fmt.Errorf("源文件%w，请换用完整原件重新上传", a.damage)
+			return 0, fmt.Errorf("%w，%w，请换用完整原件重新上传", ErrSourceDamage, a.damage)
 		}
 		if b.damage != nil {
 			return 0, fmt.Errorf("成片%w", b.damage)
@@ -92,8 +92,14 @@ func (d *displayTimeline) next() (float64, bool) {
 			// 解码器可能先报告切片异常，随后才报告损坏的帧头。只补读有限记录
 			// 用于诊断，遇到首条异常后绝不能再按正常时间轴放行。
 			for i := 0; i < 16; i++ {
-				d.damage = mediaDamage(d.lines.Text())
-				if d.damage != nil || i == 15 || !d.lines.Scan() {
+				if storageDiagnostic(d.lines.Text()) != "" {
+					d.damage = nil
+					break
+				}
+				if d.damage == nil {
+					d.damage = mediaDamage(d.lines.Text())
+				}
+				if i == 15 || !d.lines.Scan() {
 					break
 				}
 			}

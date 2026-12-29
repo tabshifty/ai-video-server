@@ -19,6 +19,7 @@ const route = useRoute()
 const videoFilter = typeof route.query.video_id === 'string' ? route.query.video_id : ''
 const list = ref([])
 const failures = computed(() => taskFailures(list.value))
+const failureSummary = ref(null)
 const retrying = ref(null)
 const retryNotice = ref(null)
 const total = ref(0)
@@ -43,7 +44,8 @@ const statusOptions = [
   { label: '排队', value: 'pending' },
   { label: '处理中', value: 'running' },
   { label: '已完成', value: 'success' },
-  { label: '失败', value: 'failed' }
+  { label: '失败', value: 'failed' },
+  { label: '未恢复', value: 'unresolved' }
 ]
 const summaryMetrics = computed(() => [
   { key: 'total', label: '任务总量', value: total.value, scope: hasStatusFilter.value ? '当前筛选·全部页' : '全库' },
@@ -82,6 +84,7 @@ async function load(options = {}) {
     }
     loadError.value = ''
     list.value = data.items || []
+    failureSummary.value = data.failure_summary ?? null
     total.value = data.total_count || 0
     lastRefreshedAt.value = new Date().toLocaleTimeString('zh-CN', { hour12: false })
   } catch (error) {
@@ -220,7 +223,7 @@ function taskRowClassName({ row }) {
   return ''
 }
 
-// 长错误只在行内展示摘要，完整文本通过「复制」交给用户带走，避免整表被撑开
+// 复制服务端返回的诊断摘要，超长历史日志由服务端截短。
 async function copyTaskError(row) {
   const text = String(row.error || '')
   if (!text) return
@@ -305,6 +308,12 @@ onUnmounted(() => {
         <RouterLink to="/tasks">清除视频筛选</RouterLink>
       </div>
       <MetricStrip :items="summaryMetrics" :pending="!lastRefreshedAt" aria-label="任务摘要" />
+      <div v-if="lastRefreshedAt && failureSummary" class="task-scope task-history tabular-num">
+        <span>{{ videoFilter ? '该视频' : '全库' }}累计失败 {{ failureSummary.attempts }} 次</span>
+        <span v-if="!videoFilter">涉及 {{ failureSummary.videos }} 个视频</span>
+        <el-button link type="primary" @click="setStatus('unresolved')">未恢复 {{ failureSummary.unresolved }} 个</el-button>
+        <span>视频和最新任务都失败时，计入未恢复。</span>
+      </div>
 
       <el-alert v-if="retryNotice" :type="retryNotice.type" :title="retryNotice.message" @close="retryNotice = null">
         <RouterLink :to="{ path: '/tasks', query: { video_id: retryNotice.video } }" @click="videoFilter === retryNotice.video && setStatus('')">查看同片任务</RouterLink>
@@ -313,7 +322,7 @@ onUnmounted(() => {
       <details v-if="failures.length" class="task-diagnostics">
         <summary>本页排查建议 · {{ failures.map(item => item.label + ' ' + item.count).join(' / ') }}</summary>
         <p v-for="item in failures" :key="item.label"><strong>{{ item.label }} × {{ item.count }}</strong>　{{ item.advice }}</p>
-        <p>分类来自错误文本。只有最新任务和视频都处于失败状态且有可用本地来源时，才能申请重试。</p>
+        <p>优先使用工作进程记录的原因，旧记录按错误文本分类。重试前会检查最新任务、视频状态与本地文件。</p>
       </details>
 
       <el-alert v-if="loadError" type="error" :closable="false" :title="loadError">
@@ -345,6 +354,7 @@ onUnmounted(() => {
                     <span :title="row.video_id">任务 ID：{{ row.id }} · 视频 ID：{{ row.video_id || '--' }}</span>
                   </div>
                   <div v-if="row.video_id" class="task-links">
+                    <span v-if="row.video_failure_count > 0">同片累计失败 {{ row.video_failure_count }} 次</span>
                     <RouterLink v-if="!videoFilter" :to="{ path: '/tasks', query: { video_id: row.video_id } }">同片任务</RouterLink>
                     <RouterLink :to="{ path: '/settings', query: { video_id: row.video_id } }">播放日志</RouterLink>
                   </div>
@@ -383,7 +393,11 @@ onUnmounted(() => {
               </el-table-column>
               <el-table-column prop="retry_count" label="重试次数" width="84">
                 <template #header>
-                  <span title="仅统计本条记录内的重试。手动重试会产生新记录。">重试次数</span>
+                  <span title="本次入队后的自动重试序号。手动重试会重新计数，旧记录可能未记录序号。">自动重试</span>
+                </template>
+                <template #default="{ row }">
+                  <span v-if="row.retry_count > 0">第 {{ row.retry_count }} 次</span>
+                  <span v-else :title="row.failure_kind ? '首次执行' : '首次执行或旧记录未统计'">{{ row.failure_kind ? '首次' : '—' }}</span>
                 </template>
               </el-table-column>
               <el-table-column prop="error" label="错误" min-width="170">
@@ -461,6 +475,8 @@ onUnmounted(() => {
 }
 .task-monitor-page a { color: var(--text-primary); text-decoration: underline; text-underline-offset: 3px; }
 .task-links .el-button { min-height: 24px; }
+.task-history { column-gap: var(--space-4); color: var(--text-secondary); }
+.task-history .el-button { margin: 0; }
 
 .task-monitor-page {
   display: grid;

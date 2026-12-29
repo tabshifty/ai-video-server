@@ -126,13 +126,13 @@ func (p *Processor) failPrepared(ctx context.Context, v models.Video, job int64,
 		if videoErr != nil {
 			p.logger.Error("恢复旧播放状态失败", "error", videoErr)
 		}
-		jobErr := p.repo.FinishTranscodingJob(recovery, job, "failed", cause.Error())
+		jobErr := p.repo.FinishTranscodingJob(recovery, job, "failed", cause.Error(), transcodeFailureKind(cause))
 		if jobErr != nil {
 			p.logger.Error("记录重转码失败", "error", jobErr)
 		}
 		return videoErr == nil && jobErr == nil
 	}
-	return p.finalizeTranscodeFailure(recovery, v.ID, job, cause.Error())
+	return p.finalizeTranscodeFailure(recovery, v.ID, job, cause)
 }
 
 // 优化期间继续读取旧文件。只有成功替换的旧主文件进入清理清单。
@@ -151,7 +151,7 @@ func (p *Processor) optimizeStorage(ctx context.Context, v models.Video, estimat
 			}
 			_ = os.Remove(candidate)
 		}
-		if e := p.repo.FinishTranscodingJob(recovery, job, "failed", err.Error()); e != nil {
+		if e := p.repo.FinishTranscodingJob(recovery, job, "failed", err.Error(), transcodeFailureKind(err)); e != nil {
 			p.logger.Error("记录空间优化失败", "error", e)
 		}
 	}()

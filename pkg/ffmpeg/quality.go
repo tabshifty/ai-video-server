@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-var vmafLine = regexp.MustCompile(`VMAF score:\s*([0-9.]+)`)
+var vmafLine = regexp.MustCompile(`(?m)^(?:\[(?:Parsed_)?libvmaf[^\]]*\] )?VMAF score:\s*([0-9.]+)\s*$`)
 
 // VMAF 对齐同一时间窗口。独立试压片从零开始，正式输出从源时间点开始。
 func VMAF(ctx context.Context, src, dst string, start, length float64, clip, uhd bool) (float64, error) {
@@ -22,21 +22,28 @@ func VMAFWithReference(ctx context.Context, src, dst string, start, length float
 	if reference != "" {
 		reference += ","
 	}
-	offset := start
+	// 两个完整文件用相同的输入 -ss，保留相对该时刻的首帧偏移。
+	// 各自减 STARTPTS 会把边界舍入差放大到一整帧。只有独立试压片
+	// 需要将两端重置到首帧。不同容器时基舍入后按最近时间戳配对。
+	offset, timing := start, "settb=AVTB"
 	if clip {
 		offset = 0
+		timing += ",setpts=PTS-STARTPTS"
 	}
 	model := "vmaf_v0.6.1"
 	if uhd {
 		model = "vmaf_4k_v0.6.1"
 	}
-	filter := "[0:V:0]settb=AVTB,setpts=PTS-STARTPTS[d];[1:V:0]" + reference + "settb=AVTB,setpts=PTS-STARTPTS[r];[d][r]libvmaf=n_threads=4:shortest=1:model=version=" + model
-	data, err := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-nostats", "-ss", fmt.Sprint(offset), "-t", fmt.Sprint(length), "-i", dst, "-ss", fmt.Sprint(start), "-t", fmt.Sprint(length), "-i", src, "-lavfi", filter, "-an", "-f", "null", "-").CombinedOutput()
-	m := vmafLine.FindSubmatch(data)
+	filter := "[0:V:0]" + timing + "[d];[1:V:0]" + reference + timing + "[r];[d][r]libvmaf=n_threads=4:shortest=1:ts_sync_mode=nearest:model=version=" + model
+	var log diagnosticBuffer
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-hide_banner", "-nostats", "-ss", fmt.Sprint(offset), "-t", fmt.Sprint(length), "-i", dst, "-ss", fmt.Sprint(start), "-t", fmt.Sprint(length), "-i", src, "-lavfi", filter, "-an", "-f", "null", "-")
+	cmd.Stdout, cmd.Stderr = &log, &log
+	err := cmd.Run()
+	m := vmafLine.FindStringSubmatch(log.String())
 	if err != nil || len(m) != 2 {
 		return 0, fmt.Errorf("VMAF 评分不可用，请检查滤镜、模型与分辨率")
 	}
-	v, err := strconv.ParseFloat(string(m[1]), 64)
+	v, err := strconv.ParseFloat(m[1], 64)
 	if err != nil || math.IsNaN(v) || v < 0 || v > 100 {
 		return 0, fmt.Errorf("VMAF 评分异常")
 	}

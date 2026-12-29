@@ -1,4 +1,17 @@
-// 文本只提供排查线索。重试资格由服务端核对最新任务和视频状态。
+// 新任务使用服务端记录的类别，旧记录及未知类别沿用文本诊断。
+const kinds = new Map([
+  ['source_damage', ['源文件异常', '已确认原件数据异常。请更换完整原件后再试。']],
+  ['validation', ['成片校验', '核对成片与原件的音视频轨、时间轴和实际解码结果。']],
+  ['storage_full', ['空间不足', '检查输出卷空间与配额，释放空间后再试。']],
+  ['storage_io', ['存储读写', '检查磁盘连接和挂载状态，确认可以正常读写后再试。']],
+  ['permission', ['读写权限', '检查工作进程对输入文件和输出目录的权限。']],
+  ['missing_file', ['文件缺失', '确认存储卷已挂载，原件和转码工具可读取。']],
+  ['probe', ['媒体探测', '检查 ffprobe 可用性和媒体轨道信息。']],
+  ['encode', ['转码处理', '核对编码器可用性、输入格式和输出目录。']],
+  ['progress', ['进度读取', '核对视频状态和输出文件后再决定是否重转。']],
+  ['stalled', ['进度停滞', '检查工作进程、存储和数据库连接。']],
+  ['timeout', ['超时或中断', '检查任务时限和工作进程是否重启。']]
+])
 const rules = [
   [/no space left|disk quota|空间不足/i, '空间不足', '检查输出卷的可用空间和配额，释放空间后再重试。'],
   [/permission denied|read-only file system|权限不足/i, '读写权限', '确认转码进程能读取原片并写入输出目录。'],
@@ -12,6 +25,8 @@ const rules = [
 ]
 
 export function taskDiagnosis(row) {
+  const kind = kinds.get(row.failure_kind)
+  if (kind) return { label: kind[0], advice: kind[1] }
   const match = rules.find(([pattern]) => pattern.test(row.error || ''))
   return match ? { label: match[1], advice: match[2] }
     : { label: '其他失败', advice: '按任务 ID、视频 ID 和开始时间核对工作进程日志。' }

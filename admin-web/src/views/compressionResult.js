@@ -31,7 +31,8 @@ export function compressionRows(result) {
     ['处理耗时', duration(result.elapsed_ms)],
     ['编码耗时', result.encode_ms > 0 ? duration(result.encode_ms) : '未测'],
     ['采样及评分', samples ? duration(samples.elapsed_ms) : '未测'],
-    ['试压档位', trials.filter(t => Number.isFinite(t?.kbps)).map(t => `${t.kbps} kbps`).join(' → ') || '未测'],
+    ['试压档位', trials.filter(t => Number.isFinite(t?.kbps)).map(t => `${t.kbps} kbps`).join(' → ') || (samples?.direct_kbps ? '无需试压' : '未测')],
+    ...(Number.isFinite(samples?.direct_kbps) ? [['直接编码', `${samples.direct_kbps} kbps · 保留成片复验`]] : []),
     ['成片复验', scores.length
       ? `最低 ${Math.min(...scores).toFixed(1)} · 平均 ${(scores.reduce((sum, x) => sum + x, 0) / scores.length).toFixed(1)}`
       : '未测'],

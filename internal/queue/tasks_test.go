@@ -59,6 +59,66 @@ func TestRepeatedPlaybackFailure(t *testing.T) {
 	}
 }
 
+func TestTranscodeFailurePolicy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "original")
+	if err := os.WriteFile(path, []byte("bad"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		err  error
+		kind string
+		stop bool
+	}{
+		{ffmpegpkg.ErrMissingVideoData, "source_damage", true},
+		{ffmpegpkg.ErrSourceDamage, "source_damage", true},
+		{ffmpegpkg.ErrInvalidMediaData, "validation", false},
+		{services.PlaybackValidationError("输出帧率异常"), "validation", false},
+		{context.DeadlineExceeded, "timeout", false},
+		{errors.New("ffmpeg transcode failed: exit status 1，No space left on device"), "storage_full", false},
+		{os.ErrPermission, "permission", false},
+		{errors.New("ffprobe failed: exit status 1"), "probe", false},
+	} {
+		if transcodeFailureKind(tc.err) != tc.kind || stableSourceDamage(tc.err, path, st) != tc.stop {
+			t.Fatal(tc.err)
+		}
+	}
+	if err := os.WriteFile(path, []byte("updated"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if stableSourceDamage(ffmpegpkg.ErrSourceDamage, path, st) {
+		t.Fatal("变化的输入仍应自动重试")
+	}
+	cause := errors.Join(ffmpegpkg.ErrSourceDamage, ffmpegpkg.ErrInvalidMediaData)
+	meta, _ := json.Marshal(map[string]string{"error": cause.Error()})
+	previous := models.Video{Status: "failed", OriginalPath: path, UpdatedAt: time.Now().Add(time.Second), Metadata: meta}
+	if repeatedPlaybackFailure(previous, path, 1, cause) {
+		t.Fatal("源损坏判定不能绕过文件稳定性检查")
+	}
+}
+
+func TestProgressBackoff(t *testing.T) {
+	var b progressBackoff
+	now := time.Now()
+	for _, seconds := range []int{1, 2, 4, 8, 16, 30, 30} {
+		if b.blocked(now) {
+			t.Fatal("到期后应恢复写入")
+		}
+		b.failed(now)
+		now = now.Add(time.Duration(seconds) * time.Second)
+		if !b.blocked(now.Add(-time.Millisecond)) {
+			t.Fatal("重复写库未退避")
+		}
+	}
+	b = progressBackoff{}
+	if b.blocked(now) {
+		t.Fatal("成功后退避应归零")
+	}
+}
+
 func TestBuildTranscodeTaskOptionsIncludesExplicitTimeout(t *testing.T) {
 	t.Parallel()
 

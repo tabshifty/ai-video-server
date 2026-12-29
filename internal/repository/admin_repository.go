@@ -806,6 +806,21 @@ const retryableTranscodeSQL = `t.status = 'failed' AND v.status = 'failed' AND v
   AND COALESCE(v.metadata#>>'{playback_compat,source_playback_path}', '') = ''
   AND NOT EXISTS (SELECT 1 FROM transcoding_jobs newer WHERE newer.video_id = t.video_id AND newer.id > t.id)`
 
+// 当前未恢复仅计算视频和最新作业同时失败的情况，与重试资格分开判断。
+const unresolvedTranscodeSQL = `EXISTS (SELECT 1 FROM videos current_video WHERE current_video.id=t.video_id AND current_video.status='failed')
+  AND NOT EXISTS (SELECT 1 FROM transcoding_jobs later WHERE later.video_id=t.video_id AND later.id>t.id)`
+
+// AdminTranscodeFailures 返回所有失败次数、同片去重数量与当前未恢复数量。
+func (r *VideoRepository) AdminTranscodeFailures(ctx context.Context, videoID string) (models.TranscodeFailureSummary, error) {
+	var summary models.TranscodeFailureSummary
+	err := r.pool.QueryRow(ctx, `
+SELECT COUNT(*),COUNT(DISTINCT t.video_id),COUNT(*) FILTER (WHERE `+unresolvedTranscodeSQL+`)
+FROM transcoding_jobs t
+WHERE t.status='failed' AND ($1::text='' OR t.video_id=NULLIF($1::text,'')::uuid)`, videoID).
+		Scan(&summary.Attempts, &summary.Videos, &summary.Unresolved)
+	return summary, err
+}
+
 func buildAdminListTranscodingTasksSQL(status, videoID string, page, pageSize int) (string, []any, string, []any) {
 	where := []string{"1=1"}
 	args := make([]any, 0, 3)
@@ -814,7 +829,9 @@ func buildAdminListTranscodingTasksSQL(status, videoID string, page, pageSize in
 		return fmt.Sprintf("$%d", len(args))
 	}
 
-	if s := strings.TrimSpace(strings.ToLower(status)); s != "" {
+	if s := strings.TrimSpace(strings.ToLower(status)); s == "unresolved" {
+		where = append(where, "t.status = 'failed'", unresolvedTranscodeSQL)
+	} else if s != "" {
 		where = append(where, "t.status = "+next(s))
 	}
 
@@ -832,8 +849,12 @@ SELECT
   COALESCE(`+retryableTranscodeSQL+`, false),
   t.user_id,
   t.status,
-  t.retry_count,
-  COALESCE(t.error_message, ''),
+  COALESCE(t.retry_count, 0),
+  (SELECT COUNT(*) FROM transcoding_jobs same_video WHERE same_video.video_id=t.video_id AND same_video.status='failed'),
+  COALESCE(t.failure_kind, ''),
+  CASE WHEN octet_length(t.error_message)>16384
+       THEN LEFT(t.error_message, 512) || ' …（历史日志已截短）… ' || RIGHT(t.error_message, 1536)
+       ELSE COALESCE(t.error_message, '') END,
   t.started_at,
   t.finished_at,
   t.source_duration_seconds,
@@ -882,6 +903,8 @@ func (r *VideoRepository) AdminListTranscodingTasks(ctx context.Context, status,
 			&item.UserID,
 			&item.Status,
 			&item.RetryCount,
+			&item.VideoFailureCount,
+			&item.FailureKind,
 			&item.Error,
 			&item.StartedAt,
 			&item.FinishedAt,
@@ -928,6 +951,7 @@ updated_jobs AS (
     UPDATE transcoding_jobs t
     SET status = 'failed',
         error_message = CASE WHEN COALESCE(t.error_message, '') = '' THEN $4 ELSE t.error_message END,
+        failure_kind = COALESCE(t.failure_kind,'stalled'),
         finished_at = NOW(),
         progress_percent = COALESCE(t.progress_percent, 0),
         progress_updated_at = NOW()
