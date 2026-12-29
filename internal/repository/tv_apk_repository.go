@@ -79,10 +79,7 @@ SELECT
   r.latest_recommended
 FROM tv_app_releases r
 WHERE ` + baseWhere + `
-ORDER BY
-  CASE WHEN r.publish_status IN ('published_complete', 'published_missing_abi') THEN 0 ELSE 1 END,
-  r.version_code DESC,
-  r.created_at DESC
+ORDER BY r.version_code DESC, r.created_at DESC
 LIMIT $` + fmt.Sprintf("%d", len(args)-1) + ` OFFSET $` + fmt.Sprintf("%d", len(args))
 
 	rows, err := r.pool.Query(ctx, listSQL, args...)
@@ -108,7 +105,7 @@ LIMIT $` + fmt.Sprintf("%d", len(args)-1) + ` OFFSET $` + fmt.Sprintf("%d", len(
 
 	items := make([]models.AdminTvAppReleaseListItem, 0, len(releases))
 	for _, release := range releases {
-		items = append(items, buildAdminTVAppReleaseListItem(release))
+		items = append(items, BuildAdminTVAppReleaseListItem(release))
 	}
 	return items, total, nil
 }
@@ -140,7 +137,7 @@ WHERE id = $1
 	if err := r.attachTVAppReleaseABIs(ctx, releases); err != nil {
 		return models.AdminTvAppReleaseDetail{}, err
 	}
-	return buildAdminTVAppReleaseListItem(releases[0]), nil
+	return BuildAdminTVAppReleaseListItem(releases[0]), nil
 }
 
 func (r *VideoRepository) CreateOrUpdateTVAppDraftReleaseWithABI(
@@ -157,6 +154,9 @@ func (r *VideoRepository) CreateOrUpdateTVAppDraftReleaseWithABI(
 	}
 	defer tx.Rollback(ctx)
 
+	if err := lockAppUploads(ctx, tx, meta.ClientType); err != nil {
+		return models.TVAppReleaseRecord{}, models.TVAppReleaseABIInfo{}, err
+	}
 	release, err := upsertTVAppReleaseRecord(ctx, tx, meta.ClientType, meta.PackageName, meta.VersionCode, meta.VersionName)
 	if err != nil {
 		return models.TVAppReleaseRecord{}, models.TVAppReleaseABIInfo{}, err
@@ -173,6 +173,17 @@ func (r *VideoRepository) CreateOrUpdateTVAppDraftReleaseWithABI(
 		return models.TVAppReleaseRecord{}, models.TVAppReleaseABIInfo{}, models.NewTVAPKDomainError(models.TVAPKErrorReplaceNeedsOffline, "已发布记录替换 ABI 前必须先下线")
 	}
 
+	if hasExisting && existingABI.StoredPath != storedPath {
+		if _, err := tx.Exec(ctx, `
+INSERT INTO app_apk_cleanup (client_type,version_code,stored_path)
+VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, release.ClientType, release.VersionCode, existingABI.StoredPath); err != nil {
+			return models.TVAppReleaseRecord{}, models.TVAppReleaseABIInfo{}, fmt.Errorf("queue replaced app apk: %w", err)
+		}
+	}
+	if err := retainAppReleasesTx(ctx, tx, release); err != nil {
+		return models.TVAppReleaseRecord{}, models.TVAppReleaseABIInfo{}, err
+	}
+
 	abiInfo, err := saveTVAppReleaseABI(ctx, tx, release, existingABI, hasExisting, meta, storedPath, userID, username)
 	if err != nil {
 		return models.TVAppReleaseRecord{}, models.TVAppReleaseABIInfo{}, err
@@ -181,6 +192,16 @@ func (r *VideoRepository) CreateOrUpdateTVAppDraftReleaseWithABI(
 	releaseWithABIs, err := loadTVAppReleaseRecordTx(ctx, tx, release.ID)
 	if err != nil {
 		return models.TVAppReleaseRecord{}, models.TVAppReleaseABIInfo{}, err
+	}
+	if models.TVReleaseVisibleToFamily(releaseWithABIs.PublishStatus) {
+		status := models.ReleaseStatusForVisibility(release.ClientType, true, collectReleaseABIStrings(releaseWithABIs.ABIItems))
+		if err := tx.QueryRow(ctx, `
+UPDATE tv_app_releases
+SET publish_status = $2, last_status_changed_at = NOW(), updated_at = NOW()
+WHERE id = $1 RETURNING publish_status, last_status_changed_at, updated_at`, release.ID, status).
+			Scan(&releaseWithABIs.PublishStatus, &releaseWithABIs.LastStatusChangedAt, &releaseWithABIs.UpdatedAt); err != nil {
+			return models.TVAppReleaseRecord{}, models.TVAppReleaseABIInfo{}, fmt.Errorf("refresh app release status: %w", err)
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return models.TVAppReleaseRecord{}, models.TVAppReleaseABIInfo{}, fmt.Errorf("commit tv app draft upsert: %w", err)
@@ -323,18 +344,18 @@ WHERE id = $1
 	return release, nil
 }
 
-func (r *VideoRepository) DeleteTVAppDraftRelease(ctx context.Context, releaseID int64) error {
-	tag, err := r.pool.Exec(ctx, `
-DELETE FROM tv_app_releases
-WHERE id = $1 AND publish_status = $2
-`, releaseID, models.TVReleaseStatusDraft)
-	if err != nil {
-		return fmt.Errorf("delete tv app draft release: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return pgx.ErrNoRows
-	}
-	return nil
+// DeleteTVAppDraftRelease 只允许手动删除草稿，并返回需要回收文件的应用。
+func (r *VideoRepository) DeleteTVAppDraftRelease(ctx context.Context, releaseID int64) (string, error) {
+	var clientType string
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `
+SELECT client_type FROM tv_app_releases
+WHERE id = $1 AND publish_status = $2 FOR UPDATE`, releaseID, models.TVReleaseStatusDraft).Scan(&clientType); err != nil {
+			return err
+		}
+		return deleteAppReleasesTx(ctx, tx, []int64{releaseID})
+	})
+	return clientType, err
 }
 
 func (r *VideoRepository) GetTVAppReleaseRecord(ctx context.Context, releaseID int64) (models.TVAppReleaseRecord, error) {
@@ -373,7 +394,7 @@ func (r *VideoRepository) ListTVAppFamilyReleases(ctx context.Context, clientTyp
 		clientType = models.AppClientTypeAndroidTV
 	}
 	if limit <= 0 {
-		limit = 3
+		limit = models.AppReleaseRetention
 	}
 	rows, err := r.pool.Query(ctx, `
 SELECT
@@ -544,7 +565,8 @@ func scanTVAppReleaseABI(row tvRowScanner) (models.TVAppReleaseABIInfo, error) {
 	return item, nil
 }
 
-func buildAdminTVAppReleaseListItem(release models.TVAppReleaseRecord) models.AdminTvAppReleaseListItem {
+// BuildAdminTVAppReleaseListItem 将包含全部架构的版本快照转换为管理端响应。
+func BuildAdminTVAppReleaseListItem(release models.TVAppReleaseRecord) models.AdminTvAppReleaseListItem {
 	abiItems := make([]models.AdminTvAppReleaseABIItem, 0, len(release.ABIItems))
 	for _, item := range release.ABIItems {
 		abiItems = append(abiItems, models.AdminTvAppReleaseABIItem{
@@ -835,20 +857,6 @@ RETURNING
 		return models.TVAppReleaseABIInfo{}, fmt.Errorf("insert tv app release abi: %w", err)
 	}
 
-	visible := models.TVReleaseVisibleToFamily(release.PublishStatus)
-	if visible {
-		release.ABIItems = append(release.ABIItems, item)
-		status := models.ReleaseStatusForVisibility(release.ClientType, true, collectReleaseABIStrings(release.ABIItems))
-		if _, err := tx.Exec(ctx, `
-UPDATE tv_app_releases
-SET publish_status = $2,
-    last_status_changed_at = NOW(),
-    updated_at = NOW()
-WHERE id = $1
-`, release.ID, status); err != nil {
-			return models.TVAppReleaseABIInfo{}, fmt.Errorf("update tv app release status after abi insert: %w", err)
-		}
-	}
 	return item, nil
 }
 

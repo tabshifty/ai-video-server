@@ -3,10 +3,12 @@ package services
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"mime/multipart"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -22,7 +24,9 @@ type tvAPKRepository interface {
 	PublishTVAppRelease(context.Context, int64, string, string) (models.TVAppReleaseRecord, error)
 	OfflineTVAppRelease(context.Context, int64) (models.TVAppReleaseRecord, error)
 	RestoreTVAppRelease(context.Context, int64) (models.TVAppReleaseRecord, error)
-	DeleteTVAppDraftRelease(context.Context, int64) error
+	DeleteTVAppDraftRelease(context.Context, int64) (string, error)
+	PendingAppAPKFiles(context.Context, string) ([]models.AppAPKCleanupFile, error)
+	FinishAppAPKCleanup(context.Context, string, []string) error
 	ListTVAppFamilyReleases(context.Context, string, int) ([]models.TVAppFamilyRelease, error)
 	GetTVAppReleaseAPKByABI(context.Context, int64, string) (models.TVAppReleaseABIInfo, error)
 }
@@ -119,6 +123,7 @@ func (s *TVAPKService) UploadAPK(
 	targetPath := filepath.Join(targetDir, buildStoredTVAPKFileName(meta))
 	if err := moveTVAPKFile(tempPath, targetPath); err != nil {
 		_ = os.Remove(tempPath)
+		_ = os.Remove(targetPath)
 		return models.TVAppReleaseRecord{}, models.TVAppReleaseABIInfo{}, fmt.Errorf("move tv apk to storage: %w", err)
 	}
 
@@ -127,6 +132,7 @@ func (s *TVAPKService) UploadAPK(
 		_ = os.Remove(targetPath)
 		return models.TVAppReleaseRecord{}, models.TVAppReleaseABIInfo{}, err
 	}
+	s.cleanupAppAPKs(ctx, meta.ClientType)
 	return release, abiInfo, nil
 }
 
@@ -147,11 +153,16 @@ func (s *TVAPKService) Restore(ctx context.Context, releaseID int64) (models.TVA
 }
 
 func (s *TVAPKService) DeleteDraft(ctx context.Context, releaseID int64) error {
-	return s.repo.DeleteTVAppDraftRelease(ctx, releaseID)
+	client, err := s.repo.DeleteTVAppDraftRelease(ctx, releaseID)
+	if err != nil {
+		return err
+	}
+	s.cleanupAppAPKs(ctx, client)
+	return nil
 }
 
 func (s *TVAPKService) FamilyReleases(ctx context.Context, clientType string) ([]models.TVAppFamilyRelease, error) {
-	return s.repo.ListTVAppFamilyReleases(ctx, clientType, 3)
+	return s.repo.ListTVAppFamilyReleases(ctx, clientType, models.AppReleaseRetention)
 }
 
 func (s *TVAPKService) FindReleaseAPK(ctx context.Context, releaseID int64, abi string) (models.TVAppReleaseABIInfo, error) {
@@ -162,16 +173,62 @@ func (s *TVAPKService) FindReleaseAPK(ctx context.Context, releaseID int64, abi 
 }
 
 func buildStoredTVAPKFileName(meta models.TVAppAPKParsedMetadata) string {
-	versionName := strings.ReplaceAll(strings.TrimSpace(meta.VersionName), "/", "-")
-	versionName = strings.ReplaceAll(versionName, " ", "-")
-	if versionName == "" {
-		versionName = "unknown"
+	// 下载名使用 APK 原文件名。磁盘路径每次独立，拒绝和回滚只影响本次上传。
+	return fmt.Sprintf("%s-v%d-%s-%s.apk", models.AppClientTypeSlug(meta.ClientType), meta.VersionCode, uuid.NewString(), meta.ABI)
+}
+
+// 数据库已提交。即使客户端断开也尝试回收，失败时保留待办供该应用下次成功上传时重试。
+func (s *TVAPKService) cleanupAppAPKs(ctx context.Context, client string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	files, err := s.repo.PendingAppAPKFiles(ctx, client)
+	if err != nil {
+		slog.Warn("读取待清理安装包失败", "client", client, "error", err)
+		return
 	}
-	prefix := models.AppClientTypeSlug(meta.ClientType)
-	if prefix == "" {
-		prefix = "android-app"
+	var done []string
+	for _, file := range files {
+		if err := removeAppAPK(s.storage, client, file); err != nil {
+			slog.Warn("安装包暂未清理", "client", client, "version", file.VersionCode, "error", err)
+			continue
+		}
+		done = append(done, file.StoredPath)
 	}
-	return fmt.Sprintf("%s-v%d-%s-%s.apk", prefix, meta.VersionCode, versionName, meta.ABI)
+	if len(done) > 0 {
+		if err := s.repo.FinishAppAPKCleanup(ctx, client, done); err != nil {
+			slog.Warn("保存安装包清理结果失败", "client", client, "error", err)
+		}
+	}
+}
+
+func removeAppAPK(storage, client string, file models.AppAPKCleanupFile) error {
+	slug := models.AppClientTypeSlug(client)
+	version := fmt.Sprint(file.VersionCode)
+	path := filepath.Clean(file.StoredPath)
+	dir := filepath.Dir(path)
+	expected := filepath.Join(storage, "app-apks", slug, version)
+	// 分端前的 TV 安装包存储在 tv-app/<版本号>。
+	legacy := client == models.AppClientTypeAndroidTV && dir == filepath.Join(storage, "tv-app", version)
+	if slug == "" || file.VersionCode <= 0 || (dir != expected && !legacy) || filepath.Ext(path) != ".apk" {
+		return fmt.Errorf("安装包路径与客户端或版本不符")
+	}
+	// 校验整个子路径，防止版本目录被软链接指向其他位置。只删除指定的普通文件。
+	for current := path; current != filepath.Clean(storage); current = filepath.Dir(current) {
+		info, err := os.Lstat(current)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 || (current == path && !info.Mode().IsRegular()) {
+			return fmt.Errorf("安装包路径含软链接或非常规文件")
+		}
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
 }
 
 func moveTVAPKFile(src, dst string) error {

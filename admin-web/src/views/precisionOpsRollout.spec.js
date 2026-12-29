@@ -435,13 +435,14 @@ describe('Precision Ops 第一阶段 rollout', () => {
     expect(collectionItem).toContain('<span>新增合集</span>')
   })
 
-  it('服务资源页使用指标条替代重复统计卡', () => {
-    for (const file of ['IPTVManage.vue', 'TvAppManage.vue']) {
-      const source = readView(file)
-
-      expect(source, file).toContain('<MetricStrip')
-      expect(source, file).not.toContain('<StatCard')
-    }
+  it('服务资源页保留 IPTV 指标条，安装包三版列表使用行内摘要', () => {
+    const iptv = readView('IPTVManage.vue')
+    const tvApp = readView('TvAppManage.vue')
+    expect(iptv).toContain('<MetricStrip')
+    expect(tvApp).toContain('aria-label="安装包摘要"')
+    expect(tvApp).toContain('保留最新 3 版')
+    expect(iptv).not.toContain('<StatCard')
+    expect(tvApp).not.toContain('<StatCard')
   })
 
   it('IPTV 区分读取失败、无缓存加载与成功空态并保留缓存频道', () => {
@@ -917,8 +918,8 @@ describe('Precision Ops 第二阶段集成门禁', () => {
     expect(tvApp).toContain('aria-label="安装包状态筛选"')
     expect(tvApp).toContain('aria-label="ABI 完整性筛选"')
     expect(tvApp).toContain('aria-label="家庭可见筛选"')
-    expect(tvApp).toContain(':aria-label="`${row.version_name} 版本说明`"')
-    expect(tvApp).toContain(':aria-label="`${row.version_name} 管理端备注`"')
+    expect(tvApp).toContain(':aria-label="`${editing.version_name} 版本说明`"')
+    expect(tvApp).toContain(':aria-label="`${editing.version_name} 管理端备注`"')
   })
 
   it('阶段二动态图片提供替代文本与稳定尺寸', () => {

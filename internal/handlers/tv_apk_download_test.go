@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -64,6 +66,7 @@ func TestTVAppDownloadAPKAcceptsPhoneSingleSlot(t *testing.T) {
 }
 
 type fakeTVAPKService struct {
+	uploaded          models.TVAppReleaseRecord
 	findReleaseAPK    models.TVAppReleaseABIInfo
 	findReleaseAPKErr error
 }
@@ -77,7 +80,43 @@ func (s *fakeTVAPKService) AdminDetail(context.Context, int64) (models.AdminTvAp
 }
 
 func (s *fakeTVAPKService) UploadAPK(context.Context, *multipart.FileHeader, string, *uuid.UUID, string, bool) (models.TVAppReleaseRecord, models.TVAppReleaseABIInfo, error) {
-	return models.TVAppReleaseRecord{}, models.TVAppReleaseABIInfo{}, nil
+	return s.uploaded, s.findReleaseAPK, nil
+}
+
+func TestTVAppUploadReturnsCommittedRelease(t *testing.T) {
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	if _, err := form.CreateFormFile("file", "release.apk"); err != nil {
+		t.Fatal(err)
+	}
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(rec)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/upload", &body)
+	ctx.Request.Header.Set("Content-Type", form.FormDataContentType())
+	apk := models.TVAppReleaseABIInfo{ID: 10, ReleaseID: 3, ABI: models.TVABIArm64}
+	api := &API{tvAPKSvc: &fakeTVAPKService{
+		findReleaseAPK: apk,
+		uploaded: models.TVAppReleaseRecord{
+			ID: 3, ClientType: models.AppClientTypeAndroidTV, VersionCode: 12,
+			ABIItems: []models.TVAppReleaseABIInfo{apk},
+		},
+	}}
+	api.AdminUploadTVAppAPK(ctx)
+	var result struct {
+		Data struct {
+			Release models.AdminTvAppReleaseDetail `json:"release"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	item := result.Data.Release
+	if item.ID != 3 || item.VersionCode != 12 || len(item.ABIItems) != 1 || item.ABIItems[0].ID != 10 {
+		t.Fatalf("响应未使用本次上传的已提交版本 %s", rec.Body.String())
+	}
 }
 
 func (s *fakeTVAPKService) UpdateRelease(context.Context, int64, models.AdminTvAppReleaseUpdateInput) (models.TVAppReleaseRecord, error) {
