@@ -6,3 +6,5 @@
 - 安装前检查：`python3 integrations/hermes-forum-download/install.py --check`；安装、配置及回滚见 `docs/telegram-forum-download-setup.md`。
 - 合约属于 `internal/forumdownload/`；后端使用独立 `TELEGRAM_FORUM_DOWNLOAD_TOKEN` 与本人 ID，Hermes 侧行为配置归插件 `settings`，凭据归 `.env`。
 - 外部集成独立安装，不由 Go server/worker 的代码推送自动替换 Hermes 运行文件；不得把源码提交等同于已启用生产 Bot。
+
+- `forum-collector/` 是独立的生产论坛采集服务。复用原来的接口和消息数据格式，不依赖 Hermes，接管原 Bot 前必须停用旧接收端。仅此服务启用时由它接收论坛回调。

@@ -156,6 +156,23 @@ def button(store, payload, label):
     return InlineKeyboardButton(label, callback_data="fd:" + store.choice(payload))
 
 
+def entry_button(post, thread, store):
+    """两个运行环境共享相同的消息绑定、资源指纹和单项重试语义。"""
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    common = dict(action="open", post_id=post["id"], fingerprint=post["fingerprint"], thread_id=int(thread) if thread else None)
+    resources = post["resources"]
+    label = f"选择下载（{len(resources)}）"
+    if len(resources) == 1:
+        resource = resources[0]
+        label = "查看下载状态"
+        if resource["status"] in {"", "failed", "blocked"}:
+            common.update(action="submit", direct=True, all=False, resource_ids=[resource["id"]], retry_attempts={resource["id"]: resource["retry_count"]} if resource["status"] in {"failed", "blocked"} else {})
+            label = "重试下载" if resource["status"] else "下载"
+    token = store.choice(common) if resources else None
+    markup = InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data="fd:" + token)]]) if token else None
+    return token, markup
+
+
 def render(post, store, chat, message, thread=None, page=0, selected=None):
     """每个按钮保存固定资源快照和消息绑定，不信任回调携带的 URL。"""
     from telegram import InlineKeyboardMarkup
@@ -410,7 +427,7 @@ def command_send(args, client, store):
 async def send_post(args, message, client, store):
     from gateway.config import Platform, load_gateway_config
     from gateway.platforms.base import BasePlatformAdapter, utf16_len
-    from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup
+    from telegram import Bot
     from telegram.request import HTTPXRequest
     from tools.send_message_tool import _parse_target_ref
     from gateway.channel_directory import resolve_channel_name
@@ -435,17 +452,7 @@ async def send_post(args, message, client, store):
     proxy = resolve_proxy_url("TELEGRAM_PROXY", target_hosts=["api.telegram.org"])
     bot = Bot(token=pc.token, request=HTTPXRequest(proxy=proxy))
     async with bot:
-        common = dict(action="open", post_id=post["id"], fingerprint=post["fingerprint"], thread_id=int(thread) if thread else None)
-        resources = post["resources"]
-        label = f"选择下载（{len(resources)}）"
-        if len(resources) == 1:
-            resource = resources[0]
-            label = "查看下载状态"
-            if resource["status"] in {"", "failed", "blocked"}:
-                common.update(action="submit", direct=True, all=False, resource_ids=[resource["id"]], retry_attempts={resource["id"]: resource["retry_count"]} if resource["status"] in {"failed", "blocked"} else {})
-                label = "重试下载" if resource["status"] else "下载"
-        token = store.choice(common) if resources else None
-        markup = InlineKeyboardMarkup([[InlineKeyboardButton(label, callback_data="fd:" + token)]]) if token else None
+        token, markup = entry_button(post, thread, store)
         last = None
         if len(media) == 1:
             caption = photo_caption(post, text)
