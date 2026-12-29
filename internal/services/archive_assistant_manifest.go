@@ -204,16 +204,16 @@ func assistantCollectionNames(opts []ArchiveCollectionOption) []string {
 	return names
 }
 
-func (a *ArchiveAssistant) manifest(ctx context.Context, d ArchiveWorkspaceDraft, units []assistantUnit) (assistantManifest, []string, error) {
+func (a *ArchiveAssistant) manifest(ctx context.Context, d ArchiveWorkspaceDraft, units []assistantUnit) (assistantManifest, error) {
 	m := assistantManifest{Title: units[0].parentTitle, Units: units}
 	// 只取本批已选的合集作为提示，绝不发送手工组的目标或整个资料库。
 	catalog, err := a.svc.workspaceCatalog(ctx, ArchiveWorkspaceDraft{Template: d.Template}, nil)
 	if err != nil {
-		return m, nil, err
+		return m, err
 	}
 	defaults, err := selectedAssistantCollections(d, catalog)
 	if err != nil {
-		return m, nil, err
+		return m, err
 	}
 	m.Videos = assistantCollectionNames(defaults["video"])
 	m.Images = assistantCollectionNames(defaults["image"])
@@ -244,7 +244,7 @@ func (a *ArchiveAssistant) manifest(ctx context.Context, d ArchiveWorkspaceDraft
 	}
 	matches, err := a.svc.workspaceCatalog(ctx, ArchiveWorkspaceDraft{}, names)
 	if err != nil {
-		return m, nil, err
+		return m, err
 	}
 	for _, o := range matches {
 		if o.Active {
@@ -252,5 +252,5 @@ func (a *ArchiveAssistant) manifest(ctx context.Context, d ArchiveWorkspaceDraft
 		}
 	}
 	slices.Sort(m.Available)
-	return m, names, nil
+	return m, nil
 }

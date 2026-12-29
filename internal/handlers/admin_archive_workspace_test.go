@@ -89,6 +89,7 @@ func TestArchiveWorkspaceRoutesWithoutLegacyOrganization(t *testing.T) {
 		"POST /api/v1/admin/archive-import/assistant/models",
 		"POST " + workspace + "/assistant/preview",
 		"POST " + workspace + "/assistant/apply",
+		"POST " + workspace + "/assistant/collections",
 		"POST /api/v1/admin/archive-import/upload",
 	} {
 		if !routes[key] {

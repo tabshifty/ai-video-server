@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path"
 	"reflect"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -33,12 +34,15 @@ type ArchiveWorkspaceDirectory struct {
 
 // ArchiveWorkspaceGroup describes one node in the independently maintained import group tree.
 type ArchiveWorkspaceGroup struct {
-	SeparateCollections bool                   `json:"separate_collections,omitempty"`
-	ID                  string                 `json:"id"`
-	ParentID            string                 `json:"parent_id"`
-	Name                string                 `json:"name"`
-	DirectoryID         string                 `json:"directory_id,omitempty"`
-	Config              ArchiveWorkspaceConfig `json:"config"`
+	SeparateCollections bool `json:"separate_collections,omitempty"`
+	// 记录从对侧或标题推断的总合集。上传模板不可修改，旧分组仍从模板取得共用范围。
+	SharedVideos []uuid.UUID            `json:"shared_videos,omitempty"`
+	SharedImages []uuid.UUID            `json:"shared_images,omitempty"`
+	ID           string                 `json:"id"`
+	ParentID     string                 `json:"parent_id"`
+	Name         string                 `json:"name"`
+	DirectoryID  string                 `json:"directory_id,omitempty"`
+	Config       ArchiveWorkspaceConfig `json:"config"`
 }
 
 // ArchiveWorkspaceFile holds editable metadata for a stable source-file identifier.
@@ -150,12 +154,18 @@ func resolveWorkspaceFileWithGroups(d ArchiveWorkspaceDraft, groups map[string]A
 		v.Title = deriveArchiveFilenameTitle(f.Name)
 	}
 	v.Title = strings.TrimSpace(v.Title)
-	if groups[f.GroupID].SeparateCollections {
+	if group := groups[f.GroupID]; group.SeparateCollections {
 		if d.Template.VideoCollectionIDs != nil {
 			v.SharedVideos = *d.Template.VideoCollectionIDs
 		}
 		if d.Template.ImageCollectionIDs != nil {
 			v.SharedImages = *d.Template.ImageCollectionIDs
+		}
+		if len(group.SharedVideos) > 0 {
+			v.SharedVideos = dedupeArchiveUUIDs(append(slices.Clone(v.SharedVideos), group.SharedVideos...))
+		}
+		if len(group.SharedImages) > 0 {
+			v.SharedImages = dedupeArchiveUUIDs(append(slices.Clone(v.SharedImages), group.SharedImages...))
 		}
 	}
 	v.GroupID = f.GroupID

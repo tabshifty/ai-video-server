@@ -339,19 +339,22 @@ async function persistPlan(confirmation?: ArchiveConfirmation) {
   ++requestEpoch
   try {
     const combined = confirmation && 'planID' in confirmation
+    const collectionsOnly = combined && confirmation.collectionsOnly
     const result = combined
       ? await applyArchivePlan(batchID, confirmation.planID, confirmation.titles)
       : await saveAdminArchiveWorkspace(batchID, {
         version: snapshot.version, cursor,
         draft: confirmation ? draftWithTitles(before, confirmation.changes) : snapshot.draft
       })
-    planUndo.value = confirmation ? { ...cursor, version: result.version, draft: before, combined } : null
-    if (combined || snapshot.combined) {
+    planUndo.value = confirmation ? { ...cursor, version: result.version, draft: before, combined, collectionsOnly } : null
+    if ((combined && !collectionsOnly) || (snapshot.combined && !snapshot.collectionsOnly)) {
       currentGroup.value = ''; targetGroup.value = ''; memberSelection.value = []
       editor.value = 'group'; groupView.value = 'desktop'; groupMenu.open = false
     }
     applyResponse(result)
-    ElMessage.success(confirmation ? '已保存整理草稿，尚未入库' : snapshot.combined ? '已撤销分组和标题调整，保留已创建的合集' : '已撤销标题调整')
+    if (collectionsOnly) ElMessage.success('已补齐主题合集，原分组与标题已保留，尚未入库')
+    else if (snapshot.collectionsOnly) ElMessage.success('已撤销草稿中的合集调整，保留已创建的合集')
+    else ElMessage.success(confirmation ? '已保存整理草稿，尚未入库' : snapshot.combined ? '已撤销分组和标题调整，保留已创建的合集' : '已撤销标题调整')
   } catch (e: any) {
     if (e.code === 409) {
       conflict.value = true
@@ -584,7 +587,7 @@ onUnmounted(() => { clearTimeout(timer); clearInterval(poll); window.removeEvent
     <el-dialog v-model="groupDialog.open" :title="groupDialog.id ? '编辑分组' : '新建分组'" width="min(820px, 94vw)" append-to-body destroy-on-close :close-on-click-modal="false" :close-on-press-escape="!saving && !collection.open" :show-close="!saving && !collection.open" :before-close="(done: () => void) => { if (!saving && !collection.open) done() }">
       <div class="group-dialog-form" :inert="busy || saving || collection.open">
         <el-form label-position="top"><el-form-item label="分组名称" required><el-input v-model="groupDialog.name" maxlength="200" aria-label="分组名称" placeholder="请输入分组名称" :disabled="groupLocked(groupDialog.id)" /></el-form-item></el-form>
-        <p v-if="groups.get(groupDialog.id)?.separate_collections" class="muted">视频与图片分别加入所选合集。ZIP 共用合集只与共用合集配对，专属合集只在本组内配对。</p>
+        <p v-if="groups.get(groupDialog.id)?.separate_collections" class="muted">视频与图片分别加入所选合集。总合集与总图集配对，主题合集与本组的主题图集配对。</p>
         <p v-else class="muted">本组配置独立保存。视频与图片分别加入对应合集，入库时两类合集会两两追加关联。</p>
         <el-alert v-if="groupLocked(groupDialog.id)" title="分组正在入库，暂不能修改" type="info" :closable="false" />
         <ArchiveWorkspaceConfig v-model="groupDialog.config" :catalog="data.catalog" root :disabled="groupLocked(groupDialog.id)" :video-options="videoOptions" :image-options="imageOptions" :tag-options="tagOptions" @search-video="searchVideo" @search-image="searchImage" @search-tags="searchTags" @create="openCollection" />

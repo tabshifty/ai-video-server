@@ -66,6 +66,17 @@ func (a *API) registerArchiveAssistant(admin *gin.RouterGroup) {
 		plan, err := a.archiveAssistant.Preview(c.Request.Context(), id, in.ArchiveAIRequest)
 		assistantResponse(c, plan, err)
 	})
+	// 本地补齐单独走此接口，避免旧版本误将草稿送入模型。
+	group.POST("/batches/:id/workspace/assistant/collections", func(c *gin.Context) {
+		id, ok := parseUUID(c.Param("id"))
+		var in services.ArchiveAIRequest
+		if !ok || c.ShouldBindJSON(&in) != nil || in.Version <= 0 {
+			bad(c, "批次或草稿版本无效")
+			return
+		}
+		plan, err := a.archiveAssistant.PreviewCollections(c.Request.Context(), id, in)
+		assistantResponse(c, plan, err)
+	})
 	group.POST("/batches/:id/workspace/assistant/apply", func(c *gin.Context) {
 		id, ok := parseUUID(c.Param("id"))
 		var in struct {

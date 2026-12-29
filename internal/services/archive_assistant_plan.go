@@ -22,6 +22,8 @@ type ArchiveAITarget struct {
 	Kind     string `json:"kind"`
 	Name     string `json:"name"`
 	Reuse    bool   `json:"reuse"`
+	Shared   bool   `json:"shared"`
+	Assigned bool   `json:"assigned,omitempty"`
 	existing uuid.UUID
 }
 
@@ -38,7 +40,8 @@ type ArchiveAIGroup struct {
 	Sources     []ArchiveAISource `json:"sources"`
 	Targets     []ArchiveAITarget `json:"targets"`
 	Suggestions map[string]string `json:"suggestions"`
-	separate    string
+	topic       string
+	fillID      string
 }
 
 type assistantPartition struct {
@@ -128,30 +131,12 @@ func assistantGroups(units []assistantUnit, content string) ([]ArchiveAIGroup, e
 		if name == "" {
 			return nil, errAssistantOutput
 		}
-		if assistantMedium(name) {
+		topic, reason, review := assistantTopic(g, name, root, members)
+		if topic == "" && assistantGeneric(name) && root != "" {
 			name = root
 		}
-		if name == "" {
-			return nil, errAssistantOutput
-		}
 		row := &rows[i]
-		*row = ArchiveAIGroup{Name: name, Review: g.Review, Title: assistantChildTitle(root, name), Suggestions: map[string]string{}}
-		if g.Collection != "" {
-			separate := assistantLabel(g.Collection, 120)
-			reason := assistantLabel(g.Reason, 200)
-			row.Review = true
-			if reason != "" && !assistantMedium(separate) && assistantGrounded(separate, members) {
-				row.separate = separate
-				row.Reason = reason
-				// 已判定不属于总合集时，标题也不强行拼上无关的总标题。
-				row.Title = assistantChildTitle(separate, name)
-			} else {
-				row.Reason = "缺少独立主题依据，已回到默认合集"
-			}
-		}
-		if !assistantGrounded(name, members) && name != root {
-			row.Review = true
-		}
+		*row = ArchiveAIGroup{Name: name, Review: review, Reason: reason, Title: assistantChildTitle(root, name), Suggestions: map[string]string{}, topic: topic}
 		sources := map[string]int{}
 		for _, u := range members {
 			j, ok := sources[u.groupID]
@@ -197,64 +182,6 @@ func selectedAssistantCollections(d ArchiveWorkspaceDraft, catalog []ArchiveColl
 	return out, nil
 }
 
-func bindAssistantTargets(rows []ArchiveAIGroup, d ArchiveWorkspaceDraft, catalog []ArchiveCollectionOption) error {
-	defaults, err := selectedAssistantCollections(d, catalog)
-	if err != nil {
-		return err
-	}
-	removed := map[string]bool{}
-	for _, r := range rows {
-		for _, s := range r.Sources {
-			removed[s.ID] = true
-		}
-	}
-	var groups []ArchiveWorkspaceGroup
-	for _, g := range d.Groups {
-		if !removed[g.ID] {
-			groups = append(groups, g)
-		}
-	}
-	for i := range rows {
-		r := &rows[i]
-		r.Name = uniqueWorkspaceGroupName(r.Name, groups)
-		groups = append(groups, ArchiveWorkspaceGroup{Name: r.Name})
-		for _, kind := range []string{"video", "image"} {
-			if kind == "video" && r.Videos == 0 || kind == "image" && r.Images == 0 {
-				continue
-			}
-			if r.separate == "" && len(defaults[kind]) > 0 {
-				for _, o := range defaults[kind] {
-					r.Targets = append(r.Targets, ArchiveAITarget{Kind: kind, Name: o.Name, Reuse: true, existing: o.ID})
-				}
-				continue
-			}
-			// 未选一侧时优先找另一侧选中合集的同名目标，再考虑入库标题。
-			name := r.separate
-			if name == "" {
-				other := "video"
-				if kind == "video" {
-					other = "image"
-				}
-				if len(defaults[other]) == 1 {
-					name = defaults[other][0].Name
-				}
-				if name == "" && d.Template.Title != nil {
-					name = *d.Template.Title
-				}
-				if cleanAssistantName(name) == "" {
-					name = r.Name
-				}
-			}
-			target, err := assistantTarget(kind, name, catalog)
-			if err != nil {
-				return err
-			}
-			r.Targets = append(r.Targets, target)
-		}
-	}
-	return nil
-}
-
 func assistantTarget(kind, name string, catalog []ArchiveCollectionOption) (ArchiveAITarget, error) {
 	cleaned := shortHint(cleanAssistantName(name), 120)
 	for _, query := range []string{name, cleaned} {
@@ -296,11 +223,30 @@ func resolveAssistantTarget(ctx context.Context, tx pgx.Tx, t ArchiveAITarget) (
 }
 
 func applyAssistantGroups(ctx context.Context, tx pgx.Tx, d ArchiveWorkspaceDraft, files []models.ArchiveImportFileListItem, active map[string]bool, p *ArchiveAIPreview) (ArchiveWorkspaceDraft, error) {
-	units, _ := assistantUnits(d, files, active)
+	units, _ := assistantPlanUnits(d, files, active, p.CollectionsOnly)
 	if !reflect.DeepEqual(units, p.units) {
 		return d, ErrArchiveWorkspaceConflict
 	}
 	next := d
+	if p.CollectionsOnly {
+		next.Groups = slices.Clone(d.Groups)
+		indices := make(map[string]int, len(d.Groups))
+		for i, g := range d.Groups {
+			indices[g.ID] = i
+		}
+		resolved := map[string]uuid.UUID{}
+		for _, r := range p.Groups {
+			i, ok := indices[r.fillID]
+			if !ok || r.fillID == "" {
+				return d, ErrArchiveWorkspaceConflict
+			}
+			delete(indices, r.fillID)
+			if err := applyAssistantTargets(ctx, tx, &next.Groups[i], r, resolved); err != nil {
+				return d, err
+			}
+		}
+		return next, nil
+	}
 	next.Groups = nil
 	next.Files = maps.Clone(d.Files)
 	members := make(map[string]string)
@@ -313,26 +259,10 @@ func applyAssistantGroups(ctx context.Context, tx pgx.Tx, d ArchiveWorkspaceDraf
 	resolved := map[string]uuid.UUID{}
 	for _, r := range p.Groups {
 		g := ArchiveWorkspaceGroup{ID: uuid.NewString(), Name: r.Name, Config: d.Template}
-		var videos, images []uuid.UUID
-		for _, t := range r.Targets {
-			k := t.Kind + "/" + strings.ToLower(t.Name)
-			id, ok := resolved[k]
-			if !ok {
-				var err error
-				id, err = resolveAssistantTarget(ctx, tx, t)
-				if err != nil {
-					return d, err
-				}
-				resolved[k] = id
-			}
-			if t.Kind == "video" {
-				videos = append(videos, id)
-			} else {
-				images = append(images, id)
-			}
+		g.Config.VideoCollectionIDs, g.Config.ImageCollectionIDs = nil, nil
+		if err := applyAssistantTargets(ctx, tx, &g, r, resolved); err != nil {
+			return d, err
 		}
-		g.Config.VideoCollectionIDs = workspaceSlicePointer(videos)
-		g.Config.ImageCollectionIDs = workspaceSlicePointer(images)
 		next.Groups = append(next.Groups, g)
 		for _, s := range r.Sources {
 			for _, id := range s.Files {
