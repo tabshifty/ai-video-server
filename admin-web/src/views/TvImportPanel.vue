@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Download, Folder, Link, Refresh } from '@element-plus/icons-vue'
 import CloudFolderPicker from '../components/CloudFolderPicker.vue'
+import CloudPathNav from '../components/CloudPathNav.vue'
+import CloudPathText from '../components/CloudPathText.vue'
 import { parseMagnets } from '../components/magnetBatch'
 import { tvImports, tvImportLabel, tvImportPending } from '../api/tvImport'
 
@@ -191,6 +193,7 @@ async function retry(job: Job) {
       </div>
     </div>
     <el-dialog v-model="visible" append-to-body destroy-on-close :title="share ? '从 115 分享转存' : '磁力链下载到 115'" width="min(580px,94vw)" top="6vh"
+      class="tv-import-dialog" style="--el-dialog-padding-primary: 0px"
       :show-close="!busy" :close-on-click-modal="false" :close-on-press-escape="!busy" @closed="clear">
       <div class="body" :inert="busy">
         <template v-if="share">
@@ -203,15 +206,17 @@ async function retry(job: Job) {
           <el-alert v-if="plan.overflow" type="warning" title="超过 50 条，请分批提交" :closable="false" />
         </template>
         <div class="actions">
-          <span class="grow">保存到 {{ target?.path || '未选择' }}</span>
+          <div class="grow destination">
+            <span>保存到</span>
+            <CloudPathText v-if="target" :key="target.id" :path="target.path" />
+            <span v-else>未选择</span>
+          </div>
           <CloudFolderPicker @select="target = $event; clearList()" />
+          <el-button v-if="share" :disabled="!target || !link.trim()" @click="browse()">读取分享</el-button>
         </div>
         <template v-if="share">
-          <div class="actions">
-            <el-button :disabled="!target || !link.trim()" @click="browse()">读取分享</el-button>
-            <el-button v-if="stack.length" link @click="browse(stack.slice(0, -1))">上一级</el-button>
-            <span class="grow">{{ stack.map(f => f.name).join(' / ') }}</span>
-          </div>
+          <CloudPathNav v-if="stack.length" :crumbs="[{ id: '0', name: '分享根目录' }, ...stack]"
+            @navigate="i => browse(stack.slice(0, i))" />
           <div v-if="loaded" class="entries">
             <div v-for="row in entries" :key="row.id" class="task">
               <el-radio :model-value="selected?.id" :value="row.id" class="grow" @change="selected = row">
@@ -221,7 +226,7 @@ async function retry(job: Job) {
             </div>
             <small v-if="!entries.length">该目录没有文件</small>
           </div>
-          <el-pagination v-if="total > 50" :current-page="page" layout="prev, pager, next" :page-size="50" :total="total" @current-change="browse(stack, $event)" />
+          <el-pagination v-if="total > 50" size="small" :pager-count="5" :current-page="page" layout="prev, pager, next" :page-size="50" :total="total" @current-change="browse(stack, $event)" />
           <span v-if="selected">将转存{{ selected.folder ? '整个目录' : '文件' }}「{{ selected.name }}」</span>
         </template>
         <small>{{ share ? '确认后在所选目录下新建独立文件夹并转存，已手动转存的文件可直接从网盘补选。' : '确认后会占用 115 云下载配额，已有任务保留原保存目录和入库方式。' }}取消配集不会删除云端文件。</small>
@@ -239,12 +244,22 @@ async function retry(job: Job) {
 
 <style scoped>
 .tv-import { min-width: 0 }
+:global(.tv-import-dialog.el-dialog) { display: flex; flex-direction: column; max-height: 88dvh; margin-bottom: 6vh }
+:global(.tv-import-dialog .el-dialog__body) { overflow-y: auto }
+.destination { display: flex; gap: 8px; align-items: baseline }
+.destination > span { flex: none }
+.body .cloud-path { margin: 0 }
 .actions, .task { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
 .grow { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere }
 .actions .el-button + .el-button { margin-left: 0 }
 .jobs, .entries { max-height: 24vh; overflow: auto }
 .task { padding-block: 8px; border-bottom: 1px solid var(--line-soft); font-size: 13px }
 .task .el-radio { margin-right: 0; height: auto; white-space: normal; line-height: 1.6 }
-.body { display: grid; gap: var(--space-3); overflow-wrap: anywhere }
+.body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); overflow-wrap: anywhere }
 small { display: block; margin-top: 3px; color: var(--text-secondary); line-height: 1.6 }
+@media (max-width: 560px) {
+  .destination { flex-basis: 100% }
+  :global(.tv-import-dialog .el-dialog__body),
+  :global(.tv-import-dialog .el-dialog__footer) { padding: 12px }
+}
 </style>

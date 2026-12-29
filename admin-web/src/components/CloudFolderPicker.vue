@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Folder } from '@element-plus/icons-vue'
 import request from '../api/request'
+import CloudFolderButton from './CloudFolderButton.vue'
+import CloudPathNav from './CloudPathNav.vue'
 
 type FolderRow = { id: string, name: string }
-const props = defineProps<{ requiredPath?: string[]; disabled?: boolean }>()
+const props = defineProps<{ requiredPath?: string[]; disabled?: boolean; dialogTitle?: string }>()
 const emit = defineEmits<{ select: [target: { id: string, path: string, account: string }] }>()
 const visible = ref(false)
 const busy = ref(false)
@@ -78,23 +79,18 @@ function select() {
 
 <template>
   <el-button :disabled="disabled" @click="open">{{ requiredPath ? '浏览并选择目录' : '选择文件夹' }}</el-button>
-  <el-dialog v-model="visible" append-to-body title="选择 115 保存目录" width="min(92vw, 540px)"
+  <el-dialog v-model="visible" append-to-body :title="dialogTitle || '选择 115 保存目录'" width="min(94vw, 640px)"
+    class="cloud-folder-picker" align-center style="--el-dialog-padding-primary: 0px"
     :show-close="!busy" :close-on-click-modal="false" :close-on-press-escape="!busy">
     <el-alert v-if="error" type="error" :title="error" :closable="false" />
     <el-button v-if="error && !account" :disabled="busy" @click="open">重新加载</el-button>
     <p v-if="requiredPath">请选择「{{ requiredPath.join('/') }}」。如目录缺失，请返回设置核对后创建。</p>
-    <nav aria-label="当前目录">
-      <span v-for="(folder, i) in crumbs" :key="folder.id">
-        {{ i ? ' / ' : '' }}
-        <el-button link type="primary" :disabled="busy" @click="browse(crumbs.slice(0, i + 1))">{{ folder.name }}</el-button>
-      </span>
-    </nav>
+    <CloudPathNav :crumbs="crumbs" :disabled="busy" @navigate="i => browse(crumbs.slice(0, i + 1))" />
     <div v-loading="busy" class="folders">
-      <el-button v-if="crumbs.length > 1" text :disabled="busy" @click="browse(crumbs.slice(0, -1))">返回上级</el-button>
-      <el-button v-for="row in rows" :key="row.id" text :icon="Folder" :disabled="busy" @click="browse([...crumbs, row])">{{ row.name }}</el-button>
+      <CloudFolderButton v-for="row in rows" :key="row.id" :name="row.name" :disabled="busy" @click="browse([...crumbs, row])" />
       <p v-if="account && !busy && !rows.length">当前页没有子文件夹</p>
     </div>
-    <el-pagination v-if="total > 50" :disabled="busy" :current-page="page" :page-size="50" :total="total"
+    <el-pagination v-if="total > 50" size="small" :pager-count="5" :disabled="busy" :current-page="page" :page-size="50" :total="total"
       layout="prev, pager, next" @current-change="browse(crumbs, $event)" />
     <el-input v-if="account && !requiredPath" v-model="name" :disabled="busy" placeholder="输入子文件夹名称" maxlength="255" @keyup.enter="create">
       <template #append><el-button :disabled="busy || !name.trim()" @click="create">新建并进入</el-button></template>
@@ -108,7 +104,21 @@ function select() {
 </template>
 
 <style scoped>
-.folders { margin: 12px 0; min-height: 100px; max-height: 36vh; overflow: auto; }
-.folders .el-button { display: flex; justify-content: flex-start; width: 100%; margin: 0; height: auto; }
-.el-button { white-space: normal; overflow-wrap: anywhere; }
+:global(.cloud-folder-picker.el-dialog) { display: flex; flex-direction: column; max-height: 90dvh; }
+:global(.cloud-folder-picker .el-dialog__body) { overflow-y: auto; padding-top: 4px; }
+.folders {
+  margin-bottom: 16px;
+  min-height: 110px;
+  max-height: 36dvh;
+  overflow: auto;
+  border-block: 1px solid var(--line-soft);
+}
+.folders button + button { border-top: 1px solid var(--line-soft); }
+.folders p { text-align: center; margin: 36px 0; color: var(--text-muted); }
+.el-pagination { justify-content: center; margin-bottom: 12px; }
+small { display: block; margin-top: 8px; color: var(--text-muted); line-height: 1.6; }
+@media (max-width: 560px) {
+  :global(.cloud-folder-picker .el-dialog__body),
+  :global(.cloud-folder-picker .el-dialog__footer) { padding-inline: 12px; }
+}
 </style>

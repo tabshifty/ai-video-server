@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, FolderOpened, Plus } from '@element-plus/icons-vue'
 import CloudPicker from '../components/CloudPicker.vue'
 import CloudFolderPicker from '../components/CloudFolderPicker.vue'
+import CloudPathText from '../components/CloudPathText.vue'
 import CloudPlayer from '../components/CloudPlayer.vue'
 import TvImportPanel from './TvImportPanel.vue'
 import { changeSeason, clash, proposeNumbers, summarize } from './tvBatch'
@@ -21,6 +22,10 @@ const rule = ref({season:0,offset:0}), edit = ref(), changes = ref([]), adjust =
 const mode = ref('offset'), newSeason = ref(1), value = ref(0), remember = ref(false)
 const url = computed(() => api+'/'+data.value?.id)
 const groups = computed(() => data.value?.groups || [])
+const groupLabels = computed(() => groups.value.map(g => {
+  const parts = g.directory ? g.name.split(' / ') : [g.name]
+  return { ...g, label: parts.at(-1), parent: parts.at(-2) }
+}))
 const groupMap = computed(() => Object.fromEntries(groups.value.map(g=>[g.id,g])))
 const group = computed(() => groupMap.value[active.value])
 const groupRows = computed(() => (data.value?.rows || []).filter(r => !active.value || r.group_id === active.value))
@@ -243,20 +248,22 @@ function apply(){
       <div class="toolbar sources" :class="{locked:busy}">
         <el-button :icon="FolderOpened" @click="picker.open()">补选网盘文件</el-button>
         <el-switch v-model="multi" active-text="多剧总目录" inactive-text="单剧" />
-        <CloudFolderPicker @select="folder" />
+        <CloudFolderPicker dialog-title="选择 115 配集目录" @select="folder" />
         <TvImportPanel :key="data.id" :batch-id="data.id" @changed="refresh" />
       </div>
       <div class="content">
         <aside>
           <button type="button" :disabled="busy" :class="{current:!active}" @click="active=''">全部分组 · {{ groups.length }}</button>
-          <button v-for="g in groups" :key="g.id" type="button" :disabled="busy" :class="{current:g.id===active}" @click="active=g.id">
-            <strong>{{ g.name }}</strong>
+          <button v-for="g in groupLabels" :key="g.id" type="button" :title="g.name" :disabled="busy" :aria-pressed="g.id===active" :class="{current:g.id===active}" @click="active=g.id">
+            <small v-if="g.parent" class="parent">{{ g.parent }}</small>
+            <strong>{{ g.label }}</strong>
             <small v-if="states[g.id]">{{ states[g.id].seasons.size }} 季 · {{ states[g.id].total }} 个文件 · 待办 {{ states[g.id].pending }}</small>
             <small>{{ g.busy ? '扫描中 · 已读 '+g.scanned : g.problem ? '扫描失败' : g.root ? '总目录' : !g.series_id ? '待确认剧名' : shows.find(s=>s.id===g.series_id)?.title }} {{ g.watching?' · 追更中':'' }}</small>
           </button>
         </aside>
         <section :class="{locked:busy}">
-          <div v-if="group?.directory" class="toolbar">
+          <div v-if="group?.directory" class="toolbar scan">
+            <CloudPathText :key="group.id" :path="group.name" />
             <span v-if="group.last_scan">{{ new Date(group.last_scan).toLocaleString('zh-CN') }} · 新增 {{ group.added }} 集</span>
             <span v-if="group.busy">扫描与复核中，已读 {{ group.scanned }} 项</span>
             <el-button size="small" :disabled="group.busy" @click="control(group,'scan')">立即重扫</el-button>
@@ -314,16 +321,23 @@ function apply(){
             <el-button size="small" :disabled="!picked.length" @click="proposal">预览改号（{{ picked.length }}）</el-button>
           </div>
           <div class="files">
-            <article v-for="r in chunk" :key="r.id">
-              <el-checkbox :model-value="r.selected&&!r.ignored" :disabled="r.published||r.ignored" :aria-label="'选择 '+r.name" @change="selected=>patch(r,{selected})" />
+            <article v-for="r in chunk" :key="r.id" :class="{selected:r.selected&&!r.ignored&&!r.published}">
+              <el-checkbox :id="'batch-file-'+r.id" :model-value="r.selected&&!r.ignored" :disabled="r.published||r.ignored" :aria-label="'选择 '+r.name" @change="selected=>patch(r,{selected})" />
               <div class="filename">
-                <strong>{{ r.name }}</strong>
+                <label :for="'batch-file-'+r.id">{{ r.name }}</label>
+                <div class="location">
+                  <span>{{ sources[r.source] }}</span>
+                  <CloudPathText v-if="r.path" :path="r.path" />
+                  <span v-else>单文件</span>
+                </div>
                 <small v-if="r.subtitle_names?.length">候选字幕 · {{ r.subtitle_names.join('、') }}</small>
-                <small>{{ sources[r.source] }} · {{ r.path || '单文件' }} · {{ r.manual?'人工调整':r.reason }}</small>
               </div>
               <div class="result">
-                <span>{{ r.season && r.number ? '第 '+r.season+' 季 · 第 '+r.number+' 集' : '待指定' }} {{ r.title }}</span>
-                <small :class="{warn:!r.published&&!r.ignored&&(r.conflict||r.failure)}">{{ r.published?'已关联':r.ignored?'已忽略':r.failure||r.conflict||(r.selected?'可确认':'未勾选') }}</small>
+                <strong>{{ r.season && r.number ? '第 '+r.season+' 季 · 第 '+r.number+' 集' : '待指定' }}</strong> {{ r.title }}
+                <small>
+                  <span :class="{warn:!r.published&&!r.ignored&&(r.conflict||r.failure)}">{{ r.published?'已关联':r.ignored?'已忽略':r.failure||r.conflict||(r.selected?'可确认':'未勾选') }}</span>
+                  <span v-if="r.manual || r.reason"> · {{ r.manual?'人工调整':r.reason }}</span>
+                </small>
               </div>
               <div class="ops">
                 <el-button link type="primary" @click="preview=url+'/preview/'+r.id+'/index.m3u8'">预览</el-button>
@@ -337,7 +351,7 @@ function apply(){
             </article>
             <el-empty v-if="!rows.length" :image-size="60" :description="data.rows.length?'当前范围没有候选':'选择文件或目录，或追加分享和磁力下载'" />
           </div>
-          <el-pagination v-if="rows.length>40" v-model:current-page="page" layout="prev, pager, next, total" :page-size="40" :total="rows.length" small />
+          <el-pagination v-if="rows.length>40" v-model:current-page="page" layout="prev, pager, next, total" :pager-count="5" :page-size="40" :total="rows.length" small />
         </section>
       </div>
     </template>
@@ -368,20 +382,43 @@ function apply(){
 </template>
 
 <style scoped>
-.toolbar,.footer,.choices,.choices button,article,.ops {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.toolbar {margin-bottom:12px}
+:global(.tv-batches.el-dialog) {--el-dialog-padding-primary:0px;display:flex;flex-direction:column;max-height:94dvh;margin-bottom:3vh}
+:global(.tv-batches > .el-dialog__body) {display:flex;flex-direction:column;overflow-y:auto}
+.toolbar,.footer,.choices,.choices button,.ops {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.toolbar {flex:none;margin-bottom:12px}
+.scan .path-text {flex:1 1 180px}
 .footer {justify-content:space-between}
 .sources,.adjust {background:var(--el-fill-color-lighter);border-radius:8px;padding:10px}
-.content {display:grid;grid-template-columns:220px minmax(0,1fr);gap:16px;max-height:63vh;overflow:auto}
+.content {display:grid;grid-template-columns:220px minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:16px;max-height:65dvh;min-height:min(340px,48dvh)}
 aside {border-right:1px solid var(--el-border-color-lighter);padding-right:10px;overflow:auto}
 aside button,.choices button {display:block;background:transparent;border:1px solid transparent;border-radius:8px;text-align:left;width:100%;font:inherit;color:inherit;cursor:pointer;padding:10px;overflow-wrap:anywhere}
 aside button:hover,.choices button:hover {background:var(--el-fill-color-light)}
-aside button.current {background:var(--el-color-primary-light-9);color:var(--el-color-primary);border-color:var(--el-color-primary-light-7)}
-section {min-width:0;overflow:auto;padding-right:6px}
+aside button.current {background:var(--bg-surface-muted);color:var(--text-primary);border-color:var(--line-focus)}
+aside .parent {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+aside strong {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.5}
+section {min-width:0;overflow:auto;display:flex;flex-direction:column;container-type:inline-size}
+section .el-pagination {flex-wrap:wrap;row-gap:4px}
 .files {max-height:39vh;overflow:auto;overflow-wrap:anywhere}
-article {border-bottom:1px solid var(--el-border-color-lighter);padding:12px 0;gap:12px}
-.filename {flex:2;min-width:130px}
-.result {flex:1;min-width:130px}
+section .files {min-height:150px;max-height:none}
+article {
+  display:grid;
+  grid-template-columns:20px minmax(0,1fr) minmax(160px,21%) 176px;
+  gap:10px;
+  align-items:center;
+  padding:10px;
+  border-bottom:1px solid var(--line-soft);
+}
+article.selected {background:var(--bg-surface-muted)}
+article:hover {background:var(--bg-surface-strong)}
+article .el-checkbox {margin:0;align-self:start;height:22px}
+.filename label {display:block;font-weight:600;color:var(--text-primary);line-height:1.5;word-break:break-all}
+.el-checkbox:not(.is-disabled) + .filename label {cursor:pointer}
+.location {display:flex;align-items:baseline;gap:8px;color:var(--text-muted);font-size:var(--text-small);line-height:24px}
+.location > span {flex:none}
+.location > span + span::before {content:'·';margin-right:8px}
+.result {line-height:1.5;font-size:var(--text-small)}
+.result strong {font-size:var(--text-body);color:var(--text-primary)}
+.ops {justify-content:flex-end}
 small {font-size:12px;color:var(--el-text-color-secondary);display:block;line-height:1.65}
 .warn {color:var(--el-color-danger)}
 .choices {max-height:165px;overflow:auto;margin-bottom:12px}
@@ -390,5 +427,26 @@ small {font-size:12px;color:var(--el-text-color-secondary);display:block;line-he
 .num {width:62px}
 .toolbar :deep(.el-button+.el-button),.ops :deep(.el-button+.el-button){margin-left:0}
 .locked{pointer-events:none;opacity:.78}
-@media(max-width:800px){.content{grid-template-columns:1fr;max-height:55vh;display:block} aside{max-height:125px;border-right:0;margin-bottom:12px} .files{max-height:none} .ops{width:100%} .toolbar{gap:6px} }
+@container (max-width: 660px) {
+  article {grid-template-columns:20px minmax(0,1fr) auto;gap:4px 8px}
+  .filename {grid-column:2/-1}
+  .result {grid-column:2}
+}
+@container (max-width: 490px) {
+  article {grid-template-columns:20px minmax(0,1fr);padding:10px 6px}
+  .ops {grid-column:2;justify-content:flex-start;gap:14px}
+  .ops .el-button {min-height:32px}
+  .scan .path-text {flex-basis:100%}
+}
+@media(max-width:800px) {
+  :global(.tv-batches > .el-dialog__header),
+  :global(.tv-batches > .el-dialog__body),
+  :global(.tv-batches > .el-dialog__footer) {padding:12px}
+  .content {display:block;max-height:none;min-height:auto}
+  aside {max-height:140px;border-right:0;margin-bottom:12px;padding:0}
+  section {display:block;overflow:visible}
+  section .files {overflow:visible}
+  .toolbar {gap:6px}
+  .footer > div {margin-left:auto}
+}
 </style>

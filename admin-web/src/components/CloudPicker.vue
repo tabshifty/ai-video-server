@@ -1,6 +1,5 @@
 <script setup>
-import { computed, h, ref, reactive, watch } from 'vue'
-import { Folder } from '@element-plus/icons-vue'
+import { computed, h, ref, reactive, useId, watch } from 'vue'
 import { canRecycle, driveRecycleTargets, driveStatus, filterDriveRows, reconcileDriveSelection, recycleDriveFiles, selectDrivePage } from './cloudPicker.helpers'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '../api/request'
@@ -9,8 +8,11 @@ import AVCategorySelect from './AVCategorySelect.vue'
 import { categoryForFile } from '../views/fc2Category'
 import CloudPlayer from './CloudPlayer.vue'
 import CloudIngestBatchDialog from './CloudIngestBatchDialog.vue'
+import CloudFolderButton from './CloudFolderButton.vue'
+import CloudPathNav from './CloudPathNav.vue'
 
 const props = defineProps({ selectionOnly: Boolean, single: Boolean })
+const pickerId = useId()
 const emit = defineEmits(['completed', 'selected', 'short-submitted'])
 function chooseFiles() {
   if (busy.value || !selected.value.length || (props.single && selected.value.length !== 1)) return
@@ -286,15 +288,10 @@ async function submit() {
         <el-alert v-if="magnet" type="info" :closable="false" title="可进入子目录，跨目录勾选视频。每个视频单独入库，其他文件保留在 115。" />
         <div class="drive-bar">
           <el-button v-if="magnet" @click="magnet = null; navigate([{ name: '我的网盘', id: '0' }])">浏览全部网盘</el-button>
-          <el-input v-model="keyword" aria-label="搜索文件名或番号" placeholder="在当前目录搜索文件名或番号" clearable @keyup.enter="browse()" @clear="browse()" />
+          <el-input v-model="keyword" aria-label="搜索文件名" :placeholder="selectionOnly ? '在当前目录搜索文件名' : '在当前目录搜索文件名或番号'" clearable @keyup.enter="browse()" @clear="browse()" />
           <el-button type="primary" @click="browse()">搜索</el-button>
         </div>
-        <nav class="drive-path" aria-label="网盘目录">
-          <template v-for="(dir, i) in crumbs" :key="dir.id">
-            <span v-if="i" aria-hidden="true">/</span>
-            <el-button link :title="dir.name" @click="navigate(crumbs.slice(0, i+1))">{{ dir.name }}</el-button>
-          </template>
-        </nav>
+        <CloudPathNav :crumbs="crumbs" @navigate="i => navigate(crumbs.slice(0, i + 1))" />
         <div class="drive-filter">
           <div>
             <el-checkbox v-model="unlinkedOnly">仅看未关联</el-checkbox>
@@ -324,21 +321,20 @@ async function submit() {
           <div v-for="(reason, index) in recycleFailures" :key="index">{{ reason }}</div>
         </div>
         <el-alert v-if="error" :title="error" type="warning" :closable="false" />
-        <ul v-loading="busy" class="drive-files" aria-label="网盘文件">
-          <li v-for="row in visibleRows" :key="(row.folder ? 'dir-' : 'file-') + row.id" class="drive-row">
-            <el-button v-if="row.folder" class="folder-name" link :title="row.name" :icon="Folder" @click="navigate([...crumbs, row])">
-              {{ row.name }}
-            </el-button>
+        <ul v-loading="busy" class="drive-files" :class="{ 'select-files': selectionOnly }" aria-label="网盘文件">
+          <li v-for="row in visibleRows" :key="(row.folder ? 'dir-' : 'file-') + row.id" class="drive-row" :class="{ 'folder-row': row.folder }">
+            <CloudFolderButton v-if="row.folder" :name="row.name" @click="navigate([...crumbs, row])" />
             <template v-else>
               <el-checkbox
+                :id="selectionOnly ? pickerId + '-' + row.id : undefined"
                 :disabled="saving || !row.token || (recycleMode ? !canRecycle(row) : !driveStatus(row).selectable)"
                 :aria-label="row.name" :model-value="recycleMode ? recycleTokens.has(row.token) : selected.some(f => f.id === row.id)"
                 @change="toggle(row)"
               />
-              <div class="file-info">
+              <component :is="selectionOnly ? 'label' : 'div'" class="file-info" :for="selectionOnly ? pickerId + '-' + row.id : undefined">
                 <span class="file-name" :title="row.name">{{ row.name }}</span>
                 <span class="file-size">{{ (row.size / 1048576).toFixed(1) }} MB</span>
-              </div>
+              </component>
               <div class="file-link">
                 <el-tag size="small" :type="driveStatus(row).type">{{ driveStatus(row).label }}</el-tag>
                 <el-button v-if="row.link" link :title="row.link.title" @click="detailRow = row">查看影片</el-button>
@@ -381,6 +377,7 @@ async function submit() {
     </template>
     <template #footer>
       <div class="drive-footer" :class="{ 'drive-destinations': !shortOnly && !selectionOnly && !binding && !recycleMode && !configuring }">
+        <span v-if="selectionOnly && !single" class="picked-count" role="status">已选 {{ selected.length }} / 50</span>
         <span v-if="binding && selected.length" class="binding-name" :title="selected[0].name">已选文件「{{ selected[0].name }}」</span>
         <el-button v-if="!recycleMode" class="drive-close" :disabled="saving" @click="visible = false">关闭</el-button>
         <template v-if="recycleMode">
@@ -444,7 +441,6 @@ async function submit() {
 }
 
 .drive-bar,
-.drive-path,
 .drive-filter,
 .drive-footer,
 .file-actions,
@@ -454,25 +450,9 @@ async function submit() {
   align-items: center;
 }
 
-.drive-path,
 .drive-filter,
 .drive-footer {
   flex-wrap: wrap;
-}
-
-.drive-path {
-  margin: var(--space-3) 0;
-  color: var(--text-muted);
-}
-
-.drive-path .el-button,
-.folder-name {
-  white-space: normal;
-  text-align: left;
-  height: auto;
-  min-height: 32px;
-  max-width: 100%;
-  overflow-wrap: anywhere;
 }
 
 .drive-filter {
@@ -527,20 +507,39 @@ async function submit() {
 }
 
 .drive-row:hover {
-  background: var(--bg-surface-muted);
+  background: var(--bg-surface-strong);
 }
 
 .drive-row .el-checkbox {
   margin: 0;
 }
 
-.folder-name {
-  grid-column: 1 / -1;
-  justify-self: start;
+.drive-row.folder-row {
+  display: block;
+  padding: 0;
 }
 
-.drive-path .el-button :deep(span),
-.folder-name :deep(span),
+.select-files .drive-row:has(.el-checkbox.is-checked):not(:hover) {
+  background: var(--bg-surface-muted);
+}
+
+.select-files .el-checkbox:not(.is-disabled) + .file-info {
+  cursor: pointer;
+}
+
+.select-files .file-name {
+  display: block;
+  font-weight: 500;
+  word-break: break-all;
+}
+
+.picked-count {
+  margin-right: auto;
+  color: var(--text-secondary);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+
 .binding-name,
 .file-name {
   display: -webkit-box;
