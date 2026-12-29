@@ -19,7 +19,12 @@ func (a *API) registerArchiveAssistant(admin *gin.RouterGroup) {
 			c.Abort()
 			return
 		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
+		limit := int64(16 << 10)
+		if c.FullPath() == admin.BasePath()+"/archive-import/batches/:id/workspace/assistant/apply" {
+			// 确认时每个被选文件携带一个编号和处理模式，模型请求仍只接受快照标识。
+			limit = 4 << 20
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 	})
 	group.GET("/assistant", func(c *gin.Context) {
 		cfg, err := a.archiveAssistant.Settings(c.Request.Context())
@@ -56,13 +61,14 @@ func (a *API) registerArchiveAssistant(admin *gin.RouterGroup) {
 	group.POST("/batches/:id/workspace/assistant/apply", func(c *gin.Context) {
 		id, ok := parseUUID(c.Param("id"))
 		var in struct {
-			ID uuid.UUID `json:"id"`
+			ID     uuid.UUID                           `json:"id"`
+			Titles []*services.ArchiveAITitleSelection `json:"titles"`
 		}
 		if !ok || c.ShouldBindJSON(&in) != nil || in.ID == uuid.Nil {
 			bad(c, "批次或建议编号无效")
 			return
 		}
-		result, err := a.archiveAssistant.Apply(c.Request.Context(), id, in.ID)
+		result, err := a.archiveAssistant.Apply(c.Request.Context(), id, in.ID, in.Titles)
 		writeArchiveWorkspace(c, result, err)
 	})
 }

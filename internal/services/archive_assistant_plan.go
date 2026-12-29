@@ -20,19 +20,22 @@ import (
 
 // 只允许发送计数、局部编号和固定枚举。小写字段只在本地映射真实工作台。
 type assistantUnit struct {
-	ID                                   string `json:"id"`
-	Root                                 string `json:"root"`
-	Kind                                 string `json:"kind"`
-	Label                                string `json:"label"`
-	Depth                                int    `json:"depth"`
-	Topic                                string `json:"topic,omitempty"`
-	Count                                int    `json:"count"`
-	Numbered                             int    `json:"numbered,omitempty"`
-	Matches                              int    `json:"matches,omitempty"`
-	Dated                                int    `json:"dated,omitempty"`
-	Stems                                int    `json:"stems,omitempty"`
-	Known                                bool   `json:"known,omitempty"`
-	groupID, groupName, owner, topicName string
+	ID       string `json:"id"`
+	Root     string `json:"root"`
+	Kind     string `json:"kind"`
+	Label    string `json:"label"`
+	Depth    int    `json:"depth"`
+	Topic    string `json:"topic,omitempty"`
+	Count    int    `json:"count"`
+	Numbered int    `json:"numbered,omitempty"`
+	Episodes int    `json:"episodes,omitempty"`
+	Serial   int    `json:"serial,omitempty"`
+	Matches  int    `json:"matches,omitempty"`
+	Dated    int    `json:"dated,omitempty"`
+	Stems    int    `json:"stems,omitempty"`
+	Known    bool   `json:"known,omitempty"`
+
+	groupID, groupName, owner, topicName, parentTitle string
 }
 
 var assistantDate = regexp.MustCompile(`(?:19|20)\d{2}[-._年 ]?\d{1,2}[-._月 ]?\d{1,2}`)
@@ -90,6 +93,9 @@ func assistantUnits(d ArchiveWorkspaceDraft, files []models.ArchiveImportFileLis
 			label = "日期目录"
 		}
 		unit := assistantUnit{Root: roots[place.root], Depth: place.depth, Label: label, groupID: g.ID, groupName: g.Name, owner: owner}
+		if d.Template.Title != nil {
+			unit.parentTitle = *d.Template.Title
+		}
 		if label == "主题目录" || label == "日期目录" {
 			// 子主题只用等值代号传递。去除日期和来源后为空的目录不另建主题合集。
 			stem := strings.TrimRightFunc(collectionWords(assistantDate.ReplaceAllString(clean, "")), unicode.IsNumber)
@@ -119,11 +125,17 @@ func assistantUnits(d ArchiveWorkspaceDraft, files []models.ArchiveImportFileLis
 				if strings.Contains(strings.ToLower(value), strings.ToLower(owner)) {
 					x.Matches++
 				}
-				stem := strings.TrimRightFunc(collectionWords(value), unicode.IsNumber)
+				words := collectionWords(value)
+				stem := strings.TrimRightFunc(words, unicode.IsNumber)
 				if stem == "" {
 					x.Numbered++
 				} else {
 					stems[stem] = true
+					if assistantEpisode.MatchString(words) {
+						x.Episodes++
+					} else if stem != words {
+						x.Serial++
+					}
 				}
 			}
 			if x.Count == 0 {
@@ -140,23 +152,25 @@ func assistantUnits(d ArchiveWorkspaceDraft, files []models.ArchiveImportFileLis
 
 // ArchiveAIGroup represents a local collection target. Model output never supplies names or database IDs.
 type ArchiveAIGroup struct {
-	Name       string   `json:"name"`
-	Kind       string   `json:"kind"`
-	From       []string `json:"from"`
-	Count      int      `json:"count"`
-	Collection string   `json:"collection"`
-	Reuse      bool     `json:"reuse"`
-	Review     bool     `json:"review"`
+	Name       string            `json:"name"`
+	Kind       string            `json:"kind"`
+	From       []string          `json:"from"`
+	Count      int               `json:"count"`
+	Collection string            `json:"collection"`
+	Reuse      bool              `json:"reuse"`
+	Review     bool              `json:"review"`
+	Title      string            `json:"title"`
+	Sources    []ArchiveAISource `json:"sources"`
 	existing   uuid.UUID
-	sources    []string
 }
 
 func assistantGroups(units []assistantUnit, content string) ([]ArchiveAIGroup, error) {
 	var answer struct {
 		Groups []struct {
-			IDs    []string `json:"ids"`
-			Scope  string   `json:"scope"`
-			Review bool     `json:"review"`
+			IDs    []string        `json:"ids"`
+			Scope  string          `json:"scope"`
+			Review bool            `json:"review"`
+			Title  json.RawMessage `json:"title"`
 		} `json:"groups"`
 	}
 	dec := json.NewDecoder(strings.NewReader(content))
@@ -170,11 +184,13 @@ func assistantGroups(units []assistantUnit, content string) ([]ArchiveAIGroup, e
 	}
 	type target struct{ root, kind, topic string }
 	choices := map[string]target{}
+	titles := map[string]assistantTitlePolicy{}
 	review := map[target]bool{}
 	for _, g := range answer.Groups {
 		if len(g.IDs) == 0 || g.Scope != "topic" && g.Scope != "source" {
 			return nil, errAssistantOutput
 		}
+		policy := assistantTitleRules(g.Title)
 		var dest target
 		for i, id := range g.IDs {
 			u, ok := byID[id]
@@ -194,6 +210,7 @@ func assistantGroups(units []assistantUnit, content string) ([]ArchiveAIGroup, e
 			}
 			dest = t
 			choices[id] = t
+			titles[id] = policy
 			review[t] = review[t] || g.Review
 		}
 	}
@@ -221,7 +238,21 @@ func assistantGroups(units []assistantUnit, content string) ([]ArchiveAIGroup, e
 		}
 		row := &rows[idx]
 		row.From = append(row.From, u.groupName)
-		row.sources = append(row.sources, u.groupID)
+		policy := titles[u.ID]
+		base := row.Collection
+		if policy.base == "source" {
+			base = u.owner
+		} else if policy.base == "topic" && u.topicName != "" {
+			base = u.topicName
+		}
+		// 归并多个目录时，冲突的统一标题回落到共同合集名，文件策略仍按来源隔离。
+		base = assistantChildTitle(u.parentTitle, base)
+		if len(row.Sources) == 0 {
+			row.Title = base
+		} else if row.Title != base {
+			row.Title = assistantChildTitle(u.parentTitle, row.Collection)
+		}
+		row.Sources = append(row.Sources, ArchiveAISource{ID: u.groupID, Rules: policy.rules})
 		row.Count += u.Count
 	}
 	return rows, nil
@@ -231,8 +262,8 @@ func bindAssistantTargets(rows []ArchiveAIGroup, d ArchiveWorkspaceDraft, catalo
 	used := map[string]bool{}
 	removed := map[string]bool{}
 	for _, r := range rows {
-		for _, id := range r.sources {
-			removed[id] = true
+		for _, source := range r.Sources {
+			removed[source.ID] = true
 		}
 	}
 	var groups []ArchiveWorkspaceGroup
@@ -309,9 +340,9 @@ func applyAssistantGroups(ctx context.Context, tx pgx.Tx, d ArchiveWorkspaceDraf
 		g.Config.VideoCollectionIDs = workspaceSlicePointer(videos)
 		g.Config.ImageCollectionIDs = workspaceSlicePointer(images)
 		next.Groups = append(next.Groups, g)
-		for _, id := range r.sources {
-			moved[key{id, r.Kind}] = g.ID
-			replaced[id] = true
+		for _, source := range r.Sources {
+			moved[key{source.ID, r.Kind}] = g.ID
+			replaced[source.ID] = true
 		}
 	}
 	for _, g := range d.Groups {
@@ -331,6 +362,9 @@ func applyAssistantGroups(ctx context.Context, tx pgx.Tx, d ArchiveWorkspaceDraf
 		}
 		node.GroupID = group
 		next.Files[id] = node
+	}
+	if err := applyAssistantTitles(&next, p); err != nil {
+		return d, err
 	}
 	return next, nil
 }

@@ -15,8 +15,9 @@ import (
 	"unicode"
 )
 
-const assistantPrompt = `你是媒体入库分组助手。输入是匿名目录摘要，id 是待处理单元，root 是来源，kind 是媒体类型，label 是目录类别，count 是文件数，stems 是不同名称词干数，numbered 是纯编号数，matches 是含来源名数，dated 是含日期线索数，topic 是匿名主题编号，known 表示已有同名来源合集。只按输入证据给出便于检索、避免冗余的合集建议。
-返回一个 JSON 对象 {"groups":[{"ids":["G1","G2"],"scope":"source","review":false}]}。每个 id 必须恰好出现一次。不同 root 或 kind 绝不合并。scope 为 source 表示归入来源合集，同来源同类型会自动合并。长短、Vlog、日期、时间码和编号通常不足以另建合集。仅有明确独立子主题时，才给相同 topic 的单元选 topic 专属合集。证据不足时标 review 为 true。已有总合集由本地保留，图片独立成组，不推断人物和配对关系。不返回名称、解释、代码块或其他字段。`
+const assistantPrompt = `你是媒体入库助手。一次完成分组、合集与标题建议。输入为匿名目录摘要，id 是单元，root 是来源，kind 是媒体类型，label 是目录类别，count 是文件数，stems 是不同名称词干数，numbered 是纯编号数，episodes 是分集编号数，serial 是文字加尾号数，matches 是含来源名数，dated 是含日期线索数，topic 是匿名主题编号，known 表示已有同名来源合集。
+只返回 JSON 对象 {"groups":[{"ids":["G1","G2"],"scope":"source","review":false,"title":{"base":"source","number":"prefix","episode":"prefix","generic":"uniform","series":"review","text":"prefix"}}]}。每个 id 必须恰好出现一次。不同 root 或 kind 绝不合并。scope 为 source 表示归入来源合集，同来源同类型会自动合并。长短、Vlog、日期、时间码和编号通常不足以另建合集。仅有明确独立子主题时，才给相同 topic 的单元选 topic 专属合集。证据不足时标 review 为 true。已有总合集由本地保留，图片独立成组，不推断人物和配对关系。
+title.base 选 source（来源）或 topic（仅当组内全部具有相同主题，使用来源加主题）。按组内命名特征给出文件标题规则。number 短编号用 uniform 统一标题或 prefix 统一标题加原编号，多段视频宜保留编号。episode 分集编号用 prefix 或 filename 保留文件名。generic 设备名、时间戳等用 uniform。series 同词干不同尾号、text 有独立主题优先 prefix（入库父标题结合文件名，保留子集归属并去重），也可选 filename。各项不确定可选 review 待核对。优先合并相同目标，只给出必要规则。不返回真实名称、自拟标题、解释、代码块或其他字段。`
 
 var errAssistantOutput = errors.New("模型未返回完整、有效的分组建议，原草稿已保留")
 

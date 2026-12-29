@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -37,7 +38,7 @@ func TestArchiveAssistantPostgres(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		if r.URL.Path != "/v1/responses" || strings.Contains(string(raw), "隐私") || strings.Contains(string(raw), "channel-secret") {
+		if r.URL.Path != "/v1/responses" || strings.Contains(string(raw), "隐私") || strings.Contains(string(raw), "内部标题") || strings.Contains(string(raw), "EP01") || strings.Contains(string(raw), "channel-secret") {
 			t.Fatal("请求协议或匿名处理错误")
 		}
 		var body struct {
@@ -52,7 +53,8 @@ func TestArchiveAssistantPostgres(t *testing.T) {
 		}
 		var groups []map[string]any
 		for _, u := range units {
-			groups = append(groups, map[string]any{"ids": []string{u.ID}, "scope": "source"})
+			groups = append(groups, map[string]any{"ids": []string{u.ID}, "scope": "source",
+				"title": map[string]string{"base": "source", "episode": "prefix", "generic": "uniform"}})
 		}
 		content, e := json.Marshal(map[string]any{"groups": groups})
 		if e != nil {
@@ -111,7 +113,7 @@ func TestArchiveAssistantPostgres(t *testing.T) {
 	exec(`INSERT INTO collections(id,name,normalized_name) VALUES($1,'总合集','总合集'),($2,'隐私甲','隐私甲')`, all, reuse)
 	exec(`INSERT INTO archive_import_batches(id,title,original_filename,archive_format,original_path,extracted_dir,status,workspace_generation,default_video_collection_ids)
  VALUES($1,'内部标题','素材.zip','zip','/test.zip','/test','ready',true,$2)`, batch, []uuid.UUID{all})
-	for _, path := range []string{"隐私甲/短/a.mp4", "隐私甲/长/b.mp4", "隐私甲/短/p.jpg", "隐私乙/c.mp4"} {
+	for _, path := range []string{"隐私甲/短/EP01.mp4", "隐私甲/长/b.mp4", "隐私甲/短/p.jpg", "隐私乙/c.mp4"} {
 		kind := "video"
 		if strings.HasSuffix(path, "jpg") {
 			kind = "image"
@@ -184,11 +186,11 @@ func TestArchiveAssistantPostgres(t *testing.T) {
 	if count("SELECT count(*) FROM collections_images") != 0 || count("SELECT count(*) FROM collections") != 2 {
 		t.Fatal("preview wrote to library")
 	}
-	if _, e := a.Apply(ctx, uuid.New(), p.ID); e == nil {
+	if _, e := a.Apply(ctx, uuid.New(), p.ID, nil); e == nil {
 		t.Fatal("wrong batch accepted")
 	}
 	exec("UPDATE archive_import_batches SET progress_revision=progress_revision+1 WHERE id=$1", batch)
-	if _, e := a.Apply(ctx, batch, p.ID); !errors.Is(e, ErrArchiveWorkspaceConflict) {
+	if _, e := a.Apply(ctx, batch, p.ID, nil); !errors.Is(e, ErrArchiveWorkspaceConflict) {
 		t.Fatal("stale cursor", e)
 	}
 	request.Cursor.Revision++
@@ -198,7 +200,7 @@ func TestArchiveAssistantPostgres(t *testing.T) {
 	}
 	// 在预览后制造同名冲突，验证整笔事务回滚。
 	exec("INSERT INTO collections(id,name,normalized_name) VALUES($1,'隐私乙','隐私乙')", uuid.New())
-	if _, e := a.Apply(ctx, batch, p.ID); e == nil {
+	if _, e := a.Apply(ctx, batch, p.ID, nil); e == nil {
 		t.Fatal("expected creation conflict")
 	}
 	if count("SELECT count(*) FROM collections_images") != 0 || count("SELECT version FROM archive_import_workspaces") != 1 {
@@ -208,19 +210,62 @@ func TestArchiveAssistantPostgres(t *testing.T) {
 	if err != nil || updated.ID == p.ID || !updated.Cached || calls != 2 {
 		t.Fatal("同名冲突后应重新匹配本地合集，不重复请求渠道", err)
 	}
-	if _, e := a.Apply(ctx, batch, p.ID); e == nil {
+	if _, e := a.Apply(ctx, batch, p.ID, nil); e == nil {
 		t.Fatal("旧的创建计划已失效")
 	}
 	p = updated
-	saved, err := a.Apply(ctx, batch, p.ID)
+	// 预览策略和文件选择按新组及媒体类型关联，跨组选择须回滚。
+	titles := make([]*ArchiveAITitleSelection, len(p.Groups))
+	var photoID string
+	for i, group := range p.Groups {
+		if group.Title != "内部标题 · "+group.Collection || group.Sources[0].Rules["episode"] != "prefix" {
+			t.Fatal("缓存或目标重匹配丢失标题建议", group)
+		}
+		choices := map[string]string{}
+		for _, f := range current.Files {
+			if group.Kind != f.MediaKind || !strings.Contains(f.RelativePath, group.Collection) {
+				continue
+			}
+			switch {
+			case f.MediaKind == "image":
+				photoID = f.ID.String()
+				choices[photoID] = "uniform"
+			case strings.Contains(f.RelativePath, "EP01"):
+				choices[f.ID.String()] = "prefix"
+			case strings.Contains(f.RelativePath, "隐私乙"):
+				choices[f.ID.String()] = "filename"
+			}
+		}
+		titles[i] = &ArchiveAITitleSelection{Uniform: group.Title, Choices: choices}
+	}
+	for i, group := range p.Groups {
+		if group.Kind != "video" {
+			continue
+		}
+		invalid := slices.Clone(titles)
+		invalid[i] = &ArchiveAITitleSelection{Uniform: "标题", Choices: map[string]string{photoID: "uniform"}}
+		if _, e := a.Apply(ctx, batch, p.ID, invalid); !errors.Is(e, ErrArchiveWorkspaceConflict) {
+			t.Fatal("允许跨组改标题", e)
+		}
+		break
+	}
+	if count("SELECT count(*) FROM collections_images") != 0 || count("SELECT version FROM archive_import_workspaces") != 1 {
+		t.Fatal("标题校验失败未回滚合集")
+	}
+	saved, err := a.Apply(ctx, batch, p.ID, titles)
 	if err != nil || saved.Version != 2 || len(saved.Draft.Groups) != 3 {
 		t.Fatalf("apply: %v v%d", err, saved.Version)
 	}
 	if count("SELECT count(*) FROM collections_images") != 1 || count("SELECT count(*) FROM collections") != 3 || count("SELECT count(*) FROM archive_import_workspace_jobs") != 0 {
 		t.Fatal("unexpected writes")
 	}
+	expected := map[string]string{"EP01.mp4": "内部标题 · 隐私甲 · EP01", "p.jpg": "内部标题 · 隐私甲", "b.mp4": "内部标题", "c.mp4": "c"}
 	for _, file := range saved.Files {
 		v := saved.Effective[file.ID.String()]
+		node := saved.Draft.Files[file.ID.String()]
+		if v.Title != expected[node.Name] || (node.Name == "b.mp4" && node.Config.TitleMode != nil) {
+			t.Fatalf("保存与预览不符 %s: %+v", node.Name, v)
+		}
 		if file.MediaKind == "video" {
 			if !slices.Contains(v.VideoCollectionIDs, all) || len(v.VideoCollectionIDs) != 2 || len(v.ImageCollectionIDs) > 0 {
 				t.Fatal("video assignment", v)
@@ -232,8 +277,12 @@ func TestArchiveAssistantPostgres(t *testing.T) {
 			t.Fatal("unexpected photo pairing", v)
 		}
 	}
-	if _, e := a.Apply(ctx, batch, p.ID); e == nil {
+	if _, e := a.Apply(ctx, batch, p.ID, nil); e == nil {
 		t.Fatal("replayed")
+	}
+	undo, err := svc.SaveArchiveWorkspace(ctx, batch, ArchiveWorkspaceSave{Version: saved.Version, Cursor: &saved.ArchiveCursor, Draft: current.Draft})
+	if err != nil || !reflect.DeepEqual(undo.Draft, current.Draft) || calls != 2 || count("SELECT count(*) FROM collections_images") != 1 {
+		t.Fatal("撤销应恢复分组和标题，保留已建合集且不请求模型", err)
 	}
 	form.Enabled = false
 	off, err := a.SaveSettings(ctx, form)

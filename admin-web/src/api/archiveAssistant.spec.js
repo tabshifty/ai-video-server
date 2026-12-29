@@ -15,13 +15,14 @@ describe('压缩包智能整理接口', () => {
     saveArchiveSettings(saved)
     expect(api.put).toHaveBeenLastCalledWith('/admin/archive-import/assistant', saved)
   })
-  it('预览只发快照标识，应用只发预览编号，不提交文件或原始草稿', () => {
+  it('预览只发快照标识，确认时向本机提交预览编号和标题选择，不提交文件或原始草稿', () => {
     const { signal } = new AbortController()
     previewArchivePlan('batch', { version: 2, revision: 3, attempt: 'A', draft: { files: ['不能外发'] } }, 4, signal)
     expect(api.post).toHaveBeenLastCalledWith('/admin/archive-import/batches/batch/workspace/assistant/preview', {
       version: 2, cursor: { revision: 3, attempt: 'A' }, settings_revision: 4
     }, { signal, timeout: 375000 })
-    applyArchivePlan('batch', 'plan')
-    expect(api.post).toHaveBeenLastCalledWith('/admin/archive-import/batches/batch/workspace/assistant/apply', { id: 'plan' })
+    const titles = [{ uniform: '亲子旅行 · 海边', choices: { f1: 'prefix' } }, null]
+    applyArchivePlan('batch', 'plan', titles)
+    expect(api.post).toHaveBeenLastCalledWith('/admin/archive-import/batches/batch/workspace/assistant/apply', { id: 'plan', titles })
   })
 })

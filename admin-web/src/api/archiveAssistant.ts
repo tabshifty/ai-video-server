@@ -12,6 +12,11 @@ export type ArchiveSettings = {
 }
 export type ArchiveSettingsInput = Omit<ArchiveSettings, 'has_key'> & { api_key: string; clear_key?: boolean }
 export type ArchiveSnapshot = { version: number; revision: number; attempt: string }
+export type ArchiveTitleSelection = { uniform: string; choices: Record<string, 'uniform' | 'filename' | 'prefix'> } | null
+export type ArchiveConfirmation = { snapshot: ArchiveSnapshot } & (
+  { planID: string; titles: ArchiveTitleSelection[] } |
+  { changes: { id: string; fields: { title_mode: string; title?: string } }[] }
+)
 export type ArchivePlan = {
   id: string
   version: number
@@ -21,6 +26,7 @@ export type ArchivePlan = {
   groups: {
     name: string; kind: 'video' | 'image'; from: string[]; count: number
     collection: string; reuse: boolean; review: boolean
+    title: string; sources: { id: string; rules?: Record<string, string> }[]
   }[]
   original: number
   skipped: number
@@ -41,5 +47,5 @@ export const previewArchivePlan = (id: string, snapshot: ArchiveSnapshot, revisi
   request.post<never, ArchivePlan>(workspace(id) + '/preview', {
     version: snapshot.version, cursor: { attempt: snapshot.attempt, revision: snapshot.revision }, settings_revision: revision
   }, { signal, timeout: 375000 })
-export const applyArchivePlan = (id: string, previewID: string) =>
-  request.post<never, any>(workspace(id) + '/apply', { id: previewID })
+export const applyArchivePlan = (id: string, previewID: string, titles: ArchiveTitleSelection[]) =>
+  request.post<never, any>(workspace(id) + '/apply', { id: previewID, titles })

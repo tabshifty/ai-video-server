@@ -23,21 +23,27 @@ function cssDeclarationPattern(property, value) {
 }
 
 describe('ToolboxArchiveImport', () => {
-  it('智能标题仅在浏览器内按规则推荐，不再请求千问复核', () => {
+  it('一次生成分组、合集与标题建议，未配置和失败时同一入口可用本地规则', () => {
+    const assistant = readFileSync(new URL('../components/ArchiveAssistant.vue', import.meta.url), 'utf8')
     const titles = readFileSync(new URL('../components/ArchiveTitleSuggestions.vue', import.meta.url), 'utf8')
     expect(titles).not.toMatch(/千问|previewAdminArchiveOrganization|title_file_ids/)
-    expect(titles).toContain('titleReview(')
-    expect(titles).toContain('保存标题草稿')
+    expect(assistant.match(/previewArchivePlan\(/g)).toHaveLength(1)
+    expect(assistant).toContain('<ArchiveTitleSuggestions')
+    expect(assistant).toContain('本地规则')
+    expect(assistant).toContain('标题建议')
+    expect(assistant).toContain('planTitleSelections(')
+    expect(assistant).not.toContain('v-if="settings?.enabled" :icon="MagicStick"')
   })
 
-  it('仅在用户配置后允许第三方预览，保留手动分组和独立的智能标题', () => {
+  it('工作台只有一个智能整理入口，保留手动分组和统一撤销', () => {
     const workspace = readFileSync(new URL('./ArchiveImportWorkspace.vue', import.meta.url), 'utf8')
     const template = extractTemplate(workspace)
     expect(template).toContain('<ArchiveAssistant')
     expect(template).not.toMatch(/<ArchiveOrganization\b/)
     expect(workspace).toContain('sameOrganizationSnapshot')
     expect(workspace).not.toMatch(/previewAdminArchiveOrganization|merge_ids|group_additions/)
-    for (const label of ['新建分组', '加入分组', '智能标题', '本组智能标题', '撤销标题', '入库本组']) {
+    expect(template).not.toMatch(/智能标题|撤销标题|<ArchiveTitleSuggestions/)
+    for (const label of ['新建分组', '加入分组', '撤销整理', '入库本组']) {
       expect(template).toContain(label)
     }
   })
