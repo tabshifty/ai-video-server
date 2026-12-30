@@ -84,7 +84,20 @@ func TestTVMetadataAdminHTTP(t *testing.T) {
 	ep := d.Episodes[0]
 	call("PUT", url+"/episodes/"+ep.ID.String(), "admin", gin.H{"revision": ep.Revision, "action": "edit", "season": 1, "number": 2, "title": "改号"}, 0)
 	call("PUT", url, "admin", gin.H{"revision": 5, "title": "我的剧集", "poster": "https://example.org/tv.jpg"}, 0)
+	intervalURL := url + "/watch-interval"
+	update := gin.H{"revision": 6, "watch_interval_minutes": 10080}
+	call("PUT", intervalURL, "user", update, 403)
+	for _, minutes := range []any{0, 29, 10081, 30.5, nil} {
+		call("PUT", intervalURL, "admin", gin.H{"revision": 6, "watch_interval_minutes": minutes}, 1)
+	}
+	call("PUT", intervalURL, "admin", update, 0)
+	call("PUT", intervalURL, "admin", update, 409)
+	call("PUT", url, "admin", gin.H{"revision": 7, "title": "旧版页面改名"}, 0)
+	list, err := repo.SeriesList(ctx, true)
+	if err != nil || len(list) != 1 || list[0].WatchIntervalMinutes != 10080 || list[0].Title != "旧版页面改名" {
+		t.Fatal("旧版页面不应重置追更间隔", list, err)
+	}
 	call("DELETE", url, "admin", gin.H{"revision": 5}, 409)
-	call("DELETE", url, "user", gin.H{"revision": 6}, 403)
-	call("DELETE", url, "admin", gin.H{"revision": 6}, 0)
+	call("DELETE", url, "user", gin.H{"revision": 8}, 403)
+	call("DELETE", url, "admin", gin.H{"revision": 8}, 0)
 }

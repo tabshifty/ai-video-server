@@ -42,6 +42,9 @@ func (r *VideoRepository) SaveTVMetadata(ctx context.Context, d SeriesDetail) er
 		return ErrSeriesConflict
 	}
 	return seriesWriteError(pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := stopTVWatchOnStatusChange(ctx, tx, d.SeriesInfo, true); err != nil {
+			return err
+		}
 		var prev int
 		err := tx.QueryRow(ctx, "SELECT tmdb_id FROM tv_series WHERE id=$1 AND revision=$2 FOR UPDATE", d.ID, d.Revision).Scan(&prev)
 		if errors.Is(err, pgx.ErrNoRows) {

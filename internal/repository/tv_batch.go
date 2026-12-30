@@ -46,6 +46,11 @@ type TVGroup struct {
 	Scanned    int        `json:"scanned"`
 	Added      int        `json:"added"`
 	Problem    string     `json:"problem"`
+
+	InheritedWatch       bool `json:"inherited_watch"`
+	SeriesCompleted      bool `json:"series_completed"`
+	SeriesRevision       int  `json:"series_revision"`
+	WatchIntervalMinutes int  `json:"watch_interval_minutes"`
 }
 type TVDecision struct {
 	ID      uuid.UUID `json:"id"`
@@ -247,13 +252,20 @@ func (r *VideoRepository) TVBatch(ctx context.Context, u, id uuid.UUID) (b TVBat
 		if e != nil {
 			return e
 		}
-		rows, e := tx.Query(ctx, `SELECT id,series_id,name,season,number_offset,directory<>'',root,parent_id,confirmed,complete AND NOT queued,watching,queued OR lease IS NOT NULL,last_scan,scanned,added,problem FROM tv_batch_groups WHERE batch_id=$1 ORDER BY root DESC,name,id`, id)
+		rows, e := tx.Query(ctx, `SELECT g.id,g.series_id,g.name,g.season,g.number_offset,g.directory<>'',g.root,g.parent_id,g.confirmed,
+ g.complete AND NOT g.queued,g.watching,NOT g.watching AND g.directory<>'' AND `+tvAutoWatch+`,
+ COALESCE(s.completed,false),COALESCE(s.revision,0),COALESCE(s.watch_interval_minutes,30),
+ g.queued OR g.lease IS NOT NULL,g.last_scan,g.scanned,g.added,g.problem
+ FROM tv_batch_groups g LEFT JOIN tv_batch_groups p ON p.id=g.parent_id LEFT JOIN tv_series s ON s.id=g.series_id
+ WHERE g.batch_id=$1 ORDER BY g.root DESC,g.name,g.id`, id)
 		if e != nil {
 			return e
 		}
 		b.Groups, e = pgx.CollectRows(rows, func(row pgx.CollectableRow) (TVGroup, error) {
 			var g TVGroup
-			err := row.Scan(&g.ID, &g.SeriesID, &g.Name, &g.Season, &g.Offset, &g.Directory, &g.Root, &g.Parent, &g.Confirmed, &g.Complete, &g.Watching, &g.Busy, &g.LastScan, &g.Scanned, &g.Added, &g.Problem)
+			err := row.Scan(&g.ID, &g.SeriesID, &g.Name, &g.Season, &g.Offset, &g.Directory, &g.Root, &g.Parent, &g.Confirmed,
+				&g.Complete, &g.Watching, &g.InheritedWatch, &g.SeriesCompleted, &g.SeriesRevision, &g.WatchIntervalMinutes,
+				&g.Busy, &g.LastScan, &g.Scanned, &g.Added, &g.Problem)
 			parts := strings.Split(g.Name, " / ")
 			g.Suggestion, g.Year = utils.TVTitle(parts[len(parts)-1])
 			if g.Suggestion == "" && len(parts) > 1 {
@@ -378,6 +390,7 @@ func (r *VideoRepository) EditTVBatch(ctx context.Context, u, id uuid.UUID, in T
 			}
 			tag, e := tx.Exec(ctx, `UPDATE tv_batch_groups SET series_id=$3,season=$4,number_offset=$5,
  confirmed=$3::uuid IS NOT NULL,watching=CASE WHEN series_id IS DISTINCT FROM $3 THEN false ELSE watching END,
+ watch_paused=CASE WHEN series_id IS DISTINCT FROM $3 THEN false ELSE watch_paused END,
  lease=NULL,lease_end=NULL WHERE batch_id=$1 AND id=$2 AND NOT root AND (series_id IS NOT DISTINCT FROM $3 OR NOT EXISTS(SELECT FROM tv_batch_rows WHERE group_id=$2 AND published))`, id, g.ID, g.SeriesID, g.Season, g.Offset)
 			if e != nil {
 				return e

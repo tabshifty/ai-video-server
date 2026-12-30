@@ -17,9 +17,27 @@ func (a *API) registerTVMetadata(v1, admin *gin.RouterGroup) {
 	series := admin.Group("/tv/series/:id")
 	series.POST("/scrape", a.scrapeTVMetadata)
 	series.PUT("", a.editTVSeries)
+	series.PUT("/watch-interval", a.editTVWatchInterval)
 	series.DELETE("", a.deleteTVSeries)
 	series.PUT("/seasons", a.editTVSeasonEnd)
 	series.PUT("/episodes/:episode", a.editTVEpisode)
+}
+
+func (a *API) editTVWatchInterval(c *gin.Context) {
+	id, valid := parseUUID(c.Param("id"))
+	var in struct {
+		Revision int `json:"revision" binding:"min=1"`
+		Minutes  int `json:"watch_interval_minutes" binding:"min=30,max=10080"`
+	}
+	if !valid || c.ShouldBindJSON(&in) != nil {
+		bad(c, "追更间隔须为 30 分钟至 7 天之间的整数分钟")
+		return
+	}
+	if err := a.repo.SetTVWatchInterval(c.Request.Context(), id, in.Revision, in.Minutes); err != nil {
+		seriesError(c, err)
+		return
+	}
+	ok(c, gin.H{"saved": true})
 }
 
 func (a *API) tvArtwork(c *gin.Context) {

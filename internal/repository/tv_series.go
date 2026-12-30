@@ -30,6 +30,8 @@ type SeriesInfo struct {
 	Genres       []string  `json:"genres"`
 	Expected     int       `json:"expected"`
 	Warnings     []string  `json:"warnings,omitempty"`
+
+	WatchIntervalMinutes int `json:"watch_interval_minutes"`
 }
 
 // SeriesSummary 按整剧聚合，空位不计作已关联。
@@ -108,11 +110,11 @@ func (r *VideoRepository) CreateSeries(ctx context.Context, s SeriesInfo) error 
 	return err
 }
 
-const seriesFields = `s.id,s.title,s.year,s.description,s.completed,s.revision,s.tmdb_id,s.poster,s.backdrop,s.rating,s.first_air_date,s.actors,s.genres,s.expected,s.warnings`
+const seriesFields = `s.id,s.title,s.year,s.description,s.completed,s.revision,s.tmdb_id,s.poster,s.backdrop,s.rating,s.first_air_date,s.actors,s.genres,s.expected,s.warnings,s.watch_interval_minutes`
 const seriesMissing = `(c.video_id IS NULL AND (e.manual OR (e.air_date<>'' AND e.air_date<=to_char(now() AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD'))))`
 
 func (s *SeriesInfo) fields() []any {
-	return []any{&s.ID, &s.Title, &s.Year, &s.Description, &s.Completed, &s.Revision, &s.TMDBID, &s.Poster, &s.Backdrop, &s.Rating, &s.FirstAirDate, &s.Actors, &s.Genres, &s.Expected, &s.Warnings}
+	return []any{&s.ID, &s.Title, &s.Year, &s.Description, &s.Completed, &s.Revision, &s.TMDBID, &s.Poster, &s.Backdrop, &s.Rating, &s.FirstAirDate, &s.Actors, &s.Genres, &s.Expected, &s.Warnings, &s.WatchIntervalMinutes}
 }
 
 // SeriesList 管理端可查看空剧，观众只看到有播放入口的剧。

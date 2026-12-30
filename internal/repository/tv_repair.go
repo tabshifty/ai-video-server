@@ -55,6 +55,9 @@ func (r *VideoRepository) EditSeries(ctx context.Context, s SeriesInfo) error {
 		return ErrSeriesConflict
 	}
 	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := stopTVWatchOnStatusChange(ctx, tx, s, false); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(ctx, `UPDATE tv_series SET title=$3,year=$4,description=$5,poster=$6,completed=$7,
  manual_fields=ARRAY(SELECT DISTINCT x FROM unnest(manual_fields || ARRAY[
  CASE WHEN title<>$3 THEN 'title' END,CASE WHEN year<>$4 THEN 'year' END,

@@ -12,6 +12,7 @@ import CloudPicker from '../components/CloudPicker.vue'
 import CloudPlayer from '../components/CloudPlayer.vue'
 import TvSkipGuard from '../components/TvSkipGuard.vue'
 import TvSkipDialog from '../components/TvSkipDialog.vue'
+import TvWatchInterval from '../components/TvWatchInterval.vue'
 import TvBatchDialog from './TvBatchDialog.vue'
 import TvMetadataDialog from './TvMetadataDialog.vue'
 import { cloudSubtitle, createAdminTvSeries, getAdminTvSeries, listAdminTvSeries, saveAdminTvEpisode } from '../api/admin'
@@ -22,6 +23,7 @@ type Info = {
   id:string, title:string, description:string, year:number, completed:boolean, revision?:number,
   poster?:string, backdrop?:string, tmdb_id?:number, rating?:number, genres?:string[], actors?:string[],
   first_air_date?:string, warnings?:string[]
+  watch_interval_minutes?:number
 }
 type Summary = Info & { subtitle_covered:number, ready:number, bound:number, total:number, expected:number, missing:number, repair:number, pending:number, seasons:number }
 type Episode = {
@@ -269,6 +271,9 @@ onMounted(() => load())
           <div class="toolbar">
             <el-button :icon="Search" @click="metadata.open(detail)">{{ detail.tmdb_id ? '重新匹配' : '整剧刮削' }}</el-button>
             <el-button @click="edit">编辑资料</el-button>
+            <TvWatchInterval v-if="!detail.completed" :key="detail.id" :series-id="detail.id" :title="detail.title"
+              :minutes="detail.watch_interval_minutes" :revision="detail.revision" :disabled="loading || saving" @refresh="load()" />
+            <small v-else>全剧已完结，已停止自动追更</small>
             <el-button v-if="summary?.pending" @click="batch.open(detail.id, season)">待配集 {{ summary.pending }}</el-button>
             <el-button link type="danger" :disabled="saving" @click="remove">删除整剧</el-button>
           </div>
@@ -333,6 +338,8 @@ onMounted(() => load())
         <template v-if="draft.revision">
           <el-form-item label="海报地址"><el-input v-model="draft.poster" maxlength="2048" placeholder="HTTPS 图片地址" clearable /></el-form-item>
           <el-checkbox v-model="draft.completed">全剧已完结</el-checkbox>
+          <small v-if="draft.completed">完结后会停止本剧所有目录的追更。改回连载中会保留间隔，需手动重新开启。</small>
+          <small v-else-if="detail?.completed">原有追更间隔会保留，请在「批量配集」中手动重新开启追更。</small>
           <small>重刮保留手工修改的字段。跨季连播需在分集列表确认季终。</small>
         </template>
       </el-form>

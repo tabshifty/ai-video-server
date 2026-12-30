@@ -7,7 +7,9 @@ import CloudFolderPicker from '../components/CloudFolderPicker.vue'
 import CloudPathText from '../components/CloudPathText.vue'
 import CloudPlayer from '../components/CloudPlayer.vue'
 import TvBatchReplace from '../components/TvBatchReplace.vue'
+import TvWatchInterval from '../components/TvWatchInterval.vue'
 import TvImportPanel from './TvImportPanel.vue'
+import { formatWatchInterval, watchState } from './tvWatchInterval'
 import { changeSeason, clash, proposeNumbers, summarize } from './tvBatch'
 import { listAdminTvSeries, createAdminTvSeries, getAdminTvSeries } from '../api/admin'
 import { searchTvMetadata, scrapeTvMetadata } from '../api/tvMetadata'
@@ -31,6 +33,19 @@ const groupLabels = computed(() => groups.value.map(g => {
 }))
 const groupMap = computed(() => Object.fromEntries(groups.value.map(g=>[g.id,g])))
 const group = computed(() => groupMap.value[active.value])
+const tracking = computed(() => group.value && watchState(group.value))
+const groupTitle = computed(() => shows.value.find(s=>s.id===group.value?.series_id)?.title || group.value?.name)
+function watchLabel(g) {
+  if (!g.directory) return ''
+  const state = watchState(g)
+  if (state === 'ended') return ' · 全剧已完结'
+  if (state !== 'active' && state !== 'inherited') return ''
+  return ' · 追更中 · 每 ' + formatWatchInterval(g.watch_interval_minutes)
+}
+function refreshInterval() {
+  refresh()
+  emit('changed')
+}
 const groupRows = computed(() => (data.value?.rows || []).filter(r => !active.value || r.group_id === active.value))
 const seasons = computed(() => [...new Set(groupRows.value.map(r=>r.season).filter(Boolean))].sort((a,b)=>a-b))
 const summary = computed(() => summarize(groupRows.value,groupMap.value))
@@ -291,7 +306,7 @@ function apply(){
             <small v-if="g.parent" class="parent">{{ g.parent }}</small>
             <strong>{{ g.label }}</strong>
             <small v-if="states[g.id]">{{ states[g.id].seasons.size }} 季 · {{ states[g.id].total }} 个文件 · {{ replacing ? '可换 ' + states[g.id].replacements.size + ' 集' : '待办 ' + states[g.id].pending }}</small>
-            <small>{{ g.busy ? '扫描中 · 已读 '+g.scanned : g.problem ? '扫描失败' : g.root ? '总目录' : !g.series_id ? '待确认剧名' : shows.find(s=>s.id===g.series_id)?.title }} {{ g.watching?' · 追更中':'' }}</small>
+            <small>{{ g.busy ? '扫描中 · 已读 '+g.scanned : g.problem ? '扫描失败' : g.root ? '总目录' : !g.series_id ? '待确认剧名' : shows.find(s=>s.id===g.series_id)?.title }}{{ watchLabel(g) }}</small>
           </button>
         </aside>
         <section :class="{locked:busy}">
@@ -300,12 +315,20 @@ function apply(){
             <span v-if="group.last_scan">{{ new Date(group.last_scan).toLocaleString('zh-CN') }} · 新增 {{ group.added }} 集</span>
             <span v-if="group.busy">扫描与复核中，已读 {{ group.scanned }} 项</span>
             <el-button size="small" :disabled="group.busy" @click="control(group,'scan')">立即重扫</el-button>
-            <el-button v-if="group.watching" size="small" @click="control(group,'pause')">暂停追更</el-button>
-            <el-button v-else size="small" :disabled="!group.root && (!group.confirmed || !group.series_id)" @click="control(group,'watch')">开启追更 · 每 30 分钟</el-button>
-            <el-button v-if="group.watching" size="small" @click="control(group,'remove')">移除监控</el-button>
+            <small v-if="tracking==='ended'">全剧已完结，已停止自动追更。重扫后可手动关联。</small>
+            <template v-else>
+              <TvWatchInterval v-if="!group.root && group.series_id" :key="group.series_id" small
+                :series-id="group.series_id" :title="groupTitle" :revision="group.series_revision"
+                :minutes="group.watch_interval_minutes" :disabled="busy" @refresh="refreshInterval" />
+              <small v-if="tracking==='inherited'">跟随总目录追更</small>
+              <el-button v-if="tracking==='active' || tracking==='inherited'" size="small" @click="control(group,'pause')">暂停追更</el-button>
+              <el-button v-else size="small" :disabled="tracking==='unconfirmed'" @click="control(group,'watch')">开启追更</el-button>
+              <el-button v-if="tracking==='active'" size="small" @click="control(group,'remove')">移除监控</el-button>
+              <el-button v-if="tracking==='inherited'" size="small" @click="control(group,'watch')">独立追更</el-button>
+            </template>
           </div>
           <el-alert v-if="group?.problem" :title="group.problem" type="warning" :closable="false" />
-          <p v-if="group?.root">子目录将逐剧扫描。点击左侧分组确认归属，新剧会保留在待办中。</p>
+          <p v-if="group?.root">开启后每 30 分钟检查新目录。已确认的剧按各自间隔追更，已完结的剧会跳过。新剧保留在待办中，请在左侧分组确认归属。</p>
           <template v-if="group&&!group.root&&(!replacing||!group.series_id)">
             <div class="toolbar">
               <el-select v-model="target" filterable style="width:220px" placeholder="并入已有电视剧">
