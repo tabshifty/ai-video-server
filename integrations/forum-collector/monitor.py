@@ -762,7 +762,6 @@ def extract(browser, url):
             browser.fallback()
         else:
             browser.verify = True
-            delivery.verification_alert()
             break
     raise RuntimeError('论坛页面不可用，保留原队列')
 

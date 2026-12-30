@@ -132,6 +132,60 @@ class RecoveryTest(unittest.TestCase):
         with patch.dict('os.environ', {'TELEGRAM_BOT_TOKEN':'secret'}):
             self.assertNotIn('TELEGRAM_BOT_TOKEN',runtime.Browser().env)
 
+    def test_reuse_across_jobs_and_keep_challenge_during_chrome_fallback(self):
+        owned = dict(context='forum', browser='browser', page='page')
+        ready = dict(ok=True, lease=owned, reused=True)
+        reply = dict(ok=True, html='<td id="postmessage_9">内容</td>', url=candidate()['url'])
+        responses = [ready, dict(ok=False, reason='verification'), reply,
+                     ready, reply, dict(ok=True)]
+        alert = Mock()
+        with (patch.object(runtime, 'LOCK', monitor.LAST_THREADS_PATH.parent / 'lock'),
+              patch.object(runtime.subprocess, 'run', side_effect=[
+                  SimpleNamespace(stdout=json.dumps(r)) for r in responses]) as run,
+              patch.object(runtime.subprocess, 'check_output', return_value='')):
+            with runtime.browser_session(on_alert=alert) as browser:
+                self.assertEqual(monitor.extract(browser, reply['url']), reply)
+                self.assertEqual(browser.backend, 'chrome')
+                self.assertNotIn('SEHUATANG_115_LEASE', browser.env)
+                self.assertFalse(browser.verify)
+            alert.assert_called_once_with({'115'}, False)
+            with runtime.browser_session(on_alert=alert) as browser:
+                self.assertEqual(monitor.extract(browser, reply['url']), reply)
+                self.assertEqual(browser.backend, '115')
+            self.assertEqual([a.args[0][2] for a in run.call_args_list],
+                             ['acquire','extract','extract','acquire','extract','park'])
+            alert.assert_called_once()
+
+    def test_timeout_falls_back_without_applying_115_lease_to_chrome(self):
+        with (patch.object(runtime, 'LOCK', monitor.LAST_THREADS_PATH.parent / 'lock'),
+              patch.object(runtime.subprocess, 'run', side_effect=runtime.subprocess.TimeoutExpired('node', 15)),
+              patch.object(runtime.subprocess, 'check_output', return_value='')):
+            with runtime.browser_session() as browser:
+                self.assertEqual(browser.backend, 'chrome')
+                self.assertNotIn('SEHUATANG_115_LEASE', browser.env)
+
+    def test_alert_describes_actual_window_and_throttles_each_condition(self):
+        state = monitor.LAST_THREADS_PATH.parent
+        bot = AsyncMock()
+        bot.__aenter__.return_value = bot
+        bot.send_message.return_value = SimpleNamespace(message_id=42)
+        with (patch.object(delivery, 'STATE', state),
+              patch.object(delivery, 'config', return_value={'owner':1}),
+              patch.object(delivery, 'telegram_bot', return_value=bot)):
+            for _ in range(2):
+                delivery.verification_alert({'115'}, False)
+            bot.send_message.assert_awaited_once()
+            first = bot.send_message.await_args.args[1]
+            self.assertIn('115 浏览器', first)
+            self.assertNotIn('受阻', first)
+            delivery.verification_alert({'115','chrome'}, True)
+            blocked = bot.send_message.await_args.args[1]
+            self.assertIn('受阻', blocked)
+            self.assertIn('115 浏览器', blocked)
+            self.assertIn('Chrome', blocked)
+            delivery.verification_alert({'115'}, False)
+            self.assertEqual(bot.send_message.await_count, 2)
+
     def test_115_run_renews_interrupted_idle_check_for_private_chrome_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

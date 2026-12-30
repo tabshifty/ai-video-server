@@ -4,7 +4,6 @@ import fcntl
 import json
 import os
 from pathlib import Path
-import select
 import subprocess
 import sys
 import time
@@ -39,9 +38,9 @@ def locked(path, *, nonblock=False):
 
 class Browser:
     def __init__(self):
-        self.owner = None
         self.env = {k: os.environ[k] for k in ('PATH', 'HOME', 'LANG', 'TMPDIR') if k in os.environ}
         self.env['FORUM_BROWSER'] = '115'
+        self.challenges = set()
         self.verify = False
 
     @property
@@ -49,44 +48,48 @@ class Browser:
         return self.env['FORUM_BROWSER']
 
     def start(self):
-        self.owner = subprocess.Popen(['node', CDP, 'keep'], text=True, stdin=subprocess.PIPE,
-                                      stdout=subprocess.PIPE, env=self.env)
-        if not select.select([self.owner.stdout], [], [], 15)[0]:
-            raise TimeoutError('等待隔离窗口超时')
-        lease = json.loads(self.owner.stdout.readline())
-        if not all(lease.get(k) for k in ('context', 'browser', 'page')):
+        result = self.command('acquire', timeout=15)
+        lease = result.get('lease') or {}
+        if not result.get('ok') or not all(lease.get(k) for k in ('context', 'browser', 'page')):
             raise RuntimeError('115 浏览器隔离窗口不可用')
         self.env['SEHUATANG_115_LEASE'] = json.dumps(lease)
-        log('窗口就绪', browser='115')
+        log('窗口就绪', browser='115', reused=result['reused'])
 
     def release(self):
-        if self.owner is not None:
-            try:
-                self.owner.communicate(timeout=6)
-            except subprocess.TimeoutExpired:
-                self.owner.kill()
-                self.owner.communicate()
-            finally:
-                self.owner = None
-                self.env.pop('SEHUATANG_115_LEASE', None)
+        if 'SEHUATANG_115_LEASE' not in self.env:
+            return
+        try:
+            if '115' not in self.challenges:
+                result = self.command('park', timeout=10)
+                if not result.get('ok'):
+                    log('论坛页面保留', reason=result.get('reason'))
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+            log('论坛页面收起失败')
+        finally:
+            self.env.pop('SEHUATANG_115_LEASE', None)
 
     def fallback(self):
         self.release()
         self.env['FORUM_BROWSER'] = 'chrome'
-        log('启用独立备用 Chrome')
+        log('启用独立备用 Chrome', verification='115' in self.challenges)
 
     def command(self, *args, data=None, timeout=35):
         result = subprocess.run(['node', CDP, *args], input=data, text=True, capture_output=True,
                                 timeout=timeout, env=self.env)
         if not result.stdout.strip():
             raise RuntimeError('浏览器无返回数据')
-        return json.loads(result.stdout)
+        data = json.loads(result.stdout)
+        if isinstance(data, dict) and data.get('reason') == 'verification':
+            self.challenges.add(self.backend)
+            log('论坛等待人工验证', browser=self.backend)
+        return data
 
     def close(self):
         self.release()
         # 相邻任务会刷新站点锁，让前一次的空闲检查失效。即使本轮用了 115，
         # 若专用 Chrome 仍在也要重新计时，退出前仍核对进程、页面和前台状态。
-        if not self.verify and (self.backend == 'chrome' or os.path.lexists(ROOT / 'chrome' / 'SingletonLock')):
+        if not self.verify and 'chrome' not in self.challenges and (
+                self.backend == 'chrome' or os.path.lexists(ROOT / 'chrome' / 'SingletonLock')):
             idle_env = dict(self.env, FORUM_BROWSER='chrome')
             try:
                 ticket = subprocess.check_output(['node', CDP, 'idle-ticket'], env=idle_env,
@@ -100,18 +103,21 @@ class Browser:
 
 
 @contextmanager
-def browser_session():
+def browser_session(*, on_alert=None):
     with locked(LOCK):
         os.utime(LOCK, None)
         browser = Browser()
         try:
             try:
                 browser.start()
-            except (OSError, ValueError, RuntimeError):
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+                log('115 隔离窗口不可用', error=type(exc).__name__)
                 browser.fallback()
             yield browser
         finally:
             browser.close()
+            if on_alert and (browser.challenges or browser.verify):
+                on_alert(browser.challenges, browser.verify)
 
 
 if __name__ == '__main__':

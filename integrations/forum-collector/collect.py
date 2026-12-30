@@ -4,6 +4,7 @@ import os
 import sys
 
 import backfill
+import delivery
 import monitor
 from runtime import STATE, browser_session, config, locked, log
 
@@ -16,7 +17,7 @@ def run(kind):
         errors = []
         try:
             if state.get('mode') != 'finished':
-                with browser_session() as browser:
+                with browser_session(on_alert=delivery.verification_alert) as browser:
                     if history:
                         errors.extend(backfill.collect(state, browser))
                     else:

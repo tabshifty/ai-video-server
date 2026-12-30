@@ -2,34 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { evaluate, wsRequest, withWsSession, waitForEvent } from './cdp.mjs';
-import { forumPage, canReadThread, sharedPage, sharedPreview, keepShared } from './shared-115.mjs';
+import { forumPage, canReadThread, sharedPage, sharedPreview, acquireShared, parkShared } from './shared-115.mjs';
 import { backupPage, chromePreview, idleTicket, closeIdle } from './chrome.mjs';
+import { protectPage, checkForum } from './page-state.mjs';
 
 const backup = process.env.FORUM_BROWSER === 'chrome';
 const currentPage = backup ? backupPage : sharedPage;
 const previewTab = backup ? chromePreview : sharedPreview;
-
-// 仅处理站内普通跳转。真人验证、权限或登录提示交由人工处理。
-async function checkForum(ws) {
-  for (let i = 0; i < 3; i++) {
-    const state = await evaluate(ws, `(() => {
-      if (!['https://sehuatang.org','https://www.sehuatang.org'].includes(location.origin)) return 'invalid';
-      const text = document.title + ' ' + (document.body?.innerText || '').slice(0,2200);
-      if (/请稍候|Just a moment|正在进行安全验证|Verify you are human|正在验证您是否是真人/i.test(text) ||
-          document.querySelector('#challenge-running,#challenge-stage,iframe[src*="challenges.cloudflare.com"]')) return 'verify';
-      const next = document.querySelector('.enter-btn');
-      if (!next) return 'ok';
-      if (next.closest('form') || !/确认访问|Continue/i.test(next.innerText) ||
-          !/您即将访问|You are about to visit/i.test(text) || /同意|协议|年龄|满18岁|over 18/i.test(text)) return 'verify';
-      next.click();
-      return 'wait';
-    })()`);
-    if (state === 'ok') return;
-    if (state !== 'wait') break;
-    await sleep(4000);
-  }
-  throw Error('confirmation gate');
-}
 
 async function boardNavigate(page, url) {
   // 过滤仅在版块首次导航的 CDP 会话内生效，验证、正文与图片兜底沿用原路径。
@@ -89,6 +68,7 @@ async function lightThread(url) {
 
 async function extract(targetUrl = '') {
   const page = await currentPage();
+  await protectPage(page);
   if (forumPage(targetUrl) === 'forumdisplay') {
     await boardNavigate(page, targetUrl);
   } else if (targetUrl) {
@@ -125,6 +105,7 @@ async function downloadFirstImage(targetUrl = '', outDir = '', basename = '') {
   }
 
   const page = await currentPage();
+  await protectPage(page);
   await wsRequest(page.webSocketDebuggerUrl, 'Page.navigate', { url: targetUrl });
   await sleep(3600);
   await checkForum(page.webSocketDebuggerUrl);
@@ -204,7 +185,8 @@ async function savePreview(page, targetUrl, image, outDir, basename) {
 
 const [cmd, target, dir, name] = process.argv.slice(2);
 try {
-  if (cmd === 'keep' && !backup) await keepShared();
+  if (cmd === 'acquire' && !backup) console.log(JSON.stringify(await acquireShared()));
+  else if (cmd === 'park' && !backup) console.log(JSON.stringify(await parkShared(protectPage)));
   else if (cmd === 'idle-ticket' && backup) console.log(await idleTicket());
   else if (cmd === 'idle-close' && backup) await closeIdle(target);
   else if (!forumPage(target)) throw Error('不在论坛采集范围内');
@@ -214,6 +196,7 @@ try {
   else if (cmd === 'download-image') await downloadFirstImage(target, dir, name);
   else throw Error('未知采集操作');
 } catch (e) {
-  console.log(JSON.stringify({ok:false,reason:e.message === 'confirmation gate' ? e.message : '浏览器读取失败'}));
+  const reason = ['verification', 'manual'].includes(e.message) ? e.message : '浏览器读取失败';
+  console.log(JSON.stringify({ok:false,reason}));
   process.exitCode = 1;
 }

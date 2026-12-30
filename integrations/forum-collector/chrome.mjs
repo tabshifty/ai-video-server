@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { getJson, wsRequest, evaluate } from './cdp.mjs';
 import { forumPage } from './shared-115.mjs';
+import { protectPage } from './page-state.mjs';
 import { createHash } from 'node:crypto';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -62,6 +63,7 @@ async function idleTicket(browser = {}) {
   const page = pages[0];
   if (page && page.url !== 'about:blank') {
     if (!forumPage(page.url)) return '';
+    try { await protectPage(page); } catch { return ''; }
     const safe = await evaluate(page.webSocketDebuggerUrl, `(() => {
       if (document.querySelector('.enter-btn') || document.activeElement?.matches(
           'input, textarea, [contenteditable=true]')) return false;

@@ -90,18 +90,35 @@ def deliver(item):
         return False, type(exc).__name__
 
 
-def verification_alert():
+def verification_alert(challenges, blocked):
+    windows = [label for name, label in [('115', '115 浏览器的论坛无痕窗口'), ('chrome', '备用 Chrome')]
+               if name in challenges]
+    message = '论坛采集受阻。' if blocked else '论坛需要人工验证。'
+    if windows:
+        message += '请在部署机的' + '和'.join(windows) + '完成验证，保留页面，下一轮自动复查。'
+        if not blocked and challenges == {'115'}:
+            message += '论坛页面读取失败时会改用备用 Chrome。'
+    else:
+        message += '未读取到完整论坛页面，请检查部署机网络与备用 Chrome。'
     stamp = STATE / 'sehuatang_verification_alert.json'
-    if stamp.exists() and time.time() - json.loads(stamp.read_text()).get('last_sent_at', 0) < 3600:
-        return
-    settings = config()
-
-    async def notify():
-        async with telegram_bot(settings) as bot:
-            return await bot.send_message(int(settings['owner']), '论坛采集受阻，请在部署机检查备用 Chrome 的论坛验证页面。')
+    key = ('blocked-' if blocked else 'verify-') + '-'.join(sorted(challenges))
     try:
+        record = json.loads(stamp.read_text()) if stamp.exists() else {}
+        previous = record.get(key, record.get('last_sent_at', 0) if key == 'blocked-chrome' and len(record) == 1 else 0)
+        if time.time() - previous < 3600:
+            return
+        settings = config()
+
+        async def notify():
+            async with telegram_bot(settings) as bot:
+                return await bot.send_message(int(settings['owner']), message)
+
         if asyncio.run(notify()).message_id:
-            stamp.write_text(json.dumps({'last_sent_at': time.time()}))
+            record[key] = record['last_sent_at'] = time.time()
+            tmp = stamp.with_suffix('.tmp')
+            tmp.write_text(json.dumps(record))
+            tmp.replace(stamp)
+            log('验证提醒已送达', condition=key)
     except Exception as exc:
         log('验证提醒失败', error=type(exc).__name__)
 
