@@ -34,7 +34,7 @@ const ltxQuotaQuery = `SELECT ` + ltxToday + `, coalesce(s.quota_total,0),
  coalesce(least(nullif(s.daily_limit,0),(SELECT daily FROM cloud_guard_ltx)),0),s.monthly_total,s.quota_percent,s.reserve_percent,
  a.used,a.today,c.added,c.history,
  s.auto_new AND s.auto_history AND (SELECT history FROM cloud_guard_ltx) AND (
-   (sync.enabled AND sync.last_schedule IS DISTINCT FROM ` + ltxToday + `)
+   (sync.enabled AND (sync.last_schedule IS DISTINCT FROM ` + ltxToday + ` OR sync.pending_attempt>0))
    OR EXISTS(SELECT FROM ltx_sync_runs WHERE status IN ('queued','running'))
    OR EXISTS(SELECT FROM ltx_resources r LEFT JOIN ltx_entries e ON r.id=e.resource_id
              WHERE r.active AND NOT r.historical AND (e.resource_id IS NULL OR e.state='unchecked')))

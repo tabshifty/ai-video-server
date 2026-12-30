@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -85,6 +86,28 @@ func ltxClient(cfg models.LTXSyncSettings, vault *PasswordVaultCipher) (*http.Cl
 	return &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, nil
 }
 
+type ltxTransientError struct {
+	error
+	notBefore time.Time
+}
+
+// 限流时不在请求内等待，交给定时同步按上游要求与本地退避时间的较晚者重试。
+func ltxRetryTime(h http.Header, now time.Time) time.Time {
+	after := now
+	raw := h.Get("Retry-After")
+	if seconds, err := strconv.ParseUint(raw, 10, 32); err == nil {
+		after = now.Add(time.Duration(seconds) * time.Second)
+	} else if when, err := http.ParseTime(raw); err == nil && when.After(after) {
+		after = when
+	}
+	if h.Get("X-RateLimit-Remaining") == "0" {
+		if reset, err := strconv.ParseUint(h.Get("X-RateLimit-Reset"), 10, 32); err == nil && int64(reset) >= after.Unix() {
+			after = time.Unix(int64(reset)+1, 0)
+		}
+	}
+	return after
+}
+
 func readLTX(ctx context.Context, c *http.Client, path string, limit int64) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ltxGitAPI+path, nil)
 	if err != nil {
@@ -100,7 +123,7 @@ func readLTX(ctx context.Context, c *http.Client, path string, limit int64) ([]b
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():
-				return nil, errors.New("清单请求已取消或超时")
+				return nil, &ltxTransientError{errors.New("清单请求已取消或超时"), time.Now()}
 			case <-time.After(time.Duration(attempt) * 500 * time.Millisecond):
 			}
 		}
@@ -108,15 +131,21 @@ func readLTX(ctx context.Context, c *http.Client, path string, limit int64) ([]b
 		if e != nil {
 			problem = errors.New("无法连接 GitHub，请检查网络与代理设置")
 			if ctx.Err() != nil {
-				return nil, errors.New("清单请求已取消或超时")
+				return nil, &ltxTransientError{errors.New("清单请求已取消或超时"), time.Now()}
 			}
 			continue
 		}
 		if resp.StatusCode != http.StatusOK {
 			resp.Body.Close()
 			problem = fmt.Errorf("GitHub 返回 HTTP %d，请检查代理或访问额度", resp.StatusCode)
-			if resp.StatusCode >= 500 {
+			now := time.Now()
+			after := ltxRetryTime(resp.Header, now)
+			if resp.StatusCode >= 500 && !after.After(now) {
 				continue
+			}
+			if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests ||
+				resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode >= 500 {
+				return nil, &ltxTransientError{problem, after}
 			}
 			return nil, problem
 		}
@@ -131,7 +160,7 @@ func readLTX(ctx context.Context, c *http.Client, path string, limit int64) ([]b
 		}
 		return b, nil
 	}
-	return nil, problem
+	return nil, &ltxTransientError{problem, time.Now()}
 }
 
 type ltxObject struct {

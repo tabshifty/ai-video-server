@@ -34,6 +34,8 @@ type LTXSyncRun struct {
 	StartedAt  time.Time  `json:"started_at"`
 	FinishedAt *time.Time `json:"finished_at"`
 	Lease      uuid.UUID  `json:"-"`
+	// 临时故障允许重试的最早时间。零值表示本次错误不安排自动重试。
+	RetryNotBefore time.Time `json:"-"`
 }
 
 // LTXCatalogueLink 只将当前条目中的链接编号和候选依据提供给页面。

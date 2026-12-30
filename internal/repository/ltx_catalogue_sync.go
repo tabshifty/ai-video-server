@@ -60,17 +60,38 @@ func (r *VideoRepository) LTXSyncRuns(ctx context.Context, page, size int) ([]mo
 		}
 		runs = append(runs, run)
 	}
-	return runs, count, rows.Err()
+	if err = rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	// 只为当前失败显示仍有效的计划。手动补同步或修改开关后，旧日志保留原始错误。
+	if page == 1 && len(runs) > 0 && runs[0].Status == "failed" {
+		var hint string
+		err = r.pool.QueryRow(ctx, `SELECT CASE
+ WHEN NOT enabled OR pending_attempt=0 OR last_schedule IS DISTINCT FROM `+ltxToday+` THEN ''
+ WHEN retry_at IS NULL OR (retry_at AT TIME ZONE 'Asia/Shanghai')::date<>last_schedule
+ THEN '。今天不再自动重试，可点击「立即同步」'
+ ELSE '。第 '||pending_attempt||' 次自动重试最早于北京时间 '||
+ to_char(retry_at AT TIME ZONE 'Asia/Shanghai','HH24:MI:SS')||' 执行' END FROM ltx_sync_settings`).Scan(&hint)
+		if err != nil {
+			return nil, 0, err
+		}
+		runs[0].Error += hint
+	}
+	return runs, count, nil
 }
 
-// ClaimLTXSync 到点补一次检查，手动队列与定时队列共享同一活动记录，过期租约可接管。
+// ClaimLTXSync 同一业务日按失败时保存的时间重试。新的一天只按当天计划触发。
 func (r *VideoRepository) ClaimLTXSync(ctx context.Context, now time.Time) (models.LTXSyncRun, error) {
 	var run models.LTXSyncRun
 	local := now.In(time.FixedZone("北京时间", 8*3600))
 	_, err := r.pool.Exec(ctx, `WITH due AS (
- UPDATE ltx_sync_settings SET last_schedule=$1::date
- WHERE enabled AND sync_time <= $2 AND (last_schedule IS NULL OR last_schedule<$1::date) RETURNING 1)
- INSERT INTO ltx_sync_runs(trigger) SELECT 'daily' FROM due ON CONFLICT DO NOTHING`, local.Format(time.DateOnly), local.Format("15:04"))
+ UPDATE ltx_sync_settings SET last_schedule=$1::date, retry_at=NULL,
+ pending_attempt=CASE WHEN last_schedule=$1::date THEN pending_attempt+1 ELSE 1 END
+ WHERE enabled AND ((sync_time <= $2 AND (last_schedule IS NULL OR last_schedule<$1::date))
+   OR (last_schedule=$1::date AND retry_at<=$3 AND NOT EXISTS (
+       SELECT FROM ltx_sync_runs WHERE status IN ('queued','running'))))
+ RETURNING 1)
+ INSERT INTO ltx_sync_runs(trigger) SELECT 'daily' FROM due ON CONFLICT DO NOTHING`, local.Format(time.DateOnly), local.Format("15:04"), now)
 	if err != nil {
 		return run, err
 	}
@@ -82,11 +103,24 @@ func (r *VideoRepository) ClaimLTXSync(ctx context.Context, now time.Time) (mode
 	return run, err
 }
 
-// FailLTXSync 保留上一次成功版本；过期执行者的反馈不能改写当前任务。
+// FailLTXSync 保留上一次成功版本。失败记录与重试时间一起提交，过期执行者不能改写计划。
 func (r *VideoRepository) FailLTXSync(ctx context.Context, run models.LTXSyncRun, reason string) error {
-	_, err := r.pool.Exec(ctx, `UPDATE ltx_sync_runs SET status='failed',version=$3,error=$4,finished_at=now(),lease=NULL,lease_until=NULL
- WHERE id=$1 AND lease=$2 AND status='running'`, run.ID, run.Lease, run.Version, reason)
-	return err
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		// 与成功路径保持相同的锁顺序。手动同步可提前恢复，不消耗定时重试次数。
+		var attempt int
+		if err := tx.QueryRow(ctx, "SELECT pending_attempt FROM ltx_sync_settings FOR UPDATE").Scan(&attempt); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE ltx_sync_runs SET status='failed',version=$3,error=$4,finished_at=now(),lease=NULL,lease_until=NULL
+ WHERE id=$1 AND lease=$2 AND lease_until>now() AND status='running'`, run.ID, run.Lease, run.Version, reason)
+		delays := [...]time.Duration{5 * time.Minute, 15 * time.Minute, time.Hour}
+		if err != nil || tag.RowsAffected() == 0 || attempt < 1 || attempt > len(delays) || run.RetryNotBefore.IsZero() {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE ltx_sync_settings
+ SET retry_at=greatest(retry_at,now()+$1::interval,$2::timestamptz)`, delays[attempt-1], run.RetryNotBefore)
+		return err
+	})
 }
 
 // ErrLTXSnapshotShrink 表示来源大规模缺失，需要先核对上游。
@@ -119,9 +153,10 @@ func (r *VideoRepository) FinishLTXSync(ctx context.Context, run models.LTXSyncR
 			if err = mergeLTX(ctx, tx, &run); err != nil {
 				return fmt.Errorf("应用 LTX 快照: %w", err)
 			}
-			if _, err = tx.Exec(ctx, `UPDATE ltx_sync_settings SET version=$1,row_count=$2`, run.Version, run.Total); err != nil {
-				return err
-			}
+		}
+		// 手动补同步和版本无变化也能确认当天清单，清除尚未触发的重试。
+		if _, err = tx.Exec(ctx, `UPDATE ltx_sync_settings SET version=$1,row_count=$2,pending_attempt=0,retry_at=NULL`, run.Version, run.Total); err != nil {
+			return err
 		}
 		_, err = tx.Exec(ctx, `UPDATE ltx_sync_runs SET status=$2,version=$3,baseline=$4,total=$5,added=$6,updated=$7,removed=$8,restored=$9,
    finished_at=now(),lease=NULL,lease_until=NULL WHERE id=$1`, run.ID, run.Status, run.Version, run.Baseline, run.Total, run.Added, run.Updated, run.Removed, run.Restored)

@@ -40,7 +40,9 @@ func executeLTXSync(ctx context.Context, r *repository.VideoRepository, run mode
 	defer cancel()
 	reason := "读取同步设置失败"
 	cfg, err := r.LTXSyncSettings(job)
-	if err == nil {
+	if err != nil {
+		run.RetryNotBefore = time.Now()
+	} else {
 		c, err := ltxClient(cfg, vault)
 		if err != nil {
 			reason = err.Error()
@@ -62,22 +64,26 @@ func executeLTXSync(ctx context.Context, r *repository.VideoRepository, run mode
 // 仅向外传递已脱敏的故障描述，数据库错误可能包含原始来源或代理信息。
 func syncLTXVersion(ctx context.Context, r *repository.VideoRepository, run *models.LTXSyncRun, c *http.Client, last string) string {
 	obj, err := ltxVersion(ctx, c)
-	if err != nil {
-		return err.Error()
-	}
-	run.Version = obj.SHA
 	var items []models.LTXResourceRow
-	if last != obj.SHA {
-		items, err = ltxSnapshot(ctx, c, obj)
-		if err != nil {
-			return err.Error()
+	if err == nil {
+		run.Version = obj.SHA
+		if last != obj.SHA {
+			items, err = ltxSnapshot(ctx, c, obj)
 		}
+	}
+	if err != nil {
+		var temporary *ltxTransientError
+		if errors.As(err, &temporary) {
+			run.RetryNotBefore = temporary.notBefore
+		}
+		return err.Error()
 	}
 	err = r.FinishLTXSync(ctx, *run, items)
 	if errors.Is(err, repository.ErrLTXSnapshotShrink) {
 		return err.Error()
 	}
 	if err != nil {
+		run.RetryNotBefore = time.Now()
 		return "快照保存失败或当前任务已失效，请重新检查"
 	}
 	return ""
