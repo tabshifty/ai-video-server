@@ -46,3 +46,27 @@ func TestTVNameAndAmbiguity(t *testing.T) {
 		t.Error(m)
 	}
 }
+
+func TestTVRepeatedEpisodeLabels(t *testing.T) {
+	for _, tt := range []struct {
+		file string
+		want int
+	}{
+		{"美顺与长生.2026.S01E01.第1集.2160p.WEB-DL.H.264.AAC.mkv", 1},
+		{"美顺与长生.S01E08.第8集.2160p.WEB-DL.H265.AAC.mkv", 8},
+		{"示例.S01E12.第十二话.EP012.mp4", 12},
+		{"示例.第九集.E09.mkv", 9},
+		{"示例.S01E01.第2集.mkv", 0},
+		{"示例.S01E01.E02.第1集.mkv", 0},
+		{"示例.S01E01-02.第1集.mkv", 0},
+		{"示例.S01E01E02.第1集.mkv", 0},
+		{"示例.S01E00.第1集.mkv", 0},
+		{"示例.S01E00001.第1集.mkv", 0},
+		{"示例.S02E01.第1集.mkv", 0},
+	} {
+		m := MatchTVFile(tt.file, "Season 1", 1)
+		if m.Number != tt.want || tt.want != 0 && m.Season != 1 || m.Ignored {
+			t.Errorf("%s 得到 %+v，期望集号 %d", tt.file, m, tt.want)
+		}
+	}
+}

@@ -174,7 +174,7 @@ func (r *VideoRepository) AddTVFiles(ctx context.Context, u, b, g uuid.UUID, fil
 	})
 }
 
-// 迟到的文件只能追加，不能借重扫重置选择或覆盖文件身份。
+// 重扫只补齐同组、同文件且未经人工处理的空季集号。仅返回新增行，避免追更自动发布旧候选。
 func insertTVFiles(ctx context.Context, tx pgx.Tx, b, g uuid.UUID, files []TVFile) ([]uuid.UUID, error) {
 	var account, source, seriesName string
 	var season, offset int
@@ -213,33 +213,47 @@ func insertTVFiles(ctx context.Context, tx pgx.Tx, b, g uuid.UUID, files []TVFil
 				m.Reason += fmt.Sprintf("，集号偏移 %+d", offset)
 			}
 		}
-		batch.Queue(`WITH refreshed AS (
+		batch.Queue(`WITH rematched AS (
+ UPDATE tv_batch_rows SET reason=$14,season=$15,number=$16,selected=$17,
+ subtitle_names=COALESCE($19::text[],subtitle_names)
+ WHERE batch_id=$1 AND group_id=$2 AND account_id=$3 AND file_id=$4
+ AND parent=$5 AND pick=$6 AND sha=$7 AND filename=$8 AND folder=$9 AND size=$10
+ AND NOT manual AND NOT ignored AND NOT published AND failure='' AND season=0 AND number=0
+ AND $15>0 AND $16>0 AND NOT $18 RETURNING id
+ ), refreshed AS (
  UPDATE tv_batch_rows SET subtitle_names=$19::text[] WHERE batch_id=$1 AND account_id=$3 AND file_id=$4
- AND $19::text[] IS NOT NULL AND subtitle_names IS DISTINCT FROM $19::text[]
- )
+ AND $19::text[] IS NOT NULL AND subtitle_names IS DISTINCT FROM $19::text[] AND NOT EXISTS(SELECT FROM rematched)
+ ), added AS (
  INSERT INTO tv_batch_rows(batch_id,group_id,account_id,file_id,parent,pick,sha,filename,folder,size,duration,seen_at,source,reason,season,number,selected,ignored,subtitle_names)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,COALESCE($19::text[],'{}'))
- ON CONFLICT(batch_id,account_id,file_id) DO NOTHING RETURNING id`, b, g, account, f.ID, f.Parent, f.Pick, cloudVideoSHA(f.SHA), f.Name, item.Path, f.Size, f.Duration, f.SeenAt, source, m.Reason, m.Season, m.Number, !m.Ignored && m.Number > 0, m.Ignored, item.SubtitleNames)
+ ON CONFLICT(batch_id,account_id,file_id) DO NOTHING RETURNING id
+ )
+ SELECT id,true FROM added UNION ALL SELECT id,false FROM rematched`, b, g, account, f.ID, f.Parent, f.Pick, cloudVideoSHA(f.SHA), f.Name, item.Path, f.Size, f.Duration, f.SeenAt, source, m.Reason, m.Season, m.Number, !m.Ignored && m.Number > 0, m.Ignored, item.SubtitleNames)
 	}
 	if batch.Len() == 0 {
 		return ids, nil
 	}
 	results := tx.SendBatch(ctx, batch)
 	defer results.Close()
+	changed := false
 	for range files {
 		var row uuid.UUID
-		if e := results.QueryRow().Scan(&row); e != nil {
+		var added bool
+		if e := results.QueryRow().Scan(&row, &added); e != nil {
 			if e == pgx.ErrNoRows {
 				continue
 			}
 			return nil, e
 		}
-		ids = append(ids, row)
+		changed = true
+		if added {
+			ids = append(ids, row)
+		}
 	}
 	if e := results.Close(); e != nil {
 		return nil, e
 	}
-	if len(ids) > 0 {
+	if changed {
 		return ids, bumpTV(ctx, tx, b)
 	}
 	return ids, nil

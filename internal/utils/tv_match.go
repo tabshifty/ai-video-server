@@ -17,8 +17,9 @@ type TVMatch struct {
 const tvNum = "[0-9零〇一二两三四五六七八九十百千]+"
 
 var (
-	seasonName  = regexp.MustCompile("(?i)(?:第?(" + tvNum + ")季|(?:^|[^a-z])s(?:eason)?[ ._-]*([0-9]{1,3})(?:$|[^0-9]))")
-	episodeName = regexp.MustCompile("(?i)(?:第?(" + tvNum + ")[集话話]|(?:^|[^a-z])ep?[ ._]*([0-9]{1,4})(?:$|[^0-9]))")
+	seasonName = regexp.MustCompile("(?i)(?:第?(" + tvNum + ")季|(?:^|[^a-z])s(?:eason)?[ ._-]*([0-9]{1,3})(?:$|[^0-9]))")
+	// 不消费数字后的分隔符，避免漏掉 E01.E02 中的第二个标记。
+	episodeName = regexp.MustCompile("(?i)(?:第?(" + tvNum + ")[集话話]|(?:^|[^a-z])ep?[ ._]*([0-9]+))")
 	tvBare      = regexp.MustCompile("^[0-9]{1,3}$")
 	tvExtra     = regexp.MustCompile("(?i)预告|花絮|样片|先导片|特辑|幕后|番外|(?:^|[^a-z])(trailer|extras?|samples?|teasers?|specials?|sp)[0-9]*(?:$|[^a-z])")
 	tvRange     = regexp.MustCompile("(?i)(?:[0-9]|[一二三四五六七八九十集])[ ]*(?:[-~至+&、][ ]*(?:第|ep?)?[0-9一二三四五六七八九十]|ep?[0-9]+[ ]*ep?[0-9])")
@@ -65,9 +66,20 @@ func MatchTVFile(name, folder string, preferred int) TVMatch {
 	unknown := func(reason string) TVMatch { return TVMatch{Reason: reason} }
 	// 先排除清晰度后缀，避免将 E03-1080p 判为多集范围。
 	base = tvQuality.ReplaceAllString(base, " ")
-	ep := episodeName.FindAllStringSubmatch(base, -1)
-	if len(ep) > 1 || tvRange.MatchString(base) {
+	if tvRange.MatchString(base) {
 		return unknown("可能含多集，请手动确认")
+	}
+	// S01E01.第1集 是同一集的两种写法。所有标记都必须有效且指向同一集。
+	n := 0
+	for _, label := range episodeName.FindAllStringSubmatch(base, -1) {
+		number := tvMatchNumber(label)
+		if len(label[2]) > 4 || number < 1 || number > 9999 {
+			return unknown("集号无效，请手动确认")
+		}
+		if n != 0 && n != number {
+			return unknown("可能含多集，请手动确认")
+		}
+		n = number
 	}
 	explicit := seasonName.FindAllStringSubmatch(base, -1)
 	s := 0
@@ -89,10 +101,7 @@ func MatchTVFile(name, folder string, preferred int) TVMatch {
 		s = preferred
 		reason = "沿用指定季和文件集号"
 	}
-	n := 0
-	if len(ep) == 1 {
-		n = tvMatchNumber(ep[0])
-	} else if tvBare.MatchString(base) {
+	if n == 0 && tvBare.MatchString(base) {
 		n, _ = strconv.Atoi(base)
 		reason = "目录或指定季与数字文件名"
 	}

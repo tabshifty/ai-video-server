@@ -11,6 +11,72 @@ import (
 	"video-server/internal/cloud"
 )
 
+func TestTVRescanUnmatchedRows(t *testing.T) {
+	ctx := context.Background()
+	pool := cloudVideoTestPool(t)
+	r := NewVideoRepository(pool)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	u, s := uuid.New(), uuid.New()
+	_, err := pool.Exec(ctx, "INSERT INTO users(id,username,email,password_hash) VALUES($1,'aa','aa@test','test')", u)
+	must(err)
+	must(r.CreateSeries(ctx, SeriesInfo{ID: s, Title: "甲剧"}))
+	b, err := r.CreateTVBatch(ctx, u, s, 1)
+	must(err)
+	g, err := r.AddTVGroup(ctx, u, b, TVFolder{Account: "115", Key: "dir:81", Name: "甲剧", Directory: "81", Source: "drive"})
+	must(err)
+	read := func() TVBatch { t.Helper(); batch, e := r.TVBatch(ctx, u, b); must(e); return batch }
+	files := make([]TVFile, 7)
+	for i := range files {
+		files[i] = TVFile{Path: "甲剧 / Season 1", File: cloud.DriveFile{
+			ID: fmt.Sprint(101 + i), Parent: "81", Account: "115", Pick: "private", SeenAt: time.Now(),
+			Name: fmt.Sprintf("甲剧.S01E%02d.第%d集.mkv", i+1, i+1),
+		}}
+	}
+	must(r.AddTVFiles(ctx, u, b, g, files[:6]))
+	// 还原旧版本留下的未识别行、人工取消、忽略、已发布和已改号记录。
+	_, err = pool.Exec(ctx, `UPDATE tv_batch_rows SET season=0,number=0,selected=false,reason='可能含多集，请手动确认',
+ manual=file_id='102',ignored=file_id='103',published=file_id='104' WHERE batch_id=$1 AND file_id<>'106'`, b)
+	must(err)
+	_, err = pool.Exec(ctx, "UPDATE tv_batch_rows SET season=1,number=16,manual=true WHERE batch_id=$1 AND file_id='106'", b)
+	must(err)
+	before := read()
+	must(r.EditTVBatch(ctx, u, b, TVEdits{Revision: before.Revision, Groups: before.Groups}))
+	must(r.ControlTVScan(ctx, u, b, g, read().Revision, "watch"))
+	files[0].SubtitleNames = []string{"01.srt"}
+	files[4].File.Size++ // 同编号但文件资料已变，不能沿用识别结果。
+	for range 2 {
+		job, e := r.ClaimTVScan(ctx)
+		must(e)
+		if !job.Auto {
+			t.Fatal("未触发追更")
+		}
+		must(r.FinishTVScan(ctx, job, nil, files, func(_ context.Context, f *cloud.DriveFile) error {
+			if f.ID != "107" {
+				t.Fatalf("仅新增文件可自动发布，实际为 %s", f.ID)
+			}
+			return nil
+		}))
+		rows := read().Rows
+		if len(rows) != 7 || rows[0].ID != before.Rows[0].ID || rows[0].Season != 1 || rows[0].Number != 1 ||
+			!rows[0].Selected || rows[0].Published || rows[0].Conflict != "" || rows[0].Reason == before.Rows[0].Reason ||
+			len(rows[0].SubtitleNames) != 1 || !rows[6].Published {
+			t.Fatalf("旧行应原位补识别且等待确认，新文件应发布：%+v", rows)
+		}
+		for i := 1; i <= 5; i++ {
+			if rows[i].TVDecision != before.Rows[i].TVDecision || rows[i].Published != before.Rows[i].Published {
+				t.Fatalf("重扫覆盖第 %d 行", i+1)
+			}
+		}
+		_, err = pool.Exec(ctx, "UPDATE tv_batch_groups SET last_scan=now()-interval '2 days' WHERE id=$1", g)
+		must(err)
+	}
+}
+
 func TestTVWatchAndRoot(t *testing.T) {
 	ctx := context.Background()
 	pool := cloudVideoTestPool(t)
