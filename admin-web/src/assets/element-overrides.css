@@ -160,8 +160,10 @@
   box-shadow: var(--shadow-tier);
 }
 
+/* 消息框本身宽度为 100%，保留组件的 420px 上限和遮罩层两侧的留白。 */
 .el-message-box {
   --el-messagebox-border-radius: var(--radius-lg);
+  --el-messagebox-padding-primary: var(--space-4);
   border-radius: var(--radius-lg);
 }
 
@@ -286,6 +288,18 @@
 .el-notification {
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-tier);
+}
+
+.el-message {
+  max-width: min(420px, calc(100% - var(--space-8)));
+}
+
+.el-message__content {
+  min-width: 0;
+  max-height: min(40vh, 12rem);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
 }
 
 .el-dropdown-menu,
@@ -434,7 +448,7 @@
 }
 
 /* 所有挂载到 body 的消息、弹窗和下拉菜单与工作区共享主题。 */
-.el-drawer, .el-message-box, .el-popover.el-popper { max-width: 100vw; }
+.el-popover.el-popper { max-width: 100vw; }
 .el-radio-button {
   --el-radio-button-checked-bg-color: var(--primary);
   --el-radio-button-checked-border-color: var(--primary);
@@ -479,7 +493,6 @@
   .el-table .el-table-fixed-column--right::before { display: none; }
   .el-dialog__header, .el-dialog__body, .el-dialog__footer,
   .el-drawer__header, .el-drawer__body, .el-drawer__footer { padding-inline: 14px; }
-  .el-message-box { max-width: calc(100vw - 24px); }
   .el-dialog__footer, .el-drawer__footer { overflow-wrap: anywhere; }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -111,6 +111,12 @@ describe('theme tokens', () => {
     expect(css).not.toMatch(/#ff385c|#ff8a9e/i)
   })
 
+  it('保留消息框的组件宽度上限，长提示可以收缩换行', () => {
+    expect(overrides).not.toMatch(/\.el-message-box\s*(?:,[^{]+)?\{[^}]*max-width\s*:/)
+    expect(overrides).toMatch(/\.el-message\s*\{[^}]*max-width:\s*min\(420px,/)
+    expect(overrides).toMatch(/\.el-message__content\s*\{[^}]*min-width:\s*0\b/)
+  })
+
   it('uses plain selectors for Element state overrides that :where() could not win', () => {
     expect(overrides).toContain('.el-button--primary:hover,')
     expect(overrides).toContain('.el-input__wrapper.is-focus,')
