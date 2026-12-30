@@ -366,150 +366,152 @@ async function confirmProfile() {
     </template>
 
     <div class="page-shell av-manual-scrape-page" data-density="form">
-      <SectionCard>
-        <template #title><span class="step">1</span>查询影片</template>
-        <template #description>填写任意一项即可预览。只填视频 ID 时，会自动读取视频标题或文件名。</template>
-        <el-form class="av-filter-form" label-position="top" :disabled="previewLoading || saveLoading" @submit.prevent>
-          <div class="query-row">
-            <el-form-item :label="useStashDB ? '标题、文件名或 StashID' : '标题、文件名或番号'">
-              <el-input v-model="form.title" @input="filename = ''" :placeholder="useStashDB ? '留空按原文件识别' : '例如 ABC-001'" clearable @keyup.enter="doPreview">
-                <template v-if="!useStashDB" #append><el-button :disabled="previewLoading || saveLoading || !form.title.trim()" @click="recognize">识别番号</el-button></template>
-              </el-input>
-            </el-form-item>
-            <el-form-item label="视频 ID（保存时必填）">
-              <el-input ref="videoInput" v-model="form.video_id" placeholder="输入目标视频 ID" clearable @keyup.enter="doPreview" />
-            </el-form-item>
-            <el-button type="primary" :icon="Search" :loading="previewLoading" :disabled="targetLoading || saveLoading || !canPreview" @click="doPreview">查询预览</el-button>
-          </div>
-          <p v-if="targetLoading" class="hint" role="status">正在读取目标视频…</p>
-          <p v-else-if="targetError" class="review-note" role="alert">{{ targetError }}</p>
-          <p v-else-if="target" class="hint">目标视频 · {{ target.video.title }} · {{ shared ? '保存到 AV 资料' : '覆盖视频刮削资料' }}</p>
-          <p v-if="useStashDB" class="hint">留空时先查 115 原文件指纹，未命中再查文件名。也可输入片名、演员或 StashDB 场景链接。保存前请核对片商与日期。</p>
-          <details v-if="filename" class="hint">
-            <summary>查看原始输入<span v-if="bindingKey"> · 关联键 {{ bindingKey }}</span></summary>
-            {{ filename }}
-          </details>
-          <div class="options-bar">
-            <el-button text :icon="optionsVisible ? ArrowUp : ArrowDown" :aria-expanded="optionsVisible"
-              aria-controls="av-options" @click="optionsVisible = !optionsVisible">查询选项</el-button>
-            <span v-if="!optionsVisible" class="hint">
-              {{ categoryNames[form.site_category] || '自动分类' }} · {{ form.site_source || '自动选站' }} · {{ form.bypass_cache ? '始终重抓' : '允许缓存' }}
-            </span>
-          </div>
-          <div v-show="optionsVisible" id="av-options" class="query-options">
-            <el-form-item label="站点分类">
-              <el-select v-model="form.site_category" clearable placeholder="按标题自动判断">
-                <el-option label="自动判断" value="" />
-                <el-option v-for="(label, key) in categoryNames" :key="key" :label="label" :value="key" />
-              </el-select>
-            </el-form-item>
-            <el-form-item label="目标站点">
-              <el-select v-model="form.site_source" clearable filterable placeholder="使用自动推荐">
-                <el-option label="使用自动推荐" value="" />
-                <el-option v-for="site in previewSources" :key="site" :label="site" :value="site" />
-              </el-select>
-            </el-form-item>
-            <el-form-item class="bypass-cache-item" label="绕过缓存">
-              <el-switch v-model="form.bypass_cache" active-text="始终重抓" inactive-text="允许缓存" />
-            </el-form-item>
-          </div>
-        </el-form>
-      </SectionCard>
-
-      <SectionCard v-if="previewLoading || (!candidates.length && !manualEntry)">
-        <div role="status">
-          <EmptyState v-if="previewLoading" :icon="Search" title="正在查询候选" description="正在获取站点资料，请稍候。" />
-          <EmptyState
-            v-else
-            :icon="Search"
-            :title="previewState === 'error' ? '查询失败' : previewState === 'empty' ? '未找到匹配的影片' : '等待查询'"
-            :description="previewState === 'idle' ? '查询后，选择匹配的候选，核对资料后再保存到视频。' : '请检查标题或番号，也可以在查询选项中更换站点后重试。'"
-          >
-            <template #action>
-              <el-button text @click="manualEntry = true">手动填写资料</el-button>
-            </template>
-          </EmptyState>
-        </div>
-      </SectionCard>
-
-      <div v-else class="result-grid">
-        <SectionCard v-if="selectedCandidate" class="candidate-panel">
-          <template #title><span class="step">2</span>选择候选 <span class="hint">（{{ candidates.length }}）</span></template>
-          <template #description>已选中第 {{ selectedIndex + 1 }} 项。切换候选会替换正在编辑的资料。</template>
-          <div v-if="recommendedSource || usedSource" class="source-summary hint" role="status">
-            <span v-if="recommendedSource">推荐站点 {{ recommendedSource }}</span>
-            <span v-if="usedSource">实际使用 {{ usedSource }}</span>
-          </div>
-          <div class="candidate-list">
-            <div
-              v-for="(item, index) in candidates"
-              :key="index + '-' + item.external_id"
-              class="candidate-item"
-              :class="{ active: index === selectedIndex }"
-              role="button"
-              tabindex="0"
-              :aria-pressed="index === selectedIndex"
-              @click="chooseCandidate(item, index)"
-              @keydown.enter.prevent="chooseCandidate(item, index)"
-              @keydown.space.prevent="chooseCandidate(item, index)"
-            >
-              <div class="candidate-heading">
-                <strong :title="item.title">{{ toText(item.title, '未命名影片') }}</strong>
-                <el-tag v-if="index === selectedIndex" class="candidate-selected" size="small" type="success" effect="plain" role="status">已选中</el-tag>
-              </div>
-              <div class="candidate-meta">
-                <span>{{ toText(item.av_code, item.external_id) }}</span>
-                <span>{{ item.scrape_source }}</span>
-                <span v-if="item.metadata?.studio">{{ item.metadata.studio }}</span>
-                <span>{{ item.release_date }}</span>
-                <span v-if="useStashDB && item.actors?.length">{{ item.actors.join('、') }}</span>
-                <span v-if="candidateMatchSource(item)">{{ matchSourceLabel(candidateMatchSource(item)) }}</span>
-              </div>
-              <p v-if="item.metadata?.match_reason || item.overview" class="hint">{{ item.metadata?.match_reason || item.overview }}</p>
-              <p v-if="item.metadata?.selection_reason" class="hint">
-                {{ [item.metadata.category, item.metadata.content_id, item.metadata.selection_reason].filter(Boolean).join(' · ') }}
-              </p>
-              <p v-if="item.metadata?.scrape_trace?.review_reason" class="review-note">需人工核对</p>
+      <div class="lookup-workspace">
+        <SectionCard class="lookup-source">
+          <template #title><span class="step">1</span>查询影片</template>
+          <template #description>填写任意一项即可预览。只填视频 ID 时，会自动读取视频标题或文件名。</template>
+          <el-form class="av-filter-form" label-position="top" :disabled="previewLoading || saveLoading" @submit.prevent>
+            <div class="query-row">
+              <el-form-item :label="useStashDB ? '标题、文件名或 StashID' : '标题、文件名或番号'">
+                <el-input v-model="form.title" @input="filename = ''" :placeholder="useStashDB ? '留空按原文件识别' : '例如 ABC-001'" clearable @keyup.enter="doPreview">
+                  <template v-if="!useStashDB" #append><el-button :disabled="previewLoading || saveLoading || !form.title.trim()" @click="recognize">识别番号</el-button></template>
+                </el-input>
+              </el-form-item>
+              <el-form-item label="视频 ID（保存时必填）">
+                <el-input ref="videoInput" v-model="form.video_id" placeholder="输入目标视频 ID" clearable @keyup.enter="doPreview" />
+              </el-form-item>
+              <el-button type="primary" :icon="Search" :loading="previewLoading" :disabled="targetLoading || saveLoading || !canPreview" @click="doPreview">查询预览</el-button>
             </div>
-          </div>
-        </SectionCard>
-
-        <SectionCard class="save-panel" :class="{ 'manual-entry': !selectedCandidate }">
-          <template #title><span class="step">{{ selectedCandidate ? 3 : 2 }}</span>{{ selectedCandidate ? '核对并保存' : '手动填写资料' }}</template>
-          <template #description>{{ shared ? '与视频编辑共用 AV 资料。保留基本信息、播放来源、已有封面、手填和锁定字段。' : '保存会覆盖目标视频的刮削资料，请先核对视频 ID 和影片信息。' }}</template>
-          <div v-if="selectedCandidate" class="detail-head">
-            <img v-if="previewPoster" :src="previewPoster" :alt="'海报：' + toText(selectedCandidate.title, '未命名')" class="poster" />
-            <div>
-              <strong>{{ toText(selectedCandidate.title, '未命名影片') }}</strong>
-              <p class="hint">站点：{{ toText(selectedCandidate.scrape_source) }}</p>
-              <p class="hint">番号：{{ toText(selectedCandidate.av_code) }}</p>
+            <p v-if="targetLoading" class="hint" role="status">正在读取目标视频…</p>
+            <p v-else-if="targetError" class="review-note" role="alert">{{ targetError }}</p>
+            <p v-else-if="target" class="hint">目标视频 · {{ target.video.title }} · {{ shared ? '保存到 AV 资料' : '覆盖视频刮削资料' }}</p>
+            <p v-if="useStashDB" class="hint">留空时先查 115 原文件指纹，未命中再查文件名。也可输入片名、演员或 StashDB 场景链接。保存前请核对片商与日期。</p>
+            <details v-if="filename" class="hint">
+              <summary>查看原始输入<span v-if="bindingKey"> · 关联键 {{ bindingKey }}</span></summary>
+              {{ filename }}
+            </details>
+            <div class="options-bar">
+              <el-button text :icon="optionsVisible ? ArrowUp : ArrowDown" :aria-expanded="optionsVisible"
+                aria-controls="av-options" @click="optionsVisible = !optionsVisible">查询选项</el-button>
+              <span v-if="!optionsVisible" class="hint">
+                {{ categoryNames[form.site_category] || '自动分类' }} · {{ form.site_source || '自动选站' }} · {{ form.bypass_cache ? '始终重抓' : '允许缓存' }}
+              </span>
             </div>
-          </div>
-          <p v-if="selectedCandidate?.metadata?.scrape_trace?.review_reason" class="review-note">
-            请核对：{{ selectedCandidate.metadata.scrape_trace.review_reason }}
-          </p>
-          <el-form class="edit-form" label-position="top" :disabled="saveLoading" @submit.prevent>
-            <el-form-item v-if="shared" :label="useStashDB ? '发行标识（自动填入）' : '发行番号（必填）'"><el-input v-model="profileCode" placeholder="例如 SONE-573" /></el-form-item>
-            <el-form-item v-else label="AVID（必填）"><el-input v-model="edit.external_id" placeholder="影片在来源站点的 ID" /></el-form-item>
-            <el-form-item label="发布日期"><el-input v-model="edit.release_date" placeholder="年-月-日" /></el-form-item>
-            <el-form-item class="wide" label="标题"><el-input v-model="edit.title" type="textarea" :autosize="{ minRows: 1, maxRows: 5 }" /></el-form-item>
-            <el-form-item class="wide" label="简介"><el-input v-model="edit.overview" type="textarea" :autosize="{ minRows: 3, maxRows: 8 }" /></el-form-item>
-            <el-form-item v-if="!shared" class="wide" label="海报地址"><el-input v-model="edit.poster_url" placeholder="海报 URL" /></el-form-item>
+            <div v-show="optionsVisible" id="av-options" class="query-options">
+              <el-form-item label="站点分类">
+                <el-select v-model="form.site_category" clearable placeholder="按标题自动判断">
+                  <el-option label="自动判断" value="" />
+                  <el-option v-for="(label, key) in categoryNames" :key="key" :label="label" :value="key" />
+                </el-select>
+              </el-form-item>
+              <el-form-item label="目标站点">
+                <el-select v-model="form.site_source" clearable filterable placeholder="使用自动推荐">
+                  <el-option label="使用自动推荐" value="" />
+                  <el-option v-for="site in previewSources" :key="site" :label="site" :value="site" />
+                </el-select>
+              </el-form-item>
+              <el-form-item class="bypass-cache-item" label="绕过缓存">
+                <el-switch v-model="form.bypass_cache" active-text="始终重抓" inactive-text="允许缓存" />
+              </el-form-item>
+            </div>
           </el-form>
-          <el-collapse v-if="selectedCandidate">
-            <el-collapse-item v-if="selectedCandidate.metadata?.scrape_trace?.site_queries" title="实际检索词" name="search-queries">
-              <p v-for="(terms, site) in selectedCandidate.metadata.scrape_trace.site_queries" :key="site">{{ site }}　{{ terms.join('、') }}</p>
-            </el-collapse-item>
-            <el-collapse-item title="原始资料（JSON）" name="metadata-json">
-              <pre class="json-box">{{ prettyMetadata }}</pre>
-            </el-collapse-item>
-          </el-collapse>
-          <div class="save-actions">
-            <span v-if="form.video_id.trim()" class="hint">目标视频 ID：{{ form.video_id }}</span>
-            <el-button v-else link @click="videoInput.focus()">请先填写视频 ID</el-button>
-            <el-button type="primary" :loading="saveLoading" :disabled="!canSave" @click="doSave">{{ shared ? '保存到 AV 资料' : '确认覆盖保存' }}</el-button>
+        </SectionCard>
+
+        <SectionCard v-if="previewLoading || (!candidates.length && !manualEntry)">
+          <div role="status">
+            <EmptyState v-if="previewLoading" :icon="Search" title="正在查询候选" description="正在获取站点资料，请稍候。" />
+            <EmptyState
+              v-else
+              :icon="Search"
+              :title="previewState === 'error' ? '查询失败' : previewState === 'empty' ? '未找到匹配的影片' : '等待查询'"
+              :description="previewState === 'idle' ? '查询后，选择匹配的候选，核对资料后再保存到视频。' : '请检查标题或番号，也可以在查询选项中更换站点后重试。'"
+            >
+              <template #action>
+                <el-button text @click="manualEntry = true">手动填写资料</el-button>
+              </template>
+            </EmptyState>
           </div>
         </SectionCard>
+
+        <div v-else class="result-grid">
+          <SectionCard v-if="selectedCandidate" class="candidate-panel">
+            <template #title><span class="step">2</span>选择候选 <span class="hint">（{{ candidates.length }}）</span></template>
+            <template #description>已选中第 {{ selectedIndex + 1 }} 项。切换候选会替换正在编辑的资料。</template>
+            <div v-if="recommendedSource || usedSource" class="source-summary hint" role="status">
+              <span v-if="recommendedSource">推荐站点 {{ recommendedSource }}</span>
+              <span v-if="usedSource">实际使用 {{ usedSource }}</span>
+            </div>
+            <div class="candidate-list">
+              <div
+                v-for="(item, index) in candidates"
+                :key="index + '-' + item.external_id"
+                class="candidate-item"
+                :class="{ active: index === selectedIndex }"
+                role="button"
+                tabindex="0"
+                :aria-pressed="index === selectedIndex"
+                @click="chooseCandidate(item, index)"
+                @keydown.enter.prevent="chooseCandidate(item, index)"
+                @keydown.space.prevent="chooseCandidate(item, index)"
+              >
+                <div class="candidate-heading">
+                  <strong :title="item.title">{{ toText(item.title, '未命名影片') }}</strong>
+                  <el-tag v-if="index === selectedIndex" class="candidate-selected" size="small" type="success" effect="plain" role="status">已选中</el-tag>
+                </div>
+                <div class="candidate-meta">
+                  <span>{{ toText(item.av_code, item.external_id) }}</span>
+                  <span>{{ item.scrape_source }}</span>
+                  <span v-if="item.metadata?.studio">{{ item.metadata.studio }}</span>
+                  <span>{{ item.release_date }}</span>
+                  <span v-if="useStashDB && item.actors?.length">{{ item.actors.join('、') }}</span>
+                  <span v-if="candidateMatchSource(item)">{{ matchSourceLabel(candidateMatchSource(item)) }}</span>
+                </div>
+                <p v-if="item.metadata?.match_reason || item.overview" class="hint">{{ item.metadata?.match_reason || item.overview }}</p>
+                <p v-if="item.metadata?.selection_reason" class="hint">
+                  {{ [item.metadata.category, item.metadata.content_id, item.metadata.selection_reason].filter(Boolean).join(' · ') }}
+                </p>
+                <p v-if="item.metadata?.scrape_trace?.review_reason" class="review-note">需人工核对</p>
+              </div>
+            </div>
+          </SectionCard>
+
+          <SectionCard class="save-panel" :class="{ 'manual-entry': !selectedCandidate }">
+            <template #title><span class="step">{{ selectedCandidate ? 3 : 2 }}</span>{{ selectedCandidate ? '核对并保存' : '手动填写资料' }}</template>
+            <template #description>{{ shared ? '与视频编辑共用 AV 资料。保留基本信息、播放来源、已有封面、手填和锁定字段。' : '保存会覆盖目标视频的刮削资料，请先核对视频 ID 和影片信息。' }}</template>
+            <div v-if="selectedCandidate" class="detail-head">
+              <img v-if="previewPoster" :src="previewPoster" :alt="'海报：' + toText(selectedCandidate.title, '未命名')" class="poster" />
+              <div>
+                <strong>{{ toText(selectedCandidate.title, '未命名影片') }}</strong>
+                <p class="hint">站点：{{ toText(selectedCandidate.scrape_source) }}</p>
+                <p class="hint">番号：{{ toText(selectedCandidate.av_code) }}</p>
+              </div>
+            </div>
+            <p v-if="selectedCandidate?.metadata?.scrape_trace?.review_reason" class="review-note">
+              请核对：{{ selectedCandidate.metadata.scrape_trace.review_reason }}
+            </p>
+            <el-form class="edit-form" label-position="top" :disabled="saveLoading" @submit.prevent>
+              <el-form-item v-if="shared" :label="useStashDB ? '发行标识（自动填入）' : '发行番号（必填）'"><el-input v-model="profileCode" placeholder="例如 SONE-573" /></el-form-item>
+              <el-form-item v-else label="AVID（必填）"><el-input v-model="edit.external_id" placeholder="影片在来源站点的 ID" /></el-form-item>
+              <el-form-item label="发布日期"><el-input v-model="edit.release_date" placeholder="年-月-日" /></el-form-item>
+              <el-form-item class="wide" label="标题"><el-input v-model="edit.title" type="textarea" :autosize="{ minRows: 1, maxRows: 5 }" /></el-form-item>
+              <el-form-item class="wide" label="简介"><el-input v-model="edit.overview" type="textarea" :autosize="{ minRows: 3, maxRows: 8 }" /></el-form-item>
+              <el-form-item v-if="!shared" class="wide" label="海报地址"><el-input v-model="edit.poster_url" placeholder="海报 URL" /></el-form-item>
+            </el-form>
+            <el-collapse v-if="selectedCandidate">
+              <el-collapse-item v-if="selectedCandidate.metadata?.scrape_trace?.site_queries" title="实际检索词" name="search-queries">
+                <p v-for="(terms, site) in selectedCandidate.metadata.scrape_trace.site_queries" :key="site">{{ site }}　{{ terms.join('、') }}</p>
+              </el-collapse-item>
+              <el-collapse-item title="原始资料（JSON）" name="metadata-json">
+                <pre class="json-box">{{ prettyMetadata }}</pre>
+              </el-collapse-item>
+            </el-collapse>
+            <div class="save-actions">
+              <span v-if="form.video_id.trim()" class="hint">目标视频 ID：{{ form.video_id }}</span>
+              <el-button v-else link @click="videoInput.focus()">请先填写视频 ID</el-button>
+              <el-button type="primary" :loading="saveLoading" :disabled="!canSave" @click="doSave">{{ shared ? '保存到 AV 资料' : '确认覆盖保存' }}</el-button>
+            </div>
+          </SectionCard>
+        </div>
       </div>
     </div>
 
@@ -882,5 +884,15 @@ summary {
   .candidate-item {
     padding: var(--space-3);
   }
+}
+
+.lookup-workspace { display:grid; align-items:start; gap:var(--space-4); grid-template-columns:minmax(0,1fr); }
+.lookup-workspace > *, .lookup-workspace .result-grid > * { min-width:0; }
+.lookup-workspace .result-grid { display:contents; }
+@media(min-width:64rem) {
+  .lookup-workspace { grid-template-columns:minmax(320px,39%) minmax(0,1fr); grid-template-rows:auto 1fr; }
+  .lookup-source .query-row, .lookup-source .query-options { grid-template-columns:minmax(0,1fr); }
+  .lookup-workspace .candidate-panel { grid-column:1; grid-row:2; }
+  .lookup-workspace .save-panel { grid-column:2; grid-row:1/3; }
 }
 </style>

@@ -214,6 +214,8 @@ async function changeSource(row:Episode, mode:'unbind'|'invalid') {
   })
 }
 onMounted(() => load())
+
+const showProfile = ref(false)
 </script>
 
 <template>
@@ -259,25 +261,34 @@ onMounted(() => load())
           <template #title><span :title="detail.title">{{ detail.title }} {{ detail.year || '' }}</span></template>
           <template #description>{{ detail.completed ? '已完结' : '连载中' }}<span v-if="detail.first_air_date"> · {{ detail.first_air_date }} 首播</span><span v-if="detail.rating"> · {{ detail.rating.toFixed(1) }} 分</span></template>
           <template #actions><el-button type="primary" :disabled="loading" @click="add()">添加分集</el-button></template>
-          <div v-if="detail.poster || detail.description || detail.actors?.length || detail.genres?.length || detail.backdrop" class="overview">
-            <el-image v-if="detail.poster" class="cover" :src="detail.poster" fit="cover" :preview-src-list="[detail.poster]" alt="电视剧海报"><template #error><el-icon><VideoCamera /></el-icon></template></el-image>
-            <div>
-              <div v-if="detail.genres?.length">{{ detail.genres.join(' · ') }}</div>
-              <small v-if="detail.actors?.length">主演　{{ detail.actors.join('、') }}</small>
-              <p v-if="detail.description">{{ detail.description }}</p>
-              <el-image v-if="detail.backdrop" class="backdrop" :src="detail.backdrop" fit="cover" :preview-src-list="[detail.backdrop]" alt="电视剧背景"><template #error><el-icon><VideoCamera /></el-icon></template></el-image>
-            </div>
-          </div>
-          <div class="toolbar">
-            <el-button :icon="Search" @click="metadata.open(detail)">{{ detail.tmdb_id ? '重新匹配' : '整剧刮削' }}</el-button>
-            <el-button @click="edit">编辑资料</el-button>
-            <TvWatchInterval v-if="!detail.completed" :key="detail.id" :series-id="detail.id" :title="detail.title"
-              :minutes="detail.watch_interval_minutes" :revision="detail.revision" :disabled="loading || saving" @refresh="load()" />
-            <small v-else>全剧已完结，已停止自动追更</small>
-            <el-button v-if="summary?.pending" @click="batch.open(detail.id, season)">待配集 {{ summary.pending }}</el-button>
-            <el-button link type="danger" :disabled="saving" @click="remove">删除整剧</el-button>
-          </div>
           <el-alert v-if="detail.warnings?.length" type="warning" :title="detail.warnings.join(' · ')" :closable="false" />
+          <div class="series-console work-bar">
+            <div class="work-controls">
+              <b>分集管理</b>
+              <span v-if="summary?.missing" class="issues">缺 {{ summary.missing }} 集</span>
+              <el-button v-if="summary?.pending" @click="batch.open(detail.id, season)">待配集 {{ summary.pending }}</el-button>
+            </div>
+            <el-button :aria-expanded="showProfile" @click="showProfile = !showProfile">{{ showProfile ? '收起资料' : '整剧资料与追更' }}</el-button>
+          </div>
+          <div v-show="showProfile">
+            <div v-if="detail.poster || detail.description || detail.actors?.length || detail.genres?.length || detail.backdrop" class="overview">
+              <el-image v-if="detail.poster" class="cover" :src="detail.poster" fit="cover" :preview-src-list="[detail.poster]" alt="电视剧海报"><template #error><el-icon><VideoCamera /></el-icon></template></el-image>
+              <div>
+                <div v-if="detail.genres?.length">{{ detail.genres.join(' · ') }}</div>
+                <small v-if="detail.actors?.length">主演　{{ detail.actors.join('、') }}</small>
+                <p v-if="detail.description">{{ detail.description }}</p>
+                <el-image v-if="detail.backdrop" class="backdrop" :src="detail.backdrop" fit="cover" :preview-src-list="[detail.backdrop]" alt="电视剧背景"><template #error><el-icon><VideoCamera /></el-icon></template></el-image>
+              </div>
+            </div>
+            <div class="toolbar">
+              <el-button :icon="Search" @click="metadata.open(detail)">{{ detail.tmdb_id ? '重新匹配' : '整剧刮削' }}</el-button>
+              <el-button @click="edit">编辑资料</el-button>
+              <TvWatchInterval v-if="!detail.completed" :key="detail.id" :series-id="detail.id" :title="detail.title"
+                :minutes="detail.watch_interval_minutes" :revision="detail.revision" :disabled="loading || saving" @refresh="load()" />
+              <small v-else>全剧已完结，已停止自动追更</small>
+                <el-button link type="danger" :disabled="saving" @click="remove">删除整剧</el-button>
+              </div>
+          </div>
           <div v-if="seasons.length" class="toolbar season-bar">
             <el-radio-group v-model="season" class="seasons">
               <el-radio-button v-for="s in seasons" :key="s" :value="s">第 {{ s }} 季</el-radio-button>
@@ -410,4 +421,7 @@ small { display:block; margin-top:6px; color:var(--text-secondary); font-size:va
 .season-bar .seasons { margin-right:auto }
 @media(max-width:520px) { .create-label,.refresh-series,.batch-label,.still { display:none } .episode { gap:6px } .cover { width:66px; height:98px } }
 @media(max-width:780px) { .workspace { grid-template-columns:1fr } .series-list { max-height:28vh } }
+
+.series-console { margin:4px 0 12px; border-block:1px solid var(--line-soft); padding:10px 0; }
+.series-console b { font-weight:550; }
 </style>

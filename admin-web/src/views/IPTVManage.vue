@@ -4,10 +4,7 @@ import { ElMessage } from 'element-plus'
 import { Refresh, UploadFilled } from '@element-plus/icons-vue'
 import Layout from '../components/Layout.vue'
 import EmptyState from '../components/base/EmptyState.vue'
-import MetricStrip from '../components/base/MetricStrip.vue'
 import SectionCard from '../components/base/SectionCard.vue'
-import StatusIndicator from '../components/base/StatusIndicator.vue'
-import Toolbar from '../components/base/Toolbar.vue'
 import { formatAdminDateTime } from '../utils/dateTime'
 import { shouldShowCrudCollectionSkeleton } from './crudCollectionState'
 import {
@@ -165,6 +162,8 @@ async function refreshPlaylist() {
 }
 
 onMounted(loadPlaylist)
+
+const configure = ref(false)
 </script>
 
 <template>
@@ -174,21 +173,23 @@ onMounted(loadPlaylist)
     </template>
 
     <div class="page-shell iptv-page" data-density="compact">
-      <Toolbar dense>
-        <template #filters>
-          <StatusIndicator :label="`最后更新时间：${updatedAtText}`" tone="neutral" />
-        </template>
-        <template #actions>
+      <header class="work-bar playlist-studio">
+        <div>
+          <h2>当前播放列表</h2>
+          <small>{{ playlist.source_url ? '已配置远程来源' : '未配置远程来源' }} · 最后更新 {{ updatedAtText }}</small>
+        </div>
+        <div class="work-controls">
           <el-button :icon="Refresh" :loading="refreshLoading" @click="refreshPlaylist">远程拉取</el-button>
-          <el-button type="primary" :icon="UploadFilled" :loading="uploadLoading" @click="uploadPlaylist">上传 M3U</el-button>
-        </template>
-      </Toolbar>
+          <el-button type="primary" :icon="UploadFilled" :aria-expanded="configure || !hasChannels" :disabled="!hasChannels"
+            @click="configure = !configure">{{ configure || !hasChannels ? '来源配置' : '换源 / 上传 M3U' }}</el-button>
+        </div>
+      </header>
 
       <el-alert v-if="loadError" type="error" :closable="false" :title="loadError">
         <template #default><el-button link type="primary" @click="loadPlaylist">重试</el-button></template>
       </el-alert>
 
-      <section class="source-section" aria-labelledby="iptv-source-title">
+      <section v-show="configure || (!initialLoading && !hasChannels)" class="source-section" aria-labelledby="iptv-source-title">
         <header class="source-section__header">
           <h2 id="iptv-source-title" class="source-section__title">播放列表来源</h2>
           <p class="source-section__description">上传本地文件或更新远程 M3U URL</p>
@@ -236,7 +237,9 @@ onMounted(loadPlaylist)
       <el-skeleton v-if="initialLoading" :rows="8" animated />
 
       <template v-else-if="!loadError || hasChannels">
-        <MetricStrip :items="stats" aria-label="IPTV 摘要" />
+        <div class="work-controls playlist-stats" aria-label="IPTV 摘要">
+          <span v-for="stat in stats" :key="stat.key">{{ stat.label }} <b>{{ stat.value }}</b></span>
+        </div>
 
         <SectionCard dense>
           <template #title>频道预览</template>
@@ -413,4 +416,8 @@ onMounted(loadPlaylist)
     grid-template-columns: 1fr;
   }
 }
+
+.playlist-studio h2 { margin-bottom:6px; }
+.playlist-stats { gap:14px; color:var(--text-muted); font-size:var(--text-small); }
+.playlist-stats b { margin-left:5px; color:var(--text-primary); font-size:var(--text-body); }
 </style>

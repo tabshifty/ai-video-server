@@ -375,96 +375,98 @@ onBeforeUnmount(() => {
   <main class="china-map-workspace" :aria-busy="loading ? 'true' : 'false'">
     <div ref="chartElement" class="china-map-canvas" role="img" :aria-label="currentAriaLabel"></div>
 
-    <nav class="map-floating map-navigation" aria-label="地图导航">
-      <button
-        class="map-command map-command--text"
-        type="button"
-        title="返回工具箱"
-        aria-label="返回工具箱"
-        @click="returnToToolbox"
-      >
-        <el-icon aria-hidden="true"><Back /></el-icon>
-        <span>返回工具箱</span>
-      </button>
-      <span class="map-navigation__divider" aria-hidden="true"></span>
-      <button
-        class="map-icon-button"
-        type="button"
-        title="返回上一级"
-        aria-label="返回上一级"
-        :disabled="!canGoBack"
-        @click="goBackOneLevel"
-      >
-        <el-icon><ArrowLeft /></el-icon>
-      </button>
-      <ol class="map-breadcrumbs" aria-label="当前位置">
-        <li v-for="(entry, index) in displayedView?.breadcrumbs || []" :key="entry.region_code">
-          <span v-if="index" class="map-breadcrumbs__separator" aria-hidden="true">/</span>
-          <button
-            type="button"
-            :aria-current="index === displayedView.breadcrumbs.length - 1 ? 'location' : undefined"
-            @click="navigateToRegion(entry.region_code)"
-          >
-            {{ entry.name }}
-          </button>
-        </li>
-        <li v-if="!displayedView"><span class="map-breadcrumbs__placeholder">中国行政区划地图</span></li>
-      </ol>
-    </nav>
-
-    <div class="map-floating map-search" @focusin="openSearch" @focusout="closeSearch">
-      <el-icon class="map-search__icon" aria-hidden="true"><Search /></el-icon>
-      <label class="sr-only" for="china-map-search">搜索行政区</label>
-      <input
-        id="china-map-search"
-        ref="searchInput"
-        v-model="searchText"
-        type="search"
-        autocomplete="off"
-        placeholder="搜索省、市、县级行政区"
-        aria-autocomplete="list"
-        aria-controls="china-map-search-results"
-        :aria-expanded="searchOpen && Boolean(searchText)"
-        :aria-activedescendant="
-          searchOpen && searchResults[activeSearchIndex]
-            ? `china-map-result-${searchResults[activeSearchIndex].region_code}`
-            : undefined
-        "
-        @keydown="handleSearchKeydown"
-      />
-      <button
-        v-if="searchText"
-        class="map-search__clear"
-        type="button"
-        title="清空搜索"
-        aria-label="清空搜索"
-        @mousedown.prevent
-        @click="searchText = ''"
-      >
-        <el-icon><Close /></el-icon>
-      </button>
-      <div
-        v-if="searchOpen && searchText"
-        id="china-map-search-results"
-        class="map-search-results"
-        role="listbox"
-      >
+    <div class="map-controls">
+      <nav class="map-floating map-navigation" aria-label="地图导航">
         <button
-          v-for="(result, index) in searchResults"
-          :id="`china-map-result-${result.region_code}`"
-          :key="result.region_code"
-          class="map-search-result"
-          :class="{ 'is-active': index === activeSearchIndex }"
+          class="map-command map-command--text"
           type="button"
-          role="option"
-          :aria-selected="index === activeSearchIndex"
-          @mousedown.prevent="navigateToRegion(result.region_code)"
-          @mouseenter="activeSearchIndex = index"
+          title="返回工具箱"
+          aria-label="返回工具箱"
+          @click="returnToToolbox"
         >
-          <strong>{{ result.name }}</strong>
-          <span>{{ result.full_path }}</span>
+          <el-icon aria-hidden="true"><Back /></el-icon>
+          <span>返回工具箱</span>
         </button>
-        <p v-if="!searchResults.length" class="map-search-empty">未找到匹配的行政区</p>
+        <span class="map-navigation__divider" aria-hidden="true"></span>
+        <button
+          class="map-icon-button"
+          type="button"
+          title="返回上一级"
+          aria-label="返回上一级"
+          :disabled="!canGoBack"
+          @click="goBackOneLevel"
+        >
+          <el-icon><ArrowLeft /></el-icon>
+        </button>
+        <ol class="map-breadcrumbs" aria-label="当前位置">
+          <li v-for="(entry, index) in displayedView?.breadcrumbs || []" :key="entry.region_code">
+            <span v-if="index" class="map-breadcrumbs__separator" aria-hidden="true">/</span>
+            <button
+              type="button"
+              :aria-current="index === displayedView.breadcrumbs.length - 1 ? 'location' : undefined"
+              @click="navigateToRegion(entry.region_code)"
+            >
+              {{ entry.name }}
+            </button>
+          </li>
+          <li v-if="!displayedView"><span class="map-breadcrumbs__placeholder">中国行政区划地图</span></li>
+        </ol>
+      </nav>
+
+      <div class="map-floating map-search" @focusin="openSearch" @focusout="closeSearch">
+        <el-icon class="map-search__icon" aria-hidden="true"><Search /></el-icon>
+        <label class="sr-only" for="china-map-search">搜索行政区</label>
+        <input
+          id="china-map-search"
+          ref="searchInput"
+          v-model="searchText"
+          type="search"
+          autocomplete="off"
+          placeholder="搜索省、市、县级行政区"
+          aria-autocomplete="list"
+          aria-controls="china-map-search-results"
+          :aria-expanded="searchOpen && Boolean(searchText)"
+          :aria-activedescendant="
+            searchOpen && searchResults[activeSearchIndex]
+              ? `china-map-result-${searchResults[activeSearchIndex].region_code}`
+              : undefined
+          "
+          @keydown="handleSearchKeydown"
+        />
+        <button
+          v-if="searchText"
+          class="map-search__clear"
+          type="button"
+          title="清空搜索"
+          aria-label="清空搜索"
+          @mousedown.prevent
+          @click="searchText = ''"
+        >
+          <el-icon><Close /></el-icon>
+        </button>
+        <div
+          v-if="searchOpen && searchText"
+          id="china-map-search-results"
+          class="map-search-results"
+          role="listbox"
+        >
+          <button
+            v-for="(result, index) in searchResults"
+            :id="`china-map-result-${result.region_code}`"
+            :key="result.region_code"
+            class="map-search-result"
+            :class="{ 'is-active': index === activeSearchIndex }"
+            type="button"
+            role="option"
+            :aria-selected="index === activeSearchIndex"
+            @mousedown.prevent="navigateToRegion(result.region_code)"
+            @mouseenter="activeSearchIndex = index"
+          >
+            <strong>{{ result.name }}</strong>
+            <span>{{ result.full_path }}</span>
+          </button>
+          <p v-if="!searchResults.length" class="map-search-empty">未找到匹配的行政区</p>
+        </div>
       </div>
     </div>
 
@@ -1214,5 +1216,13 @@ onBeforeUnmount(() => {
   .map-status__spinner {
     animation-duration: 1.8s;
   }
+}
+
+@media(min-width:56.0625rem) {
+  .map-controls { position:absolute; top:var(--space-4); left:var(--space-4); z-index:6; display:grid; width:min(37vw,28rem); gap:8px; }
+  .map-controls .map-navigation, .map-controls .map-search { position:relative; inset:auto; width:100%; max-width:100%; }
+  .map-controls .map-navigation { z-index:1; }
+  .map-controls .map-search { z-index:2; }
+  .map-selection { left:auto; top:var(--space-4); bottom:auto; right:var(--space-4); }
 }
 </style>

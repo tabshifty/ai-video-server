@@ -476,11 +476,19 @@ onUnmounted(() => { clearTimeout(timer); clearInterval(poll); window.removeEvent
       <p v-if="errorText">{{ errorText }}</p>
       <div v-if="canRetryExtract" class="retry-form"><el-input v-model="retry.password" type="password" show-password placeholder="压缩包密码（可选）" /><el-select v-model="retry.encoding_mode" aria-label="文件名编码"><el-option label="自动识别编码" value="auto" /><el-option label="UTF-8" value="utf8" /><el-option label="GBK" value="gbk" /></el-select><el-button :loading="retrying" @click="retryExtract">重新解压</el-button></div></div>
     <el-alert v-if="draft && draft.layout_version < 2" title="旧批次正在执行任务，结束后将自动转换为平级分组" type="info" :closable="false" />
+    <div v-if="draft" class="work-bar archive-desk">
+      <div class="work-controls">
+        <strong>虚拟整理</strong>
+        <span>{{ Object.keys(draft.files).length }} 个文件 · 已选 {{ selectedIDs.length }}</span>
+      </div>
+      <span>保存仅记录分组，点击入库后才提交处理</span>
+    </div>
     <div v-if="draft" class="workspace-columns" :inert="busy || draft.layout_version < 2" :aria-busy="busy">
       <section class="files-pane" aria-label="虚拟文件管理器">
         <div class="pane-heading"><div><h2>文件管理器</h2><small>仅整理虚拟关系，原有物理文件保持不变</small></div><el-button :icon="Plus" @click="newDirectory.open = !newDirectory.open">新建文件夹</el-button></div>
         <div v-if="newDirectory.open" class="inline-create"><el-input v-model="newDirectory.name" maxlength="200" placeholder="文件夹名称" @keyup.enter="addDirectory" /><el-button type="primary" @click="addDirectory">创建</el-button></div>
         <div class="file-toolbar"><el-button :icon="Folder" :aria-expanded="directoryTreeVisible" aria-controls="archive-directory-tree" :type="directoryTreeVisible ? 'primary' : undefined" @click="directoryTreeVisible = !directoryTreeVisible">目录</el-button><el-input v-model="search" clearable placeholder="搜索文件名称" aria-label="搜索文件" /><el-button :disabled="!selected.length" @click="cutSelection">剪切</el-button><el-button :disabled="!cut" @click="pasteSelection()">粘贴到此目录</el-button></div>
+        <div v-show="selectedIDs.length" class="selection-toolbar"><span>已选 {{ selectedIDs.length }} 个文件</span><el-select-v2 v-model="targetGroup" :empty-values="[null, undefined]" filterable aria-label="批量目标分组" :options="groupOptions" /><el-button :disabled="!selectedIDs.length" @click="assignToGroup()">加入分组</el-button><el-button :disabled="!selectedIDs.length" @click="editor = 'batch'; bulkConfig = {}">批量属性</el-button><el-button :disabled="!selectedIDs.length" @click="setExcluded(true)">排除</el-button><el-button :disabled="!selectedIDs.length" @click="setExcluded(false)">恢复</el-button><el-button type="primary" :disabled="!selectedIDs.length || conflict" @click="submit(selectedIDs)">入库所选</el-button></div>
         <div class="file-browser">
           <ArchiveViewport v-if="directoryTreeVisible" id="archive-directory-tree" class="directory-tree"
             aria-label="目录导航" :items="directoryRows" :row-height="32" v-slot="{ items }">
@@ -530,7 +538,7 @@ onUnmounted(() => { clearTimeout(timer); clearInterval(poll); window.removeEvent
           </div>
         </div>
         <div v-if="contextMenu.directory && draft.directories.some((d: any) => d.id === contextMenu.directory)" class="inline-create"><span>目录名称</span><el-input @input="markDirty" v-model="draft.directories.find((d: any) => d.id === contextMenu.directory).name" :disabled="selectedWorkspaceFiles(draft, data.files, [], [contextMenu.directory]).some((id: string) => activeIDs.has(id))" maxlength="200" /><el-button @click="contextMenu.directory = ''">完成</el-button></div>
-        <div class="selection-toolbar"><span>已选 {{ selectedIDs.length }} 个文件</span><el-select-v2 v-model="targetGroup" :empty-values="[null, undefined]" filterable aria-label="批量目标分组" :options="groupOptions" /><el-button :disabled="!selectedIDs.length" @click="assignToGroup()">加入分组</el-button><el-button :disabled="!selectedIDs.length" @click="editor = 'batch'; bulkConfig = {}">批量属性</el-button><el-button :disabled="!selectedIDs.length" @click="setExcluded(true)">排除</el-button><el-button :disabled="!selectedIDs.length" @click="setExcluded(false)">恢复</el-button><el-button type="primary" :disabled="!selectedIDs.length || conflict" @click="submit(selectedIDs)">入库所选</el-button></div>
+
       </section>
       <section class="groups-pane" aria-label="入库分组">
         <div class="pane-heading organize-heading">
@@ -706,4 +714,9 @@ onUnmounted(() => { clearTimeout(timer); clearInterval(poll); window.removeEvent
 .retry-form{flex-direction:column;}
 ;}
 
+
+.archive-desk { padding:8px 14px; background:var(--bg-surface-muted); color:var(--text-muted); font-size:var(--text-small); border-radius:var(--radius-sm); }
+.archive-desk strong { color:var(--text-primary); }
+.files-pane .selection-toolbar { background:var(--selection-bg); flex-wrap:wrap; }
+@media(max-width:48rem) { .archive-desk { gap:4px; } }
 </style>

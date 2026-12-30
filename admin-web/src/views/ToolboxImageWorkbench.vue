@@ -928,6 +928,8 @@ function formatLibraryItemMeta(item) {
   const dimensions = item?.width && item?.height ? `${item.width} x ${item.height}` : '尺寸未知'
   return `${dimensions} · ${formatWorkbenchFileSize(item?.file_size)}`
 }
+
+const historyOpen = ref(false)
 </script>
 
 <template>
@@ -937,13 +939,14 @@ function formatLibraryItemMeta(item) {
         <div class="workbench-topbar__actions">
           <el-button :icon="Back" @click="returnToToolbox">返回工具箱</el-button>
           <el-button :icon="FolderOpened" @click="openMediaLibrary">打开媒体库</el-button>
+          <el-button :aria-expanded="historyOpen" @click="historyOpen = !historyOpen">{{ historyOpen ? '收起历史' : '本地历史' }} · {{ tasks.length }}</el-button>
         </div>
         <StatusIndicator :label="statusLabel" :tone="statusType" />
       </header>
 
       <PageHeader title="图像生成工作台" subtitle="使用提示词和参考图生成、编辑、保存图像结果。" />
 
-      <div class="workbench-grid">
+      <div class="workbench-grid image-studio" :class="{ expanded: historyOpen }">
         <aside class="workbench-panel workbench-panel--input">
           <SectionCard>
             <template #title>输入</template>
@@ -1120,7 +1123,7 @@ function formatLibraryItemMeta(item) {
           </SectionCard>
         </section>
 
-        <aside class="workbench-panel workbench-panel--history">
+        <aside v-show="historyOpen" class="workbench-panel workbench-panel--history">
           <SectionCard>
             <template #title>本地历史</template>
             <template #description>保存在当前浏览器</template>
@@ -1881,5 +1884,13 @@ function formatLibraryItemMeta(item) {
     grid-column: 2;
     justify-self: start;
   }
+}
+
+.workbench-topbar__actions { flex-wrap:wrap; }
+@media(min-width:64rem) {
+  .image-studio:not(.expanded) { grid-template-columns:minmax(19rem,30%) minmax(0,1fr); }
+}
+@media(max-width:63.9375rem) {
+  .image-studio .workbench-panel--history { grid-row:1; }
 }
 </style>

@@ -3,9 +3,7 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import AdminTablePagination from '../components/AdminTablePagination.vue'
 import StudioInspector from '../components/base/StudioInspector.vue'
 import Layout from '../components/Layout.vue'
-import Toolbar from '../components/base/Toolbar.vue'
 import CompressionResult from '../components/CompressionResult.vue'
-import MetricStrip from '../components/base/MetricStrip.vue'
 import StatusIndicator from '../components/base/StatusIndicator.vue'
 import SectionCard from '../components/base/SectionCard.vue'
 import EmptyState from '../components/base/EmptyState.vue'
@@ -281,6 +279,12 @@ onUnmounted(() => {
   if (timer) clearInterval(timer)
   if (copyTimer) clearTimeout(copyTimer)
 })
+
+function pageCount(status) {
+  if (!status) return list.value.length
+  const key = status === 'pending' ? 'queued' : status
+  return summaryMetrics.value.find(item => item.key === key)?.value ?? list.value.filter(row => row.status === status).length
+}
 </script>
 
 <template>
@@ -322,6 +326,9 @@ onUnmounted(() => {
             <RouterLink v-if="!videoFilter" :to="{ path: '/tasks', query: { video_id: inspectedTask.video_id } }">同片任务</RouterLink>
             <RouterLink :to="{ path: '/settings', query: { video_id: inspectedTask.video_id } }">播放日志</RouterLink>
           </div>
+          <p v-if="inspectedTask.status === 'failed'" class="work-caption">
+            {{ inspectedTask.can_retry ? '可在此重试转码' : '这条失败记录不支持重试' }}
+          </p>
         </div>
         <template v-if="inspectedTask.status === 'failed' && inspectedTask.can_retry" #actions>
           <el-button type="primary" :loading="retrying === inspectedTask.id" :disabled="!!retrying || !!loadError"
@@ -335,35 +342,35 @@ onUnmounted(() => {
     </template>
 
     <div class="page-shell task-monitor-page" data-density="monitor">
-      <Toolbar dense>
-        <template #filters>
-          <el-segmented
-            class="status-filter"
-            aria-label="任务状态筛选"
-            :model-value="query.status"
-            :options="statusOptions"
-            @update:model-value="setStatus"
-          />
-        </template>
-        <template #actions>
-          <span v-if="lastRefreshedAt" class="refresh-meta tabular-num">最后刷新 {{ lastRefreshedAt }}</span>
-          <StatusIndicator
-            :label="backgroundRefreshing ? '正在刷新' : '每 5 秒自动刷新'"
-            :tone="backgroundRefreshing ? 'info' : 'neutral'"
-          />
-        </template>
-      </Toolbar>
-
-      <div v-if="videoFilter" class="task-scope">
-        <span>视频 ID {{ videoFilter }}</span>
-        <RouterLink to="/tasks">清除视频筛选</RouterLink>
-      </div>
-      <MetricStrip :items="summaryMetrics" :pending="!lastRefreshedAt" aria-label="任务摘要" />
-      <div v-if="lastRefreshedAt && failureSummary" class="task-scope task-history tabular-num">
-        <span>{{ videoFilter ? '该视频' : '全库' }}累计失败 {{ failureSummary.attempts }} 次</span>
-        <span v-if="!videoFilter">涉及 {{ failureSummary.videos }} 个视频</span>
-        <el-button link type="primary" @click="setStatus('unresolved')">未恢复 {{ failureSummary.unresolved }} 个</el-button>
-        <span>视频和最新任务都失败时，计入未恢复。</span>
+      <div class="job-summary">
+        <div class="work-bar">
+          <h2>转码队列 <small>{{ summaryMetrics[0].scope }} · {{ lastRefreshedAt ? total : '—' }} 项</small></h2>
+          <div class="work-controls">
+            <span v-if="lastRefreshedAt" class="refresh-meta tabular-num">最后刷新 {{ lastRefreshedAt }}</span>
+            <StatusIndicator
+              :label="backgroundRefreshing ? '正在刷新' : '每 5 秒自动刷新'"
+              :tone="backgroundRefreshing ? 'info' : 'neutral'"
+            />
+          </div>
+        </div>
+        <el-segmented class="status-filter" aria-label="任务状态筛选"
+          :model-value="query.status" :options="statusOptions" @update:model-value="setStatus">
+          <template #default="{ item }">
+            {{ item.label }}
+            <small v-if="lastRefreshedAt && item.value === 'unresolved' && failureSummary">视频 {{ failureSummary.unresolved }}</small>
+            <small v-else-if="lastRefreshedAt && item.value !== 'unresolved'">本页 {{ pageCount(item.value) }}</small>
+          </template>
+        </el-segmented>
+        <div v-if="videoFilter" class="task-scope">
+          <span>视频 ID {{ videoFilter }}</span>
+          <RouterLink to="/tasks">清除视频筛选</RouterLink>
+        </div>
+        <div v-if="lastRefreshedAt && failureSummary" class="task-scope task-history tabular-num">
+          <span>{{ videoFilter ? '该视频' : '全库' }}累计失败 {{ failureSummary.attempts }} 次</span>
+          <span v-if="!videoFilter">涉及 {{ failureSummary.videos }} 个视频</span>
+          <el-button link type="primary" @click="setStatus('unresolved')">未恢复 {{ failureSummary.unresolved }} 个</el-button>
+          <span>视频和最新任务都失败时，计入未恢复。</span>
+        </div>
       </div>
 
       <el-alert v-if="retryNotice" :type="retryNotice.type" :title="retryNotice.message" @close="retryNotice = null">
@@ -725,4 +732,9 @@ button.job-line:hover { background: var(--bg-surface-muted); }
     outline-offset: -1px;
   }
 }
+
+.job-summary { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
+.job-summary .status-filter { width:100%; height:auto; }
+.job-summary .status-filter :deep(.el-segmented__item) { min-height:48px; flex:1 1 0; min-width:0; }
+.status-filter small { display:block; font-size:var(--text-caption); opacity:.85; }
 </style>

@@ -1,0 +1,73 @@
+/* 主内容与辅助区共享间距，独立滚动仅用于长列表。 */
+.work-bar, .work-controls, .work-mode {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.work-bar { justify-content: space-between; gap: var(--space-3); }
+.work-bar h2 { margin: 0; font-size: var(--text-h2); line-height: var(--leading-h2); font-weight: 600; }
+.work-bar small, .work-caption { font-size: var(--text-small); color: var(--text-muted); }
+.work-mode {
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-muted);
+  gap: 3px;
+}
+.work-mode > button {
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  padding: 5px 13px;
+  min-height: 32px;
+  color: var(--text-secondary);
+  background: transparent;
+  font-size: var(--text-small);
+  cursor: pointer;
+}
+.work-mode > button:hover { color: var(--text-primary); }
+.work-mode > button[aria-pressed="true"] { color: var(--primary-text); background: var(--bg-surface-strong); border-color: var(--line-strong); font-weight: 600; }
+.work-stack { display: grid; grid-template-columns: minmax(0,1fr); align-content: start; gap: var(--space-4); min-width: 0; }
+.work-columns { display: grid; grid-template-columns: minmax(0,1fr) minmax(274px,31%); align-items: start; gap: var(--space-5); }
+.work-columns > * { min-width: 0; }
+.work-disclosure { min-width: 0; border-block: 1px solid var(--line-soft); }
+.work-disclosure > summary { cursor: pointer; font-weight: 550; padding: 13px 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+.work-disclosure > summary::marker { color: var(--primary-text); }
+.work-disclosure[open] { padding-bottom: var(--space-4); }
+.work-disclosure > summary:hover { color: var(--text-primary); }
+.work-list { display: grid; grid-template-columns: minmax(0,1fr); }
+.work-row {
+  width: 100%; min-width: 0; display: grid; gap: 14px; align-items: center;
+  padding: 13px 12px; border: 0; border-bottom: 1px solid var(--line-soft);
+  background: transparent; text-align: left; color: var(--text-secondary);
+  font-size: var(--text-small); font-variant-numeric: tabular-nums;
+}
+.work-row > * { min-width: 0; }
+button.work-row { cursor: pointer; }
+button.work-row:hover { background: var(--bg-surface-muted); }
+button.work-row[aria-pressed="true"] { background: var(--selection-bg); box-shadow: inset 3px 0 var(--primary); }
+.work-row strong, .work-row small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-row strong { color: var(--text-primary); font-size: var(--text-body); font-weight: 550; }
+.work-row small { color: var(--text-muted); margin-top: 4px; font-size: var(--text-caption); }
+.work-row.is-label { color: var(--text-muted); padding-block: 9px; }
+.work-summary { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); border: 1px solid var(--line-soft); background: var(--bg-surface); border-radius: var(--radius-md); }
+.work-summary > * { display: grid; gap: 6px; padding: 15px 18px; min-width: 0; overflow-wrap: anywhere; text-align: left; color: var(--text-secondary); font-size: var(--text-small); background: transparent; border: 0; }
+.work-summary > * + * { border-left: 1px solid var(--line-soft); }
+.work-summary b { font-size: clamp(20px, 1.65vw, 28px); color: var(--text-primary); font-variant-numeric: tabular-nums; line-height: 1.3; }
+.work-summary button { cursor: pointer; }
+.work-summary button:hover { background: var(--bg-surface-muted); }
+.work-summary button[aria-pressed="true"] b { color: var(--primary-text); }
+.work-summary small { color: var(--text-muted); font-size: var(--text-caption); font-weight: 400; }
+@media (max-width: 63.9375rem) {
+  .work-mode > button { min-height: 44px; }
+  .work-columns { grid-template-columns: minmax(0,1fr); }
+}
+@media (max-width: 46rem) {
+  .work-row { padding-inline: 4px; gap: 8px; }
+  .work-summary { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .work-summary > * { padding: 12px; }
+  .work-summary > :nth-child(odd) { border-left: 0; }
+  .work-summary > :nth-child(n+3) { border-top: 1px solid var(--line-soft); }
+}

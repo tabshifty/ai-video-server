@@ -396,11 +396,11 @@ describe('Precision Ops 第一阶段 rollout', () => {
     expect.soft(bypassRule).toContain('max-width: 100%;')
   })
 
-  it('上传流程保持在单个中密度工作区并保留原有五段顺序', () => {
+  it('上传工作区保留文件、关联、操作、进度和结果，切回记录时保留表单', () => {
     const source = readView('VideoUpload.vue')
     const template = extractTemplate(source)
     const style = extractStyle(source)
-    const stages = ['文件与基础信息', '关联信息', '上传控制', '进度区', '结果区']
+    const stages = ['文件与基础信息', '关联信息', '上传控制', '批次进度', '本次上传结果']
     const stageIndexes = stages.map((stage) => template.indexOf(`<template #title>${stage}</template>`))
 
     expect.soft(template).toContain('data-density="form"')
@@ -440,7 +440,7 @@ describe('Precision Ops 第一阶段 rollout', () => {
   it('服务资源页保留 IPTV 指标条，安装包三版列表使用行内摘要', () => {
     const iptv = readView('IPTVManage.vue')
     const tvApp = readView('TvAppManage.vue')
-    expect(iptv).toContain('<MetricStrip')
+    expect(iptv).toContain('v-for="stat in stats"')
     expect(tvApp).toContain('aria-label="安装包摘要"')
     expect(tvApp).toContain('保留最新 3 版')
     expect(iptv).not.toContain('<StatCard')
@@ -474,7 +474,7 @@ describe('Precision Ops 第一阶段 rollout', () => {
     expect(sourceIndex).toBeLessThan(skeletonIndex)
     expect(skeletonIndex).toBeGreaterThan(alertIndex)
     expect(contentIndex).toBeGreaterThan(skeletonIndex)
-    expect(dataContent).toContain('<MetricStrip :items="stats" aria-label="IPTV 摘要" />')
+    expect(dataContent).toContain('class="work-controls playlist-stats" aria-label="IPTV 摘要"')
     expect(dataContent).toContain('<template #title>频道预览</template>')
     expect(dataContent).not.toContain('<template #title>播放列表来源</template>')
     expect(dataContent).toContain('v-if="!hasChannels"')
@@ -484,20 +484,20 @@ describe('Precision Ops 第一阶段 rollout', () => {
     const source = readView('IPTVManage.vue')
     const template = extractTemplate(source)
     const style = extractStyle(source)
-    const sourceSection = template.match(/<section class="source-section" aria-labelledby="iptv-source-title">[\s\S]*?<\/section>/)?.[0] || ''
+    const sourceSection = template.match(/<section [^>]*class="source-section" aria-labelledby="iptv-source-title">[\s\S]*?<\/section>/)?.[0] || ''
     const sourceSectionRule = style.match(/\.source-section\s*\{[^}]*\}/s)?.[0] || ''
     const sourceTitleRule = style.match(/\.source-section__title\s*\{[^}]*\}/s)?.[0] || ''
     const sourcePanelRule = style.match(/\.source-panel\s*\{[^}]*\}/s)?.[0] || ''
 
-    expect(source).toContain("import StatusIndicator from '../components/base/StatusIndicator.vue'")
+    expect(template).toContain('configure || (!initialLoading && !hasChannels)')
     expect(template).toContain('<template #header-actions>')
-    expect(template).toContain('<Toolbar dense>')
-    expect(template).toContain(':label="`最后更新时间：${updatedAtText}`"')
+    expect(template).toContain('class="work-bar playlist-studio"')
+    expect(template).toContain('最后更新 {{ updatedAtText }}')
     expect(template).toContain('@click="refreshPlaylist">远程拉取</el-button>')
     expect(template).toContain(':href="row.url"')
     expect(style).toMatch(/\.channel-link\s*\{[^}]*max-width:\s*100%/)
     expect(style).toMatch(/\.channel-link :deep\(\.el-link__inner\)\s*\{[^}]*text-overflow:\s*ellipsis/)
-    expect(template).toContain('@click="uploadPlaylist">上传 M3U</el-button>')
+    expect(template).toContain('@click="uploadPlaylist">上传并替换</el-button>')
     expect(template).toContain('@click="saveSourceUrl">保存 URL</el-button>')
     expect(template).toContain('label="播放地址" min-width="260" show-overflow-tooltip')
     expect(template).not.toContain('<template #title>播放列表来源</template>')
@@ -764,7 +764,7 @@ describe('Precision Ops 独立工具工作区', () => {
 
     expect(source).toContain('class="archive-batch-panel" data-density="compact"')
     expect(source).toContain('class="archive-file-panel" data-density="compact"')
-    expect(source).toContain('<MetricStrip')
+    expect(source).toContain('aria-label="压缩包批次摘要"')
     expect(source).toContain('<BulkActionBar')
     expect(template).toContain('<PageHeader')
     expect(template).not.toContain('<Layout')
@@ -970,8 +970,8 @@ describe('Precision Ops 第二阶段集成门禁', () => {
   it('用户身份字段使用表格溢出提示保持 compact 行高', () => {
     const user = readView('UserManage.vue')
 
-    expect(user).toContain('prop="username" label="用户名" min-width="160" show-overflow-tooltip')
-    expect(user).toContain('prop="email" label="邮箱" min-width="220" show-overflow-tooltip')
+    expect(user).toContain(':title="row.username"')
+    expect(user).toContain(':title="row.email"')
   })
 
   it('资源 Drawer 使用表单密度并收纳图片合集动态内容', () => {

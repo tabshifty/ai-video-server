@@ -103,12 +103,14 @@ const paginationTag = template.match(/<AdminTablePagination\b[\s\S]*?\/>/)?.[0] 
 describe('任务监控页', () => {
   it('通过真实 SFC 编译并使用壳层标题操作区', () => {
     expect(TaskMonitor).toBeTruthy()
-    expect(script).toContain("import MetricStrip from '../components/base/MetricStrip.vue'")
+    expect(template).toContain('class="job-summary"')
     expect(script).toContain("import StatusIndicator from '../components/base/StatusIndicator.vue'")
     expect(script).not.toContain('PageHeader')
     expect(script).not.toContain('StatCard')
     expect(template).toContain('<template #header-actions>')
-    expect(template).toContain('<MetricStrip :items="summaryMetrics" :pending="!lastRefreshedAt" aria-label="任务摘要" />')
+    expect(template).toContain('summaryMetrics[0].scope')
+    expect(template).toContain('本页 {{ pageCount(item.value) }}')
+    expect(template).toContain('@update:model-value="setStatus"')
     expect(template).not.toContain('<PageHeader')
     expect(template).not.toContain('<StatCard')
   })

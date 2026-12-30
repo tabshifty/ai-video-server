@@ -34,7 +34,7 @@ function selectTab(id: Tab) {
 }
 function navigateTabs(event: KeyboardEvent, index: number) {
   const last = tabs.length - 1
-  const next = { ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index + last) % tabs.length, Home: 0, End: last }
+  const next = { ArrowDown: (index + 1) % tabs.length, ArrowUp: (index + last) % tabs.length, ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index + last) % tabs.length, Home: 0, End: last }
   const key = event.key as keyof typeof next
   if (!Object.hasOwn(next, key)) return
   event.preventDefault()
@@ -121,103 +121,110 @@ async function runCleanup() {
 <template>
   <Layout>
     <div class="page-shell settings-page" data-density="form">
-      <nav class="settings-tabs" role="tablist" aria-label="系统设置分区">
-        <button v-for="(tab, index) in tabs" :id="'settings-tab-' + tab.id" :key="tab.id" type="button" role="tab"
-          :aria-selected="active === tab.id" :aria-controls="'settings-' + tab.id" :tabindex="active === tab.id ? 0 : -1"
-          @keydown="navigateTabs($event, index)" @click="selectTab(tab.id)">
-          <el-icon aria-hidden="true"><component :is="tab.icon" /></el-icon>
-          {{ tab.label }}
-        </button>
-      </nav>
+      <div class="preferences-layout">
+        <nav class="settings-tabs" role="tablist" aria-label="系统设置分区">
+          <button v-for="(tab, index) in tabs" :id="'settings-tab-' + tab.id" :key="tab.id" type="button" role="tab"
+            :aria-selected="active === tab.id" :aria-controls="'settings-' + tab.id" :tabindex="active === tab.id ? 0 : -1"
+            @keydown="navigateTabs($event, index)" @click="selectTab(tab.id)">
+            <el-icon aria-hidden="true"><component :is="tab.icon" /></el-icon>
+            {{ tab.label }}
+          </button>
+        </nav>
+        <div class="work-stack">
+          <div class="work-bar">
+            <h2>{{ tabs.find(item => item.id === active)?.label }}</h2>
+            <small>{{ active === 'appearance' ? '仅当前浏览器' : active === 'assistant' ? '服务端配置' : '服务端数据' }}</small>
+          </div>
+          <div v-show="active === 'appearance'" id="settings-appearance" role="tabpanel" aria-labelledby="settings-tab-appearance">
+            <SectionCard>
+              <template #title>界面与显示</template>
+              <template #description>偏好保存在当前浏览器中。</template>
+              <div class="preference-row">
+                <span>主题</span>
+                <el-segmented aria-label="主题" :model-value="appearance.light ? '浅色' : '深色'"
+                  :options="['深色', '浅色']" @change="setAppearance({ light: $event === '浅色' })" />
+              </div>
+              <div class="preference-row">
+                <span>紧凑布局<small>缩小列表行距，增加每行海报数量</small></span>
+                <el-switch aria-label="紧凑布局" :model-value="appearance.compact" @change="setAppearance({ compact: Boolean($event) })" />
+              </div>
+              <div class="preference-row">
+                <span>侧栏常用入口<small>{{ pinnedLinks.map(item => item.label).join('、') || '暂无常用入口' }}</small></span>
+                <el-button @click="pinsDialog?.open()">自定义</el-button>
+              </div>
+              <WorkspacePinDialog ref="pinsDialog" />
+            </SectionCard>
+          </div>
+          <div v-show="active === 'assistant'" id="settings-assistant" role="tabpanel" aria-labelledby="settings-tab-assistant">
+            <ArchiveAssistantSettings v-if="visited.has('assistant')" />
+          </div>
+          <div v-show="active === 'playback'" id="settings-playback" role="tabpanel" aria-labelledby="settings-tab-playback">
+            <PlaybackErrors v-if="visited.has('playback')" />
+          </div>
+          <div v-show="active === 'logs'" id="settings-logs" role="tabpanel" aria-labelledby="settings-tab-logs">
+            <SectionCard>
+              <template #title>系统日志</template>
+              <template #description>按时间顺序显示最近 300 行。{{ hasLogs ? '当前已读取 ' + logs.length + ' 行。' : '' }}</template>
+              <template #actions>
+                <el-button :disabled="!hasLogs || loading" :icon="CopyDocument" @click="copyLogs">复制日志</el-button>
+                <el-button type="primary" :loading="loading" :icon="RefreshRight" @click="loadLogs">刷新日志</el-button>
+              </template>
+              <el-alert
+                v-if="logsError"
+                class="section-feedback"
+                :title="logsError"
+                type="error"
+                show-icon
+                closable
+                @close="logsError = ''"
+              />
+              <EmptyState
+                v-if="!hasLogs && !logsError"
+                class="log-empty"
+                :icon="Document"
+                :title="loading ? '正在读取日志…' : logsLoaded ? '暂无日志' : '尚未读取日志'"
+                :description="loading ? '' : '点击「刷新日志」查看服务器最近的运行记录。'"
+              />
+              <el-scrollbar v-else-if="hasLogs" max-height="60vh" class="log-box">
+                <pre class="log-text" tabindex="0" aria-label="日志内容">{{ logs.join('\n') }}</pre>
+              </el-scrollbar>
+            </SectionCard>
+          </div>
 
-      <div v-show="active === 'appearance'" id="settings-appearance" role="tabpanel" aria-labelledby="settings-tab-appearance">
-        <SectionCard>
-          <template #title>界面与显示</template>
-          <template #description>偏好保存在当前浏览器中。</template>
-          <div class="preference-row">
-            <span>主题</span>
-            <el-segmented aria-label="主题" :model-value="appearance.light ? '浅色' : '深色'"
-              :options="['深色', '浅色']" @change="setAppearance({ light: $event === '浅色' })" />
+          <div v-show="active === 'cleanup'" id="settings-cleanup" role="tabpanel" aria-labelledby="settings-tab-cleanup">
+            <SectionCard>
+              <template #title>临时文件清理</template>
+              <template #description>释放上传暂存空间。预览只统计文件数量和大小，确认后才会删除。</template>
+              <dl class="cleanup-scope">
+                <div>
+                  <dt><el-icon aria-hidden="true"><FolderOpened /></el-icon>清理范围</dt>
+                  <dd>上传暂存目录及其子目录</dd>
+                </div>
+                <div>
+                  <dt><el-icon aria-hidden="true"><Clock /></el-icon>时间条件</dt>
+                  <dd>最后修改时间超过 24 小时</dd>
+                </div>
+                <div>
+                  <dt><el-icon aria-hidden="true"><Document /></el-icon>系统日志</dt>
+                  <dd>保留全部日志</dd>
+                </div>
+              </dl>
+              <el-alert
+                v-if="cleanupError"
+                class="section-feedback"
+                :title="cleanupError"
+                type="error"
+                show-icon
+                closable
+                @close="cleanupError = ''"
+              />
+              <div class="cleanup-actions">
+                <p><el-icon aria-hidden="true"><Warning /></el-icon>文件删除后无法恢复，请先检查未完成的上传。</p>
+                <el-button :loading="cleanupLoading" @click="runCleanup">预览清理范围</el-button>
+              </div>
+            </SectionCard>
           </div>
-          <div class="preference-row">
-            <span>紧凑布局<small>缩小列表行距，增加每行海报数量</small></span>
-            <el-switch aria-label="紧凑布局" :model-value="appearance.compact" @change="setAppearance({ compact: Boolean($event) })" />
-          </div>
-          <div class="preference-row">
-            <span>侧栏常用入口<small>{{ pinnedLinks.map(item => item.label).join('、') || '暂无常用入口' }}</small></span>
-            <el-button @click="pinsDialog?.open()">自定义</el-button>
-          </div>
-          <WorkspacePinDialog ref="pinsDialog" />
-        </SectionCard>
-      </div>
-      <div v-show="active === 'assistant'" id="settings-assistant" role="tabpanel" aria-labelledby="settings-tab-assistant">
-        <ArchiveAssistantSettings v-if="visited.has('assistant')" />
-      </div>
-      <div v-show="active === 'playback'" id="settings-playback" role="tabpanel" aria-labelledby="settings-tab-playback">
-        <PlaybackErrors v-if="visited.has('playback')" />
-      </div>
-      <div v-show="active === 'logs'" id="settings-logs" role="tabpanel" aria-labelledby="settings-tab-logs">
-        <SectionCard>
-          <template #title>系统日志</template>
-          <template #description>按时间顺序显示最近 300 行。{{ hasLogs ? '当前已读取 ' + logs.length + ' 行。' : '' }}</template>
-          <template #actions>
-            <el-button :disabled="!hasLogs || loading" :icon="CopyDocument" @click="copyLogs">复制日志</el-button>
-            <el-button type="primary" :loading="loading" :icon="RefreshRight" @click="loadLogs">刷新日志</el-button>
-          </template>
-          <el-alert
-            v-if="logsError"
-            class="section-feedback"
-            :title="logsError"
-            type="error"
-            show-icon
-            closable
-            @close="logsError = ''"
-          />
-          <EmptyState
-            v-if="!hasLogs && !logsError"
-            class="log-empty"
-            :icon="Document"
-            :title="loading ? '正在读取日志…' : logsLoaded ? '暂无日志' : '尚未读取日志'"
-            :description="loading ? '' : '点击「刷新日志」查看服务器最近的运行记录。'"
-          />
-          <el-scrollbar v-else-if="hasLogs" max-height="60vh" class="log-box">
-            <pre class="log-text" tabindex="0" aria-label="日志内容">{{ logs.join('\n') }}</pre>
-          </el-scrollbar>
-        </SectionCard>
-      </div>
-
-      <div v-show="active === 'cleanup'" id="settings-cleanup" role="tabpanel" aria-labelledby="settings-tab-cleanup">
-        <SectionCard>
-          <template #title>临时文件清理</template>
-          <template #description>释放上传暂存空间。预览只统计文件数量和大小，确认后才会删除。</template>
-          <dl class="cleanup-scope">
-            <div>
-              <dt><el-icon aria-hidden="true"><FolderOpened /></el-icon>清理范围</dt>
-              <dd>上传暂存目录及其子目录</dd>
-            </div>
-            <div>
-              <dt><el-icon aria-hidden="true"><Clock /></el-icon>时间条件</dt>
-              <dd>最后修改时间超过 24 小时</dd>
-            </div>
-            <div>
-              <dt><el-icon aria-hidden="true"><Document /></el-icon>系统日志</dt>
-              <dd>保留全部日志</dd>
-            </div>
-          </dl>
-          <el-alert
-            v-if="cleanupError"
-            class="section-feedback"
-            :title="cleanupError"
-            type="error"
-            show-icon
-            closable
-            @close="cleanupError = ''"
-          />
-          <div class="cleanup-actions">
-            <p><el-icon aria-hidden="true"><Warning /></el-icon>文件删除后无法恢复，请先检查未完成的上传。</p>
-            <el-button :loading="cleanupLoading" @click="runCleanup">预览清理范围</el-button>
-          </div>
-        </SectionCard>
+        </div>
       </div>
     </div>
   </Layout>
@@ -340,5 +347,14 @@ async function runCleanup() {
 }
 @media (prefers-reduced-motion: reduce) {
   .settings-tabs button { transition: none; }
+}
+
+.preferences-layout { display:grid; gap:24px; grid-template-columns:minmax(0,1fr); align-items:start; }
+.preferences-layout [role=tabpanel] { min-width:0; }
+@media(min-width:64rem) {
+  .preferences-layout { grid-template-columns:180px minmax(0,1fr); }
+  .preferences-layout .settings-tabs { flex-direction:column; border:0; gap:4px; }
+  .preferences-layout .settings-tabs button { justify-content:flex-start; width:100%; border:0; margin:0; gap:12px; padding:10px 14px; border-radius:var(--radius-sm); }
+  .preferences-layout .settings-tabs button[aria-selected=true] { color:var(--primary-text); background:var(--selection-bg); }
 }
 </style>

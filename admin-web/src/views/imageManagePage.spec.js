@@ -394,19 +394,21 @@ async function load() {
     expect(handlesUploadRefreshResult(script)).toBe(true)
   })
 
-  it('按固定顺序使用壳层操作区、保存视图、指标和紧凑工作区', () => {
+  it('紧凑工具区先展示保存视图与筛选，再按当前范围汇总图片数', () => {
     expect(script).not.toContain('PageHeader')
     expect(template).not.toContain('<PageHeader')
     expect(headerActions).toContain('@click="openUploadDialog"')
     expect(headerActions).toContain('上传图片')
     expect(template).toContain('class="page-shell image-page" data-density="compact"')
     expect(template).toContain('<SavedViewTabs')
-    expect(template).toContain('<MetricStrip :items="summaryMetrics" :pending="!lastRefreshedAt" aria-label="图片摘要" />')
+    expect(template).toContain('v-for="item in summaryMetrics"')
+    expect(template).toContain('{{ item.scope }}{{ item.label }}')
+    expect(template).toContain("lastRefreshedAt ? item.value : '—'")
     expect(template).toContain('<Toolbar dense>')
     expect(tokensAppearInOrder(template, [
       '<SavedViewTabs',
-      '<MetricStrip',
       '<Toolbar dense>',
+      'aria-label="图片摘要"',
       '<el-alert v-if="listError"',
       '<el-skeleton v-if="loading && list.length === 0"',
       '<SectionCard v-else-if="!listError || list.length > 0" dense>',

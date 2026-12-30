@@ -1148,12 +1148,14 @@ button.drawer-nav__label,
   .shell-header__actions { max-width: 75%; }
 }
 @media (min-width: 64rem) and (max-width: 74.9375rem) {
+  .admin-shell:has(> .studio-inspector) .shell-header:has(.cloud-refresh),
   .admin-shell:has(> .studio-inspector) .shell-header:has(.video-header-actions) {
     height: auto;
     flex-wrap: wrap;
     padding-block: 8px;
     row-gap: 0;
   }
+  .admin-shell:has(> .studio-inspector) .shell-header:has(.cloud-refresh) .shell-header__actions,
   .admin-shell:has(> .studio-inspector) .shell-header:has(.video-header-actions) .shell-header__actions { flex-basis: 100%; max-width: 100%; }
 }
 @media (max-width: 63.9375rem) {

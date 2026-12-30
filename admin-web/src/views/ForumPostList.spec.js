@@ -45,7 +45,9 @@ describe('论坛资源列表页', () => {
   })
 
   it('分栏展示原帖信息和可展开的资源，窄屏改为上下排列', () => {
-    expect(template).toContain('v-for="row in list"')
+    expect(template).toContain('v-for="post in list"')
+    expect(template).toContain('@click="readingId = post.id"')
+    expect(template).toContain('reading ? [reading] : []')
     expect(template).toContain('class="post-info"')
     expect(template).toContain('class="post-resources"')
     expect(template).toContain('formatAdminDateTime(row.observed_at)')

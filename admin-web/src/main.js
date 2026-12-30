@@ -6,6 +6,7 @@ import 'element-plus/dist/index.css'
 import './components/adminAppearance'
 import './assets/theme.css'
 import './assets/element-overrides.css'
+import './assets/workspaces.css'
 import App from './App.vue'
 import router from './router'
 

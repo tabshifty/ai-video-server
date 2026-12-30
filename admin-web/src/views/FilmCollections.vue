@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MediaShelf from '../components/base/MediaShelf.vue'
 import { confirmAction } from '../utils/confirmAction'
 import { onMounted, onUnmounted, reactive, ref, shallowRef } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -157,37 +158,47 @@ onMounted(() => load())
           <template v-else>这里仅管理 AV 合集。电视仅展示已启用且有可播放影片的合集。</template>
           排序值越大越靠前。
         </template>
-        <div class="table-wrap">
-          <el-table v-loading="loading" :data="rows" row-key="id" :empty-text="query.q || query.active ? '未找到匹配合集，请调整筛选' : '暂无合集。点击右上角新建合集，再添加影片'">
-            <el-table-column v-if="!compact" label="封面" :width="movie ? 84 : 112">
-              <template #default="{ row }"><FilmCollectionCover :portrait="movie" :url="row.poster_url" /></template>
-            </el-table-column>
-            <el-table-column v-if="compact" label="电影合集" min-width="124">
-              <template #default="{ row }">
-                <strong>{{ row.title }}</strong>
-                <div>{{ row.active ? '启用' : '停用' }} · 排序 {{ row.sort_order }}</div>
-                <div>可播放 {{ row.video_count }} / {{ row.member_count }}</div>
-              </template>
-            </el-table-column>
-            <el-table-column v-else label="合集标题" prop="title" min-width="160" show-overflow-tooltip />
-            <el-table-column v-if="!compact" label="可播放 / 总数" width="125">
-              <template #default="{ row }">{{ row.video_count }} / {{ row.member_count }}</template>
-            </el-table-column>
-            <el-table-column v-if="!compact" label="排序" prop="sort_order" width="80" />
-            <el-table-column v-if="!compact" label="状态" width="85">
-              <template #default="{ row }"><el-tag :type="row.active ? 'success' : 'info'">{{ row.active ? '启用' : '停用' }}</el-tag></template>
-            </el-table-column>
-            <el-table-column label="操作" :width="compact ? 94 : 205">
-              <template #default="{ row }">
-                <div :class="{ 'stacked-actions': compact }">
-                  <el-button link type="primary" @click="current = row">管理影片</el-button>
-                  <el-button link type="primary" @click="edit(row)">编辑</el-button>
-                  <el-button link type="danger" @click="remove(row)">删除</el-button>
-                </div>
-              </template>
-            </el-table-column>
-          </el-table>
-        </div>
+        <MediaShelf :rows="rows" :loading="loading" :kind="movie ? 'movie' : 'av'" :label="movie ? '电影合集' : 'AV 合集'">
+          <template #default="{ row }">可播放 {{ row.video_count }} / {{ row.member_count }} 部</template>
+          <template #actions="{ row }">
+            <el-button link type="primary" @click="current = row">管理影片</el-button>
+            <el-button link type="primary" @click="edit(row)">编辑</el-button>
+            <el-button link type="danger" @click="remove(row)">删除</el-button>
+          </template>
+          <template #table>
+            <div class="table-wrap">
+              <el-table v-loading="loading" :data="rows" row-key="id" :empty-text="query.q || query.active ? '未找到匹配合集，请调整筛选' : '暂无合集。点击右上角新建合集，再添加影片'">
+                <el-table-column v-if="!compact" label="封面" :width="movie ? 84 : 112">
+                  <template #default="{ row }"><FilmCollectionCover :portrait="movie" :url="row.poster_url" /></template>
+                </el-table-column>
+                <el-table-column v-if="compact" label="电影合集" min-width="124">
+                  <template #default="{ row }">
+                    <strong>{{ row.title }}</strong>
+                    <div>{{ row.active ? '启用' : '停用' }} · 排序 {{ row.sort_order }}</div>
+                    <div>可播放 {{ row.video_count }} / {{ row.member_count }}</div>
+                  </template>
+                </el-table-column>
+                <el-table-column v-else label="合集标题" prop="title" min-width="160" show-overflow-tooltip />
+                <el-table-column v-if="!compact" label="可播放 / 总数" width="125">
+                  <template #default="{ row }">{{ row.video_count }} / {{ row.member_count }}</template>
+                </el-table-column>
+                <el-table-column v-if="!compact" label="排序" prop="sort_order" width="80" />
+                <el-table-column v-if="!compact" label="状态" width="85">
+                  <template #default="{ row }"><el-tag :type="row.active ? 'success' : 'info'">{{ row.active ? '启用' : '停用' }}</el-tag></template>
+                </el-table-column>
+                <el-table-column label="操作" :width="compact ? 94 : 205">
+                  <template #default="{ row }">
+                    <div :class="{ 'stacked-actions': compact }">
+                      <el-button link type="primary" @click="current = row">管理影片</el-button>
+                      <el-button link type="primary" @click="edit(row)">编辑</el-button>
+                      <el-button link type="danger" @click="remove(row)">删除</el-button>
+                    </div>
+                  </template>
+                </el-table-column>
+              </el-table>
+            </div>
+          </template>
+        </MediaShelf>
         <AdminTablePagination v-model:page-size="query.page_size" :show-page-sizes="!compact" :layout="compact ? 'prev, next' : undefined"
           :current-page="query.page" :total="total" @current-change="load" @size-change="load(1)" />
       </SectionCard>

@@ -437,7 +437,6 @@ async function submitImport() {
     @closed="handleClosed"
   >
     <div class="cloud-import-dialog" :inert="submitting || quickCollectionSaving">
-      <p class="cloud-import-dialog__lead">{{ kind === 'archive' ? '以下配置用于主分组，解压后可在工作台继续调整。' : '文件已下载到本地，提交后由后台导入媒体库，不会重新上传文件。' }}</p>
       <div class="cloud-import-file">
         <span class="cloud-import-file__name">{{ fileName }}</span>
         <span class="cloud-import-file__meta">
@@ -445,6 +444,7 @@ async function submitImport() {
           <span v-if="fileMime">格式：{{ fileMime }}</span>
         </span>
       </div>
+      <p class="cloud-import-dialog__lead">{{ kind === 'archive' ? '以下配置用于主分组，解压后可在工作台继续调整。' : '文件已下载到本地，提交后由后台导入媒体库，不会重新上传文件。' }}</p>
 
       <el-form v-if="kind === 'video'" label-width="104px" class="cloud-import-form">
         <el-form-item label="类型">
@@ -561,30 +561,6 @@ async function submitImport() {
       </el-form>
 
       <el-form v-else label-width="116px" class="cloud-import-form">
-        <el-form-item label="视频默认标题">
-          <el-input v-model="archiveForm.title" placeholder="默认取云下载文件名" />
-        </el-form-item>
-        <el-form-item label="默认说明">
-          <el-input v-model="archiveForm.default_description" type="textarea" :rows="2" />
-        </el-form-item>
-        <el-form-item label="默认标签">
-          <el-select
-            v-model="archiveForm.default_tags"
-            class="cloud-import-control"
-            multiple
-            filterable
-            remote
-            reserve-keyword
-            allow-create
-            default-first-option
-            clearable
-            :remote-method="loadTagSuggestions"
-            :loading="loadingTags"
-            placeholder="可选择或输入标签"
-          >
-            <el-option v-for="tag in tagOptions" :key="tag" :label="tag" :value="tag" />
-          </el-select>
-        </el-form-item>
         <el-form-item label="默认视频合集">
           <div class="cloud-import-collection-row">
             <el-select
@@ -654,6 +630,33 @@ async function submitImport() {
             placeholder="由管理员填写密码"
           />
         </el-form-item>
+        <details class="work-disclosure">
+          <summary>默认标题、说明与标签{{ archiveForm.title || archiveForm.default_description || archiveForm.default_tags.length ? ' · 已填写' : '' }}</summary>
+          <el-form-item label="视频默认标题">
+            <el-input v-model="archiveForm.title" placeholder="默认取云下载文件名" />
+          </el-form-item>
+          <el-form-item label="默认说明">
+            <el-input v-model="archiveForm.default_description" type="textarea" :rows="2" />
+          </el-form-item>
+          <el-form-item label="默认标签">
+            <el-select
+              v-model="archiveForm.default_tags"
+              class="cloud-import-control"
+              multiple
+              filterable
+              remote
+              reserve-keyword
+              allow-create
+              default-first-option
+              clearable
+              :remote-method="loadTagSuggestions"
+              :loading="loadingTags"
+              placeholder="可选择或输入标签"
+            >
+              <el-option v-for="tag in tagOptions" :key="tag" :label="tag" :value="tag" />
+            </el-select>
+          </el-form-item>
+        </details>
       </el-form>
     </div>
 

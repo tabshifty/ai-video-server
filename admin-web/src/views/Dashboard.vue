@@ -156,6 +156,8 @@ function disposeChart() {
 }
 
 onBeforeUnmount(disposeChart)
+
+const showAnalysis = ref(false)
 </script>
 
 <template>
@@ -177,54 +179,62 @@ onBeforeUnmount(disposeChart)
 
       <template v-else-if="stats">
         <StudioOverview :stats="stats" />
-        <MetricStrip :items="metricGroups.runtime" aria-label="运行摘要">
-          <template #icon="{ item }">
-            <el-icon class="runtime-icon" aria-hidden="true"><component :is="metricIcons[item.key]" /></el-icon>
-          </template>
-        </MetricStrip>
-        <p class="page-context-note">今日新增按数据库当天创建的视频记录统计。后台队列含等待、执行、重试和定时任务，任务监控仅列转码记录。读数不可用时显示“—”。</p>
+        <div class="overview-analysis">
+          <button type="button" class="analysis-toggle" :aria-expanded="showAnalysis" @click="showAnalysis = !showAnalysis">
+            <strong>运行分析</strong><span>内容库存 · 近 7 天趋势 · 后台队列</span>
+            <b>{{ showAnalysis ? '收起' : '展开' }}</b>
+          </button>
+          <div v-if="showAnalysis" class="work-stack">
+            <MetricStrip :items="metricGroups.runtime" aria-label="运行摘要">
+              <template #icon="{ item }">
+                <el-icon class="runtime-icon" aria-hidden="true"><component :is="metricIcons[item.key]" /></el-icon>
+              </template>
+            </MetricStrip>
+            <p class="page-context-note">今日新增按数据库当天创建的视频记录统计。后台队列含等待、执行、重试和定时任务，任务监控仅列转码记录。读数不可用时显示“—”。</p>
 
-        <div class="dashboard-workspace">
-          <div class="dashboard-workspace__main">
-            <section class="dashboard-section" aria-label="内容库存">
-              <div class="dashboard-section__head">
-                <h2>内容库存</h2>
+            <div class="dashboard-workspace">
+              <div class="dashboard-workspace__main">
+                <section class="dashboard-section" aria-label="内容库存">
+                  <div class="dashboard-section__head">
+                    <h2>内容库存</h2>
+                  </div>
+                  <MetricStrip :items="metricGroups.inventory" aria-label="内容库存" />
+                </section>
+
+                <SectionCard dense>
+                  <template #title>近 7 天视频新增趋势</template>
+                  <template #description>按天统计新增视频数量，单位为条</template>
+                  <div
+                    v-if="trendPoints.length"
+                    ref="chartRef"
+                    class="trend-chart"
+                    role="img"
+                    :aria-label="trendAriaLabel"
+                  />
+                  <EmptyState
+                    v-else
+                    title="暂无趋势数据"
+                    description="后端暂未返回最近 7 天视频新增趋势"
+                  />
+                </SectionCard>
               </div>
-              <MetricStrip :items="metricGroups.inventory" aria-label="内容库存" />
-            </section>
 
-            <SectionCard dense>
-              <template #title>近 7 天视频新增趋势</template>
-              <template #description>按天统计新增视频数量，单位为条</template>
-              <div
-                v-if="trendPoints.length"
-                ref="chartRef"
-                class="trend-chart"
-                role="img"
-                :aria-label="trendAriaLabel"
-              />
-              <EmptyState
-                v-else
-                title="暂无趋势数据"
-                description="后端暂未返回最近 7 天视频新增趋势"
-              />
-            </SectionCard>
-          </div>
-
-          <nav class="dashboard-quick-actions" aria-label="常用入口">
-            <div class="dashboard-quick-actions__head">
-              <h2>常用入口</h2>
+              <nav class="dashboard-quick-actions" aria-label="常用入口">
+                <div class="dashboard-quick-actions__head">
+                  <h2>常用入口</h2>
+                </div>
+                <RouterLink
+                  v-for="item in dashboardQuickActions"
+                  :key="item.path"
+                  :to="item.path"
+                >
+                  <el-icon aria-hidden="true"><component :is="actionIcons[item.path]" /></el-icon>
+                  {{ item.label }}
+                  <el-icon class="quick-arrow" aria-hidden="true"><ArrowRight /></el-icon>
+                </RouterLink>
+              </nav>
             </div>
-            <RouterLink
-              v-for="item in dashboardQuickActions"
-              :key="item.path"
-              :to="item.path"
-            >
-              <el-icon aria-hidden="true"><component :is="actionIcons[item.path]" /></el-icon>
-              {{ item.label }}
-              <el-icon class="quick-arrow" aria-hidden="true"><ArrowRight /></el-icon>
-            </RouterLink>
-          </nav>
+          </div>
         </div>
       </template>
     </div>
@@ -364,4 +374,9 @@ onBeforeUnmount(disposeChart)
     min-height: 44px;
   }
 }
+
+.analysis-toggle { border:0; border-top:1px solid var(--line-soft); padding:18px 0; margin-bottom:8px; background:none; text-align:left; width:100%; display:flex; align-items:center; gap:14px; color:var(--text-primary); cursor:pointer; }
+.analysis-toggle span { color:var(--text-muted); font-size:var(--text-small); }
+.analysis-toggle b { margin-left:auto; color:var(--primary-text); font-size:var(--text-small); }
+@media(max-width:32rem) { .analysis-toggle span { display:none; } }
 </style>

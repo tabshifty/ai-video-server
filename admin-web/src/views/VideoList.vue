@@ -1758,76 +1758,77 @@ onBeforeUnmount(() => {
     <DriveMagnetDialog ref="magnetDialog" @batch="magnetBatch.open($event)" />
     <MagnetBatchDialog ref="magnetBatch" @changed="load()" />
     <div class="page-shell video-list-page" data-density="compact" ref="videoPageRef">
-      <SavedViewTabs
-        :items="availableViews"
-        :active-id="activeViewId"
-        :editable-source-id="editableSourceId"
-        @select="selectVideoView"
-        @save="saveView"
-        @update="updateView"
-        @rename="renameView"
-        @remove="removeVideoView"
-      />
+      <div class="library-toolbar">
+        <SavedViewTabs
+          :items="availableViews"
+          :active-id="activeViewId"
+          :editable-source-id="editableSourceId"
+          @select="selectVideoView"
+          @save="saveView"
+          @update="updateView"
+          @rename="renameView"
+          @remove="removeVideoView"
+        />
+        <Toolbar dense>
+          <template #filters>
+            <el-input
+              v-model="quickSearch"
+              class="quick-search"
+              aria-label="视频标题或标签搜索"
+              placeholder="标题/标签搜索"
+              clearable
+              :prefix-icon="Search"
+              @keyup.enter="applyFilters"
+              @clear="applyFilters"
+            />
+            <el-button plain @click="openFilterDrawer">更多筛选</el-button>
+            <el-select v-model="sortMode" aria-label="视频列表排序" style="width: 176px" @change="applySort">
+              <el-option label="默认排序" value="default" />
+              <el-option label="长视频大文件优先" value="storage" />
+              <el-option label="时长从短到长" value="duration_asc" />
+              <el-option label="时长从长到短" value="duration_desc" />
+            </el-select>
+          </template>
+          <template #actions>
+            <el-button :icon="Refresh" title="清除筛选和排序，返回全部视频第一页" @click="resetFilters">重置</el-button>
+            <el-button type="primary" :icon="Search" :loading="listLoading" @click="applyFilters">查询</el-button>
+            <el-segmented :model-value="gridMode ? 'grid' : 'list'" aria-label="视频显示方式"
+              :options="[{ label: '列表', value: 'list' }, { label: '网格', value: 'grid' }]"
+              @change="setViewOption('grid', $event === 'grid')">
+              <template #default="{ item }">
+                <span class="mode-label"><el-icon><component :is="item.value === 'grid' ? Grid : List" /></el-icon>{{ item.label }}</span>
+              </template>
+            </el-segmented>
+          </template>
+        </Toolbar>
 
-      <Toolbar dense>
-        <template #filters>
-          <el-input
-            v-model="quickSearch"
-            class="quick-search"
-            aria-label="视频标题或标签搜索"
-            placeholder="标题/标签搜索"
-            clearable
-            :prefix-icon="Search"
-            @keyup.enter="applyFilters"
-            @clear="applyFilters"
-          />
-          <el-button plain @click="openFilterDrawer">更多筛选</el-button>
-          <el-select v-model="sortMode" aria-label="视频列表排序" style="width: 176px" @change="applySort">
-            <el-option label="默认排序" value="default" />
-            <el-option label="长视频大文件优先" value="storage" />
-            <el-option label="时长从短到长" value="duration_asc" />
-            <el-option label="时长从长到短" value="duration_desc" />
-          </el-select>
-        </template>
-        <template #actions>
-          <el-button :icon="Refresh" title="清除筛选和排序，返回全部视频第一页" @click="resetFilters">重置</el-button>
-          <el-button type="primary" :icon="Search" :loading="listLoading" @click="applyFilters">查询</el-button>
-        </template>
-      </Toolbar>
-
-      <p v-if="sortMode === 'storage'" class="storage-hint">
-        优先显示时长至少 30 分钟、主文件至少 1 GiB 且平均码率至少 4 Mbps 的视频。点“更多视频操作”中的“预估节省空间”可单条试压。
-      </p>
-      <div class="rotation-selection-actions">
-        <el-checkbox v-if="gridMode && selectableRows.length" aria-label="全选本页视频"
-          :model-value="selectedRows.length === selectableRows.length"
-          :indeterminate="selectedRows.length > 0 && selectedRows.length < selectableRows.length"
-          @change="checked => onSelectionSelectAll(checked ? [...selectableRows] : [])">本页</el-checkbox>
-        <el-tag
-          v-for="chip in activeFilterChips"
-          :key="chip.key"
-          :title="`${chip.label}：${chip.value}`"
-          closable
-          @close="removeFilter(chip.key)"
-        >
-          {{ chip.label }}：{{ chip.value }}
-        </el-tag>
-        <template v-if="rotationSnapshot">
-          <span role="status">批量旋转已选 {{ rotationSnapshot.selected.size }} 项</span>
-          <el-button type="primary" :disabled="!rotationSnapshot.selected.size || listLoading" @click="openBatchRotation">批量旋转</el-button>
-          <el-button @click="clearRotationSnapshot">取消选择</el-button>
-        </template>
-        <el-button v-else-if="list.length" plain :disabled="listLoading || batchActionBusy" :loading="rotationSnapshotLoading" @click="selectRotationFilterResults">全选筛选结果</el-button>
-        <div class="preview-options">
-          <el-switch :model-value="hoverPreview" active-text="悬停预览" aria-label="悬停预览"
-            @change="setViewOption('hover', $event)" />
-          <el-segmented :model-value="gridMode ? 'grid' : 'list'" aria-label="视频显示方式"
-            :options="[{ label: '列表', value: 'list' }, { label: '网格', value: 'grid' }]"
-            @change="setViewOption('grid', $event === 'grid')">
-            <template #default="{ item }">
-              <span class="mode-label"><el-icon><component :is="item.value === 'grid' ? Grid : List" /></el-icon>{{ item.label }}</span>
-            </template>
-          </el-segmented>
+        <p v-if="sortMode === 'storage'" class="storage-hint">
+          优先显示时长至少 30 分钟、主文件至少 1 GiB 且平均码率至少 4 Mbps 的视频。点“更多视频操作”中的“预估节省空间”可单条试压。
+        </p>
+        <div class="rotation-selection-actions">
+          <el-checkbox v-if="gridMode && selectableRows.length" aria-label="全选本页视频"
+            :model-value="selectedRows.length === selectableRows.length"
+            :indeterminate="selectedRows.length > 0 && selectedRows.length < selectableRows.length"
+            @change="checked => onSelectionSelectAll(checked ? [...selectableRows] : [])">本页</el-checkbox>
+          <el-tag
+            v-for="chip in activeFilterChips"
+            :key="chip.key"
+            :title="`${chip.label}：${chip.value}`"
+            closable
+            @close="removeFilter(chip.key)"
+          >
+            {{ chip.label }}：{{ chip.value }}
+          </el-tag>
+          <template v-if="rotationSnapshot">
+            <span role="status">批量旋转已选 {{ rotationSnapshot.selected.size }} 项</span>
+            <el-button type="primary" :disabled="!rotationSnapshot.selected.size || listLoading" @click="openBatchRotation">批量旋转</el-button>
+            <el-button @click="clearRotationSnapshot">取消选择</el-button>
+          </template>
+          <el-button v-else-if="list.length" plain :disabled="listLoading || batchActionBusy" :loading="rotationSnapshotLoading" @click="selectRotationFilterResults">全选筛选结果</el-button>
+          <div class="preview-options">
+            <el-switch :model-value="hoverPreview" active-text="悬停预览" aria-label="悬停预览"
+              @change="setViewOption('hover', $event)" />
+          </div>
         </div>
       </div>
 
@@ -3043,4 +3044,10 @@ onBeforeUnmount(() => {
   .video-header-actions { display: contents; }
   .video-column-settings-label { display: inline; }
 }
+
+.library-toolbar { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; }
+.library-toolbar .rotation-selection-actions { padding:0; border:0; margin:0; background:none; }
+.library-toolbar :deep(.admin-toolbar) { padding:0; background:none; border:0; }
+.library-toolbar :deep(.admin-toolbar__actions) { flex-wrap:wrap; }
+.library-toolbar .el-segmented { margin-left:4px; }
 </style>

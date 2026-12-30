@@ -6,7 +6,6 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import AdminDrawerHeader from '../components/base/AdminDrawerHeader.vue'
 import BulkActionBar from '../components/base/BulkActionBar.vue'
 import EmptyState from '../components/base/EmptyState.vue'
-import MetricStrip from '../components/base/MetricStrip.vue'
 import PageHeader from '../components/base/PageHeader.vue'
 import SectionCard from '../components/base/SectionCard.vue'
 import { formatAdminDateTime } from '../utils/dateTime'
@@ -2206,6 +2205,15 @@ onMounted(async () => {
 onUnmounted(() => {
   window.removeEventListener('resize', updateViewportWidth)
 })
+
+const nextBatch = computed(() => batches.value.find(batchNeedsAction))
+const batchFilter = ref(0)
+const visibleBatches = computed(() => {
+  if (batchFilter.value === 1) return batches.value.filter(batchNeedsAction)
+  if (batchFilter.value === 2) return batches.value.filter(batch => ['needs_password', 'needs_encoding'].includes(batch.status))
+  if (batchFilter.value === 3) return batches.value.filter(batch => batch.status === 'processing')
+  return batches.value
+})
 </script>
 
 <template>
@@ -2222,8 +2230,20 @@ onUnmounted(() => {
         </template>
       </PageHeader>
 
-      <MetricStrip :items="overviewCards" aria-label="压缩包批次摘要" />
-      <p class="archive-overview-note">按上传时间倒序；待继续处理包含待处理、失败或待纠偏批次；待纠偏可补密码或确认编码后继续解包；处理中表示后台仍在解包或入库。</p>
+      <section class="batch-centre work-stack">
+        <div v-if="nextBatch" class="work-bar resume-batch">
+          <div>
+            <small>最近待继续 · {{ batchStatusLabel(nextBatch.status) }}</small>
+            <h2>{{ nextBatch.title || nextBatch.original_filename }}</h2>
+          </div>
+          <el-button type="primary" @click="openBatchDetail(nextBatch.id)">继续处理</el-button>
+        </div>
+        <div class="work-controls batch-browse" aria-label="压缩包批次摘要">
+          <button v-for="(card, index) in overviewCards" :key="card.key" type="button" :aria-pressed="batchFilter === index"
+            @click="batchFilter = index">{{ card.label }} <b>{{ card.value }}</b></button>
+        </div>
+        <p class="archive-overview-note">按上传时间倒序；待继续处理包含待处理、失败或待纠偏批次；待纠偏可补密码或确认编码后继续解包；处理中表示后台仍在解包或入库。</p>
+      </section>
 
       <SectionCard class="archive-batch-panel" data-density="compact">
         <template #title>批次列表</template>
@@ -2235,9 +2255,12 @@ onUnmounted(() => {
           </template>
         </EmptyState>
 
+        <EmptyState v-else-if="!visibleBatches.length" title="此状态暂无批次">
+          <template #action><el-button @click="batchFilter = 0">全部批次</el-button></template>
+        </EmptyState>
         <div v-else class="archive-batch-grid">
           <button
-            v-for="batch in batches"
+            v-for="batch in visibleBatches"
             :key="batch.id"
             type="button"
             class="archive-batch-card"
@@ -4232,4 +4255,10 @@ onUnmounted(() => {
     grid-template-columns: 1fr;
   }
 }
+
+.resume-batch { border:1px solid var(--line-strong); border-left:3px solid var(--line-focus); background:var(--bg-surface); border-radius:var(--radius-md); padding:18px; }
+.resume-batch > div { flex:1 1 240px; min-width:0; overflow-wrap:anywhere; }
+.resume-batch h2 { margin-top:6px; }
+.batch-browse button { cursor:pointer; border:0; background:transparent; color:var(--text-secondary); border-radius:6px; padding:10px 14px; }
+.batch-browse button[aria-pressed=true] { background:var(--selection-bg); color:var(--primary-text); }
 </style>

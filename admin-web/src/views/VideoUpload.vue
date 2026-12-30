@@ -4,6 +4,7 @@ import { categoryForFile } from './fc2Category'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, UploadFilled } from '@element-plus/icons-vue'
+import IngestHistory from '../components/IngestHistory.vue'
 import IngestSources from '../components/IngestSources.vue'
 import Layout from '../components/Layout.vue'
 import SectionCard from '../components/base/SectionCard.vue'
@@ -32,8 +33,10 @@ const limitHint = computed(() => {
 })
 const uploadFileList = ref([])
 const uploadRef = ref(null)
+const localOpen = ref(false)
 const uploadArea = ref(null)
 function selectLocalFiles() {
+  localOpen.value = true
   uploadArea.value?.closest('.el-upload')?.click()
 }
 const progress = ref(0)
@@ -607,194 +610,208 @@ onMounted(() => {
   <Layout>
     <div class="page-shell upload-page" data-density="form">
       <IngestSources :uploading="uploading" @local="selectLocalFiles" />
-      <p class="page-context-note">选择文件与媒体类型，补充关联信息后开始上传。</p>
-
-      <SectionCard>
-        <template #title>文件与基础信息</template>
-        <template #description>建议选择 MP4、MOV、MKV 等视频文件。{{ limitHint }}，电影每次限 1 个文件。</template>
-        <el-form label-width="100px">
-          <el-form-item label="视频文件">
-            <el-upload
-              ref="uploadRef"
-              v-model:file-list="uploadFileList"
-              drag
-              :auto-upload="false"
-              :on-change="onFileChange"
-              :multiple="!isMovieType"
-              :limit="isMovieType ? 1 : 999"
-              class="upload-drop"
-            >
-              <el-icon><UploadFilled /></el-icon>
-              <div ref="uploadArea">拖拽文件到此，或点击选择文件</div>
-            </el-upload>
-            <p v-if="uploadLimit > 0 && selectedFiles.some(file => file.size > uploadLimit)" role="alert" class="upload-warning">
-              所选文件中有超出单文件上限的项目。未命中秒传时，服务器将拒绝这些文件。
-            </p>
-            <div class="upload-tip">
-              <span v-if="isMovieType">电影仅支持单文件上传</span>
-              <span v-else>当前类型支持批量上传，可一次选择多个文件</span>
-              <span>已选择 {{ selectedFiles.length }} 个文件</span>
-            </div>
-          </el-form-item>
-          <el-form-item label="类型">
-            <el-select v-model="form.type" style="width: 220px">
-              <el-option label="短视频" value="short" />
-              <el-option label="电影" value="movie" />
-              <el-option label="AV" value="av" />
-            </el-select>
-          </el-form-item>
-          <el-form-item v-if="isAVType" label="AV 地区分类">
-            <AVCategorySelect v-model="form.siteCategory" :names="selectedNames" />
-          </el-form-item>
-          <el-form-item label="标题">
-            <div class="title-field">
-              <el-input v-model="form.title" :disabled="useFilenameTitle" placeholder="可选，作为所有文件的统一标题" />
-              <el-switch v-model="useFilenameTitle" :disabled="uploading" active-text="标题替换" />
-            </div>
-            <div v-if="useFilenameTitle" class="title-field-tip">已启用标题替换，使用各自文件名。</div>
-          </el-form-item>
-          <el-form-item label="描述"><el-input v-model="form.description" type="textarea" :rows="3" /></el-form-item>
-        </el-form>
-      </SectionCard>
-
-      <SectionCard>
-        <template #title>关联信息</template>
-        <el-form label-width="100px">
-          <el-form-item label="视频标签">
-            <el-select
-              v-model="form.tags"
-              multiple
-              filterable
-              remote
-              reserve-keyword
-              :remote-method="loadTagSuggestions"
-              allow-create
-              default-first-option
-              clearable
-              placeholder="可选择或输入标签"
-              style="width: 100%"
-              :loading="loadingTags"
-            >
-              <el-option v-for="tag in tagOptions" :key="tag" :label="tag" :value="tag" />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="图片图集">
-            <el-select
-              v-model="form.imageCollectionID"
-              filterable
-              remote
-              reserve-keyword
-              clearable
-              :remote-method="loadImageCollectionSuggestions"
-              :loading="loadingImageCollections"
-              placeholder="可选，仅可关联一个图片图集"
-              style="width: 100%"
-            >
-              <el-option
-                v-for="collection in imageCollectionOptions"
-                :key="collection.value"
-                :label="collection.label"
-                :value="collection.value"
-              />
-            </el-select>
-          </el-form-item>
-          <el-form-item v-if="isShortType" label="所属合集">
-            <div class="collection-picker">
-              <el-select
-                v-model="form.collections"
-                class="collection-select"
-                multiple
-                filterable
-                remote
-                reserve-keyword
-                clearable
-                collapse-tags
-                collapse-tags-tooltip
-                :remote-method="loadCollectionSuggestions"
-                :loading="loadingCollections"
-                placeholder="可选，可多选"
-              >
-                <el-option
-                  v-for="collection in collectionOptions"
-                  :key="collection.value"
-                  :label="collection.label"
-                  :value="collection.value"
-                />
-              </el-select>
-              <el-button class="collection-create-button" :loading="creatingCollection" @click="createCollectionForUpload">
-                <el-icon aria-hidden="true"><Plus /></el-icon>
-                <span>新增合集</span>
-              </el-button>
-            </div>
-          </el-form-item>
-          <el-form-item label="关联演员">
-            <el-select
-              v-model="form.actors"
-              multiple
-              filterable
-              remote
-              reserve-keyword
-              allow-create
-              default-first-option
-              clearable
-              :remote-method="searchActors"
-              :loading="loadingActors"
-              placeholder="搜索演员或输入新演员姓名"
-              style="width: 100%"
-            >
-              <el-option
-                v-for="actor in actorOptions"
-                :key="actor.value"
-                :label="actor.label"
-                :value="actor.value"
-              />
-            </el-select>
-          </el-form-item>
-        </el-form>
-      </SectionCard>
-
-      <SectionCard>
-        <template #title>上传控制</template>
-        <div class="upload-actions">
-          <el-button type="primary" :loading="uploading" :disabled="selectedFiles.length === 0" @click="submit">开始上传</el-button>
-          <el-button v-if="uploading" type="danger" @click="cancelUpload">取消上传</el-button>
-          <el-button :disabled="!canClearSelectedFiles" @click="clearSelectedFiles">清空已选文件</el-button>
-          <el-button :disabled="!canClearRecords" @click="clearUploadRecords">清空上传记录</el-button>
+      <div class="work-bar">
+        <div class="work-mode" aria-label="入库视图">
+          <button :aria-pressed="!localOpen" @click="localOpen = false">入库记录</button>
+          <button :aria-pressed="localOpen" @click="localOpen = true">本地上传{{ selectedFiles.length ? ' · ' + selectedFiles.length : '' }}</button>
         </div>
-      </SectionCard>
+        <el-button v-if="uploading" link type="primary" @click="localOpen = true">正在上传 · {{ batchProgress }}%</el-button>
+      </div>
+      <IngestHistory v-if="!localOpen" />
+      <div v-show="localOpen" class="work-stack">
+        <div class="local-workspace work-columns">
+          <div class="work-stack">
+            <p class="page-context-note">选择文件与媒体类型，补充关联信息后开始上传。</p>
 
-      <SectionCard>
-        <template #title>进度区</template>
-        <UploadProgress
-          :percentage="progress"
-          :status-text="`当前文件：${currentFileName || '-'} ｜ 哈希计算 ${hashProgress}%`"
-        />
-        <div class="batch-progress">
-          <div class="batch-summary">
-            批次进度：{{ completedCount }}/{{ totalFiles || selectedFiles.length }}，成功 {{ successCount }}，失败 {{ failedCount }}，取消 {{ cancelledCount }}
+            <SectionCard>
+              <template #title>文件与基础信息</template>
+              <template #description>建议选择 MP4、MOV、MKV 等视频文件。{{ limitHint }}，电影每次限 1 个文件。</template>
+              <el-form label-width="100px">
+                <el-form-item label="视频文件">
+                  <el-upload
+                    ref="uploadRef"
+                    v-model:file-list="uploadFileList"
+                    drag
+                    :auto-upload="false"
+                    :on-change="onFileChange"
+                    :multiple="!isMovieType"
+                    :limit="isMovieType ? 1 : 999"
+                    class="upload-drop"
+                  >
+                    <el-icon><UploadFilled /></el-icon>
+                    <div ref="uploadArea">拖拽文件到此，或点击选择文件</div>
+                  </el-upload>
+                  <p v-if="uploadLimit > 0 && selectedFiles.some(file => file.size > uploadLimit)" role="alert" class="upload-warning">
+                    所选文件中有超出单文件上限的项目。未命中秒传时，服务器将拒绝这些文件。
+                  </p>
+                  <div class="upload-tip">
+                    <span v-if="isMovieType">电影仅支持单文件上传</span>
+                    <span v-else>当前类型支持批量上传，可一次选择多个文件</span>
+                    <span>已选择 {{ selectedFiles.length }} 个文件</span>
+                  </div>
+                </el-form-item>
+                <el-form-item label="类型">
+                  <el-select v-model="form.type" style="width: 220px">
+                    <el-option label="短视频" value="short" />
+                    <el-option label="电影" value="movie" />
+                    <el-option label="AV" value="av" />
+                  </el-select>
+                </el-form-item>
+                <el-form-item v-if="isAVType" label="AV 地区分类">
+                  <AVCategorySelect v-model="form.siteCategory" :names="selectedNames" />
+                </el-form-item>
+                <el-form-item label="标题">
+                  <div class="title-field">
+                    <el-input v-model="form.title" :disabled="useFilenameTitle" placeholder="可选，作为所有文件的统一标题" />
+                    <el-switch v-model="useFilenameTitle" :disabled="uploading" active-text="标题替换" />
+                  </div>
+                  <div v-if="useFilenameTitle" class="title-field-tip">已启用标题替换，使用各自文件名。</div>
+                </el-form-item>
+                <el-form-item label="描述"><el-input v-model="form.description" type="textarea" :rows="3" /></el-form-item>
+              </el-form>
+            </SectionCard>
+
+            <SectionCard>
+              <template #title>关联信息</template>
+              <el-form label-width="100px">
+                <el-form-item label="视频标签">
+                  <el-select
+                    v-model="form.tags"
+                    multiple
+                    filterable
+                    remote
+                    reserve-keyword
+                    :remote-method="loadTagSuggestions"
+                    allow-create
+                    default-first-option
+                    clearable
+                    placeholder="可选择或输入标签"
+                    style="width: 100%"
+                    :loading="loadingTags"
+                  >
+                    <el-option v-for="tag in tagOptions" :key="tag" :label="tag" :value="tag" />
+                  </el-select>
+                </el-form-item>
+                <el-form-item label="图片图集">
+                  <el-select
+                    v-model="form.imageCollectionID"
+                    filterable
+                    remote
+                    reserve-keyword
+                    clearable
+                    :remote-method="loadImageCollectionSuggestions"
+                    :loading="loadingImageCollections"
+                    placeholder="可选，仅可关联一个图片图集"
+                    style="width: 100%"
+                  >
+                    <el-option
+                      v-for="collection in imageCollectionOptions"
+                      :key="collection.value"
+                      :label="collection.label"
+                      :value="collection.value"
+                    />
+                  </el-select>
+                </el-form-item>
+                <el-form-item v-if="isShortType" label="所属合集">
+                  <div class="collection-picker">
+                    <el-select
+                      v-model="form.collections"
+                      class="collection-select"
+                      multiple
+                      filterable
+                      remote
+                      reserve-keyword
+                      clearable
+                      collapse-tags
+                      collapse-tags-tooltip
+                      :remote-method="loadCollectionSuggestions"
+                      :loading="loadingCollections"
+                      placeholder="可选，可多选"
+                    >
+                      <el-option
+                        v-for="collection in collectionOptions"
+                        :key="collection.value"
+                        :label="collection.label"
+                        :value="collection.value"
+                      />
+                    </el-select>
+                    <el-button class="collection-create-button" :loading="creatingCollection" @click="createCollectionForUpload">
+                      <el-icon aria-hidden="true"><Plus /></el-icon>
+                      <span>新增合集</span>
+                    </el-button>
+                  </div>
+                </el-form-item>
+                <el-form-item label="关联演员">
+                  <el-select
+                    v-model="form.actors"
+                    multiple
+                    filterable
+                    remote
+                    reserve-keyword
+                    allow-create
+                    default-first-option
+                    clearable
+                    :remote-method="searchActors"
+                    :loading="loadingActors"
+                    placeholder="搜索演员或输入新演员姓名"
+                    style="width: 100%"
+                  >
+                    <el-option
+                      v-for="actor in actorOptions"
+                      :key="actor.value"
+                      :label="actor.label"
+                      :value="actor.value"
+                    />
+                  </el-select>
+                </el-form-item>
+              </el-form>
+            </SectionCard>
           </div>
-          <el-progress :percentage="batchProgress" />
-        </div>
-      </SectionCard>
+          <aside class="work-stack">
+            <SectionCard>
+              <template #title>上传控制</template>
+              <div class="upload-actions">
+                <el-button type="primary" :loading="uploading" :disabled="selectedFiles.length === 0" @click="submit">开始上传</el-button>
+                <el-button v-if="uploading" type="danger" @click="cancelUpload">取消上传</el-button>
+                <el-button :disabled="!canClearSelectedFiles" @click="clearSelectedFiles">清空已选文件</el-button>
+                <el-button :disabled="!canClearRecords" @click="clearUploadRecords">清空上传记录</el-button>
+              </div>
+            </SectionCard>
 
-      <SectionCard>
-        <template #title>结果区</template>
-        <div v-if="uploadResults.length" class="table-wrap upload-result">
-          <el-table :data="uploadResults" size="small" border>
-            <el-table-column prop="name" label="文件名" min-width="280" show-overflow-tooltip />
-            <el-table-column label="状态" width="100">
-              <template #default="{ row }">
-                <el-tag :type="row.status === 'success' ? 'success' : row.status === 'failed' ? 'danger' : 'warning'">
-                  {{ row.status === 'success' ? '成功' : row.status === 'failed' ? '失败' : '已取消' }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column prop="message" label="信息" min-width="180" show-overflow-tooltip />
-            <el-table-column prop="videoId" label="视频ID" min-width="260" show-overflow-tooltip />
-          </el-table>
+            <SectionCard>
+              <template #title>批次进度</template>
+              <UploadProgress
+                :percentage="progress"
+                :status-text="`当前文件：${currentFileName || '-'} ｜ 哈希计算 ${hashProgress}%`"
+              />
+              <div class="batch-progress">
+                <div class="batch-summary">
+                  批次进度：{{ completedCount }}/{{ totalFiles || selectedFiles.length }}，成功 {{ successCount }}，失败 {{ failedCount }}，取消 {{ cancelledCount }}
+                </div>
+                <el-progress :percentage="batchProgress" />
+              </div>
+            </SectionCard>
+          </aside>
         </div>
-        <div v-else class="upload-result-empty">暂无上传记录，开始上传后将在这里展示结果。</div>
-      </SectionCard>
+        <SectionCard>
+          <template #title>本次上传结果</template>
+          <div v-if="uploadResults.length" class="table-wrap upload-result">
+            <el-table :data="uploadResults" size="small" border>
+              <el-table-column prop="name" label="文件名" min-width="280" show-overflow-tooltip />
+              <el-table-column label="状态" width="100">
+                <template #default="{ row }">
+                  <el-tag :type="row.status === 'success' ? 'success' : row.status === 'failed' ? 'danger' : 'warning'">
+                    {{ row.status === 'success' ? '成功' : row.status === 'failed' ? '失败' : '已取消' }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column prop="message" label="信息" min-width="180" show-overflow-tooltip />
+              <el-table-column prop="videoId" label="视频ID" min-width="260" show-overflow-tooltip />
+            </el-table>
+          </div>
+          <div v-else class="upload-result-empty">暂无上传记录，开始上传后将在这里展示结果。</div>
+        </SectionCard>
+      </div>
     </div>
   </Layout>
 </template>
@@ -948,4 +965,9 @@ onMounted(() => {
     gap: var(--space-2);
   }
 }
+
+.local-workspace aside { overflow-wrap: anywhere; }
+.local-workspace .upload-actions { display: grid; grid-template-columns: 1fr; }
+.local-workspace .upload-actions .el-button { margin: 0; }
+@media(min-width:64rem) { .local-workspace aside { position: sticky; top: 12px; } }
 </style>

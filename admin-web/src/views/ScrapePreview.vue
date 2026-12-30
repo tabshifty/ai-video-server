@@ -263,7 +263,11 @@ async function doPreview() {
 }
 
 function choose(item, index) {
-  if (previewLoading.value || saveLoading.value || changed.value || selectedIndex.value === index) return
+  if (previewLoading.value || saveLoading.value || changed.value) return
+  if (window.matchMedia('(max-width: 63.9375rem)').matches) {
+    matchEditor.value?.scrollIntoView({ block: 'start' })
+  }
+  if (selectedIndex.value === index) return
   manual.value = false
   selectedIndex.value = index
   syncEditFromCandidate(item)
@@ -286,6 +290,17 @@ async function doSave() {
     saveLoading.value = false
   }
 }
+
+function rating(value) {
+  return typeof value === 'number' ? Number(value.toFixed(2)) : toText(value)
+}
+
+const matchEditor = ref(null)
+const matchList = ref(null)
+
+function returnToMatch() {
+  matchList.value?.querySelector('.candidate-item.active')?.focus()
+}
 </script>
 
 <template>
@@ -304,163 +319,172 @@ async function doSave() {
         </ol>
         <span role="status" :class="{ 'preview-error': previewError }">{{ guide }}</span>
       </div>
-      <Toolbar class="scrape-filter-toolbar">
-        <template #filters>
-          <el-form label-position="top" class="scrape-filter-form">
-            <el-form-item label="视频 ID（写入必填）">
-              <el-input v-model="form.video_id" placeholder="视频管理中的 ID" :disabled="previewLoading || saveLoading" @keyup.enter="doPreview" />
-            </el-form-item>
-            <el-form-item label="标题">
-              <el-input v-model="form.title" :disabled="previewLoading || saveLoading" @keyup.enter="doPreview" />
-            </el-form-item>
-            <el-form-item label="年份">
-              <el-input-number
-                v-model="form.year"
-                :min="1900"
-                :disabled="previewLoading || saveLoading || form.type === 'av'"
-              />
-            </el-form-item>
-            <el-form-item label="类型">
-              <el-select v-model="form.type" :disabled="previewLoading || saveLoading">
-                <el-option label="电影" value="movie" />
-              </el-select>
-            </el-form-item>
-          </el-form>
-        </template>
-      </Toolbar>
-
-      <SectionCard>
-        <template #title>候选列表</template>
-        <template #description>可输入电影名、资源文件名、tmdb-编号或 IMDb 编号。匹配分用于判断是否为同一部电影。</template>
-        <div v-loading="previewLoading" class="candidate-list-shell">
-          <EmptyState
-            v-if="!candidates.length"
-            :title="previewError ? '查询失败' : previewKey ? '未找到匹配候选' : '暂无候选数据'"
-            :description="guide"
-          >
-            <template v-if="previewKey && !changed && !manual" #action>
-              <el-button @click="manual = true">手动填写编号</el-button>
+      <div class="match-workspace">
+        <div class="work-stack">
+          <Toolbar class="scrape-filter-toolbar">
+            <template #filters>
+              <el-form label-position="top" class="scrape-filter-form">
+                <el-form-item label="视频 ID（写入必填）">
+                  <el-input v-model="form.video_id" placeholder="视频管理中的 ID" :disabled="previewLoading || saveLoading" @keyup.enter="doPreview" />
+                </el-form-item>
+                <el-form-item label="标题">
+                  <el-input v-model="form.title" :disabled="previewLoading || saveLoading" @keyup.enter="doPreview" />
+                </el-form-item>
+                <el-form-item label="年份">
+                  <el-input-number
+                    v-model="form.year"
+                    :min="1900"
+                    :disabled="previewLoading || saveLoading || form.type === 'av'"
+                  />
+                </el-form-item>
+                <el-form-item label="类型">
+                  <el-select v-model="form.type" :disabled="previewLoading || saveLoading">
+                    <el-option label="电影" value="movie" />
+                  </el-select>
+                </el-form-item>
+              </el-form>
             </template>
-          </EmptyState>
-          <div v-else class="candidate-list">
-            <div
-              v-for="(item, index) in candidates"
-              :key="candidateKey(item, index)"
-              class="candidate-item"
-              :class="{ active: index === selectedIndex }"
-              role="button"
-              tabindex="0"
-              :aria-pressed="index === selectedIndex"
-              :aria-disabled="changed || saveLoading"
-              @click="choose(item, index)"
-              @keydown.enter.prevent="choose(item, index)"
-              @keydown.space.prevent="choose(item, index)"
-            >
-              <div class="candidate-title" :title="toText(item.title)">{{ toText(item.title) }}</div>
-              <div class="candidate-subtitle">{{ toText(item.original_title) }}</div>
-              <div class="candidate-meta">
-                <strong v-if="index === selectedIndex">已选择</strong>
-                <span>类型：{{ mediaTypeLabel(candidateMediaType(item)) }}</span>
-                <span>匹配 {{ item.match_score ?? '-' }} 分</span>
-                <span>TMDB 评分 {{ toText(item.vote_average) }}</span>
-              </div>
-              <div class="candidate-meta">日期：{{ toText(item.release_date) }}</div>
-              <div class="candidate-overview">{{ toText(item.overview) }}</div>
-            </div>
-          </div>
-        </div>
-      </SectionCard>
-
-      <SectionCard>
-        <template #title>候选详情</template>
-        <template #description>检查海报、日期与原始元数据，再确认是否写入视频。</template>
-        <EmptyState
-          v-if="!selectedCandidate"
-          :title="manual ? '手动填写模式' : '请先选择候选数据'"
-          :description="manual ? '请在下方核对编号与目标视频。' : '在候选列表中选择一个结果，即可查看详情。'"
-        />
-        <div v-else class="detail-wrap">
-          <div class="detail-head">
-            <img
-              v-if="poster"
-              :src="poster"
-              :alt="'海报：' + toText(selectedCandidate.title, '未命名')"
-              class="poster"
-            />
-            <div class="detail-head-info">
-              <h3>{{ toText(selectedCandidate.title) }}</h3>
-              <p class="origin-name">原名：{{ toText(selectedCandidate.original_title) }}</p>
-              <div class="tag-line">
-                <el-tag size="small" type="danger">{{ mediaTypeLabel(candidateMediaType(selectedCandidate)) }}</el-tag>
-                <el-tag size="small">{{ candidateIDLabel(selectedCandidate) }}: {{ candidateIDValue(selectedCandidate) }}</el-tag>
-                <el-tag size="small" type="warning">评分: {{ toText(selectedCandidate.vote_average) }}</el-tag>
+          </Toolbar>
+          <SectionCard>
+            <template #title>候选列表</template>
+            <template #description>可输入电影名、资源文件名、tmdb-编号或 IMDb 编号。匹配分用于判断是否为同一部电影。</template>
+            <div v-loading="previewLoading" ref="matchList" class="candidate-list-shell">
+              <EmptyState
+                v-if="!candidates.length"
+                :title="previewError ? '查询失败' : previewKey ? '未找到匹配候选' : '暂无候选数据'"
+                :description="guide"
+              >
+                <template v-if="previewKey && !changed && !manual" #action>
+                  <el-button @click="manual = true">手动填写编号</el-button>
+                </template>
+              </EmptyState>
+              <div v-else class="candidate-list">
+                <div
+                  v-for="(item, index) in candidates"
+                  :key="candidateKey(item, index)"
+                  class="candidate-item"
+                  :class="{ active: index === selectedIndex }"
+                  role="button"
+                  tabindex="0"
+                  :aria-pressed="index === selectedIndex"
+                  :aria-disabled="changed || saveLoading"
+                  @click="choose(item, index)"
+                  @keydown.enter.prevent="choose(item, index)"
+                  @keydown.space.prevent="choose(item, index)"
+                >
+                  <div class="candidate-title" :title="toText(item.title)">{{ toText(item.title) }}</div>
+                  <div class="candidate-subtitle">{{ toText(item.original_title) }}</div>
+                  <div class="candidate-meta">
+                    <strong v-if="index === selectedIndex">已选择</strong>
+                    <span>类型：{{ mediaTypeLabel(candidateMediaType(item)) }}</span>
+                    <span>匹配 {{ item.match_score ?? '-' }} 分</span>
+                    <span>TMDB 评分 {{ rating(item.vote_average) }}</span>
+                  </div>
+                  <div class="candidate-meta">日期：{{ toText(item.release_date) }}</div>
+                  <div class="candidate-overview">{{ toText(item.overview) }}</div>
+                </div>
               </div>
             </div>
-          </div>
-
-          <p class="detail-overview">{{ toText(selectedCandidate.overview) }}</p>
-
-          <el-descriptions border :column="2" size="small" class="detail-table">
-            <el-descriptions-item v-if="candidateMediaType(selectedCandidate) === 'av'" label="番号">
-              {{ toText(selectedCandidate.av_code) }}
-            </el-descriptions-item>
-            <el-descriptions-item label="上映/首播日期">{{ toText(selectedCandidate.release_date || selectedMetadata.first_air_date) }}</el-descriptions-item>
-            <el-descriptions-item label="大陆上映">{{ toText(selectedMetadata.cn_release_date) }}</el-descriptions-item>
-            <el-descriptions-item label="别名">{{ joinArray(selectedMetadata.aliases) }}</el-descriptions-item>
-            <el-descriptions-item label="题材">{{ displayGenres(selectedCandidate) }}</el-descriptions-item>
-            <el-descriptions-item v-if="candidateMediaType(selectedCandidate) === 'av'" label="演员">
-              {{ joinArray(selectedCandidate.actors || selectedMetadata.actors) }}
-            </el-descriptions-item>
-            <el-descriptions-item label="状态">{{ toText(selectedMetadata.status) }}</el-descriptions-item>
-            <el-descriptions-item label="节目类型">{{ toText(selectedMetadata.type) }}</el-descriptions-item>
-            <el-descriptions-item label="语言">{{ joinArray(selectedMetadata.languages) }}</el-descriptions-item>
-            <el-descriptions-item label="原产国">{{ joinArray(selectedMetadata.origin_country) }}</el-descriptions-item>
-            <el-descriptions-item label="平台">{{ joinObjectField(selectedMetadata.networks, 'name') }}</el-descriptions-item>
-            <el-descriptions-item label="制作公司">{{ joinObjectField(selectedMetadata.production_companies, 'name') }}</el-descriptions-item>
-          </el-descriptions>
-
-          <el-collapse>
-            <el-collapse-item title="查看原始 metadata JSON" name="metadata-json">
-              <pre class="json-box">{{ prettyMetadata }}</pre>
-            </el-collapse-item>
-          </el-collapse>
+          </SectionCard>
         </div>
-      </SectionCard>
-
-      <SectionCard>
-        <template #title>编辑并确认</template>
-        <template #description>保存后在后台补全海报、横版背景和演员。保留现有播放源。</template>
-        <p class="write-target" v-if="edit.video_id">目标视频 ID　{{ edit.video_id }}</p>
-        <el-form label-width="90px" :disabled="changed || previewLoading || (!selectedCandidate && !manual)">
-          <el-form-item v-if="form.type !== 'av'" label="TMDB ID">
-            <el-input-number
-              v-model="edit.tmdb_id"
-              :min="1"
-              :step="1"
-              :precision="0"
-              controls-position="right"
-              :disabled="saveLoading"
-              style="width: 220px"
+        <div ref="matchEditor" class="work-stack match-editor">
+          <button v-if="selectedCandidate" class="match-return" @click="returnToMatch">返回候选列表</button>
+          <div v-if="selectedCandidate" class="match-pair">
+            <span>查询内容<strong>{{ form.title || form.video_id }} {{ form.year || '' }}</strong></span>
+            <span>所选资料<strong>{{ selectedCandidate.title }} {{ selectedCandidate.release_date || '' }}</strong></span>
+          </div>
+          <SectionCard>
+            <template #title>候选详情</template>
+            <template #description>检查海报、日期与原始元数据，再确认是否写入视频。</template>
+            <EmptyState
+              v-if="!selectedCandidate"
+              :title="manual ? '手动填写模式' : '请先选择候选数据'"
+              :description="manual ? '请在下方核对编号与目标视频。' : '在候选列表中选择一个结果，即可查看详情。'"
             />
-          </el-form-item>
-          <el-form-item v-else label="AVID">
-            <el-input v-model="edit.external_id" :disabled="saveLoading" />
-          </el-form-item>
-          <el-form-item label="标题"><el-input v-model="edit.title" :disabled="saveLoading" /></el-form-item>
-          <el-form-item label="简介"><el-input v-model="edit.overview" type="textarea" :rows="3" :disabled="saveLoading" /></el-form-item>
-          <el-form-item label="海报URL"><el-input v-model="edit.poster_url" :disabled="saveLoading" /></el-form-item>
-          <el-form-item v-if="form.type === 'movie'" label="横向背景"><el-input v-model="edit.backdrop_url" :disabled="saveLoading" /></el-form-item>
-          <el-form-item label="发布日期"><el-input v-model="edit.release_date" :disabled="saveLoading" /></el-form-item>
-        </el-form>
-        <Toolbar dense>
-          <template #actions>
-            <span v-if="saveBlocker" class="save-blocker">{{ saveBlocker }}</span>
-            <el-button type="primary" :loading="saveLoading" :disabled="!!saveBlocker || previewLoading || saved" @click="doSave">
-              {{ saved ? '已保存' : '确认写入' }}
-            </el-button>
-          </template>
-        </Toolbar>
-      </SectionCard>
+            <div v-else class="detail-wrap">
+              <div class="detail-head">
+                <img
+                  v-if="poster"
+                  :src="poster"
+                  :alt="'海报：' + toText(selectedCandidate.title, '未命名')"
+                  class="poster"
+                />
+                <div class="detail-head-info">
+                  <h3>{{ toText(selectedCandidate.title) }}</h3>
+                  <p class="origin-name">原名：{{ toText(selectedCandidate.original_title) }}</p>
+                  <div class="tag-line">
+                    <el-tag size="small" type="danger">{{ mediaTypeLabel(candidateMediaType(selectedCandidate)) }}</el-tag>
+                    <el-tag size="small">{{ candidateIDLabel(selectedCandidate) }}: {{ candidateIDValue(selectedCandidate) }}</el-tag>
+                    <el-tag size="small" type="warning">评分: {{ rating(selectedCandidate.vote_average) }}</el-tag>
+                  </div>
+                </div>
+              </div>
+
+              <p class="detail-overview">{{ toText(selectedCandidate.overview) }}</p>
+
+              <el-descriptions border :column="2" size="small" class="detail-table">
+                <el-descriptions-item v-if="candidateMediaType(selectedCandidate) === 'av'" label="番号">
+                  {{ toText(selectedCandidate.av_code) }}
+                </el-descriptions-item>
+                <el-descriptions-item label="上映/首播日期">{{ toText(selectedCandidate.release_date || selectedMetadata.first_air_date) }}</el-descriptions-item>
+                <el-descriptions-item label="大陆上映">{{ toText(selectedMetadata.cn_release_date) }}</el-descriptions-item>
+                <el-descriptions-item label="别名">{{ joinArray(selectedMetadata.aliases) }}</el-descriptions-item>
+                <el-descriptions-item label="题材">{{ displayGenres(selectedCandidate) }}</el-descriptions-item>
+                <el-descriptions-item v-if="candidateMediaType(selectedCandidate) === 'av'" label="演员">
+                  {{ joinArray(selectedCandidate.actors || selectedMetadata.actors) }}
+                </el-descriptions-item>
+                <el-descriptions-item label="状态">{{ toText(selectedMetadata.status) }}</el-descriptions-item>
+                <el-descriptions-item label="节目类型">{{ toText(selectedMetadata.type) }}</el-descriptions-item>
+                <el-descriptions-item label="语言">{{ joinArray(selectedMetadata.languages) }}</el-descriptions-item>
+                <el-descriptions-item label="原产国">{{ joinArray(selectedMetadata.origin_country) }}</el-descriptions-item>
+                <el-descriptions-item label="平台">{{ joinObjectField(selectedMetadata.networks, 'name') }}</el-descriptions-item>
+                <el-descriptions-item label="制作公司">{{ joinObjectField(selectedMetadata.production_companies, 'name') }}</el-descriptions-item>
+              </el-descriptions>
+
+              <el-collapse>
+                <el-collapse-item title="查看原始 metadata JSON" name="metadata-json">
+                  <pre class="json-box">{{ prettyMetadata }}</pre>
+                </el-collapse-item>
+              </el-collapse>
+            </div>
+          </SectionCard>
+
+          <SectionCard>
+            <template #title>编辑并确认</template>
+            <template #description>保存后在后台补全海报、横版背景和演员。保留现有播放源。</template>
+            <p class="write-target" v-if="edit.video_id">目标视频 ID　{{ edit.video_id }}</p>
+            <el-form label-width="90px" :disabled="changed || previewLoading || (!selectedCandidate && !manual)">
+              <el-form-item v-if="form.type !== 'av'" label="TMDB ID">
+                <el-input-number
+                  v-model="edit.tmdb_id"
+                  :min="1"
+                  :step="1"
+                  :precision="0"
+                  controls-position="right"
+                  :disabled="saveLoading"
+                  style="width: 220px"
+                />
+              </el-form-item>
+              <el-form-item v-else label="AVID">
+                <el-input v-model="edit.external_id" :disabled="saveLoading" />
+              </el-form-item>
+              <el-form-item label="标题"><el-input v-model="edit.title" :disabled="saveLoading" /></el-form-item>
+              <el-form-item label="简介"><el-input v-model="edit.overview" type="textarea" :rows="3" :disabled="saveLoading" /></el-form-item>
+              <el-form-item label="海报URL"><el-input v-model="edit.poster_url" :disabled="saveLoading" /></el-form-item>
+              <el-form-item v-if="form.type === 'movie'" label="横向背景"><el-input v-model="edit.backdrop_url" :disabled="saveLoading" /></el-form-item>
+              <el-form-item label="发布日期"><el-input v-model="edit.release_date" :disabled="saveLoading" /></el-form-item>
+            </el-form>
+            <Toolbar dense>
+              <template #actions>
+                <span v-if="saveBlocker" class="save-blocker">{{ saveBlocker }}</span>
+                <el-button type="primary" :loading="saveLoading" :disabled="!!saveBlocker || previewLoading || saved" @click="doSave">
+                  {{ saved ? '已保存' : '确认写入' }}
+                </el-button>
+              </template>
+            </Toolbar>
+          </SectionCard>
+        </div>
+      </div>
     </div>
   </Layout>
 </template>
@@ -655,4 +679,18 @@ async function doSave() {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.match-workspace { display:grid; grid-template-columns:minmax(0,38%) minmax(0,1fr); gap:var(--space-5); align-items:start; }
+.match-workspace .scrape-filter-form { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.scrape-filter-form .el-form-item:nth-child(-n+2) { grid-column: 1/-1; }
+.match-workspace .candidate-list { max-height: 65vh; overflow:auto; }
+.match-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; padding:16px; background:var(--bg-surface-muted); border-radius:var(--radius-md); color:var(--text-muted); font-size:var(--text-small); }
+.match-pair strong { color:var(--text-primary); display:block; margin-top:6px; }
+.match-editor, .detail-head-info { min-width:0; overflow-wrap:anywhere; scroll-margin-top:80px; }
+.match-return { display:none; }
+@media(max-width:63.9375rem) {
+  .match-workspace { grid-template-columns:minmax(0,1fr); }
+  .match-return { display:block; justify-self:start; color:var(--primary-text); border:0; background:none; min-height:44px; cursor:pointer; }
+}
+@media(max-width:25rem) { .match-workspace .scrape-filter-form, .match-pair { grid-template-columns:minmax(0,1fr); } }
 </style>

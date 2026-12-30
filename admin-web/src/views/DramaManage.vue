@@ -164,7 +164,7 @@ onMounted(load)
             <el-button type="primary" @click="openCreate">新建短剧</el-button>
           </template>
         </EmptyState>
-        <div v-else class="drama-grid">
+        <div v-else class="drama-grid series-covers">
           <article
             v-for="row in list"
             :key="row.id"
@@ -177,14 +177,12 @@ onMounted(load)
             <div class="drama-cover">
               <img v-if="row.cover_url" :src="row.cover_url" :alt="`${row.title} 封面`" loading="lazy" />
               <div v-else class="drama-cover-fallback">{{ row.title.slice(0, 2) }}</div>
+              <el-tag :type="row.status === 'completed' ? 'success' : 'warning'" size="small" effect="plain">
+                {{ statusLabels[row.status] || row.status }}
+              </el-tag>
             </div>
             <div class="drama-body">
-              <div class="drama-title-row">
                 <h3 class="drama-title" :title="row.title">{{ row.title }}</h3>
-                <el-tag :type="row.status === 'completed' ? 'success' : 'warning'" size="small" effect="plain">
-                  {{ statusLabels[row.status] || row.status }}
-                </el-tag>
-              </div>
               <p class="drama-meta">{{ episodeSummary(row) }}</p>
               <p class="drama-meta">更新于 {{ formatAdminDateTime(row.updated_at) }}</p>
             </div>
@@ -373,4 +371,12 @@ onMounted(load)
     row-gap: 4px;
   }
 }
+
+.series-covers { grid-template-columns:repeat(auto-fill,minmax(min(100%,178px),1fr)); gap:20px 16px; }
+.series-covers .drama-card { display:grid; gap:10px; grid-template-columns:minmax(0,1fr); padding:0 0 10px; border:0; }
+.series-covers .drama-cover { width:100%; height:auto; aspect-ratio:3/4; position:relative; }
+.series-covers .drama-cover .el-tag { position:absolute; right:8px; bottom:8px; }
+.series-covers .drama-body { padding:0 4px; gap:6px; }
+.series-covers .drama-meta:last-child { font-size:var(--text-caption); color:var(--text-muted); }
+@media(max-width:32rem) { .series-covers {grid-template-columns: repeat(2,minmax(0,1fr)); gap:12px;} }
 </style>

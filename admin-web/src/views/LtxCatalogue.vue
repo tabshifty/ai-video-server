@@ -109,6 +109,8 @@ onMounted(() => {
   }, 5000)
 })
 onBeforeUnmount(() => window.clearInterval(timer))
+
+const extraFilters = ref(false)
 </script>
 
 <template>
@@ -123,23 +125,14 @@ onBeforeUnmount(() => window.clearInterval(timer))
         @filter="filter" @settings="settingTab = $event" @sync="run('sync')" @check="run('check')" />
 
       <SectionCard dense>
-        <form class="filters" role="search" @submit.prevent="load({ q: keyword.trim() })">
+        <form class="filters catalogue-search" role="search" @submit.prevent="load({ q: keyword.trim() })">
           <el-input v-model="keyword" aria-label="搜索资源" placeholder="番号、片名、演员或片商" clearable
             @clear="load({ q: '' })" maxlength="200">
             <template #append><el-button native-type="submit" :icon="Search" aria-label="搜索" /></template>
           </el-input>
-          <el-select :model-value="query.scope" placeholder="全部资源" aria-label="资源范围" @change="select({ scope: $event })">
-            <el-option label="全部资源" value="" />
-            <el-option v-for="(name, key) in scopes" :key="key" :label="name" :value="key" />
-          </el-select>
           <el-select :model-value="query.state" placeholder="全部状态" aria-label="关联状态" @change="select({ state: $event })">
             <el-option label="全部状态" value="" />
             <el-option v-for="(state, key) in states" :key="key" :label="state.label" :value="key" />
-          </el-select>
-          <el-select :model-value="query.protocol" placeholder="全部链接" aria-label="链接类型" @change="select({ protocol: $event })">
-            <el-option label="全部链接" value="" />
-            <el-option label="ED2K" value="ed2k" />
-            <el-option label="磁力链" value="magnet" />
           </el-select>
           <div class="sort">
             <el-select :model-value="query.sort" aria-label="排序字段" @change="select({ sort: $event })">
@@ -150,7 +143,21 @@ onBeforeUnmount(() => window.clearInterval(timer))
               :aria-label="query.order === 'desc' ? '切换升序' : '切换降序'"
               @click="select({ order: query.order === 'desc' ? 'asc' : 'desc' })" />
           </div>
-          <el-button v-show="showReset" text @click="clear">重置</el-button>
+          <div class="work-controls">
+            <el-button :aria-expanded="extraFilters" @click="extraFilters = !extraFilters">更多筛选{{ query.scope || query.protocol ? ' · 已用' : '' }}</el-button>
+            <el-button v-show="showReset" text @click="clear">重置</el-button>
+          </div>
+          <div v-show="extraFilters" class="resource-filters">
+            <el-select :model-value="query.scope" placeholder="全部资源" aria-label="资源范围" @change="select({ scope: $event })">
+              <el-option label="全部资源" value="" />
+              <el-option v-for="(name, key) in scopes" :key="key" :label="name" :value="key" />
+            </el-select>
+            <el-select :model-value="query.protocol" placeholder="全部链接" aria-label="链接类型" @change="select({ protocol: $event })">
+              <el-option label="全部链接" value="" />
+              <el-option label="ED2K" value="ed2k" />
+              <el-option label="磁力链" value="magnet" />
+            </el-select>
+          </div>
         </form>
 
         <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon>
@@ -159,7 +166,7 @@ onBeforeUnmount(() => window.clearInterval(timer))
         <el-skeleton v-if="!list && loading" :rows="7" animated />
         <template v-else-if="list?.items?.length">
           <div class="heading"><b>资源清单</b><span>共 {{ list.total_count }} 条</span></div>
-          <article v-for="item in list.items" :key="item.id" class="resource">
+          <article v-for="item in list.items" :key="item.id" class="resource catalogue-line">
             <button type="button" class="cover" :aria-label="'查看 ' + item.code" @click="detail = item.id">
               <el-image v-if="coverURL(item.cover)" :src="coverURL(item.cover)" fit="contain" loading="lazy"
                 alt="" referrerpolicy="no-referrer">
@@ -178,12 +185,12 @@ onBeforeUnmount(() => window.clearInterval(timer))
               <p v-if="item.title_zh && item.title" :title="item.title">{{ item.title }}</p>
               <p :title="item.actors">{{ item.actors || '演员未知' }} · {{ item.maker || '片商未知' }} · 导演 {{ item.director || '未知' }}</p>
             </div>
-            <div class="timeline">
-              <b>{{ item.workflow?.state === 'waiting_links' ? '暂无下载链接' : sourceSummary(item.links) }}</b>
+            <details class="timeline">
+              <summary>{{ item.workflow?.state === 'waiting_links' ? '暂无下载链接' : sourceSummary(item.links) }}</summary>
               <span>发行 {{ item.date || '未知' }}</span>
               <span>收录 {{ item.added_at || '未知' }}</span>
               <span :title="item.version">版本 {{ item.version?.slice(0, 10) || '未知' }}</span>
-            </div>
+            </details>
             <div class="progress">
               <StatusIndicator v-bind="statusFor(item)" />
               <p v-if="item.workflow?.state === 'waiting_links'">补链后自动查重</p>
@@ -271,4 +278,13 @@ onBeforeUnmount(() => window.clearInterval(timer))
   .filters { grid-template-columns:minmax(0,1fr); }
   .filters .el-input, .filters > .el-button { grid-column:1; }
 }
+
+.catalogue-search { grid-template-columns:minmax(0,1fr) 140px 175px auto; }
+.resource-filters { display:grid; grid-column:1/-1; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.catalogue-line { padding-block:12px; }
+.catalogue-line details { display:block; overflow-wrap:anywhere; }
+.catalogue-line summary { cursor:pointer; color:var(--text-secondary); }
+.catalogue-line details span { display:block; }
+@container(max-width:850px) { .catalogue-search {grid-template-columns:repeat(2,minmax(0,1fr));} .catalogue-search > .el-input {grid-column:1/-1;} }
+@container(max-width:420px) { .catalogue-search, .resource-filters {grid-template-columns:minmax(0,1fr);} }
 </style>

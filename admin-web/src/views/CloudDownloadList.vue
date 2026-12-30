@@ -97,8 +97,23 @@ const statusOptions = [
 ]
 
 const list = ref([])
-const inspectedID = ref(null)
-const inspectedFile = computed(() => list.value.find(item => item.id === inspectedID.value))
+const inspectedID = ref()
+const fullTable = ref(false)
+const fileSearch = ref('')
+const showTable = computed(() => fullTable.value || archiveSelection.value)
+const queueFiles = computed(() => {
+  const term = fileSearch.value.trim().toLowerCase()
+  return term ? list.value.filter(row => fileLabel(row).toLowerCase().includes(term)) : list.value
+})
+const inspectedFile = computed(() => {
+  if (inspectedID.value === undefined) return showTable.value ? null : queueFiles.value[0]
+  return (showTable.value ? list.value : queueFiles.value).find(item => item.id === inspectedID.value)
+})
+function switchQueue(table) {
+  inspectedID.value = undefined
+  fullTable.value = table
+  fileSearch.value = ''
+}
 function fileLabel(row) {
   return row.declared_name || (row.protocol === 'magnet' ? '磁力链任务 #' + row.id : '文件任务 #' + row.id)
 }
@@ -1061,7 +1076,7 @@ onUnmounted(() => {
     <CloudPicker ref="cloudPicker" @completed="load()" @short-submitted="showDriveBatch" />
     <DriveMagnetDialog ref="magnetDialog" @batch="magnetBatch.open($event)" />
     <template #inspector>
-      <StudioInspector v-if="inspectedFile" title="文件详情" @close="inspectedID = null">
+      <StudioInspector v-if="inspectedFile" :automatic="inspectedID === undefined" title="文件详情" @close="inspectedID = null">
         <div class="cloud-file-summary">
           <h2><el-icon><Document /></el-icon>{{ fileLabel(inspectedFile) }}</h2>
           <StatusIndicator :label="statusMeta(inspectedFile.status).label" :tone="statusTone(inspectedFile.status)" />
@@ -1088,6 +1103,8 @@ onUnmounted(() => {
           <el-button v-else-if="resolveCloudImportAction(inspectedFile) === 'retry-download'" type="primary"
             :loading="retryingId === inspectedFile.id" @click="retryTask(inspectedFile)">重试</el-button>
           <el-button v-else @click="inspectedID = null">返回列表</el-button>
+          <el-button v-if="!showTable" :disabled="savingArchive" @click="changeArchive([inspectedFile])">归档</el-button>
+          <el-button v-if="!showTable" @click="switchQueue(true)">完整表格</el-button>
         </template>
       </StudioInspector>
     </template>
@@ -1220,7 +1237,33 @@ onUnmounted(() => {
         </EmptyState>
 
         <template v-else>
-          <div class="table-wrap">
+          <div v-if="!archiveSelection" class="work-bar queue-head">
+            <div class="work-mode" aria-label="下载视图">
+              <button :aria-pressed="!fullTable" :disabled="!!selectedCloudFileRows.length" @click="switchQueue(false)">文件队列</button>
+              <button :aria-pressed="fullTable" @click="switchQueue(true)">完整表格</button>
+            </div>
+            <el-input v-if="!fullTable" v-model="fileSearch" clearable placeholder="筛选本页文件名" aria-label="筛选本页文件名" @input="inspectedID = undefined" />
+            <small v-else-if="selectedCloudFileRows.length">取消勾选后可返回文件队列</small>
+          </div>
+          <div v-if="!showTable" v-loading="loading" class="download-queue work-list">
+            <div class="work-row is-label" aria-hidden="true"><span>文件 / 大小</span><span>下载状态</span><span>进度</span></div>
+            <button v-for="row in queueFiles" :key="row.id" class="work-row" type="button"
+              :aria-pressed="inspectedFile?.id === row.id" @click="inspectedID = row.id">
+              <span>
+                <strong :title="fileLabel(row)">{{ fileLabel(row) }}</strong>
+                <small>{{ formatBytes(row.declared_size) }} · {{ formatDateTime(row.created_at) }}</small>
+              </span>
+              <span>
+                <StatusIndicator :label="statusMeta(row.status).label" :tone="statusTone(row.status)" />
+                <small>{{ ingestMeta(row)?.label || dramaImportStatusMeta(row)?.label }}</small>
+              </span>
+              <el-progress v-if="resolveDownloadProgress(row) !== null" :percentage="resolveDownloadProgress(row)"
+                :status="row.status === 'completed' ? 'success' : ''" />
+              <span v-else class="work-caption">—</span>
+            </button>
+            <el-empty v-if="!queueFiles.length" description="本页没有匹配文件" />
+          </div>
+          <div v-show="showTable" class="table-wrap">
             <el-table
               ref="cloudTableRef"
               v-loading="loading"
@@ -1960,5 +2003,16 @@ onUnmounted(() => {
   :global(.cloud-file-actions-popper .el-dropdown-menu__item) {
     min-height: 44px;
   }
+}
+
+.queue-head { margin-block:12px; }
+.queue-head .el-input { width:min(100%,220px); }
+.download-queue .work-row { grid-template-columns:minmax(0,1fr) 20% 24%; }
+.download-queue .work-row strong { white-space:normal; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+.download-queue .el-progress { width:100%; }
+@media(max-width:48rem) {
+  .download-queue .work-row { grid-template-columns:minmax(0,1fr) auto; }
+  .download-queue .is-label, .download-queue .work-caption { display:none; }
+  .download-queue .el-progress { grid-column:1/-1; }
 }
 </style>

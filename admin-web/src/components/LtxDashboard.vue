@@ -73,14 +73,28 @@ async function switchPage(page: number) {
     <el-alert v-if="overview?.problem" :title="overview.problem" type="warning" :closable="false" show-icon />
     <el-alert v-if="overview?.quota_note" :title="overview.quota_note" type="warning" :closable="false" show-icon />
     <template v-if="stats && settings">
+      <div class="work-summary highlights">
+        <button type="button" :aria-pressed="scope === 'today'" @click="emit('filter', scope === 'today' ? {} : { scope: 'today' })">
+          今日新增<b>{{ stats.today_new ?? '—' }}</b>
+        </button>
+        <button type="button" :aria-pressed="state === 'review'" @click="emit('filter', state === 'review' ? {} : { state: 'review' })">
+          待确认<b>{{ stats.review ?? '—' }}</b>
+        </button>
+        <button type="button" :aria-pressed="scope === 'daily_today'" @click="emit('filter', scope === 'daily_today' ? {} : { scope: 'daily_today' })">
+          今日已启动<b>{{ stats.daily_used ?? '—' }} <small v-if="stats.quota_total > 0 && stats.quota_remaining >= 0">/ {{ stats.daily_limit ?? '—' }}</small></b>
+        </button>
+        <button type="button" :aria-expanded="expanded" @click="expanded = !expanded">
+          115 本月剩余<b>{{ stats.quota_total > 0 && stats.quota_remaining >= 0 ? stats.quota_remaining : '未知' }}</b>
+        </button>
+      </div>
       <button type="button" class="mobile-summary" :aria-expanded="expanded" @click="expanded = !expanded">
-        <span>目录 {{ stats.total }} 条 · 今日新增 {{ stats.today_new }}</span>
+        <span>目录 {{ stats.total }} 条 · 去重 {{ stats.distinct_codes ?? '—' }} 个番号</span>
         <span>队列与容量 <el-icon><component :is="expanded ? ArrowUp : ArrowDown" /></el-icon></span>
       </button>
       <div class="coverage">
         <div class="counts">
           <button type="button" @click="emit('filter', {})">目录 <b>{{ stats.total }}</b> 条</button>
-          <span>去重 <b>{{ stats.distinct_codes }}</b> 个番号</span>
+          <span>去重 <b>{{ stats.distinct_codes ?? '—' }}</b> 个番号</span>
           <button type="button" :aria-pressed="scope === 'covered'" @click="emit('filter', { scope: 'covered' })">
             已覆盖 <b>{{ stats.covered_codes }}</b> 个番号
           </button>
@@ -109,10 +123,10 @@ async function switchPage(page: number) {
         <div class="quota">
           <b>今日共享名额</b>
           <button type="button" :aria-pressed="scope === 'daily_today'" @click="emit('filter', { scope: 'daily_today' })">
-            已启动 {{ stats.daily_used }} 个
+            已启动 {{ stats.daily_used ?? '—' }} 个
           </button>
           <template v-if="stats.quota_remaining >= 0 && stats.quota_total > 0">
-            <span>今日上限 {{ stats.daily_limit }}</span>
+            <span>今日上限 {{ stats.daily_limit ?? '—' }}</span>
             <b>剩余 {{ stats.daily_left }}</b>
             <progress v-if="stats.daily_limit > 0" aria-label="今日共享名额已用" :max="stats.daily_limit" :value="stats.daily_used" />
             <span>本月自动提交 {{ stats.monthly_used }} / {{ stats.monthly_limit }} 次</span>
@@ -124,7 +138,7 @@ async function switchPage(page: number) {
         <div>
           <b>新增优先</b>
           <span>{{ settings.auto_new ? '已开启' : '已暂停' }}</span>
-          <button type="button" :aria-pressed="scope === 'today'" @click="emit('filter', { scope: 'today' })">今日新增 {{ stats.today_new }}</button>
+          <button type="button" :aria-pressed="scope === 'today'" @click="emit('filter', { scope: 'today' })">今日新增 {{ stats.today_new ?? '—' }}</button>
           <button type="button" :aria-pressed="scope === 'new_today'" @click="emit('filter', { scope: 'new_today' })">已启动 {{ stats.new_used }}</button>
           <button type="button" :aria-pressed="scope === 'new_pending'" @click="emit('filter', { scope: 'new_pending' })">待处理 {{ stats.new_pending }}</button>
         </div>
@@ -181,10 +195,10 @@ button:not(.el-button) {
   background:none; border:0; padding:0; font:inherit; color:var(--text-secondary); cursor:pointer; font-variant-numeric:tabular-nums;
 }
 button:not(.el-button):hover, button[aria-pressed="true"] { color:var(--el-color-primary); }
-.metrics { display:grid; grid-template-columns:repeat(9, minmax(0,1fr)); gap:var(--space-1); }
+.metrics { display:flex; flex-wrap:wrap; gap:6px; }
 .metrics button {
-  background:var(--bg-surface-muted); padding:10px 12px; border-radius:var(--radius-sm);
-  display:grid; text-align:left; gap:4px; font-size:var(--text-small);
+  background:var(--bg-surface-muted); padding:7px 10px; border-radius:var(--radius-sm);
+  display:flex; align-items:center; text-align:left; gap:6px; font-size:var(--text-small);
 }
 .metrics button:hover, .metrics button[aria-pressed="true"] { outline:1px solid var(--el-color-primary); }
 .metrics button[aria-pressed="true"] { background: var(--selection-bg); }
@@ -193,26 +207,16 @@ button:not(.el-button):hover, button[aria-pressed="true"] { color:var(--el-color
 .quota progress::-webkit-progress-bar { background: transparent; }
 .quota progress::-webkit-progress-value { background: currentColor; }
 .quota progress::-moz-progress-bar { background: currentColor; }
-.metrics b { font-size:20px; font-variant-numeric:tabular-nums; }
+.metrics b { font-size:var(--text-small); font-variant-numeric:tabular-nums; }
 .warning { color:var(--warning-600); }
 .danger { color:var(--danger-600); }
 .queues { margin-top:var(--space-3); }
 .quota { flex-basis:100%; padding-bottom:var(--space-2); border-bottom:1px solid var(--line-soft); }
 .log { display:grid; gap:6px; border-bottom:1px solid var(--line-soft); padding:14px 0; overflow-wrap:anywhere; }
 .el-alert { margin-bottom:var(--space-3); }
-.mobile-summary { display:none; }
-@container (max-width: 670px) {
-  button.mobile-summary { display:flex; align-items:center; justify-content:space-between; width:100%; margin-bottom:12px; font-size:var(--text-small); }
-  .mobile-summary[aria-expanded="false"] ~ .coverage,
-  .mobile-summary[aria-expanded="false"] ~ .queues { display:none; }
-}
-@container (max-width: 1050px) {
-  .metrics { grid-template-columns:repeat(3,minmax(0,1fr)); }
-  .metrics button { display:flex; align-items:center; justify-content:space-between; }
-}
-@container (max-width: 560px) {
-  .metrics button { display:grid; justify-content:stretch; }
-}
+button.mobile-summary { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; width:100%; margin-block:12px; font-size:var(--text-small); }
+.mobile-summary[aria-expanded="false"] ~ .coverage,
+.mobile-summary[aria-expanded="false"] ~ .queues { display:none; }
 @container (max-width: 450px) {
   .metrics button { padding:8px 4px; text-align:center; font-size:var(--text-caption); }
   .metrics b { font-size:var(--text-body); }
@@ -221,5 +225,13 @@ button:not(.el-button):hover, button[aria-pressed="true"] { color:var(--el-color
   .actions .el-button { padding-inline:4px; }
   .actions :deep(.el-icon:not(.is-loading)) { display:none; }
   .actions :deep(.el-button > span) { margin:0; }
+}
+
+.highlights button { padding:12px; font-size:var(--text-small); }
+.highlights button:hover { background:var(--bg-surface-muted); }
+.highlights button + button { box-shadow:inset 1px 0 var(--line-soft); }
+@container (max-width: 740px) {
+  .metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .metrics button { padding:6px; flex-wrap:wrap; justify-content:space-between; min-height:44px; }
 }
 </style>

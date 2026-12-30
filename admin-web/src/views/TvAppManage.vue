@@ -369,6 +369,13 @@ function setPageSize(size) {
 }
 
 onMounted(load)
+
+const versionChoice = ref(null)
+const focusedVersion = computed(() =>
+  currentItems.value.find(row => row.id === versionChoice.value)
+  ?? currentItems.value.find(row => row.latest_recommended)
+  ?? currentItems.value[0]
+)
 </script>
 
 <template>
@@ -429,61 +436,75 @@ onMounted(load)
             </template>
           </EmptyState>
           <template v-else>
-            <div class="release-grid release-head" aria-hidden="true">
-              <span>版本</span><span>发布状态</span><span>安装包下载</span><span>版本说明</span><span>操作</span>
-            </div>
-            <article v-for="row in currentItems" :key="row.id" class="release-grid release-row" :aria-label="`${clientMeta.label} ${row.version_name}`">
-              <div class="version-cell">
-                <div class="version-main">
-                  <el-tooltip :content="row.version_name" placement="top">
-                    <strong class="compact-text version-name" tabindex="0" :aria-label="`版本名称：${row.version_name}`">{{ row.version_name }}</strong>
-                  </el-tooltip>
-                  <el-tag v-if="row.latest_recommended" size="small" type="success">推荐</el-tag>
+            <div class="release-strip">
+              <div class="release-index">
+                <h2>{{ clientMeta.label }} · 版本</h2>
+                <button v-for="row in currentItems" :key="row.id" type="button" :aria-pressed="focusedVersion?.id === row.id"
+                  @click="versionChoice = row.id">
+                  <strong :title="row.version_name">{{ row.version_name }}</strong>
+                  <el-tag v-if="row.latest_recommended" type="success" size="small">推荐</el-tag>
+                  <small>{{ statusText(row.publish_status) }} · {{ row.version_code }}</small>
+                </button>
+              </div>
+              <article v-for="row in focusedVersion ? [focusedVersion] : []" :key="row.id"
+                class="version-detail work-stack" :aria-label="`${clientMeta.label} ${row.version_name}`">
+                <header class="work-bar">
+                  <div class="version-cell">
+                    <div class="version-main">
+                      <el-tooltip :content="row.version_name" placement="top">
+                        <strong class="compact-text version-name" tabindex="0" :aria-label="`版本名称：${row.version_name}`">{{ row.version_name }}</strong>
+                      </el-tooltip>
+                      <el-tag v-if="row.latest_recommended" size="small" type="success">推荐</el-tag>
+                    </div>
+                    <el-tooltip :content="`版本号 ${row.version_code}`" placement="top">
+                      <span class="compact-text muted" tabindex="0" :aria-label="`版本号：${row.version_code}`">版本号 {{ row.version_code }}</span>
+                    </el-tooltip>
+                  </div>
+                  <div class="status-cell">
+                    <StatusIndicator :label="statusText(row.publish_status)" :tone="statusTone(row.publish_status)" />
+                    <span class="muted" :title="`上传时间 ${formatDateTime(row.original_uploaded_at)}`">
+                      {{ formatDateTime(row.original_uploaded_at).slice(0, 16) }} 上传
+                    </span>
+                  </div>
+                </header>
+                <section>
+                  <h3>安装包下载</h3>
+                  <div class="download-list">
+                    <el-tooltip v-for="abi in row.abi_items" :key="abi.id" :content="abi.file_name" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
+                      <button type="button" class="download-link" :disabled="!!downloadingId" @click="downloadAPK(row, abi)"
+                        :aria-label="`下载 ${row.version_name} ${clientMeta.supportsAbi ? abi.abi : 'APK'}，${formatBytes(abi.file_size)}`"
+                      >
+                        <el-icon aria-hidden="true"><Download /></el-icon>
+                        <span class="compact-text">{{ clientMeta.supportsAbi ? abi.abi : '下载 APK' }}</span>
+                        <span class="muted">{{ downloadingId === abi.id ? '下载中…' : formatBytes(abi.file_size) }}</span>
+                      </button>
+                    </el-tooltip>
+                    <template v-if="clientMeta.supportsAbi">
+                      <span v-for="abi in row.missing_abis" :key="abi" class="missing-abi">缺少 {{ abi }}</span>
+                    </template>
+                    <span v-else-if="!row.abi_items?.length" class="muted">暂无 APK</span>
+                  </div>
+                </section>
+                <section>
+                  <h3>版本说明</h3>
+                  <div class="notes-full" :title="row.release_notes">{{ row.release_notes || '暂无说明' }}</div>
+                </section>
+                <div class="release-actions">
+                  <el-button text :aria-label="`编辑 ${row.version_name} 版本说明`" @click="openNotes(row)">编辑说明</el-button>
+                  <el-dropdown trigger="click" placement="bottom-end">
+                    <el-button :loading="actionId === row.id">更多操作<el-icon aria-hidden="true"><ArrowDown /></el-icon></el-button>
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item v-if="row.publish_status === 'draft'" @click="confirmAction(row, 'publish')">发布</el-dropdown-item>
+                        <el-dropdown-item v-if="row.visible_to_family" @click="confirmAction(row, 'offline')">下线</el-dropdown-item>
+                        <el-dropdown-item v-if="row.publish_status === 'offline'" @click="confirmAction(row, 'restore')">恢复发布</el-dropdown-item>
+                        <el-dropdown-item v-if="row.publish_status === 'draft'" divided @click="confirmAction(row, 'delete')">删除草稿</el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
                 </div>
-                <el-tooltip :content="`版本号 ${row.version_code}`" placement="top">
-                  <span class="compact-text muted" tabindex="0" :aria-label="`版本号：${row.version_code}`">版本号 {{ row.version_code }}</span>
-                </el-tooltip>
-              </div>
-              <div class="status-cell">
-                <StatusIndicator :label="statusText(row.publish_status)" :tone="statusTone(row.publish_status)" />
-                <span class="muted" :title="`上传时间 ${formatDateTime(row.original_uploaded_at)}`">
-                  {{ formatDateTime(row.original_uploaded_at).slice(0, 16) }} 上传
-                </span>
-              </div>
-              <div class="download-list">
-                <el-tooltip v-for="abi in row.abi_items" :key="abi.id" :content="abi.file_name" placement="top" :trigger="['hover', 'focus']" :trigger-keys="[]">
-                  <button type="button" class="download-link" :disabled="!!downloadingId" @click="downloadAPK(row, abi)"
-                    :aria-label="`下载 ${row.version_name} ${clientMeta.supportsAbi ? abi.abi : 'APK'}，${formatBytes(abi.file_size)}`"
-                  >
-                    <el-icon aria-hidden="true"><Download /></el-icon>
-                    <span class="compact-text">{{ clientMeta.supportsAbi ? abi.abi : '下载 APK' }}</span>
-                    <span class="muted">{{ downloadingId === abi.id ? '下载中…' : formatBytes(abi.file_size) }}</span>
-                  </button>
-                </el-tooltip>
-                <template v-if="clientMeta.supportsAbi">
-                  <span v-for="abi in row.missing_abis" :key="abi" class="missing-abi">缺少 {{ abi }}</span>
-                </template>
-                <span v-else-if="!row.abi_items?.length" class="muted">暂无 APK</span>
-              </div>
-              <div class="release-notes">
-                <span v-if="row.release_notes" :title="row.release_notes">{{ row.release_notes }}</span>
-                <span v-else class="muted">暂无说明</span>
-              </div>
-              <div class="release-actions">
-                <el-button text :aria-label="`编辑 ${row.version_name} 版本说明`" @click="openNotes(row)">编辑说明</el-button>
-                <el-dropdown trigger="click" placement="bottom-end">
-                  <el-button :loading="actionId === row.id">更多操作<el-icon aria-hidden="true"><ArrowDown /></el-icon></el-button>
-                  <template #dropdown>
-                    <el-dropdown-menu>
-                      <el-dropdown-item v-if="row.publish_status === 'draft'" @click="confirmAction(row, 'publish')">发布</el-dropdown-item>
-                      <el-dropdown-item v-if="row.visible_to_family" @click="confirmAction(row, 'offline')">下线</el-dropdown-item>
-                      <el-dropdown-item v-if="row.publish_status === 'offline'" @click="confirmAction(row, 'restore')">恢复发布</el-dropdown-item>
-                      <el-dropdown-item v-if="row.publish_status === 'draft'" divided @click="confirmAction(row, 'delete')">删除草稿</el-dropdown-item>
-                    </el-dropdown-menu>
-                  </template>
-                </el-dropdown>
-              </div>
-            </article>
+              </article>
+            </div>
           </template>
           <footer class="release-summary" aria-label="安装包摘要">
             <span>{{ filterCount ? '筛选结果' : '共' }} {{ currentTotalCount }} 个版本 · 当前页家庭可见 {{ visibleCount }} 个</span>
@@ -600,38 +621,7 @@ onMounted(load)
   container-type: inline-size;
 }
 
-.release-grid {
-  display: grid;
-  grid-template-columns: minmax(130px, 1fr) 156px minmax(182px, 1.35fr) minmax(112px, 1.4fr) 204px;
-  align-items: center;
-  gap: var(--space-4);
-  padding: var(--space-4) var(--space-5);
-}
-
-.release-grid > * { min-width: 0; }
-
-.release-head {
-  padding-block: var(--space-3);
-  background: var(--bg-surface-muted);
-  color: var(--text-secondary);
-  border-radius: var(--radius-md) var(--radius-md) 0 0;
-  font-size: var(--text-small);
-  font-weight: 500;
-}
-
-.release-head > :last-child { text-align: right; }
-
-.release-row,
-.release-summary {
-  border-top: 1px solid var(--line-soft);
-}
-
-.release-row {
-  line-height: var(--leading-body);
-  font-size: var(--text-body);
-}
-
-.release-row:hover { background: var(--bg-surface-muted); }
+.release-summary { border-top: 1px solid var(--line-soft); }
 
 .version-cell,
 .status-cell,
@@ -655,16 +645,6 @@ onMounted(load)
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.release-notes {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow-wrap: anywhere;
-  color: var(--text-secondary);
-  font-size: var(--text-small);
 }
 
 .muted,
@@ -742,29 +722,7 @@ onMounted(load)
   margin-bottom: var(--space-4);
 }
 
-@container (max-width: 899px) {
-  .release-head { display: none; }
-  .release-row:first-of-type { border-top: 0; }
-  .release-row {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
-    grid-template-areas: "version status actions" "files notes notes";
-    gap: var(--space-3);
-    padding: var(--space-4);
-  }
-  .version-cell { grid-area: version; }
-  .status-cell { grid-area: status; }
-  .download-list { grid-area: files; }
-  .release-notes { grid-area: notes; }
-  .release-actions { grid-area: actions; }
-}
-
 @container (max-width: 620px) {
-  .release-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "version status" "files files" "notes notes" "actions actions";
-    gap: var(--space-1) var(--space-2);
-    padding-block: var(--space-3);
-  }
   .status-cell { justify-items: end; }
   .status-cell :deep(.status-indicator) { justify-self: end; }
   .download-list {
@@ -788,7 +746,6 @@ onMounted(load)
   .download-link .el-icon { grid-row: span 2; }
   .download-link .muted { grid-column: 2; }
   .missing-abi { text-align: center; }
-  .release-notes { -webkit-line-clamp: 1; }
   .release-summary { padding-inline: var(--space-4); }
 }
 
@@ -820,5 +777,27 @@ onMounted(load)
   .app-package-header-action :deep(.el-icon + span) {
     margin-left: 0;
   }
+}
+
+.release-strip { display:grid; grid-template-columns:minmax(190px,29%) minmax(0,1fr); gap:20px; padding:16px; }
+.release-index { border-right:1px solid var(--line-soft); padding-right:16px; min-width:0; }
+.release-index h2, .version-detail h3 { font-size:var(--text-body); margin:0 0 12px; }
+.release-index button { width:100%; display:flex; align-items:center; flex-wrap:wrap; padding:14px; gap:8px; text-align:left; cursor:pointer; border:0; background:transparent; border-radius:var(--radius-sm); color:var(--text-primary); overflow-wrap:anywhere; }
+.release-index button:hover { background:var(--bg-surface-muted); }
+.release-index button[aria-pressed=true] { background:var(--selection-bg); color:var(--primary-text); }
+.release-index strong { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.version-detail .version-name { white-space:normal; overflow-wrap:anywhere; }
+.release-index small { width:100%; color:var(--text-muted); }
+.version-detail > section { border-top:1px solid var(--line-soft); padding-top:14px; }
+.version-detail .download-list { display:flex; flex-wrap:wrap; gap:12px; }
+.version-detail .download-link { max-width:100%; }
+.version-detail .release-actions { flex-wrap:wrap; }
+.version-detail .work-bar > * { min-width:0; max-width:100%; }
+.notes-full { white-space:pre-wrap; overflow-wrap:anywhere; font-size:var(--text-small); }
+@media(max-width:48rem) {
+  .release-strip { grid-template-columns:minmax(0,1fr); padding:12px; }
+  .release-index { display:flex; flex-wrap:wrap; border-right:0; padding:0; gap:6px; }
+  .release-index h2 { width:100%; }
+  .release-index button { flex:1 1 120px; padding:8px; }
 }
 </style>

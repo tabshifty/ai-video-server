@@ -48,7 +48,7 @@ header {
 h2 { font-size: 18px; margin: 0; }
 header .el-button { font-size: 20px; color: var(--text-muted); }
 section { min-height: 0; flex: 1; overflow: auto; overscroll-behavior: contain; padding: 4px var(--pad) 20px; }
-.inspector-actions { display: flex; gap: 10px; }
+.inspector-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .studio-inspector .inspector-actions { padding: 14px var(--pad) 22px; }
-.inspector-actions :deep(.el-button) { flex: 1; min-width: 0; height: 40px; margin: 0; padding-inline: 8px; }
+.inspector-actions :deep(.el-button) { flex: 1 1 88px; min-width: 0; height: 40px; margin: 0; padding-inline: 8px; }
 </style>

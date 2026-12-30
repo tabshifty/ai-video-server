@@ -246,100 +246,107 @@ onUnmounted(() => {
           </el-button>
         </template>
 
-        <div class="scan-summary">
-          <div class="scan-summary__state">
-            <span class="scan-summary__label">状态</span>
-            <el-tag effect="plain" :type="getOrphanScanStatusType(orphanScanStatus)">{{ getOrphanScanStatusLabel(orphanScanStatus) }}</el-tag>
+        <div class="scan-centre">
+          <div class="scan-summary">
+            <div class="scan-summary__state">
+              <span class="scan-summary__label">状态</span>
+              <el-tag effect="plain" :type="getOrphanScanStatusType(orphanScanStatus)">{{ getOrphanScanStatusLabel(orphanScanStatus) }}</el-tag>
+            </div>
+            <div class="scan-summary__meta">
+              <span>开始：{{ formatOrphanScanTime(orphanScanData.started_at) }}</span>
+              <span>完成：{{ formatOrphanScanTime(orphanScanData.finished_at) }}</span>
+              <span>更新：{{ formatOrphanScanTime(orphanScanData.updated_at) }}</span>
+            </div>
+            <div class="scan-metrics">
+              <div class="scan-metric">
+                <span class="scan-metric__label">总文件</span>
+                <strong class="scan-metric__value tabular-num">{{ orphanScanData.total_files }}</strong>
+              </div>
+              <div class="scan-metric">
+                <span class="scan-metric__label">已引用</span>
+                <strong class="scan-metric__value tabular-num">{{ orphanScanData.referenced_files }}</strong>
+              </div>
+              <div class="scan-metric">
+                <span class="scan-metric__label">孤儿文件</span>
+                <strong class="scan-metric__value tabular-num">{{ orphanScanData.orphan_files }}</strong>
+              </div>
+              <div class="scan-metric">
+                <span class="scan-metric__label">已删除</span>
+                <strong class="scan-metric__value tabular-num">{{ orphanScanData.deleted_files }}</strong>
+              </div>
+            </div>
+            <el-alert
+              v-if="orphanScanStatus === 'failed'"
+              :title="scanResultText"
+              type="error"
+              show-icon
+              :closable="false"
+            />
+            <el-alert
+              v-else-if="orphanScanStatus === 'pending' || orphanScanStatus === 'running'"
+              :title="scanResultText"
+              type="info"
+              show-icon
+              :closable="false"
+            />
+            <el-alert
+              v-else-if="orphanScanStatus === 'completed' && Number(orphanScanData.orphan_files || 0) > 0"
+              :title="scanResultText"
+              type="warning"
+              show-icon
+              :closable="false"
+            />
+            <el-alert
+              v-else-if="orphanScanStatus === 'completed' || orphanScanStatus === 'deleted'"
+              :title="scanResultText"
+              type="success"
+              show-icon
+              :closable="false"
+            />
+            <el-alert
+              v-else
+              :title="scanResultText"
+              type="info"
+              show-icon
+              :closable="false"
+            />
           </div>
-          <div class="scan-summary__meta">
-            <span>开始：{{ formatOrphanScanTime(orphanScanData.started_at) }}</span>
-            <span>完成：{{ formatOrphanScanTime(orphanScanData.finished_at) }}</span>
-            <span>更新：{{ formatOrphanScanTime(orphanScanData.updated_at) }}</span>
-          </div>
-          <div class="scan-metrics">
-            <div class="scan-metric">
-              <span class="scan-metric__label">总文件</span>
-              <strong class="scan-metric__value tabular-num">{{ orphanScanData.total_files }}</strong>
+          <section class="work-stack">
+            <div class="work-bar">
+              <h2>文件复核</h2>
+              <small>孤儿文件 {{ orphanScanData.orphan_files }} 个</small>
             </div>
-            <div class="scan-metric">
-              <span class="scan-metric__label">已引用</span>
-              <strong class="scan-metric__value tabular-num">{{ orphanScanData.referenced_files }}</strong>
-            </div>
-            <div class="scan-metric">
-              <span class="scan-metric__label">孤儿文件</span>
-              <strong class="scan-metric__value tabular-num">{{ orphanScanData.orphan_files }}</strong>
-            </div>
-            <div class="scan-metric">
-              <span class="scan-metric__label">已删除</span>
-              <strong class="scan-metric__value tabular-num">{{ orphanScanData.deleted_files }}</strong>
-            </div>
-          </div>
-          <el-alert
-            v-if="orphanScanStatus === 'failed'"
-            :title="scanResultText"
-            type="error"
-            show-icon
-            :closable="false"
-          />
-          <el-alert
-            v-else-if="orphanScanStatus === 'pending' || orphanScanStatus === 'running'"
-            :title="scanResultText"
-            type="info"
-            show-icon
-            :closable="false"
-          />
-          <el-alert
-            v-else-if="orphanScanStatus === 'completed' && Number(orphanScanData.orphan_files || 0) > 0"
-            :title="scanResultText"
-            type="warning"
-            show-icon
-            :closable="false"
-          />
-          <el-alert
-            v-else-if="orphanScanStatus === 'completed' || orphanScanStatus === 'deleted'"
-            :title="scanResultText"
-            type="success"
-            show-icon
-            :closable="false"
-          />
-          <el-alert
-            v-else
-            :title="scanResultText"
-            type="info"
-            show-icon
-            :closable="false"
-          />
-        </div>
+            <EmptyState
+              v-if="!orphanScanHasItems && !orphanScanIsActive"
+              :title="orphanScanStatus === 'failed' ? '扫描失败' : orphanScanStatus === 'completed' ? '未发现可删除文件' : orphanScanStatus === 'deleted' ? '本次清理已结束' : '尚未扫描'"
+              :description="orphanScanStatus === 'failed' ? '请先修正错误后重新扫描' : orphanScanStatus === 'completed' ? '完成后会在此处显示最新的孤儿文件清单' : orphanScanStatus === 'deleted' ? '本次扫描结果已保留在列表中，便于核对' : '点击开始扫描后，系统会盘点未引用文件'"
+            >
+              <template #action>
+                <el-button :loading="orphanScanLoading" @click="loadLatestOrphanScan()">刷新状态</el-button>
+              </template>
+            </EmptyState>
 
-        <EmptyState
-          v-if="!orphanScanHasItems && !orphanScanIsActive"
-          :title="orphanScanStatus === 'failed' ? '扫描失败' : orphanScanStatus === 'completed' ? '未发现可删除文件' : orphanScanStatus === 'deleted' ? '本次清理已结束' : '尚未扫描'"
-          :description="orphanScanStatus === 'failed' ? '请先修正错误后重新扫描' : orphanScanStatus === 'completed' ? '完成后会在此处显示最新的孤儿文件清单' : orphanScanStatus === 'deleted' ? '本次扫描结果已保留在列表中，便于核对' : '点击开始扫描后，系统会盘点未引用文件'"
-        >
-          <template #action>
-            <el-button :loading="orphanScanLoading" @click="loadLatestOrphanScan()">刷新状态</el-button>
-          </template>
-        </EmptyState>
-
-        <div v-else class="scan-table-wrap">
-          <el-table v-loading="orphanScanLoading && !orphanScanIsActive" :data="orphanScanVisibleItems" border>
-            <el-table-column prop="relative_path" label="相对路径" min-width="260" show-overflow-tooltip>
-              <template #default="{ row }">
-                {{ formatOrphanScanItemPath(row) }}
-              </template>
-            </el-table-column>
-            <el-table-column prop="file_path" label="绝对路径" min-width="320" show-overflow-tooltip />
-            <el-table-column prop="size_bytes" label="大小" width="120" align="right">
-              <template #default="{ row }">
-                {{ formatOrphanScanBytes(row.size_bytes) }}
-              </template>
-            </el-table-column>
-            <el-table-column label="更新时间" width="180">
-              <template #default="{ row }">
-                {{ formatOrphanScanTime(row.mod_time) }}
-              </template>
-            </el-table-column>
-          </el-table>
+            <div v-else class="scan-table-wrap">
+              <el-table v-loading="orphanScanLoading && !orphanScanIsActive" :data="orphanScanVisibleItems" border>
+                <el-table-column prop="relative_path" label="相对路径" min-width="260" show-overflow-tooltip>
+                  <template #default="{ row }">
+                    {{ formatOrphanScanItemPath(row) }}
+                  </template>
+                </el-table-column>
+                <el-table-column prop="file_path" label="绝对路径" min-width="320" show-overflow-tooltip />
+                <el-table-column prop="size_bytes" label="大小" width="120" align="right">
+                  <template #default="{ row }">
+                    {{ formatOrphanScanBytes(row.size_bytes) }}
+                  </template>
+                </el-table-column>
+                <el-table-column label="更新时间" width="180">
+                  <template #default="{ row }">
+                    {{ formatOrphanScanTime(row.mod_time) }}
+                  </template>
+                </el-table-column>
+              </el-table>
+            </div>
+          </section>
         </div>
       </SectionCard>
     </div>
@@ -455,5 +462,15 @@ onUnmounted(() => {
   .scan-metrics {
     grid-template-columns: 1fr;
   }
+}
+
+.scan-centre { display:grid; grid-template-columns:minmax(260px,26%) minmax(0,1fr); gap:24px; align-items:start; }
+.scan-centre .scan-summary { min-width:0; margin:0; }
+.scan-centre .scan-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.scan-centre .scan-summary__meta { display:grid; gap:4px; }
+.scan-metric { min-width:0; overflow-wrap:anywhere; }
+@media(max-width:63.9375rem) {
+  .scan-centre { grid-template-columns:minmax(0,1fr); }
+  .scan-centre .scan-summary__meta { display:flex; flex-wrap:wrap; gap:6px 14px; }
 }
 </style>

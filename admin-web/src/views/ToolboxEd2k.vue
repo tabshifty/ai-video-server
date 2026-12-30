@@ -315,120 +315,124 @@ async function submitSelected() {
         subtitle="把多行 ED2K 文本转换为可点击链接，并可显式批量发送到 115 云下载。"
       />
 
-      <SectionCard>
-        <template #title>链接文本</template>
-        <template #description>每行输入一个以 ed2k:// 开头的链接。</template>
-        <template #actions>
-          <div class="ed2k-tool__actions">
+      <div class="link-workspace">
+        <SectionCard>
+          <template #title>链接文本</template>
+          <template #description>每行输入一个以 ed2k:// 开头的链接。</template>
+          <template #actions>
             <el-button :disabled="!ed2kHasInput || busy" @click="clearEd2kInput">清空</el-button>
-            <el-button
-              type="primary"
-              :loading="batchSubmitting"
-              :disabled="selectedCount === 0 || busy"
-              @click="submitSelected"
-            >
-              发送选中到115
-            </el-button>
-            <el-button
-              type="primary"
-              plain
-              :disabled="selectedCount === 0 || busy"
-              @click="openIngestDialog"
-            >
-              批量入库到媒体库
-            </el-button>
-          </div>
-        </template>
-
-        <div class="ed2k-tool">
+          </template>
           <el-input
             v-model="ed2kInput"
             type="textarea"
-            :rows="8"
+            :rows="12"
             resize="vertical"
             placeholder="每行一个 ed2k:// 链接"
             aria-label="ED2K 链接文本"
             :disabled="busy"
             class="ed2k-tool__input"
           />
-          <div class="ed2k-tool__summary">
-            <span>有效链接：{{ ed2kLinks.length }}</span>
-            <span v-if="ed2kInvalidCount > 0">已忽略 {{ ed2kInvalidCount }} 行非 ED2K 文本</span>
-            <span v-if="ed2kLinks.length > 0">已选 {{ selectedCount }} / {{ ed2kLinks.length }}</span>
-          </div>
-
-          <EmptyState
-            v-if="ed2kHasInput && ed2kLinks.length === 0"
-            title="未识别到 ED2K 链接"
-            description="请输入以 ed2k:// 开头的链接"
-          />
-
-          <div v-else-if="ed2kLinks.length > 0" class="ed2k-link-list" aria-label="生成的 ED2K 链接">
-            <div class="ed2k-batch-bar">
-              <el-checkbox
-                :model-value="allSelected"
-                :indeterminate="selectionIndeterminate"
-                :disabled="busy"
-                @change="toggleSelectAll"
-              >
-                {{ ed2kLinks.length > BATCH_LIMIT ? `全选前 ${BATCH_LIMIT} 条` : '全选' }}
-              </el-checkbox>
-              <span class="ed2k-batch-hint">
-                单次最多 {{ BATCH_LIMIT }} 条
-                <template v-if="ed2kLinks.length > BATCH_LIMIT">
-                  ；全选只选前 {{ BATCH_LIMIT }} 条，取消一条后可改选其他链接
-                </template>
-              </span>
+        </SectionCard>
+        <SectionCard>
+          <template #title>解析结果</template>
+          <div class="ed2k-tool">
+            <div class="ed2k-tool__summary">
+              <span>有效链接：{{ ed2kLinks.length }}</span>
+              <span v-if="ed2kInvalidCount > 0">已忽略 {{ ed2kInvalidCount }} 行非 ED2K 文本</span>
+              <span v-if="ed2kLinks.length > 0">已选 {{ selectedCount }} / {{ ed2kLinks.length }}</span>
             </div>
-
-            <div
-              v-for="link in ed2kLinks"
-              :key="link.id"
-              class="ed2k-link-row"
-              :class="{ 'ed2k-link-row--selected': isSelected(link) }"
-            >
-              <el-checkbox
-                :model-value="isSelected(link)"
-                :aria-label="`选择第 ${link.lineNumber} 行 ${link.label}`"
-                :disabled="batchSubmitting || (!isSelected(link) && isSelectionLimitReached)"
-                @change="toggleSelection(link)"
-              />
-              <span class="ed2k-link__line tabular-num">{{ link.lineNumber }}</span>
-              <a
-                class="ed2k-link__anchor"
-                :href="link.href"
-                :title="link.href"
-                @click="markEd2kLinkClicked(link)"
+            <div class="ed2k-tool__actions">
+              <el-button
+                type="primary"
+                :loading="batchSubmitting"
+                :disabled="selectedCount === 0 || busy"
+                @click="submitSelected"
               >
-                <span class="ed2k-link__text">{{ link.label }}</span>
-              </a>
-              <span class="ed2k-link__status">
-                <el-tag v-if="isEd2kLinkClicked(link)" size="small" type="info" effect="plain">已点击</el-tag>
-                <el-tag
-                  v-if="cloudStatusFor(link)"
-                  size="small"
-                  :type="cloudStatusFor(link).type"
-                  effect="plain"
-                  :title="cloudStatusFor(link).detail"
+                发送选中到115
+              </el-button>
+              <el-button
+                type="primary"
+                plain
+                :disabled="selectedCount === 0 || busy"
+                @click="openIngestDialog"
+              >
+                批量入库到媒体库
+              </el-button>
+            </div>
+            <EmptyState v-if="!ed2kHasInput" title="等待输入链接" description="粘贴后可在这里核对文件并选择提交范围" />
+            <EmptyState
+              v-if="ed2kHasInput && ed2kLinks.length === 0"
+              title="未识别到 ED2K 链接"
+              description="请输入以 ed2k:// 开头的链接"
+            />
+
+            <div v-else-if="ed2kLinks.length > 0" class="ed2k-link-list" aria-label="生成的 ED2K 链接">
+              <div class="ed2k-batch-bar">
+                <el-checkbox
+                  :model-value="allSelected"
+                  :indeterminate="selectionIndeterminate"
+                  :disabled="busy"
+                  @change="toggleSelectAll"
                 >
-                  {{ cloudStatusFor(link).label }}
-                </el-tag>
-              </span>
-            </div>
+                  {{ ed2kLinks.length > BATCH_LIMIT ? `全选前 ${BATCH_LIMIT} 条` : '全选' }}
+                </el-checkbox>
+                <span class="ed2k-batch-hint">
+                  单次最多 {{ BATCH_LIMIT }} 条
+                  <template v-if="ed2kLinks.length > BATCH_LIMIT">
+                    ；全选只选前 {{ BATCH_LIMIT }} 条，取消一条后可改选其他链接
+                  </template>
+                </span>
+              </div>
 
-            <div v-if="batchSummaryParts.length > 0" class="ed2k-batch-result" role="status" aria-live="polite">
-              <span
-                v-for="([label, count]) in batchSummaryParts"
-                :key="label"
-                class="ed2k-batch-result__item"
+              <div
+                v-for="link in ed2kLinks"
+                :key="link.id"
+                class="ed2k-link-row"
+                :class="{ 'ed2k-link-row--selected': isSelected(link) }"
               >
-                {{ label }} {{ count }}
-              </span>
-              <el-button link type="primary" @click="goToCloudDownloads">查看任务</el-button>
+                <el-checkbox
+                  :model-value="isSelected(link)"
+                  :aria-label="`选择第 ${link.lineNumber} 行 ${link.label}`"
+                  :disabled="batchSubmitting || (!isSelected(link) && isSelectionLimitReached)"
+                  @change="toggleSelection(link)"
+                />
+                <span class="ed2k-link__line tabular-num">{{ link.lineNumber }}</span>
+                <a
+                  class="ed2k-link__anchor"
+                  :href="link.href"
+                  :title="link.href"
+                  @click="markEd2kLinkClicked(link)"
+                >
+                  <span class="ed2k-link__text">{{ link.label }}</span>
+                </a>
+                <span class="ed2k-link__status">
+                  <el-tag v-if="isEd2kLinkClicked(link)" size="small" type="info" effect="plain">已点击</el-tag>
+                  <el-tag
+                    v-if="cloudStatusFor(link)"
+                    size="small"
+                    :type="cloudStatusFor(link).type"
+                    effect="plain"
+                    :title="cloudStatusFor(link).detail"
+                  >
+                    {{ cloudStatusFor(link).label }}
+                  </el-tag>
+                </span>
+              </div>
+
+              <div v-if="batchSummaryParts.length > 0" class="ed2k-batch-result" role="status" aria-live="polite">
+                <span
+                  v-for="([label, count]) in batchSummaryParts"
+                  :key="label"
+                  class="ed2k-batch-result__item"
+                >
+                  {{ label }} {{ count }}
+                </span>
+                <el-button link type="primary" @click="goToCloudDownloads">查看任务</el-button>
+              </div>
             </div>
           </div>
-        </div>
-      </SectionCard>
+        </SectionCard>
+      </div>
     </div>
     <CloudIngestBatchDialog
       v-model="ingestDialogVisible"
@@ -615,4 +619,10 @@ async function submitSelected() {
     min-height: 44px;
   }
 }
+
+.link-workspace { display:grid; grid-template-columns:minmax(290px,34%) minmax(0,1fr); gap:18px; align-items:start; }
+.link-workspace > * { min-width:0; }
+.link-workspace .ed2k-tool__actions { flex-wrap:wrap; }
+.link-workspace .ed2k-tool__actions .el-button { margin:0; }
+@media(max-width:63.9375rem) { .link-workspace { grid-template-columns:minmax(0,1fr); } .ed2k-tool__input :deep(textarea) { height:140px; } }
 </style>

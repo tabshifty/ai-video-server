@@ -1,4 +1,5 @@
 <script setup>
+import MediaShelf from '../components/base/MediaShelf.vue'
 import { confirmAction } from '../utils/confirmAction'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -262,28 +263,38 @@ function onCleanupCompleted() {
           </template>
         </EmptyState>
         <template v-else>
-          <div class="table-wrap">
-            <el-table v-loading="loading" :data="list" border>
-              <el-table-column prop="name" label="合集名称" min-width="160" show-overflow-tooltip />
-              <el-table-column prop="description" label="简介" min-width="106" show-overflow-tooltip />
-              <el-table-column prop="cover_url" label="封面地址" min-width="130" show-overflow-tooltip />
-              <el-table-column prop="sort_order" label="排序" width="56" show-overflow-tooltip />
-              <el-table-column label="状态" width="76">
-                <template #default="{ row }">
-                  <StatusIndicator :label="row.active ? '启用' : '停用'" :tone="row.active ? 'success' : 'warning'" />
-                </template>
-              </el-table-column>
-              <el-table-column label="更新时间" width="160">
-                <template #default="{ row }">{{ formatDateTime(row.updated_at) }}</template>
-              </el-table-column>
-              <el-table-column label="操作" fixed="right" width="120">
-                <template #default="{ row }">
-                  <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-                  <el-button link type="danger" @click="doDelete(row)">删除</el-button>
-                </template>
-              </el-table-column>
-            </el-table>
-          </div>
+          <MediaShelf :rows="list" :loading="loading" kind="short" label="短视频合集">
+            <template #default="{ row }">{{ row.description || '暂无简介' }}</template>
+            <template #details="{ row }">{{ row.description }}</template>
+            <template #actions="{ row }">
+              <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+              <el-button link type="danger" @click="doDelete(row)">删除</el-button>
+            </template>
+            <template #table>
+              <div class="table-wrap">
+                <el-table v-loading="loading" :data="list" border>
+                  <el-table-column prop="name" label="合集名称" min-width="160" show-overflow-tooltip />
+                  <el-table-column prop="description" label="简介" min-width="106" show-overflow-tooltip />
+                  <el-table-column prop="cover_url" label="封面地址" min-width="130" show-overflow-tooltip />
+                  <el-table-column prop="sort_order" label="排序" width="56" show-overflow-tooltip />
+                  <el-table-column label="状态" width="76">
+                    <template #default="{ row }">
+                      <StatusIndicator :label="row.active ? '启用' : '停用'" :tone="row.active ? 'success' : 'warning'" />
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="更新时间" width="160">
+                    <template #default="{ row }">{{ formatDateTime(row.updated_at) }}</template>
+                  </el-table-column>
+                  <el-table-column label="操作" fixed="right" width="120">
+                    <template #default="{ row }">
+                      <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+                      <el-button link type="danger" @click="doDelete(row)">删除</el-button>
+                    </template>
+                  </el-table-column>
+                </el-table>
+              </div>
+            </template>
+          </MediaShelf>
 
           <div class="action-row">
             <AdminTablePagination

@@ -129,6 +129,10 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); window.removeEventList
     @closed="emit('closed')"
   >
     <div class="cloud-archive-import">
+      <header class="work-bar import-source">
+        <h2>导入主分组</h2>
+        <small>115 云下载 · 任务 {{ taskId }}</small>
+      </header>
       <el-alert v-if="errorText" :title="errorText" type="error" :closable="false" show-icon />
       <el-alert v-if="state === 'local-deleted'" title="请在“更多操作”中选择“重新下载到本地”，下载完成后再导入压缩包。" type="info" :closable="false" show-icon />
       <el-alert v-else-if="state === 'reimport' && !errorText" title="重新导入会创建新的解压批次，保留原有批次和媒体。若原压缩包仍在，请到原工作台重新解压。" type="info" :closable="false" show-icon />
@@ -177,4 +181,6 @@ onUnmounted(() => { disposed = true; clearTimeout(timer); window.removeEventList
   margin-bottom: 0;
   overflow-wrap: anywhere;
 }
+
+.import-source { padding-bottom:12px; border-bottom:1px solid var(--line-soft); overflow-wrap:anywhere; }
 </style>

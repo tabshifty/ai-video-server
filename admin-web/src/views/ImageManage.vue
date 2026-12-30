@@ -9,7 +9,6 @@ import Layout from '../components/Layout.vue'
 import AdminDrawerHeader from '../components/base/AdminDrawerHeader.vue'
 import BulkActionBar from '../components/base/BulkActionBar.vue'
 import EmptyState from '../components/base/EmptyState.vue'
-import MetricStrip from '../components/base/MetricStrip.vue'
 import SavedViewTabs from '../components/base/SavedViewTabs.vue'
 import SectionCard from '../components/base/SectionCard.vue'
 import StatusIndicator from '../components/base/StatusIndicator.vue'
@@ -1054,47 +1053,51 @@ onBeforeUnmount(() => {
     </template>
 
     <div class="page-shell image-page" data-density="compact">
-      <SavedViewTabs
-        :items="availableViews"
-        :active-id="activeViewId"
-        :editable-source-id="editableSourceId"
-        @select="selectImageView"
-        @save="saveView"
-        @update="updateView"
-        @rename="renameView"
-        @remove="removeImageView"
-      />
-
-      <MetricStrip :items="summaryMetrics" :pending="!lastRefreshedAt" aria-label="图片摘要" />
-
-      <Toolbar dense>
-        <template #filters>
-          <el-input
-            v-model="quickSearch"
-            class="quick-search"
-            aria-label="图片搜索"
-            placeholder="搜索图片"
-            clearable
-            :prefix-icon="Search"
-            @keyup.enter="applyQuickSearch"
-            @clear="applyQuickSearch"
-          />
-          <el-tag v-for="chip in activeFilterChips" :key="chip.key" closable @close="removeFilter(chip.key)">
-            {{ chip.label }}：{{ chip.value }}
-          </el-tag>
-          <el-button plain @click="openFilterDrawer">更多筛选</el-button>
-        </template>
-        <template #actions>
-          <span v-if="lastRefreshedAt" class="image-updated tabular-num">{{ loading ? '刷新中' : '上次更新' }} {{ lastRefreshedAt }}</span>
-          <el-segmented
-            class="image-view-switch"
-            aria-label="图片视图模式"
-            :model-value="viewMode"
-            :options="[{ label: '网格', value: 'grid' }, { label: '列表', value: 'list' }]"
-            @update:model-value="setViewMode"
-          />
-        </template>
-      </Toolbar>
+      <div class="gallery-bar work-stack">
+        <SavedViewTabs
+          :items="availableViews"
+          :active-id="activeViewId"
+          :editable-source-id="editableSourceId"
+          @select="selectImageView"
+          @save="saveView"
+          @update="updateView"
+          @rename="renameView"
+          @remove="removeImageView"
+        />
+        <Toolbar dense>
+          <template #filters>
+            <el-input
+              v-model="quickSearch"
+              class="quick-search"
+              aria-label="图片搜索"
+              placeholder="搜索图片"
+              clearable
+              :prefix-icon="Search"
+              @keyup.enter="applyQuickSearch"
+              @clear="applyQuickSearch"
+            />
+            <el-tag v-for="chip in activeFilterChips" :key="chip.key" closable @close="removeFilter(chip.key)">
+              {{ chip.label }}：{{ chip.value }}
+            </el-tag>
+            <el-button plain @click="openFilterDrawer">更多筛选</el-button>
+          </template>
+          <template #actions>
+            <span v-if="lastRefreshedAt" class="image-updated tabular-num">{{ loading ? '刷新中' : '上次更新' }} {{ lastRefreshedAt }}</span>
+            <el-segmented
+              class="image-view-switch"
+              aria-label="图片视图模式"
+              :model-value="viewMode"
+              :options="[{ label: '网格', value: 'grid' }, { label: '列表', value: 'list' }]"
+              @update:model-value="setViewMode"
+            />
+          </template>
+        </Toolbar>
+        <div class="image-counts work-controls" aria-label="图片摘要">
+          <span v-for="item in summaryMetrics" :key="item.key" :title="item.scope">
+            {{ item.scope }}{{ item.label }} <b>{{ lastRefreshedAt ? item.value : '—' }}</b>
+          </span>
+        </div>
+      </div>
 
       <el-alert v-if="listError" type="error" :closable="false" :title="listError">
         <template #default><el-button link type="primary" @click="load">重试</el-button></template>
@@ -1791,4 +1794,9 @@ onBeforeUnmount(() => {
     width: 100%;
   }
 }
+
+.gallery-bar { gap:10px; }
+.gallery-bar :deep(.admin-toolbar) { padding:0; border:0; background:transparent; }
+.image-counts { gap:10px 18px; color:var(--text-muted); font-size:var(--text-small); }
+.image-counts b { color:var(--text-primary); font-variant-numeric:tabular-nums; }
 </style>

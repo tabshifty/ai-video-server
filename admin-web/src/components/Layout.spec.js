@@ -82,8 +82,9 @@ function unrelatedWrite(key, value) {
     expect(layout).toContain('var(--admin-header-height)')
   })
 
-  it('片库只在有详情侧栏时强制操作区独占一行，矮屏页头不遮挡批量选择', () => {
+  it('片库和云下载只在有详情侧栏时强制操作区独占一行，矮屏页头不遮挡批量选择', () => {
     const split = findBlock(layout, /@media \(min-width: 64rem\) and \(max-width: 74\.9375rem\)[\s\S]*?\n\}/)
+    expect(split).toContain('.admin-shell:has(> .studio-inspector) .shell-header:has(.cloud-refresh) .shell-header__actions,')
     expect(split).toMatch(/\.admin-shell:has\(> \.studio-inspector\) \.shell-header:has\(\.video-header-actions\) \.shell-header__actions\s*\{[^}]*flex-basis: 100%/)
     expect(layout).toMatch(/@media \(max-height: 30rem\)\s*\{\s*\.shell-header\s*\{[^}]*position: relative/)
   })

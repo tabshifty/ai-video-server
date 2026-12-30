@@ -371,13 +371,12 @@ onBeforeUnmount(() => {
                   preload="metadata"
                 />
               </div>
-              <div class="pending-delete-stage__top">
-                <span>{{ progressText }}</span>
-              </div>
+
             </section>
 
-            <section class="pending-delete-detail">
+            <section class="pending-delete-detail review-console">
               <div class="pending-delete-detail__copy">
+                <small class="work-caption">{{ progressText }}</small>
                 <h2 :title="activeTitle">{{ activeTitle }}</h2>
                 <div class="pending-delete-detail__facts">
                   <span>时长 {{ formatShortVideoDuration(currentDetail?.duration_seconds) }}</span>
@@ -386,26 +385,30 @@ onBeforeUnmount(() => {
               </div>
 
               <div class="pending-delete-detail__controls">
-                <el-button :icon="ArrowLeft" :disabled="!canGoPrevious || actionBusy" @click="goPrevious">上一条</el-button>
-                <el-button :icon="muted ? Mute : Headset" :disabled="actionBusy" @click="toggleSound">
-                  {{ muted ? '开启声音' : '静音' }}
-                </el-button>
-                <el-button
-                  type="primary"
-                  :icon="CircleCheck"
-                  :loading="actionBusy"
-                  @click="keepCurrent"
-                >
-                  保留
-                </el-button>
-                <el-button
-                  type="danger"
-                  :icon="Delete"
-                  :loading="actionBusy"
-                  @click="deleteCurrent"
-                >
-                  最终删除
-                </el-button>
+                <div class="work-controls">
+                  <el-button :icon="ArrowLeft" :disabled="!canGoPrevious || actionBusy" @click="goPrevious">上一条</el-button>
+                  <el-button :icon="muted ? Mute : Headset" :disabled="actionBusy" @click="toggleSound">
+                    {{ muted ? '开启声音' : '静音' }}
+                  </el-button>
+                </div>
+                <div class="work-controls review-decision">
+                  <el-button
+                    type="primary"
+                    :icon="CircleCheck"
+                    :loading="actionBusy"
+                    @click="keepCurrent"
+                  >
+                    保留
+                  </el-button>
+                  <el-button
+                    type="danger"
+                    :icon="Delete"
+                    :loading="actionBusy"
+                    @click="deleteCurrent"
+                  >
+                    最终删除
+                  </el-button>
+                </div>
               </div>
             </section>
           </template>
@@ -753,4 +756,15 @@ onBeforeUnmount(() => {
     flex: 1 1 calc(50% - var(--space-2));
   }
 }
+
+.review-console .review-decision { padding-left:14px; border-left:1px solid var(--line-strong); }
+.review-console .work-controls .el-button { margin:0; }
+@media(min-width:80rem) {
+  .pending-delete-player-panel { grid-template-columns:minmax(0,1fr) 244px; grid-template-rows:minmax(0,1fr); }
+  .review-console { flex-direction:column; justify-content:center; align-items:stretch; border-top:0; border-left:1px solid var(--line-soft); overflow:auto; }
+  .review-console .pending-delete-detail__controls, .review-console .review-decision { display:grid; gap:12px; }
+  .review-console .review-decision { border-left:0; border-top:1px solid var(--line-soft); padding:20px 0 0; }
+  .review-console .pending-delete-detail__copy h2 { white-space:normal; overflow-wrap:anywhere; max-height:8em; overflow:auto; }
+}
+@media(max-width:48rem) { .review-console .review-decision { padding:0; border:0; } }
 </style>

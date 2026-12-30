@@ -313,14 +313,15 @@ describe('ToolboxArchiveImport', () => {
     expect(source).toContain('archive-batch-card__actions')
   })
 
-  it('uses a standalone form workspace and a non-card metric strip without scope hints', () => {
+  it('保留独立工作区，待继续批次置顶且摘要可按原有口径筛选', () => {
     const template = extractTemplate(source)
     const overviewBlock = source.match(/const overviewCards = computed\(\(\) => \{[\s\S]*?\n\}\)\nconst selectionAlert/)?.[0] || ''
-    const metricStrip = template.match(/<MetricStrip\b[\s\S]*?\/>/)?.[0] || ''
+    const metricStrip = template.match(/<div class="work-controls batch-browse"[\s\S]*?<\/div>/)?.[0] || ''
 
-    expect(source).toContain("import MetricStrip from '../components/base/MetricStrip.vue'")
+    expect(template).toContain('openBatchDetail(nextBatch.id)')
+    expect(template).toContain('v-for="batch in visibleBatches"')
     expect(template.trimStart()).toMatch(/^<main class="tool-workspace archive-import-tool" data-density="form">/)
-    expect(metricStrip).toContain(':items="overviewCards"')
+    expect(metricStrip).toContain('v-for="(card, index) in overviewCards"')
     expect(metricStrip).toContain('aria-label="压缩包批次摘要"')
     expect(metricStrip).not.toContain('scope')
     expect(template).toContain('class="archive-overview-note"')

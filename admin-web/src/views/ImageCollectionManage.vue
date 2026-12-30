@@ -1,4 +1,5 @@
 <script setup>
+import MediaShelf from '../components/base/MediaShelf.vue'
 import { confirmAction } from '../utils/confirmAction'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -509,36 +510,47 @@ onBeforeUnmount(() => {
         </EmptyState>
 
         <template v-else>
-          <div class="table-wrap">
-            <el-table v-loading="loading" class="image-collection-table" :data="list" border>
-              <el-table-column prop="name" label="图片合集名称" min-width="160" show-overflow-tooltip />
-              <el-table-column prop="description" label="简介" min-width="106" show-overflow-tooltip />
-              <el-table-column label="封面" min-width="130">
-                <template #default="{ row }">
-                  <div class="cover-cell">
-                    <el-tag v-if="row.cover_image_id" type="success" size="small">已绑定图片封面</el-tag>
-                    <span class="cover-text" :title="row.cover_url">{{ row.cover_url || '-' }}</span>
-                  </div>
-                </template>
-              </el-table-column>
-              <el-table-column prop="sort_order" label="排序" width="56" show-overflow-tooltip />
-              <el-table-column label="状态" width="76">
-                <template #default="{ row }">
-                  <StatusIndicator :label="row.active ? '启用' : '停用'" :tone="row.active ? 'success' : 'warning'" />
-                </template>
-              </el-table-column>
-              <el-table-column label="更新时间" width="160">
-                <template #default="{ row }">{{ formatDateTime(row.updated_at) }}</template>
-              </el-table-column>
-              <el-table-column label="操作" fixed="right" width="180">
-                <template #default="{ row }">
-                  <el-button link type="primary" @click="openImageDrawer(row)">查看图片</el-button>
-                  <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-                  <el-button link type="danger" @click="doDelete(row)">删除</el-button>
-                </template>
-              </el-table-column>
-            </el-table>
-          </div>
+          <MediaShelf :rows="list" :loading="loading" kind="image" label="图片合集">
+            <template #default="{ row }">{{ row.description || (row.cover_image_id ? '已绑定图片封面' : '暂无简介') }}</template>
+            <template #details="{ row }">{{ row.description }}</template>
+            <template #actions="{ row }">
+              <el-button link type="primary" @click="openImageDrawer(row)">查看图片</el-button>
+              <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+              <el-button link type="danger" @click="doDelete(row)">删除</el-button>
+            </template>
+            <template #table>
+              <div class="table-wrap">
+                <el-table v-loading="loading" class="image-collection-table" :data="list" border>
+                  <el-table-column prop="name" label="图片合集名称" min-width="160" show-overflow-tooltip />
+                  <el-table-column prop="description" label="简介" min-width="106" show-overflow-tooltip />
+                  <el-table-column label="封面" min-width="130">
+                    <template #default="{ row }">
+                      <div class="cover-cell">
+                        <el-tag v-if="row.cover_image_id" type="success" size="small">已绑定图片封面</el-tag>
+                        <span class="cover-text" :title="row.cover_url">{{ row.cover_url || '-' }}</span>
+                      </div>
+                    </template>
+                  </el-table-column>
+                  <el-table-column prop="sort_order" label="排序" width="56" show-overflow-tooltip />
+                  <el-table-column label="状态" width="76">
+                    <template #default="{ row }">
+                      <StatusIndicator :label="row.active ? '启用' : '停用'" :tone="row.active ? 'success' : 'warning'" />
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="更新时间" width="160">
+                    <template #default="{ row }">{{ formatDateTime(row.updated_at) }}</template>
+                  </el-table-column>
+                  <el-table-column label="操作" fixed="right" width="180">
+                    <template #default="{ row }">
+                      <el-button link type="primary" @click="openImageDrawer(row)">查看图片</el-button>
+                      <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+                      <el-button link type="danger" @click="doDelete(row)">删除</el-button>
+                    </template>
+                  </el-table-column>
+                </el-table>
+              </div>
+            </template>
+          </MediaShelf>
 
           <div class="collection-footer">
             <AdminTablePagination

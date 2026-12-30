@@ -164,14 +164,25 @@ onMounted(load)
           </template>
         </EmptyState>
         <template v-else>
+          <div class="work-bar account-list">
+            <h2>账号与权限 <small>本页 {{ list.length }} 个账号</small></h2>
+            <small>管理员 {{ list.filter(user => user.role === 'admin').length }} 人</small>
+          </div>
           <div class="table-wrap">
             <el-table v-loading="loading" :data="list" border>
-              <el-table-column prop="username" label="用户名" min-width="160" show-overflow-tooltip />
-              <el-table-column prop="email" label="邮箱" min-width="220" show-overflow-tooltip />
-              <el-table-column label="注册时间" width="180">
-                <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
+              <el-table-column label="用户" min-width="208">
+                <template #default="{ row }">
+                  <div class="account-id">
+                    <el-avatar :size="36">{{ Array.from(row.username || '?')[0] }}</el-avatar>
+                    <div>
+                      <strong :title="row.username">{{ row.username }}</strong>
+                      <small :title="row.email">{{ row.email || '未填写邮箱' }}</small>
+                      <small>注册于 {{ formatDateTime(row.created_at) }}</small>
+                    </div>
+                  </div>
+                </template>
               </el-table-column>
-              <el-table-column label="角色" width="180">
+              <el-table-column label="角色" width="144">
                 <template #default="{ row }">
                   <el-select
                     :model-value="row.role"
@@ -253,4 +264,11 @@ onMounted(load)
 .action-row {
   padding-top: var(--space-2);
 }
+
+.account-list { padding:0 0 16px; }
+.account-id { display:flex; align-items:center; gap:12px; padding:5px 0; }
+.account-id .el-avatar { flex:none; background:var(--selection-bg); color:var(--primary-text); }
+.account-id small { display:block; color:var(--text-muted); line-height:1.6; }
+.account-id strong, .account-id small { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.account-id > div { min-width:0; overflow-wrap:anywhere; }
 </style>

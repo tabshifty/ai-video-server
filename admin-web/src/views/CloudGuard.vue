@@ -95,62 +95,68 @@ onBeforeUnmount(() => { version++; window.clearInterval(timer) })
             <el-button type="danger" link :disabled="busy" @click="unlock">核实并解除暂停</el-button>
           </template>
         </el-alert>
-        <section class="summary">
-          <div class="status">
-            <span class="shield"><el-icon><Lock /></el-icon></span>
-            <div><h2>{{ state.reason || (state.config.enabled ? ratio >= 100 ? '今日后台流量已用完或预留' : '播放优先，后台受保护' : '已关闭流量限制') }}</h2>
-              <small>正常播放独立取流，不占后台预算。{{ state.wait_seconds ? `剩余冷却 ` + Math.ceil(state.wait_seconds / 60) + ' 分钟' : '' }}</small></div>
-            <el-button :icon="state.paused ? VideoPlay : VideoPause" :disabled="busy" @click="sync({action: 'pause', paused: !state.paused})">
-              {{ state.paused ? '取消手动暂停' : '暂停后台任务' }}
-            </el-button>
+        <div class="guard-workspace">
+          <div class="work-stack">
+            <section class="summary">
+              <div class="status">
+                <span class="shield"><el-icon><Lock /></el-icon></span>
+                <div><h2>{{ state.reason || (state.config.enabled ? ratio >= 100 ? '今日后台流量已用完或预留' : '播放优先，后台受保护' : '已关闭流量限制') }}</h2>
+                  <small>正常播放独立取流，不占后台预算。{{ state.wait_seconds ? `剩余冷却 ` + Math.ceil(state.wait_seconds / 60) + ' 分钟' : '' }}</small></div>
+                <el-button :icon="state.paused ? VideoPlay : VideoPause" :disabled="busy" @click="sync({action: 'pause', paused: !state.paused})">
+                  {{ state.paused ? '取消手动暂停' : '暂停后台任务' }}
+                </el-button>
+              </div>
+              <div class="stats">
+                <div><span>今日后台流量</span><strong>{{ bytes(state.used_bytes) }} <small>/ {{ state.config.daily_gb }} GB</small></strong>
+                  <el-progress :show-text="false" :percentage="ratio" :status="ratio >= 95 ? 'warning' : undefined" />
+                  <small>已预留 {{ bytes(state.reserved_bytes) }} · 含在进度条内</small>
+                </div>
+                <div><span>播放状态</span><strong>{{ state.playing ? '正在播放' : '空闲' }}</strong><small>依据电视心跳及云播放请求</small></div>
+                <div><span>后台传输</span><strong>{{ state.active.length }} <small>/ {{ state.config.concurrency }} 个名额</small></strong><small>{{ state.active.join('、') || '当前无占用' }}</small></div>
+                <div><span>近期异常</span><strong>{{ state.failures }} <small>次</small></strong><small>{{ state.config.breaker ? '异常保护已开启' : '异常保护已关闭' }}</small></div>
+              </div>
+            </section>
           </div>
-          <div class="stats">
-            <div><span>今日后台流量</span><strong>{{ bytes(state.used_bytes) }} <small>/ {{ state.config.daily_gb }} GB</small></strong>
-              <el-progress :show-text="false" :percentage="ratio" :status="ratio >= 95 ? 'warning' : undefined" />
-              <small>已预留 {{ bytes(state.reserved_bytes) }} · 含在进度条内</small>
-            </div>
-            <div><span>播放状态</span><strong>{{ state.playing ? '正在播放' : '空闲' }}</strong><small>依据电视心跳及云播放请求</small></div>
-            <div><span>后台传输</span><strong>{{ state.active.length }} <small>/ {{ state.config.concurrency }} 个名额</small></strong><small>{{ state.active.join('、') || '当前无占用' }}</small></div>
-            <div><span>近期异常</span><strong>{{ state.failures }} <small>次</small></strong><small>{{ state.config.breaker ? '异常保护已开启' : '异常保护已关闭' }}</small></div>
+          <div class="work-stack">
+            <SectionCard dense>
+              <el-tabs v-model="tab">
+                <el-tab-pane label="流量与播放" name="transfer" />
+                <el-tab-pane label="自动入库" name="ltx" />
+                <el-tab-pane label="异常与通知" name="risk" />
+              </el-tabs>
+              <div class="settings" v-loading="busy">
+                <template v-if="tab === 'transfer'">
+                  <div class="row"><div>启用后台访问限制<small>关闭后不限制新下载、后台带宽和 LTX 名额。独立的风险、手动暂停和取样保护仍有效。</small></div><el-switch v-model="form.enabled" aria-label="启用后台访问限制" /></div>
+                  <div class="row"><div>播放时暂停后台任务<small>暂停领取新任务，在分段或分片间让行。已交给 115 客户端的旧下载无法中途控制。</small></div><el-switch v-model="form.pause_playing" :disabled="!form.enabled" aria-label="播放时暂停后台任务" /></div>
+                </template>
+                <template v-if="tab === 'ltx'">
+                  <p>以下限制与 <router-link to="/ltx">LTX 资源库</router-link> 的自动入库设置同时生效，保留现有月额度和预留规则。</p>
+                  <div class="row"><div>允许历史补录<small>仍需在资源库中开启历史补录。关闭后不取消已提交的任务。</small></div><el-switch v-model="form.allow_history" :disabled="!form.enabled" aria-label="允许历史补录" /></div>
+                </template>
+                <div v-if="tab === 'risk'" class="row"><div>异常自动暂停<small>保护触发时只暂停后台。关闭开关或保存设置不会解除已有暂停。</small></div><el-switch v-model="form.breaker" aria-label="异常自动暂停" /></div>
+                <div v-for="[key, label, unit, hint] in fields" :key="key" class="row">
+                  <div>{{ label }}<small>{{ hint }}</small></div>
+                  <div class="number"><el-input-number v-model="form[key]" :aria-label="label" controls-position="right" :precision="0" :min="bounds[key][0]" :max="bounds[key][1]" /> {{ unit }}</div>
+                </div>
+                <template v-if="tab === 'risk'">
+                  <div class="row"><div>后台风险提醒<small>在管理后台其他页面显示异常暂停横幅。</small></div><el-switch v-model="form.notify" aria-label="后台风险提醒" /></div>
+                  <div class="row"><div>Telegram 通知<small>每次需要人工核实的风险事件最多通知一次，不包含文件名、账号或播放内容。</small></div><el-switch v-model="form.telegram" aria-label="Telegram 通知" /></div>
+                  <template v-if="form.telegram">
+                    <label class="row">通知会话编号<el-input v-model.trim="chat" maxlength="21" placeholder="数字会话编号" /></label>
+                    <label class="row">机器人令牌<el-input v-model.trim="token" autocomplete="new-password" type="password" :placeholder="state.has_bot ? '已加密保存，留空沿用' : '请输入机器人令牌'" /></label>
+                  </template>
+                  <el-checkbox v-else-if="state.has_bot" v-model="clear">保存时移除已存令牌</el-checkbox>
+                </template>
+              </div>
+              <div class="actions">
+                <el-button text :disabled="busy" @click="form = { ...defaults }">恢复推荐值</el-button>
+                <span v-if="dirty">有未保存的修改</span>
+                <el-button :disabled="busy || !dirty" @click="fill(state)">撤销</el-button>
+                <el-button type="primary" :loading="busy" :disabled="!dirty" @click="save">保存设置</el-button>
+              </div>
+            </SectionCard>
           </div>
-        </section>
-        <SectionCard dense>
-          <el-tabs v-model="tab">
-            <el-tab-pane label="流量与播放" name="transfer" />
-            <el-tab-pane label="自动入库" name="ltx" />
-            <el-tab-pane label="异常与通知" name="risk" />
-          </el-tabs>
-          <div class="settings" v-loading="busy">
-            <template v-if="tab === 'transfer'">
-              <div class="row"><div>启用后台访问限制<small>关闭后不限制新下载、后台带宽和 LTX 名额。独立的风险、手动暂停和取样保护仍有效。</small></div><el-switch v-model="form.enabled" aria-label="启用后台访问限制" /></div>
-              <div class="row"><div>播放时暂停后台任务<small>暂停领取新任务，在分段或分片间让行。已交给 115 客户端的旧下载无法中途控制。</small></div><el-switch v-model="form.pause_playing" :disabled="!form.enabled" aria-label="播放时暂停后台任务" /></div>
-            </template>
-            <template v-if="tab === 'ltx'">
-              <p>以下限制与 <router-link to="/ltx">LTX 资源库</router-link> 的自动入库设置同时生效，保留现有月额度和预留规则。</p>
-              <div class="row"><div>允许历史补录<small>仍需在资源库中开启历史补录。关闭后不取消已提交的任务。</small></div><el-switch v-model="form.allow_history" :disabled="!form.enabled" aria-label="允许历史补录" /></div>
-            </template>
-            <div v-if="tab === 'risk'" class="row"><div>异常自动暂停<small>保护触发时只暂停后台。关闭开关或保存设置不会解除已有暂停。</small></div><el-switch v-model="form.breaker" aria-label="异常自动暂停" /></div>
-            <div v-for="[key, label, unit, hint] in fields" :key="key" class="row">
-              <div>{{ label }}<small>{{ hint }}</small></div>
-              <div class="number"><el-input-number v-model="form[key]" :aria-label="label" controls-position="right" :precision="0" :min="bounds[key][0]" :max="bounds[key][1]" /> {{ unit }}</div>
-            </div>
-            <template v-if="tab === 'risk'">
-              <div class="row"><div>后台风险提醒<small>在管理后台其他页面显示异常暂停横幅。</small></div><el-switch v-model="form.notify" aria-label="后台风险提醒" /></div>
-              <div class="row"><div>Telegram 通知<small>每次需要人工核实的风险事件最多通知一次，不包含文件名、账号或播放内容。</small></div><el-switch v-model="form.telegram" aria-label="Telegram 通知" /></div>
-              <template v-if="form.telegram">
-                <label class="row">通知会话编号<el-input v-model.trim="chat" maxlength="21" placeholder="数字会话编号" /></label>
-                <label class="row">机器人令牌<el-input v-model.trim="token" autocomplete="new-password" type="password" :placeholder="state.has_bot ? '已加密保存，留空沿用' : '请输入机器人令牌'" /></label>
-              </template>
-              <el-checkbox v-else-if="state.has_bot" v-model="clear">保存时移除已存令牌</el-checkbox>
-            </template>
-          </div>
-          <div class="actions">
-            <el-button text :disabled="busy" @click="form = { ...defaults }">恢复推荐值</el-button>
-            <span v-if="dirty">有未保存的修改</span>
-            <el-button :disabled="busy || !dirty" @click="fill(state)">撤销</el-button>
-            <el-button type="primary" :loading="busy" :disabled="!dirty" @click="save">保存设置</el-button>
-          </div>
-        </SectionCard>
+        </div>
         <small>用量按媒体正文统计，无法确定时保守预扣。TV 直连、交互预览、网盘内部云下载及接口开销不计入。片头片尾单独限额在 <router-link to="/tv-series">电视剧管理</router-link> 设置。</small>
       </template>
       <el-skeleton v-else-if="!warning" animated :rows="8" />
@@ -197,5 +203,17 @@ a { color: var(--el-color-primary); }
   .stats { gap: 16px 8px; }
   .actions span { display: none; }
   .actions :deep(.el-button) { padding: 8px; }
+}
+
+.guard-workspace { display:grid; grid-template-columns:minmax(0,1fr); gap:18px; align-items:start; }
+.guard-workspace .actions { background:var(--bg-surface); border-top:1px solid var(--line-soft); margin-top:16px; padding-top:12px; }
+.guard-workspace .row > .el-switch { flex:none; }
+.guard-workspace .row > div:first-child, .guard-workspace .stats > div { min-width:0; overflow-wrap:anywhere; }
+@media(min-width:75rem) {
+  .guard-workspace { grid-template-columns:minmax(290px,31%) minmax(0,1fr); }
+  .guard-workspace .stats { grid-template-columns:minmax(0,1fr); gap:14px; }
+  .guard-workspace .status { align-items:flex-start; flex-wrap:wrap; }
+  .guard-workspace .status .el-button { width:100%; }
+  .guard-workspace .stats strong { margin:1px 0; }
 }
 </style>

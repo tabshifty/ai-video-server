@@ -1,4 +1,5 @@
 <script setup>
+import MediaShelf from '../components/base/MediaShelf.vue'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AdminTablePagination from '../components/AdminTablePagination.vue'
@@ -414,39 +415,49 @@ onMounted(load)
           </template>
         </EmptyState>
         <template v-else>
-          <div class="table-wrap">
-            <el-table v-loading="loading" :data="list" border>
-              <el-table-column prop="name" label="演员姓名" min-width="150" show-overflow-tooltip />
-              <el-table-column prop="aliases" label="别名" min-width="100">
-                <template #default="{ row }">
-                  <el-tooltip :content="actorAliases(row)" placement="top">
-                    <span class="actor-aliases" tabindex="0" :aria-label="`演员别名：${actorAliases(row)}`">
-                      {{ actorAliases(row) }}
-                    </span>
-                  </el-tooltip>
-                </template>
-              </el-table-column>
-              <el-table-column prop="gender" label="性别" width="72" />
-              <el-table-column prop="country" label="国家/地区" width="90" show-overflow-tooltip />
-              <el-table-column prop="source" label="来源" width="80" show-overflow-tooltip>
-                <template #default="{ row }">{{ sourceLabel(row.source) }}</template>
-              </el-table-column>
-              <el-table-column prop="active" label="状态" width="76">
-                <template #default="{ row }">
-                  <StatusIndicator :label="buildStatusLabel(row)" :tone="row.active ? 'success' : 'warning'" />
-                </template>
-              </el-table-column>
-              <el-table-column label="更新时间" width="160">
-                <template #default="{ row }">{{ formatDateTime(row.updated_at) }}</template>
-              </el-table-column>
-              <el-table-column label="操作" fixed="right" width="120">
-                <template #default="{ row }">
-                  <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-                  <el-button link type="primary" @click="toggleActive(row)">{{ row.active ? '停用' : '启用' }}</el-button>
-                </template>
-              </el-table-column>
-            </el-table>
-          </div>
+          <MediaShelf :rows="list" :loading="loading" kind="actor" label="演员名录">
+            <template #default="{ row }"><span :title="actorAliases(row)">{{ actorAliases(row) }}</span></template>
+            <template #details="{ row }">{{ actorAliases(row) }}<span>{{ [row.gender, row.country, sourceLabel(row.source)].filter(Boolean).join(" · ") }}</span></template>
+            <template #actions="{ row }">
+              <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+              <el-button link type="primary" @click="toggleActive(row)">{{ row.active ? '停用' : '启用' }}</el-button>
+            </template>
+            <template #table>
+              <div class="table-wrap">
+                <el-table v-loading="loading" :data="list" border>
+                  <el-table-column prop="name" label="演员姓名" min-width="150" show-overflow-tooltip />
+                  <el-table-column prop="aliases" label="别名" min-width="100">
+                    <template #default="{ row }">
+                      <el-tooltip :content="actorAliases(row)" placement="top">
+                        <span class="actor-aliases" tabindex="0" :aria-label="`演员别名：${actorAliases(row)}`">
+                          {{ actorAliases(row) }}
+                        </span>
+                      </el-tooltip>
+                    </template>
+                  </el-table-column>
+                  <el-table-column prop="gender" label="性别" width="72" />
+                  <el-table-column prop="country" label="国家/地区" width="90" show-overflow-tooltip />
+                  <el-table-column prop="source" label="来源" width="80" show-overflow-tooltip>
+                    <template #default="{ row }">{{ sourceLabel(row.source) }}</template>
+                  </el-table-column>
+                  <el-table-column prop="active" label="状态" width="76">
+                    <template #default="{ row }">
+                      <StatusIndicator :label="buildStatusLabel(row)" :tone="row.active ? 'success' : 'warning'" />
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="更新时间" width="160">
+                    <template #default="{ row }">{{ formatDateTime(row.updated_at) }}</template>
+                  </el-table-column>
+                  <el-table-column label="操作" fixed="right" width="120">
+                    <template #default="{ row }">
+                      <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+                      <el-button link type="primary" @click="toggleActive(row)">{{ row.active ? '停用' : '启用' }}</el-button>
+                    </template>
+                  </el-table-column>
+                </el-table>
+              </div>
+            </template>
+          </MediaShelf>
 
           <div class="action-row">
             <AdminTablePagination

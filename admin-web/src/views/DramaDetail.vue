@@ -536,6 +536,8 @@ function formatSize(bytes) {
 
 watch(dramaId, load)
 onMounted(load)
+
+const editInfo = ref(false)
 </script>
 
 <template>
@@ -554,57 +556,72 @@ onMounted(load)
       </el-alert>
 
       <template v-if="drama">
-        <SectionCard>
-          <template #title>短剧信息 <el-tag v-if="dirty" type="warning" role="status">未保存</el-tag></template>
-          <div class="drama-info">
-            <div class="drama-cover-panel">
-              <div class="drama-cover-box">
-                <img v-if="drama.cover_url" :src="drama.cover_url" :alt="`${drama.title} 封面`" />
-                <div v-else class="drama-cover-empty">暂无封面</div>
+        <div class="episode-workspace work-stack">
+          <header class="work-bar">
+            <div class="series-identity">
+              <img v-if="drama.cover_url" :src="drama.cover_url" alt="" />
+              <div>
+                <h2>{{ drama.title }}</h2>
+                <small>{{ drama.status === 'completed' ? '已完结' : '连载中' }} · 已有 {{ episodes.length }} 集</small>
+                <el-tag v-if="dirty" type="warning">资料未保存</el-tag>
               </div>
-              <el-button size="small" :loading="uploadingCover" @click="pickCover">上传封面</el-button>
-              <p class="drama-hint">建议竖版 3:4，支持 jpg/png/webp，最大 15 MB</p>
             </div>
+            <el-button :aria-expanded="editInfo" @click="editInfo = !editInfo">{{ editInfo ? '收起资料' : '编辑短剧资料' }}</el-button>
+          </header>
+          <div v-show="editInfo">
+            <SectionCard>
+              <template #title>短剧信息 <el-tag v-if="dirty" type="warning" role="status">未保存</el-tag></template>
+              <div class="drama-info">
+                <div class="drama-cover-panel">
+                  <div class="drama-cover-box">
+                    <img v-if="drama.cover_url" :src="drama.cover_url" :alt="`${drama.title} 封面`" />
+                    <div v-else class="drama-cover-empty">暂无封面</div>
+                  </div>
+                  <el-button size="small" :loading="uploadingCover" @click="pickCover">上传封面</el-button>
+                  <p class="drama-hint">建议竖版 3:4，支持 jpg/png/webp，最大 15 MB</p>
+                </div>
 
-            <el-form class="drama-form" :disabled="saving" label-width="64px">
-              <el-form-item label="标题" required>
-                <el-input v-model="form.title" maxlength="200" show-word-limit />
-              </el-form-item>
-              <el-form-item label="简介">
-                <el-input v-model="form.description" type="textarea" :rows="3" maxlength="2000" show-word-limit />
-              </el-form-item>
-              <div class="drama-form-row">
-                <el-form-item label="年份">
-                  <el-input-number v-model="form.year" :min="1900" :max="2100" controls-position="right" />
-                </el-form-item>
-                <el-form-item label="地区">
-                  <el-input v-model="form.region" maxlength="60" placeholder="例如 中国大陆" />
-                </el-form-item>
-                <el-form-item label="状态">
-                  <el-select v-model="form.status" style="width: 120px">
-                    <el-option label="连载中" value="ongoing" />
-                    <el-option label="已完结" value="completed" />
-                  </el-select>
-                </el-form-item>
+                <el-form class="drama-form" :disabled="saving" label-width="64px">
+                  <el-form-item label="标题" required>
+                    <el-input v-model="form.title" maxlength="200" show-word-limit />
+                  </el-form-item>
+                  <el-form-item label="简介">
+                    <el-input v-model="form.description" type="textarea" :rows="3" maxlength="2000" show-word-limit />
+                  </el-form-item>
+                  <div class="drama-form-row">
+                    <el-form-item label="年份">
+                      <el-input-number v-model="form.year" :min="1900" :max="2100" controls-position="right" />
+                    </el-form-item>
+                    <el-form-item label="地区">
+                      <el-input v-model="form.region" maxlength="60" placeholder="例如 中国大陆" />
+                    </el-form-item>
+                    <el-form-item label="状态">
+                      <el-select v-model="form.status" style="width: 120px">
+                        <el-option label="连载中" value="ongoing" />
+                        <el-option label="已完结" value="completed" />
+                      </el-select>
+                    </el-form-item>
+                  </div>
+                  <el-form-item label="标签">
+                    <el-select
+                      v-model="form.tags"
+                      multiple
+                      filterable
+                      allow-create
+                      default-first-option
+                      :reserve-keyword="false"
+                      placeholder="输入后回车创建标签"
+                      style="width: 100%"
+                    />
+                  </el-form-item>
+                  <el-form-item>
+                    <el-button type="primary" :loading="saving" @click="saveMeta">保存信息</el-button>
+                  </el-form-item>
+                </el-form>
               </div>
-              <el-form-item label="标签">
-                <el-select
-                  v-model="form.tags"
-                  multiple
-                  filterable
-                  allow-create
-                  default-first-option
-                  :reserve-keyword="false"
-                  placeholder="输入后回车创建标签"
-                  style="width: 100%"
-                />
-              </el-form-item>
-              <el-form-item>
-                <el-button type="primary" :loading="saving" @click="saveMeta">保存信息</el-button>
-              </el-form-item>
-            </el-form>
+            </SectionCard>
           </div>
-        </SectionCard>
+        </div>
 
         <SectionCard>
           <template #title>短剧集（{{ episodes.length }} 集）</template>
@@ -852,4 +869,9 @@ onMounted(load)
     flex-direction: column;
   }
 }
+
+.series-identity { display:flex; align-items:center; gap:14px; min-width:0; overflow-wrap:anywhere; }
+.series-identity img { width:60px; height:80px; object-fit:cover; border-radius:6px; }
+.series-identity h2 { margin-bottom:6px; }
+.episode-workspace .el-tag { margin-left:6px; }
 </style>

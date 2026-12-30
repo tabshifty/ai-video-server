@@ -260,6 +260,8 @@ function setPageSize(size) {
 }
 
 onMounted(loadEntries)
+
+const entryId = ref(null)
 </script>
 
 <template>
@@ -305,53 +307,50 @@ onMounted(loadEntries)
         </EmptyState>
 
         <template v-else>
-          <div class="table-wrap">
-            <el-table v-loading="loading" :data="list" border>
-              <el-table-column prop="name" label="名称" min-width="120" show-overflow-tooltip />
-              <el-table-column prop="account" label="账号" min-width="130" show-overflow-tooltip />
-              <el-table-column label="网址" min-width="150" show-overflow-tooltip>
-                <template #default="{ row }">
-                  <a v-if="row.url" class="password-vault-tool__url" :href="row.url" target="_blank" rel="noopener noreferrer">
-                    {{ row.url }}
-                  </a>
-                  <span v-else>--</span>
-                </template>
-              </el-table-column>
-              <el-table-column prop="note" label="备注" min-width="110" show-overflow-tooltip />
-              <el-table-column label="更新时间" width="160">
-                <template #default="{ row }">{{ formatDateTime(row.updated_at) }}</template>
-              </el-table-column>
-              <el-table-column label="操作" width="360" fixed="right">
-                <template #default="{ row }">
-                  <div class="password-vault-tool__actions">
-                    <el-button size="small" :icon="View" :loading="passwordLoading" @click="showPassword(row)">显示密码</el-button>
-                    <el-dropdown
-                      trigger="click"
-                      popper-class="password-vault-copy-popper"
-                      @command="(command) => handleCopyCommand(command, row)"
-                    >
-                      <el-button size="small" :icon="CopyDocument" :loading="passwordLoading">复制</el-button>
-                      <template #dropdown>
-                        <el-dropdown-menu>
-                          <el-dropdown-item command="account">复制账号</el-dropdown-item>
-                          <el-dropdown-item command="password">复制密码</el-dropdown-item>
-                        </el-dropdown-menu>
-                      </template>
-                    </el-dropdown>
-                    <el-button size="small" :icon="Edit" @click="openEditDialog(row)">修改</el-button>
-                    <el-button
-                      size="small"
-                      type="danger"
-                      :icon="Delete"
-                      :loading="deletingId === row.id"
-                      @click="deleteEntry(row)"
-                    >
-                      删除
-                    </el-button>
-                  </div>
-                </template>
-              </el-table-column>
-            </el-table>
+          <div v-loading="loading" class="vault-index work-list">
+            <article v-for="row in list" :key="row.id">
+              <button type="button" class="work-row" :aria-expanded="entryId === row.id"
+                @click="entryId = entryId === row.id ? null : row.id">
+                <el-icon><Key /></el-icon>
+                <span><strong :title="row.name">{{ row.name }}</strong><small :title="row.account">{{ row.account }}</small></span>
+                <time>{{ formatDateTime(row.updated_at) }}</time>
+                <span>{{ entryId === row.id ? '收起' : '管理' }}</span>
+              </button>
+              <section v-if="entryId === row.id" class="work-stack vault-detail">
+                <strong>{{ row.name }} · {{ row.account }}</strong>
+                <a v-if="row.url" class="password-vault-tool__url" :href="row.url" target="_blank" rel="noopener noreferrer">
+                  {{ row.url }}
+                </a>
+                <span v-if="row.note">{{ row.note }}</span>
+                <small>更新于 {{ formatDateTime(row.updated_at) }}</small>
+                <div class="password-vault-tool__actions">
+                  <el-button size="small" :icon="View" :loading="passwordLoading" @click="showPassword(row)">显示密码</el-button>
+                  <el-dropdown
+                    trigger="click"
+                    popper-class="password-vault-copy-popper"
+                    @command="(command) => handleCopyCommand(command, row)"
+                  >
+                    <el-button size="small" :icon="CopyDocument" :loading="passwordLoading">复制</el-button>
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item command="account">复制账号</el-dropdown-item>
+                        <el-dropdown-item command="password">复制密码</el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
+                  <el-button size="small" :icon="Edit" @click="openEditDialog(row)">修改</el-button>
+                  <el-button
+                    size="small"
+                    type="danger"
+                    :icon="Delete"
+                    :loading="deletingId === row.id"
+                    @click="deleteEntry(row)"
+                  >
+                    删除
+                  </el-button>
+                </div>
+              </section>
+            </article>
           </div>
           <div class="password-vault-tool__pagination">
             <AdminTablePagination
@@ -478,4 +477,12 @@ onMounted(loadEntries)
     padding: var(--space-4);
   }
 }
+
+.vault-index .work-row { grid-template-columns:24px minmax(0,1fr) auto auto; }
+.vault-index .work-row[aria-expanded=true] { background:var(--selection-bg); }
+.vault-index .work-row > :last-child { color:var(--primary-text); }
+.vault-index .vault-detail { padding:16px; overflow-wrap:anywhere; background:var(--bg-surface-muted); font-size:var(--text-small); }
+.vault-detail .password-vault-tool__actions { flex-wrap:wrap; gap:10px; }
+.vault-detail .password-vault-tool__url { white-space:normal; }
+@media(max-width:36rem) { .vault-index time { display:none; } .vault-index .work-row { grid-template-columns:20px minmax(0,1fr) auto; } }
 </style>

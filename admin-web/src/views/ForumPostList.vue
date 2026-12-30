@@ -273,6 +273,9 @@ async function handleCloudAction(row, ed2kLink) {
 }
 
 onMounted(load)
+
+const readingId = ref(null)
+const reading = computed(() => list.value.find(row => row.id === readingId.value) ?? list.value[0])
 </script>
 
 <template>
@@ -328,8 +331,18 @@ onMounted(load)
         />
 
         <template v-else>
-          <div v-loading="loading" class="forum-list">
-            <article v-for="row in list" :key="row.id" class="forum-post">
+          <div v-loading="loading" class="post-reader">
+            <div class="work-list thread-index" aria-label="主题列表">
+              <button type="button" v-for="post in list" :key="post.id" class="work-row" :aria-pressed="reading?.id === post.id"
+                @click="readingId = post.id">
+                <span>
+                  <strong :title="post.title">{{ post.title }}</strong>
+                  <small>{{ formatAdminDateTime(post.observed_at) }} · ED2K {{ post.ed2k_links?.length || 0 }} · 附件 {{ post.attachments?.length || 0 }}</small>
+                </span>
+                <StatusIndicator v-if="post.inspection_status === 'restricted'" label="受限" tone="warning" />
+              </button>
+            </div>
+            <article v-for="row in reading ? [reading] : []" :key="row.id" class="forum-post">
               <div class="post-info">
                 <div class="post-meta">
                   <time class="tabular-num" :datetime="row.observed_at">{{ formatAdminDateTime(row.observed_at) }}</time>
@@ -535,5 +548,15 @@ onMounted(load)
 
 @media (prefers-reduced-motion: reduce) {
   .forum-link { transition: none; }
+}
+
+.post-reader { display:grid; grid-template-columns:minmax(0,36%) minmax(0,1fr); gap:24px; margin-top:14px; align-items:start; }
+.post-reader .forum-post { grid-template-columns:minmax(0,1fr); gap:18px; border-top:1px solid var(--line-strong); }
+.thread-index { max-height:68vh; overflow:auto; overscroll-behavior:contain; }
+.thread-index .work-row { grid-template-columns:minmax(0,1fr) auto; }
+.thread-index strong { display:-webkit-box; white-space:normal; overflow-wrap:anywhere; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+@media(max-width:63.9375rem) {
+  .post-reader { grid-template-columns:minmax(0,1fr); gap:12px; }
+  .thread-index { max-height:32vh; }
 }
 </style>
