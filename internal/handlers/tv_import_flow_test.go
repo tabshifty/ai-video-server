@@ -74,6 +74,12 @@ func tvImportBrowser(t *testing.T, writes *atomic.Int32) *cloud.Drive {
 							out = gin.H{"ok": true, "id": key, "pick": "pc" + key, "sha": strings.Repeat(content[key], 40)}
 						}
 					}
+				case has("video/m3u8/pc80.m3u8"), has("video/m3u8/pc91.m3u8"):
+					size := "1920x1080"
+					if has("pc91") {
+						size = "3840x2160"
+					}
+					out = gin.H{"data": []byte("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=" + size + "\nmedia.m3u8\n")}
 				case has("cid=47") && has("nf=1"):
 					out = page()
 				case has("cid=90"):
@@ -130,7 +136,8 @@ func TestTVImportFlow(t *testing.T) {
 	batch, err := api.repo.CreateTVBatch(ctx, owner, series, 2)
 	must(err)
 	original := cloud.DriveFile{ID: "80", Parent: "201", Account: "17", Name: "S02E08.mkv", Pick: "pc80", SeenAt: time.Now()}
-	must(api.appendTVFiles(ctx, owner, batch, "drive", []repository.TVFile{{File: original}}))
+	_, err = api.appendTVFiles(ctx, owner, batch, "drive", []repository.TVFile{{File: original}})
+	must(err)
 	router := gin.New()
 	router.Use(func(c *gin.Context) { c.Set("auth_user_id", owner); c.Set("auth_role", c.GetHeader("Role")) })
 	admin := router.Group("/admin", middleware.AdminRequired())

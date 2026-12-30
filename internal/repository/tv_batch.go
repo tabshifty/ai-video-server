@@ -57,16 +57,18 @@ type TVDecision struct {
 type TVRow struct {
 	SubtitleNames []string `json:"subtitle_names"`
 	TVDecision
-	Name      string          `json:"name"`
-	Source    string          `json:"source"`
-	Path      string          `json:"path"`
-	Reason    string          `json:"reason"`
-	Published bool            `json:"published"`
-	Failure   string          `json:"failure"`
-	Conflict  string          `json:"conflict"`
-	Occupied  string          `json:"occupied"`
-	Manual    bool            `json:"manual"`
-	File      cloud.DriveFile `json:"-"`
+	Size          int64            `json:"size"`
+	ReplaceTarget *TVReplaceTarget `json:"replace_target,omitempty"`
+	Name          string           `json:"name"`
+	Source        string           `json:"source"`
+	Path          string           `json:"path"`
+	Reason        string           `json:"reason"`
+	Published     bool             `json:"published"`
+	Failure       string           `json:"failure"`
+	Conflict      string           `json:"conflict"`
+	Occupied      string           `json:"occupied"`
+	Manual        bool             `json:"manual"`
+	File          cloud.DriveFile  `json:"-"`
 }
 type TVFolder struct {
 	Account, Key, Source, Name, Directory string
@@ -265,7 +267,10 @@ func (r *VideoRepository) TVBatch(ctx context.Context, u, id uuid.UUID) (b TVBat
 		rows, e = tx.Query(ctx, `SELECT r.id,r.group_id,r.season,r.number,r.title,r.selected,r.ignored,r.filename,r.source,r.folder,r.reason,r.published,r.failure,r.manual,r.subtitle_names,
  r.account_id,r.file_id,r.parent,r.pick,r.sha,r.size,r.duration,r.seen_at,
  CASE WHEN v.id IS NOT NULL THEN '文件已关联到 '||v.title WHEN target.video_id IS NOT NULL THEN '该集已关联 '||target.file_name ELSE '' END,
- COALESCE(ep.title,'')
+ COALESCE(ep.title,''),
+ CASE WHEN v.id IS NULL AND NOT target.localized AND NOT r.published AND NOT r.ignored
+      AND g.complete AND NOT g.queued AND g.lease IS NULL THEN ep.id END,
+ COALESCE(ep.revision,0),COALESCE(target.file_name,''),COALESCE(target.file_size,0),COALESCE(ep.invalid,false)
  FROM tv_batch_rows r JOIN tv_batch_groups g ON g.id=r.group_id
  LEFT JOIN video_cloud_sources direct ON direct.account_id=r.account_id AND direct.file_id=r.file_id
  LEFT JOIN video_cloud_sources same ON same.account_id=r.account_id AND same.sha1=r.sha AND same.sha1<>''
@@ -279,8 +284,17 @@ func (r *VideoRepository) TVBatch(ctx context.Context, u, id uuid.UUID) (b TVBat
 		b.Rows, e = pgx.CollectRows(rows, func(row pgx.CollectableRow) (TVRow, error) {
 			var p TVRow
 			var title string
+			var episode *uuid.UUID
+			var target TVReplaceTarget
 			f := &p.File
-			err := row.Scan(&p.ID, &p.GroupID, &p.Season, &p.Number, &p.Title, &p.Selected, &p.Ignored, &p.Name, &p.Source, &p.Path, &p.Reason, &p.Published, &p.Failure, &p.Manual, &p.SubtitleNames, &f.Account, &f.ID, &f.Parent, &f.Pick, &f.SHA, &f.Size, &f.Duration, &f.SeenAt, &p.Occupied, &title)
+			err := row.Scan(&p.ID, &p.GroupID, &p.Season, &p.Number, &p.Title, &p.Selected, &p.Ignored, &p.Name, &p.Source, &p.Path, &p.Reason, &p.Published, &p.Failure, &p.Manual, &p.SubtitleNames,
+				&f.Account, &f.ID, &f.Parent, &f.Pick, &f.SHA, &f.Size, &f.Duration, &f.SeenAt, &p.Occupied, &title,
+				&episode, &target.Revision, &target.Name, &target.Size, &target.Invalid)
+			p.Size = f.Size
+			if episode != nil {
+				target.EpisodeID = *episode
+				p.ReplaceTarget = &target
+			}
 			f.Name = p.Name
 			if p.Title == "" {
 				p.Title = title
@@ -419,32 +433,50 @@ func (r *VideoRepository) publishTV(ctx context.Context, u, id uuid.UUID, rev in
 	for _, v := range ids {
 		targets[v] = true
 	}
+	pending := []TVRow{}
+	for _, p := range b.Rows {
+		if p.Published || p.Ignored || !p.Selected || p.Conflict != "" || ids != nil && !targets[p.ID] {
+			continue
+		}
+		p.Failure = ""
+		pending = append(pending, p)
+	}
+	return r.commitTVRows(ctx, u, b, pending, inspect, func(tx pgx.Tx, series uuid.UUID, p TVRow) error {
+		if guard != nil {
+			if e := guard(tx, p); e != nil {
+				return e
+			}
+		}
+		return saveEpisode(ctx, tx, u, series, p.EpisodeInput, &p.File)
+	})
+}
+
+// commitTVRows 在事务外串行复核文件，批次与扫描状态过期时整批拒绝，文件写入失败只回滚当前行。
+func (r *VideoRepository) commitTVRows(ctx context.Context, u uuid.UUID, b TVBatch, pending []TVRow, inspect TVInspect, apply func(pgx.Tx, uuid.UUID, TVRow) error) (int, error) {
+	if len(pending) == 0 {
+		return 0, nil
+	}
 	series := map[uuid.UUID]uuid.UUID{}
 	for _, g := range b.Groups {
 		if g.SeriesID != nil {
 			series[g.ID] = *g.SeriesID
 		}
 	}
-	pending := []TVRow{}
-	for _, p := range b.Rows {
-		if p.Published || p.Ignored || !p.Selected || p.Conflict != "" || ids != nil && !targets[p.ID] {
-			continue
-		}
+	for i := range pending {
 		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
-		p.Failure = ""
+		p := &pending[i]
+		if p.Failure != "" {
+			continue
+		}
 		if e := inspect(ctx, &p.File); e != nil {
 			p.Failure = "文件核验失败，请检查原件和 115 登录后重试"
 		}
-		pending = append(pending, p)
-	}
-	if len(pending) == 0 {
-		return 0, nil
 	}
 	count := 0
-	err = pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
-		if e := lockTVBatch(ctx, tx, u, id, rev); e != nil {
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		if e := lockTVBatch(ctx, tx, u, b.ID, b.Revision); e != nil {
 			return e
 		}
 		// 扫描领取不修改批次版本，需再核对分组是否仍完整并锁定到提交。
@@ -453,7 +485,8 @@ func (r *VideoRepository) publishTV(ctx context.Context, u, id uuid.UUID, rev in
 			if checked[p.GroupID] {
 				continue
 			}
-			tag, e := tx.Exec(ctx, `SELECT 1 FROM tv_batch_groups WHERE id=$1 AND series_id=$2 AND complete AND NOT queued FOR UPDATE`, p.GroupID, series[p.GroupID])
+			tag, e := tx.Exec(ctx, `SELECT 1 FROM tv_batch_groups WHERE id=$1 AND series_id=$2 AND complete AND NOT queued
+ AND ($3 OR lease IS NULL) FOR UPDATE`, p.GroupID, series[p.GroupID], p.ReplaceTarget == nil)
 			if e != nil {
 				return e
 			}
@@ -465,12 +498,7 @@ func (r *VideoRepository) publishTV(ctx context.Context, u, id uuid.UUID, rev in
 		for _, p := range pending {
 			if p.Failure == "" {
 				e := pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
-					if guard != nil {
-						if e := guard(sp, p); e != nil {
-							return e
-						}
-					}
-					return saveEpisode(ctx, sp, u, series[p.GroupID], p.EpisodeInput, &p.File)
+					return apply(sp, series[p.GroupID], p)
 				})
 				if e != nil {
 					p.Failure = "文件或目标已变化，请重新核对"
@@ -487,7 +515,7 @@ func (r *VideoRepository) publishTV(ctx context.Context, u, id uuid.UUID, rev in
 				}
 			}
 		}
-		return bumpTV(ctx, tx, id)
+		return bumpTV(ctx, tx, b.ID)
 	})
 	if err != nil {
 		return 0, err

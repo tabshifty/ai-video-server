@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -13,6 +14,7 @@ import (
 	"video-server/internal/cloud"
 	"video-server/internal/middleware"
 	"video-server/internal/repository"
+	"video-server/internal/response"
 	"video-server/internal/services"
 )
 
@@ -25,6 +27,8 @@ func (a *API) registerTVBatches(admin *gin.RouterGroup) {
 	batches.POST("/:id/append", a.addTVFiles)
 	batches.POST("/:id/scan", a.tvScanAction)
 	batches.POST("/:id/publish", a.publishTVBatch)
+	batches.POST("/:id/replace", a.replaceTVBatch)
+	batches.GET("/:id/qualities/:row", a.tvBatchQualities)
 	batches.GET("/:id/preview/:row/:part", a.previewTVFile)
 }
 
@@ -115,6 +119,8 @@ func (a *API) addTVFiles(c *gin.Context) {
 	if !a.requireDrive(c) {
 		return
 	}
+	var group uuid.UUID
+	var err error
 	if in.Directory != "" {
 		if in.Directory == "0" || in.Account == "" || in.Name == "" {
 			bad(c, "请选择具体剧、季或总目录")
@@ -124,11 +130,7 @@ func (a *API) addTVFiles(c *gin.Context) {
 			bad(c, "无法确认 115 账号和目录，请重新选择")
 			return
 		}
-		e := a.attachTVFolder(ctx, u, b, "drive", cloud.DriveFile{Account: in.Account, Folder: true, ID: in.Directory, Name: in.Name}, in.Root)
-		if e != nil {
-			seriesError(c, e)
-			return
-		}
+		group, err = a.attachTVFolder(ctx, u, b, "drive", cloud.DriveFile{Account: in.Account, Folder: true, ID: in.Directory, Name: in.Name}, in.Root)
 	} else {
 		if len(in.Tokens) == 0 {
 			bad(c, "请选择视频文件")
@@ -145,43 +147,46 @@ func (a *API) addTVFiles(c *gin.Context) {
 			account = f.Account
 			files = append(files, repository.TVFile{File: f})
 		}
-		if e := a.appendTVFiles(ctx, u, b, "drive", files); e != nil {
-			seriesError(c, e)
-			return
-		}
+		group, err = a.appendTVFiles(ctx, u, b, "drive", files)
 	}
-	ok(c, gin.H{"saved": true})
+	if err != nil {
+		seriesError(c, err)
+		return
+	}
+	ok(c, gin.H{"saved": true, "group_id": group})
 }
 
-func (a *API) appendTVFiles(ctx context.Context, u, b uuid.UUID, source string, files []repository.TVFile) error {
+func (a *API) appendTVFiles(ctx context.Context, u, b uuid.UUID, source string, files []repository.TVFile) (uuid.UUID, error) {
 	if len(files) == 0 {
-		return repository.ErrSeriesConflict
+		return uuid.Nil, repository.ErrSeriesConflict
 	}
 	names := map[string]string{"drive": "网盘补选", "share": "分享转存", "magnet": "磁力下载"}
 	g, e := a.repo.AddTVGroup(ctx, u, b, repository.TVFolder{Account: files[0].File.Account, Key: "files:" + source, Source: source, Name: names[source]})
 	if e != nil {
-		return e
+		return uuid.Nil, e
 	}
-	return a.repo.AddTVFiles(ctx, u, b, g, files)
+	return g, a.repo.AddTVFiles(ctx, u, b, g, files)
 }
 
-func (a *API) attachTVFolder(ctx context.Context, u, b uuid.UUID, source string, f cloud.DriveFile, root bool) error {
+func (a *API) attachTVFolder(ctx context.Context, u, b uuid.UUID, source string, f cloud.DriveFile, root bool) (uuid.UUID, error) {
 	key := "dir:" + f.ID
 	if root {
 		key = "root:" + f.ID
 	}
 	g, e := a.repo.AddTVGroup(ctx, u, b, repository.TVFolder{Account: f.Account, Key: key, Name: f.Name, Directory: f.ID, Root: root, Source: source})
 	if e != nil {
-		return e
+		return uuid.Nil, e
 	}
-	return a.repo.QueueTVFolder(ctx, u, b, g)
+	return g, a.repo.QueueTVFolder(ctx, u, b, g)
 }
 
 func (a *API) appendTVImport(ctx context.Context, u, b uuid.UUID, source string, f cloud.DriveFile) error {
 	if f.Folder {
-		return a.attachTVFolder(ctx, u, b, source, f, false)
+		_, err := a.attachTVFolder(ctx, u, b, source, f, false)
+		return err
 	}
-	return a.appendTVFiles(ctx, u, b, source, []repository.TVFile{{File: f}})
+	_, err := a.appendTVFiles(ctx, u, b, source, []repository.TVFile{{File: f}})
+	return err
 }
 
 func (a *API) previewTVFile(c *gin.Context) {
@@ -200,6 +205,39 @@ func (a *API) previewTVFile(c *gin.Context) {
 		return
 	}
 	a.drivePart(c, f)
+}
+
+// 只按需读取两份在线主清单，不下载原文件或播放分片。
+func (a *API) tvBatchQualities(c *gin.Context) {
+	u, batch, valid := batchParams(c)
+	if !valid || !a.requireDrive(c) {
+		return
+	}
+	row, rowOK := parseUUID(c.Param("row"))
+	episode, episodeOK := parseUUID(c.Query("episode_id"))
+	rev, err := strconv.Atoi(c.Query("revision"))
+	if !rowOK || !episodeOK || err != nil || rev < 1 {
+		bad(c, "请刷新换源预览")
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
+	defer cancel()
+	old, next, err := a.repo.TVReplacementSources(ctx, u, batch, repository.TVReplacement{ID: row, EpisodeID: episode, Revision: rev})
+	if err != nil {
+		seriesError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	candidate, err := a.drive.Qualities(ctx, next)
+	var current []cloud.Quality
+	if old.Pick != "" && !cloud.RiskStop(err) && ctx.Err() == nil {
+		current, err = a.drive.Qualities(ctx, old)
+	}
+	if err != nil && len(current) == 0 && len(candidate) == 0 {
+		response.Error(c, 502, "未能读取 115 在线画质，请检查转码状态和登录")
+		return
+	}
+	ok(c, gin.H{"current": current, "candidate": candidate})
 }
 
 func (a *API) publishTVBatch(c *gin.Context) {
@@ -221,6 +259,27 @@ func (a *API) publishTVBatch(c *gin.Context) {
 		return
 	}
 	ok(c, gin.H{"added": n})
+}
+
+func (a *API) replaceTVBatch(c *gin.Context) {
+	u, b, valid := batchParams(c)
+	if !valid || !a.requireDrive(c) {
+		return
+	}
+	var in struct {
+		Revision int64                      `json:"revision"`
+		Items    []repository.TVReplacement `json:"items"`
+	}
+	if c.ShouldBindJSON(&in) != nil || in.Revision <= 0 || len(in.Items) == 0 || len(in.Items) > 9999 {
+		bad(c, "请勾选同一季内需要换源的分集")
+		return
+	}
+	n, e := a.repo.ReplaceTVBatch(c.Request.Context(), u, b, in.Revision, in.Items, a.drive.InspectVideo)
+	if e != nil {
+		seriesError(c, e)
+		return
+	}
+	ok(c, gin.H{"replaced": n})
 }
 
 func (a *API) tvScanAction(c *gin.Context) {

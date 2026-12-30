@@ -6,6 +6,7 @@ import CloudPicker from '../components/CloudPicker.vue'
 import CloudFolderPicker from '../components/CloudFolderPicker.vue'
 import CloudPathText from '../components/CloudPathText.vue'
 import CloudPlayer from '../components/CloudPlayer.vue'
+import TvBatchReplace from '../components/TvBatchReplace.vue'
 import TvImportPanel from './TvImportPanel.vue'
 import { changeSeason, clash, proposeNumbers, summarize } from './tvBatch'
 import { listAdminTvSeries, createAdminTvSeries, getAdminTvSeries } from '../api/admin'
@@ -17,6 +18,8 @@ const api = '/admin/tv/batches'
 const visible = ref(false), busy = ref(false), error = ref(''), picker = ref(), preview = ref('')
 const batches = ref([]), shows = ref([]), data = ref(), origin = ref({})
 const active = ref(''), season = ref(0), filter = ref('all'), multi = ref(false), page = ref(1)
+const replacing = ref(false), replacePanel = ref()
+const replacedEpisodes = ref(new Set())
 const target = ref(), search = ref(''), year = ref(0), tmdb = ref(''), matches = ref([])
 const rule = ref({season:0,offset:0}), edit = ref(), changes = ref([]), adjust = ref(false)
 const mode = ref('offset'), newSeason = ref(1), value = ref(0), remember = ref(false)
@@ -43,10 +46,11 @@ const chunk = computed(() => rows.value.slice((page.value-1)*40,page.value*40))
 const states = computed(() => {
   const totals = {}
   for (const row of data.value?.rows || []) {
-    const stat = totals[row.group_id] ||= {total:0, pending:0, seasons:new Set()}
+    const stat = totals[row.group_id] ||= {total:0, pending:0, seasons:new Set(), replacements:new Set()}
     if (!row.ignored) {
       stat.total++
       if (row.season) stat.seasons.add(row.season)
+      if (row.replace_target) stat.replacements.add(row.replace_target.episode_id)
       if (!row.published) stat.pending++
     }
   }
@@ -121,6 +125,8 @@ function open(id,s){
   data.value=null
   active.value=''
   multi.value=false
+  replacing.value=false
+  replacedEpisodes.value.clear()
   run(async()=>{
     await lists()
     const recent=batches.value.find(b=>id?b.series_id===id:!b.series_id)
@@ -130,9 +136,10 @@ function open(id,s){
 }
 defineExpose({open})
 function append(body){return run(async()=>{
-  await request.post(url.value+'/append',body)
+  const {group_id} = await request.post(url.value+'/append',body)
   await read()
-  if(groups.value.length===1)active.value=groups.value[0].id
+  if(replacing.value && groupMap.value[group_id])active.value=group_id
+  else if(groups.value.length===1)active.value=groups.value[0].id
 })}
 function folder(f){append({account:f.account,directory:f.id,name:f.path,root:multi.value})}
 function files(items){append({tokens:items.map(f=>f.token)})}
@@ -172,6 +179,26 @@ function publish(items){
     emit('changed')
     if(added===ids.length)ElMessage.success('已关联 '+added+' 集')
     else ElMessage.warning('已关联 '+added+' 集，其余文件请检查冲突和失败原因')
+  })
+}
+function replaceSelected(){
+  const {label, items} = replacePanel.value
+  if(!items.length)return
+  const revision=data.value.revision
+  run(async()=>{
+    await ElMessageBox.confirm(
+      label+'，将更换选中的 '+items.length+' 集。保留观看进度、剧集资料和 115 原文件。核验失败的分集保留当前来源。',
+      '确认批量换源',{type:'warning',confirmButtonText:'确认换源',cancelButtonText:'返回核对'}
+    )
+    const {replaced}=await request.post(url.value+'/replace',{revision,items},{timeout:0})
+    emit('changed')
+    if(replaced===items.length)ElMessage.success('已换源 '+replaced+' 集')
+    else ElMessage.warning('已换源 '+replaced+' 集，另有 '+(items.length-replaced)+' 集未更换，请核对后重试')
+    await read()
+    const published = new Set(data.value.rows.filter(r=>r.published).map(r=>r.id))
+    for (const item of items) {
+      if (published.has(item.id)) replacedEpisodes.value.add(item.episode_id)
+    }
   })
 }
 function assign(series_id){
@@ -236,6 +263,10 @@ function apply(){
 <template>
   <el-dialog v-model="visible" title="配集预览" width="min(1320px, 97vw)" top="3vh" class="tv-batches" destroy-on-close :close-on-click-modal="false" :show-close="!busy" :close-on-press-escape="!busy" @closed="reset">
     <div class="toolbar">
+      <el-radio-group v-model="replacing" :disabled="busy" aria-label="配集操作">
+        <el-radio-button :value="false">普通配集</el-radio-button>
+        <el-radio-button :value="true">批量换源</el-radio-button>
+      </el-radio-group>
       <el-select :model-value="data?.id" placeholder="恢复配集批次" style="width:265px" :disabled="busy" @change="id=>run(()=>read(id,true))">
         <el-option v-for="b in batches" :key="b.id" :value="b.id" :label="b.name+' · '+new Date(b.updated_at).toLocaleString('zh-CN')" />
       </el-select>
@@ -245,6 +276,8 @@ function apply(){
     </div>
     <el-alert v-if="error" :title="error" type="error" @close="error=''" />
     <template v-if="data">
+      <el-alert v-if="replacing && origin.series_id && origin.series_id === data.series_id && data.season && origin.season !== data.season"
+        type="warning" :closable="false" :title="'本批次默认按第 ' + data.season + ' 季识别。要沿用刚选的第 ' + origin.season + ' 季，请先新建批次。'" />
       <div class="toolbar sources" :class="{locked:busy}">
         <el-button :icon="FolderOpened" @click="picker.open()">补选网盘文件</el-button>
         <el-switch v-model="multi" active-text="多剧总目录" inactive-text="单剧" />
@@ -257,7 +290,7 @@ function apply(){
           <button v-for="g in groupLabels" :key="g.id" type="button" :title="g.name" :disabled="busy" :aria-pressed="g.id===active" :class="{current:g.id===active}" @click="active=g.id">
             <small v-if="g.parent" class="parent">{{ g.parent }}</small>
             <strong>{{ g.label }}</strong>
-            <small v-if="states[g.id]">{{ states[g.id].seasons.size }} 季 · {{ states[g.id].total }} 个文件 · 待办 {{ states[g.id].pending }}</small>
+            <small v-if="states[g.id]">{{ states[g.id].seasons.size }} 季 · {{ states[g.id].total }} 个文件 · {{ replacing ? '可换 ' + states[g.id].replacements.size + ' 集' : '待办 ' + states[g.id].pending }}</small>
             <small>{{ g.busy ? '扫描中 · 已读 '+g.scanned : g.problem ? '扫描失败' : g.root ? '总目录' : !g.series_id ? '待确认剧名' : shows.find(s=>s.id===g.series_id)?.title }} {{ g.watching?' · 追更中':'' }}</small>
           </button>
         </aside>
@@ -273,7 +306,7 @@ function apply(){
           </div>
           <el-alert v-if="group?.problem" :title="group.problem" type="warning" :closable="false" />
           <p v-if="group?.root">子目录将逐剧扫描。点击左侧分组确认归属，新剧会保留在待办中。</p>
-          <template v-if="group&&!group.root">
+          <template v-if="group&&!group.root&&(!replacing||!group.series_id)">
             <div class="toolbar">
               <el-select v-model="target" filterable style="width:220px" placeholder="并入已有电视剧">
                 <el-option v-for="s in shows" :key="s.id" :value="s.id" :label="s.title+' '+(s.year||'')" />
@@ -282,20 +315,25 @@ function apply(){
               <el-button type="primary" :disabled="!target || group.busy" @click="run(()=>assign(target))">确认归属</el-button>
               <small>0 表示按目录或文件判断</small>
             </div>
-            <div class="toolbar">
+            <div v-if="!replacing" class="toolbar">
               <el-input v-model="search" style="width:170px" placeholder="剧名" maxlength="150" />
               <el-input v-model.number="year" style="width:75px" placeholder="年份" />
               <el-input v-model="tmdb" style="width:125px" placeholder="TMDB 编号" />
               <el-button @click="find">查找资料</el-button>
               <el-button :disabled="!search.trim() || group.busy" @click="create()">手工建剧并关联</el-button>
             </div>
-            <div v-if="matches.length" class="choices">
+            <div v-if="!replacing && matches.length" class="choices">
               <button v-for="m in matches" :key="m.tmdb_id" type="button" @click="create(m)">
                 <img v-if="m.poster" :src="m.poster" alt="" />
                 <span>{{ m.title }} · {{ m.year }}<small>{{ m.original_title }}</small>{{ m.series_id?'关联已有剧':'确认并刮削' }}</span>
               </button>
             </div>
           </template>
+          <TvBatchReplace v-if="replacing" ref="replacePanel" :key="data.id + '/' + active + '/' + data.revision"
+            :base="url" :rows="groupRows" :groups="groupMap" :shows="shows" :busy="busy" :replaced="replacedEpisodes"
+            :preferred-season="origin.season || data.season" :scanning="group ? group.busy : groups.some(g=>g.busy)"
+            @preview="path=>preview=path" @ordinary="replacing=false" />
+          <template v-else>
           <div class="toolbar">
             <el-checkbox v-if="group && pendingGroup.length" :model-value="marked===pendingGroup.length" :indeterminate="marked>0 && marked<pendingGroup.length" @change="value=>selectRows(pendingGroup,value)">整组（{{ marked }}/{{ pendingGroup.length }}）</el-checkbox>
             <el-select v-model="season" style="width:110px">
@@ -352,14 +390,17 @@ function apply(){
             <el-empty v-if="!rows.length" :image-size="60" :description="data.rows.length?'当前范围没有候选':'选择文件或目录，或追加分享和磁力下载'" />
           </div>
           <el-pagination v-if="rows.length>40" v-model:current-page="page" layout="prev, pager, next, total" :pager-count="5" :page-size="40" :total="rows.length" small />
+          </template>
         </section>
       </div>
     </template>
     <template #footer>
       <div class="footer">
-        <small>勾选与改配自动保存。确认范围包含其他分组和页面。</small>
-        <div><el-button :disabled="busy" @click="visible=false">稍后继续</el-button>
-        <el-button type="primary" :loading="busy" :disabled="!readyRows.length" @click="publish(readyRows)">确认选中项（{{ readyRows.length }}）</el-button></div>
+        <small v-if="replacing">当前范围跨页勾选，保留进度和网盘原件。</small>
+        <small v-else>勾选与改配自动保存。确认范围包含其他分组和页面。</small>
+        <div><el-button :disabled="busy" @click="visible=false">{{ replacing ? '关闭' : '稍后继续' }}</el-button>
+        <el-button v-if="replacing" type="primary" :loading="busy" :disabled="!replacePanel?.items.length" @click="replaceSelected">更换来源（{{ replacePanel?.items.length || 0 }} 集）</el-button>
+        <el-button v-else type="primary" :loading="busy" :disabled="!readyRows.length" @click="publish(readyRows)">确认选中项（{{ readyRows.length }}）</el-button></div>
       </div>
     </template>
     <CloudPicker ref="picker" selection-only @selected="files" />

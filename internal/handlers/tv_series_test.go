@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"sync/atomic"
 
 	"os"
 	"path/filepath"
@@ -72,6 +75,7 @@ func TestSeriesHTTP(t *testing.T) {
 	r := gin.New()
 	r.Use(func(c *gin.Context) { c.Set("auth_user_id", owner); c.Set("auth_role", c.GetHeader("Role")) })
 	group := r.Group("/admin/tv/series", middleware.AdminRequired())
+	api.registerTVBatches(r.Group("/admin", middleware.AdminRequired()))
 	r.POST("/tv/playback-heartbeat", api.tvPlaybackHeartbeat)
 	guard := r.Group("/admin/tv/skip-guard", middleware.AdminRequired())
 	guard.GET("", api.adminTVSkipGuard)
@@ -152,6 +156,70 @@ func TestSeriesHTTP(t *testing.T) {
 	}
 	call("POST", skip, "admin", gin.H{"action": "pause", "season": 1}, 0)
 	call("POST", skip, "admin", gin.H{"action": "retry", "season": 1}, 409)
+	// 使用另一部剧和不可用的浏览器会话，验证权限、预览契约和 115 核验失败的响应。
+	{
+		browser := httptest.NewServer(http.NotFoundHandler())
+		defer browser.Close()
+		api.SetDrive(cloud.NewDrive(cloud.NewClient(browser.URL, "")), repository.NewCloudDownloadRepository(db))
+		s := uuid.New()
+		check(api.repo.CreateSeries(ctx, repository.SeriesInfo{ID: s, Title: "旧版"}))
+		old := cloud.DriveFile{ID: "80", Account: "17", Pick: "pc80", Name: "旧版.mp4", Size: 100}
+		check(api.repo.SaveEpisode(ctx, owner, s, repository.EpisodeInput{Season: 1, Number: 1}, &old))
+		b, e := api.repo.CreateTVBatch(ctx, owner, s, 1)
+		check(e)
+		g, e := api.repo.AddTVGroup(ctx, owner, b, repository.TVFolder{Account: "17", Name: "新目录", Source: "drive", Key: "dir"})
+		check(e)
+		next := cloud.DriveFile{ID: "91", Account: "17", Pick: "pc91", Name: "S01E01.4K.mkv", Size: 200}
+		check(api.repo.AddTVFiles(ctx, owner, b, g, []repository.TVFile{{File: next}}))
+		url := "/admin/tv/batches/" + b.String()
+		var batch repository.TVBatch
+		check(json.Unmarshal(call("GET", url, "admin", nil, 0), &batch))
+		row := batch.Rows[0]
+		if row.ReplaceTarget == nil || row.ReplaceTarget.Name != old.Name || row.Size != next.Size {
+			t.Fatal("缺少换源对比")
+		}
+		item := repository.TVReplacement{ID: row.ID, EpisodeID: row.ReplaceTarget.EpisodeID, Revision: row.ReplaceTarget.Revision}
+		req := gin.H{"revision": batch.Revision, "items": []repository.TVReplacement{item}}
+		call("POST", url+"/replace", "user", req, 403)
+		call("POST", url+"/replace", "admin", gin.H{"revision": batch.Revision, "ids": []uuid.UUID{row.ID}}, 1)
+		call("POST", url+"/replace", "admin", gin.H{"revision": batch.Revision + 1, "items": []repository.TVReplacement{item}}, 409)
+		quality := url + "/qualities/" + row.ID.String() + "?episode_id=" + item.EpisodeID.String() + "&revision=" + strconv.Itoa(item.Revision)
+		call("GET", quality, "user", nil, 403)
+		call("GET", quality+"0", "admin", nil, 409)
+		call("GET", quality, "admin", nil, 502)
+		var result struct{ Replaced int }
+		check(json.Unmarshal(call("POST", url+"/replace", "admin", req, 0), &result))
+		still, e := api.repo.SeriesDetail(ctx, s)
+		check(e)
+		if result.Replaced != 0 || still.Episodes[0].File != old.Name {
+			t.Fatal("115 不可用时仍修改了来源")
+		}
+		call("POST", url+"/replace", "admin", req, 409)
+		var writes atomic.Int32
+		api.SetDrive(tvImportBrowser(t, &writes), repository.NewCloudDownloadRepository(db))
+		levels := string(call("GET", quality, "admin", nil, 0))
+		if !strings.Contains(levels, "1080P") || !strings.Contains(levels, "2160P") || strings.Contains(levels, "pc91") || strings.Contains(levels, "https:") {
+			t.Fatal("未正确对比新旧在线画质或泄露播放地址")
+		}
+		check(json.Unmarshal(call("GET", url, "admin", nil, 0), &batch))
+		req["revision"] = batch.Revision
+		check(json.Unmarshal(call("POST", url+"/replace", "admin", req, 0), &result))
+		changed, e := api.repo.SeriesDetail(ctx, s)
+		check(e)
+		if result.Replaced != 1 || changed.Episodes[0].File != next.Name || writes.Load() != 0 {
+			t.Fatal("核验成功后换源失败或产生额外网盘写入")
+		}
+		call("GET", quality, "admin", nil, 409)
+		folder := gin.H{"account": "17", "directory": "47", "name": "我的云盘 / 新版"}
+		var first, repeated struct {
+			Group uuid.UUID `json:"group_id"`
+		}
+		check(json.Unmarshal(call("POST", url+"/append", "admin", folder, 0), &first))
+		check(json.Unmarshal(call("POST", url+"/append", "admin", folder, 0), &repeated))
+		if first.Group == uuid.Nil || first.Group == g || first.Group != repeated.Group {
+			t.Fatal("重复选目录未返回同一配集分组")
+		}
+	}
 	// 可选的真实样本只读取测试目录中的一个文件，仅写入上面创建的隔离库。
 	base := os.Getenv("DRIVE_TEST_CDP")
 	if base == "" || os.Getenv("TV_SERIES_READ_SAMPLE") != "1" {
