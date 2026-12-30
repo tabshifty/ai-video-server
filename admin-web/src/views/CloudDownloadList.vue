@@ -1,10 +1,12 @@
 <script setup>
+import StudioInspector from '../components/base/StudioInspector.vue'
+import DriveMagnetDialog from '../components/DriveMagnetDialog.vue'
 import MagnetBatchDialog from '../components/MagnetBatchDialog.vue'
 import CloudPicker from '../components/CloudPicker.vue'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { MoreFilled } from '@element-plus/icons-vue'
+import { Document, MoreFilled, Plus } from '@element-plus/icons-vue'
 import AdminTablePagination from '../components/AdminTablePagination.vue'
 import BulkActionBar from '../components/base/BulkActionBar.vue'
 import Layout from '../components/Layout.vue'
@@ -62,6 +64,7 @@ import {
 } from './ed2kIngest.helpers'
 
 const cloudPicker = ref(null)
+const magnetDialog = ref(null)
 const magnetBatch = ref(null)
 const POLL_INTERVAL_MS = 5000
 const BROWSER_POLL_INTERVAL_MS = 10000
@@ -94,6 +97,11 @@ const statusOptions = [
 ]
 
 const list = ref([])
+const inspectedID = ref(null)
+const inspectedFile = computed(() => list.value.find(item => item.id === inspectedID.value))
+function fileLabel(row) {
+  return row.declared_name || (row.protocol === 'magnet' ? '磁力链任务 #' + row.id : '文件任务 #' + row.id)
+}
 const total = ref(0)
 const loading = ref(false)
 const loaded = ref(false)
@@ -1001,6 +1009,7 @@ function openQrDialog() {
 }
 
 onMounted(() => {
+  if (route.query.status === 'blocked') query.status = 'blocked'
   if (route.name === 'CloudArchiveImport') {
     openArchiveImport({ id: route.params.id }, null, String(route.query.reimport || ''))
   }
@@ -1050,9 +1059,42 @@ onUnmounted(() => {
   <Layout>
     <MagnetBatchDialog ref="magnetBatch" @changed="load()" />
     <CloudPicker ref="cloudPicker" @completed="load()" @short-submitted="showDriveBatch" />
+    <DriveMagnetDialog ref="magnetDialog" @batch="magnetBatch.open($event)" />
+    <template #inspector>
+      <StudioInspector v-if="inspectedFile" title="文件详情" @close="inspectedID = null">
+        <div class="cloud-file-summary">
+          <h2><el-icon><Document /></el-icon>{{ fileLabel(inspectedFile) }}</h2>
+          <StatusIndicator :label="statusMeta(inspectedFile.status).label" :tone="statusTone(inspectedFile.status)" />
+          <el-progress v-if="resolveDownloadProgress(inspectedFile) !== null"
+            :percentage="resolveDownloadProgress(inspectedFile)" :status="inspectedFile.status === 'completed' ? 'success' : ''" />
+          <el-alert v-if="inspectedFile.error_message || inspectedFile.blocked_reason" type="warning" :closable="false"
+            :title="blockedReasonLabel(inspectedFile.blocked_reason) || '下载异常'" :description="inspectedFile.error_message" />
+          <dl>
+            <dt>任务 ID</dt><dd>{{ inspectedFile.id }}</dd>
+            <dt>文件大小</dt><dd>{{ formatBytes(inspectedFile.declared_size) }}</dd>
+            <dt>入库状态</dt><dd>{{ ingestMeta(inspectedFile)?.label || dramaImportStatusMeta(inspectedFile)?.label || '—' }}</dd>
+            <dt>提交目录</dt><dd>{{ inspectedFile.target?.path || (inspectedFile.cloud_only ? '115 默认目录' : '—') }}</dd>
+            <dt>本地路径</dt><dd>{{ inspectedFile.local_path || '—' }}</dd>
+            <dt>重试次数</dt><dd>{{ inspectedFile.retry_count ?? 0 }}</dd>
+            <dt>创建时间</dt><dd>{{ formatDateTime(inspectedFile.created_at) }}</dd>
+          </dl>
+          <el-alert v-if="inspectedFile.cloud_playback_linked" type="info" :closable="false"
+            title="视频仍需此文件播放，不能移入 115 回收站。" />
+        </div>
+        <template #actions>
+          <el-button v-if="inspectedFile.magnet_state" @click="magnetBatch.open(inspectedFile.ingest_batch_id)">批次与选片</el-button>
+          <el-button v-if="resolveCloudImportAction(inspectedFile) === 'import'" type="primary"
+            :loading="previewingImportId === inspectedFile.id" @click="startImport(inspectedFile)">入媒体库</el-button>
+          <el-button v-else-if="resolveCloudImportAction(inspectedFile) === 'retry-download'" type="primary"
+            :loading="retryingId === inspectedFile.id" @click="retryTask(inspectedFile)">重试</el-button>
+          <el-button v-else @click="inspectedID = null">返回列表</el-button>
+        </template>
+      </StudioInspector>
+    </template>
     <template #header-actions>
       <el-button @click="router.push('/cloud-guard')">账号保护</el-button>
       <el-button class="cloud-refresh" :loading="loading" @click="refreshAll">立即刷新</el-button>
+      <el-button :icon="Plus" type="primary" @click="magnetDialog.open()">新建下载</el-button>
     </template>
 
     <div class="page-shell cloud-download-page" data-density="compact">
@@ -1222,7 +1264,10 @@ onUnmounted(() => {
               </el-table-column>
               <el-table-column label="文件名" min-width="190" show-overflow-tooltip>
                 <template #default="{ row }">
-                  <div>{{ row.declared_name || (row.protocol === 'magnet' ? '磁力链任务 #' + row.id : '--') }}</div>
+                  <button type="button" class="file-label" :title="fileLabel(row)"
+                    :aria-pressed="inspectedID === row.id" @click.stop="inspectedID = row.id">
+                    <el-icon><Document /></el-icon><span>{{ fileLabel(row) }}</span>
+                  </button>
                   <small v-if="row.cloud_only" :title="row.target?.path">提交目录：{{ row.target?.path || '115 默认目录' }}</small>
                 </template>
               </el-table-column>
@@ -1665,6 +1710,31 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.file-label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  text-align: left;
+  width: 100%;
+  border: none;
+  padding: 7px 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--text-primary);
+  background: transparent;
+  cursor: pointer;
+}
+.file-label span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.file-label .el-icon { color: var(--text-muted); font-size: 17px; }
+.file-label:hover, .file-label[aria-pressed="true"] { color: var(--primary-text); }
+.cloud-download-page :deep(tr:has(.file-label[aria-pressed=true]) td.el-table__cell) { background: var(--selection-bg); }
+.cloud-file-summary { display: grid; gap: 18px; grid-template-columns: minmax(0,1fr); overflow-wrap: anywhere; }
+.cloud-file-summary h2 { font-size: 18px; line-height: 1.5; margin: 0; }
+.cloud-file-summary h2 .el-icon { vertical-align: middle; margin-right: 8px; color: var(--primary-text); }
+.cloud-file-summary dl { display: grid; grid-template-columns: 76px minmax(0,1fr); gap: 14px; font-size: 13px; margin: 0; padding: 18px 0; border-block: 1px solid var(--line-soft); }
+.cloud-file-summary dt { color: var(--text-muted); }
+.cloud-file-summary dd { margin: 0; }
+
 .cloud-download-page {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1853,7 +1923,7 @@ onUnmounted(() => {
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--line-soft);
   border-radius: var(--radius-sm);
-  background: var(--bg-surface-soft);
+  background: var(--bg-surface-muted);
   color: var(--text-secondary);
   font-size: var(--text-small);
   line-height: 1.6;

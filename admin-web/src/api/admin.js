@@ -190,6 +190,7 @@ export const generateAdminImage = (payload) =>
 
 export const retryAdminTask = (id, videoID) =>
   request.post(`/admin/tasks/${id}/retry`, { video_id: videoID })
+export const getTaskOverview = () => request.get('/admin/tasks/overview')
 export const getAdminTasks = (params) => request.get('/admin/tasks', { params })
 export const getAdminForumPosts = (params) => request.get('/admin/forum-posts', { params })
 

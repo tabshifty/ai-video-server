@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRoute } from 'vue-router'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh, Search, SortDown, SortUp, VideoPlay } from '@element-plus/icons-vue'
@@ -14,6 +15,7 @@ import LtxSettings from '../components/LtxSettings.vue'
 import VideoQuickPreview from '../components/VideoQuickPreview.vue'
 import { canStart, coverURL, message, progressLabel, scopes, sourceSummary, states, statusFor, titleFor, useResourceList } from './ltx'
 
+const route = useRoute()
 const { load, list, query, loading, error, reset } = useResourceList()
 const keyword = ref('')
 const detail = ref<number>()
@@ -95,6 +97,7 @@ async function play(id: string) {
 }
 
 onMounted(() => {
+  if (route.query.state === 'review') query.state = 'review'
   refresh()
   let idle = 0
   timer = window.setInterval(() => {

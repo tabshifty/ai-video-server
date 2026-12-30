@@ -23,7 +23,7 @@ function createPage(overrides = {}) {
   }
   const page = new Function(...Object.keys(bindings), `${setup}\nreturn {
     requestOptimization, sortMode, videoPageWidth, columnVisibility, isColumnVisible, mediaMeta,
-    gridMode, setViewOption, selectGridRow, openPreview, closePreview, preview,
+    gridMode, setViewOption, selectGridRow, openPreview, closePreview, preview, inspectedID, inspectedMovie,
     query, quickSearch, filterDraft, filterDrawerVisible, list, total, selectedRows,
     hasActiveFilters, activeFilterChips, applyFilters, applyFilterDrawer, resetFilters,
     openFilterDrawer, syncFilterDraftFromQuery, removeFilter, setPage, saveView, selectVideoView,
@@ -37,6 +37,29 @@ function createPage(overrides = {}) {
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve() }
 
 describe('快速预览与网格选择', () => {
+  it('工作台影片链接限定已就绪电影，切换详情不改变批量选择', () => {
+    const { page } = createPage({ useRoute: () => ({ query: { type: 'movie', focus: 'b' } }) })
+    expect(page.query).toMatchObject({ type: 'movie', status: 'ready', page: 1 })
+    expect(page.gridMode.value).toBe(true)
+    page.list.value = [{ id: 'a' }, { id: 'b' }]
+    expect(page.inspectedMovie.value.id).toBe('b')
+    page.selectGridRow(page.list.value[0])
+    page.inspectedID.value = null
+    expect(page.inspectedMovie.value).toBeNull()
+    expect(page.selectedRows.value).toEqual([page.list.value[0]])
+    page.list.value = [{ id: 'c' }]
+    page.inspectedID.value = 'c'
+    expect(page.inspectedMovie.value.id).toBe('c')
+    page.list.value = [{ id: 'd' }]
+    expect(page.inspectedMovie.value).toBeNull()
+    expect(page.preview.value).toBeNull()
+  })
+
+  it('普通片库入口不附加工作台的状态筛选', () => {
+    const { page } = createPage({ useRoute: () => ({ query: { type: 'movie' } }) })
+    expect(page.query.status).toBe('')
+  })
+
   it('只打开可播放项，独立保存筛选、排序和分页，关闭时保留勾选', () => {
     const { page, getAdminVideos } = createPage()
     Object.assign(page.query, { page: 2, q: '测试', sort_by: 'duration', sort_order: 'desc' })

@@ -1,4 +1,8 @@
 <script setup>
+import WorkspaceTabs from './base/WorkspaceTabs.vue'
+import WorkspaceNav from './base/WorkspaceNav.vue'
+import brandIcon from '../assets/video-server.svg'
+import AppearanceToggle from './base/AppearanceToggle.vue'
 import CloudGuardNotice from './CloudGuardNotice.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -52,6 +56,9 @@ const NAV_GROUPS_KEY = 'admin-nav-groups-v1'
 const DRAWER_BREAKPOINT = 1024
 const COLLAPSE_BREAKPOINT = 1280
 const navGroups = adminShellNavGroups
+const showDirectory = ref(false)
+const today = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' }).format(new Date())
+const workspaceHeadings = { '/dashboard': '工作台', '/videos': '片库', '/tasks': '转码任务', '/upload': '入库' }
 const validNavPaths = adminShellNavItems.map((item) => item.path)
 const validGroupKeys = adminShellNavGroups.map((group) => group.key)
 
@@ -94,7 +101,7 @@ const profile = ref({
 
 const matchedNavItem = computed(() => findAdminNavItemByPath(route.path))
 const activeGroupKey = computed(() => matchedNavItem.value?.groupKey || '')
-const pageTitle = computed(() => matchedNavItem.value?.title || route.meta?.title || '管理后台')
+const pageTitle = computed(() => workspaceHeadings[route.path] || matchedNavItem.value?.title || route.meta?.title || '管理后台')
 const pageGroupLabel = computed(() => matchedNavItem.value?.groupLabel || '管理后台')
 const recentNavItems = computed(() => recentRoutePaths.value
   .filter((path) => path !== route.path)
@@ -283,11 +290,8 @@ onUnmounted(() => {
 
     <aside class="shell-aside" aria-label="分组导航">
       <div class="brand-block">
-        <div class="brand-mark">VS</div>
-        <div class="brand-copy">
-          <strong>视频管理后台</strong>
-          <span>Video Server</span>
-        </div>
+        <img class="brand-mark" :src="brandIcon" alt="" />
+        <div class="brand-copy"><strong>Video Server</strong></div>
         <el-button
           class="collapse-button"
           :aria-expanded="!isSidebarCollapsed"
@@ -301,6 +305,8 @@ onUnmounted(() => {
       </div>
 
       <nav class="nav-groups" ref="navRef" aria-label="分组导航">
+        <WorkspaceNav v-if="!isSidebarCollapsed" :expanded="showDirectory" @toggle="showDirectory = !showDirectory" />
+        <div v-show="showDirectory || isSidebarCollapsed">
         <section v-if="recentNavItems.length" class="nav-group nav-group--recent" aria-label="最近访问">
           <div v-if="!isSidebarCollapsed" class="nav-group__label">最近访问</div>
           <div class="nav-group__items">
@@ -374,7 +380,9 @@ onUnmounted(() => {
             </el-tooltip>
           </div>
         </section>
+        </div>
       </nav>
+      <WorkspaceNav v-if="!isSidebarCollapsed" footer />
 
       <el-popover placement="top-start" trigger="click" popper-class="admin-profile-popper" :width="220">
         <template #reference>
@@ -411,6 +419,7 @@ onUnmounted(() => {
             <span class="workspace-identity__crumb">{{ pageGroupLabel }}</span>
             <span class="workspace-identity__divider" aria-hidden="true">›</span>
             <h1 :title="pageTitle">{{ pageTitle }}</h1>
+            <span v-if="route.path === '/dashboard'" class="dashboard-date">{{ today }}</span>
           </div>
         </div>
         <button
@@ -424,16 +433,19 @@ onUnmounted(() => {
           <span>搜索页面</span>
           <kbd>{{ shortcut }}</kbd>
         </button>
+        <AppearanceToggle class="shell-appearance" />
         <div v-if="$slots['header-actions']" class="shell-header__actions">
           <slot name="header-actions" />
         </div>
       </header>
 
       <main id="main-content" ref="mainContentRef" class="shell-main" tabindex="-1">
+        <WorkspaceTabs />
         <CloudGuardNotice v-if="$route.path !== '/cloud-guard'" />
         <slot />
       </main>
     </section>
+    <slot name="inspector" />
 
     <el-drawer
       v-model="mobileNavVisible"
@@ -444,13 +456,16 @@ onUnmounted(() => {
       aria-label="管理端导航"
     >
       <div class="drawer-brand">
-        <div class="brand-mark">VS</div>
+        <img class="brand-mark" :src="brandIcon" alt="" />
         <div>
           <strong>视频管理后台</strong>
           <span>分组导航</span>
         </div>
+        <AppearanceToggle />
       </div>
       <nav class="drawer-nav" aria-label="移动端分组导航">
+        <WorkspaceNav :expanded="showDirectory" @toggle="showDirectory = !showDirectory" @navigate="closeMobileNav" />
+        <div v-show="showDirectory">
         <section v-if="recentNavItems.length" class="drawer-nav__group drawer-nav__group--recent" aria-label="最近访问">
           <div class="drawer-nav__label">最近访问</div>
           <div class="drawer-nav__items">
@@ -500,6 +515,8 @@ onUnmounted(() => {
             </RouterLink>
           </div>
         </section>
+        </div>
+        <WorkspaceNav footer @navigate="closeMobileNav" />
       </nav>
       <el-button class="drawer-logout" text type="danger" :icon="SwitchButton" @click="onLogout">退出登录</el-button>
     </el-drawer>
@@ -513,7 +530,7 @@ onUnmounted(() => {
   --shell-current-sidebar-width: var(--admin-sidebar-width);
   min-height: 100vh;
   min-height: 100dvh;
-  background: var(--bg-surface-muted);
+  background: var(--bg-canvas);
 }
 
 .admin-shell.is-collapsed {
@@ -550,7 +567,7 @@ onUnmounted(() => {
   display: grid;
   width: var(--shell-current-sidebar-width);
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
   border-right: 1px solid var(--line-soft);
   background: var(--bg-sidebar);
   transition: width var(--motion-duration-slow) var(--motion-easing-standard);
@@ -570,18 +587,10 @@ onUnmounted(() => {
   border-bottom: 1px solid var(--line-soft);
 }
 
-/* 品牌标记是侧栏里唯一的 Rausch 色块，其余表面保持白底墨字 */
 .brand-mark {
-  display: grid;
-  width: calc(var(--space-8) + var(--space-1));
-  height: calc(var(--space-8) + var(--space-1));
-  flex: 0 0 auto;
-  place-items: center;
-  border-radius: var(--radius-md);
-  color: var(--on-primary);
-  background: var(--primary);
-  font-size: var(--text-small);
-  font-weight: 600;
+  flex: none;
+  width: 31px;
+  height: 28px;
 }
 
 .brand-copy,
@@ -604,6 +613,9 @@ onUnmounted(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.brand-copy strong { font-size: 18px; font-weight: 650; }
+.brand-block .collapse-button { width: 28px; padding: 0; margin: 0; }
 
 .brand-copy span,
 .profile-chip__copy em {
@@ -656,8 +668,10 @@ onUnmounted(() => {
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  padding: var(--space-1) var(--space-2) var(--space-4);
+  padding: var(--space-3);
 }
+
+.admin-shell.is-collapsed .nav-groups { padding-inline: var(--space-2); }
 
 .nav-group {
   display: grid;
@@ -804,8 +818,8 @@ button.drawer-nav__label:hover {
   margin: var(--space-2);
   padding: var(--space-1) var(--space-2) var(--space-1) var(--space-1);
   border: 1px solid var(--line-soft);
-  border-radius: var(--radius-full);
-  background: var(--bg-surface);
+  border-radius: var(--radius-sm);
+  background: var(--bg-sidebar);
   cursor: pointer;
   transition: box-shadow var(--motion-duration-base) var(--motion-easing-standard);
 }
@@ -854,7 +868,7 @@ button.drawer-nav__label:hover {
   padding: 0 var(--space-6);
   box-sizing: border-box;
   border-bottom: 1px solid var(--line-soft);
-  background: var(--bg-surface);
+  background: var(--bg-canvas);
 }
 
 .shell-header__left {
@@ -906,43 +920,35 @@ button.drawer-nav__label:hover {
   display: none;
 }
 
-/* 全局搜索沿用设计指导的胶囊搜索形态：胶囊描边 + 右侧快捷键小胶囊 */
+/* 快速跳转保留页面搜索快捷键。 */
 .command-trigger {
   display: inline-flex;
-  white-space: nowrap;
   flex: none;
-  min-height: calc(var(--space-8) + var(--space-2));
   align-items: center;
   gap: var(--space-2);
+  min-height: 38px;
   margin-left: auto;
-  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-full);
-  color: var(--text-secondary);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
   background: var(--bg-surface);
   cursor: pointer;
-  transition: box-shadow var(--motion-duration-base) var(--motion-easing-standard);
+  white-space: nowrap;
 }
-
-.command-trigger:hover {
-  box-shadow: var(--shadow-tier);
-}
-
+.command-trigger:hover { border-color: var(--line-strong); color: var(--text-primary); }
 .command-trigger kbd {
-  padding: 2px var(--space-2);
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-full);
-  color: var(--text-muted);
-  background: var(--bg-surface-muted);
-  font-size: var(--text-micro);
-  line-height: var(--leading-micro);
+  margin-left: auto;
+  padding: 2px var(--space-1);
+  font: var(--text-micro) var(--font-sans);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
 }
-
 .shell-header__actions {
   display: flex;
   min-width: 0;
   flex: 0 1 auto;
-  max-width: 60%;
+  max-width: 58%;
   overflow-x: auto;
   scrollbar-width: thin;
   align-items: center;
@@ -962,6 +968,7 @@ button.drawer-nav__label:hover {
   min-width: 0;
   padding: var(--space-6);
 }
+.shell-main:has(> .workspace-tabs) { padding-top: var(--space-2); }
 
 .shell-main:focus-visible {
   outline: calc(var(--space-1) / 2) solid var(--line-focus);
@@ -975,6 +982,7 @@ button.drawer-nav__label:hover {
   padding: var(--space-4);
   border-bottom: 1px solid var(--line-soft);
 }
+.drawer-brand .theme-switch { margin-left: auto; }
 
 .drawer-brand strong,
 .drawer-brand span {
@@ -1117,5 +1125,49 @@ button.drawer-nav__label,
   .shell-main {
     padding: var(--space-3);
   }
+}
+
+.admin-shell:has(> .studio-inspector) .shell-content { margin-right: var(--inspector-width); }
+.shell-content { min-width: 0; }
+.shell-header__left { flex: 0 1 auto; }
+.workspace-identity__crumb, .workspace-identity__divider { display: none; }
+.shell-header { gap: var(--space-3); }
+.dashboard-date {
+  border-left: 1px solid var(--line-strong);
+  padding-left: 16px;
+  margin-left: 8px;
+  color: var(--text-muted);
+  font-size: 14px;
+}
+.shell-header:has(.video-header-actions) .shell-header__actions { max-width: 70%; }
+@media (min-width: 80rem) {
+  .admin-shell:not(:has(> .studio-inspector)) .command-trigger { min-width: 210px; }
+}
+@media (max-width: 79.9375rem) {
+  .command-trigger span, .command-trigger kbd { display: none; }
+  .shell-header__actions { max-width: 75%; }
+}
+@media (min-width: 64rem) and (max-width: 74.9375rem) {
+  .admin-shell:has(> .studio-inspector) .shell-header:has(.video-header-actions) {
+    height: auto;
+    flex-wrap: wrap;
+    padding-block: 8px;
+    row-gap: 0;
+  }
+  .shell-header:has(.video-header-actions) .shell-header__actions { flex-basis: 100%; max-width: 100%; }
+}
+@media (max-width: 63.9375rem) {
+  .admin-shell:has(> .studio-inspector) .shell-content { margin-right: 0; }
+  .shell-appearance, .dashboard-date { display: none; }
+  .command-trigger { justify-content: center; padding: 0; }
+}
+@media (max-width: 47.9375rem) {
+  .shell-header { height: auto; gap: 0 var(--space-2); flex-wrap: wrap; padding-block: var(--space-2); }
+  .shell-header__left { max-width: calc(100% - 56px); }
+  .shell-header__actions { max-width: 100%; flex-wrap: wrap; overflow: visible; }
+  .shell-header__actions:not(:has(> :only-child)) { flex-basis: 100%; }
+  .shell-header__actions :deep(.el-button) { padding-inline: 9px; }
+  .shell-header:has(.video-header-actions) .shell-header__actions { max-width: 100%; gap: 6px; }
+  .shell-header__actions:empty { display: none; }
 }
 </style>

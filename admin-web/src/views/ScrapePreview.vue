@@ -540,10 +540,11 @@ async function doSave() {
   transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
-.candidate-item:hover,
+.candidate-item:hover { border-color: var(--ink); }
 .candidate-item.active {
-  border-color: var(--ink);
-  box-shadow: var(--shadow-xs);
+  border-color: var(--line-focus);
+  background: var(--selection-bg);
+  box-shadow: inset 3px 0 0 var(--line-focus);
 }
 
 .candidate-item:focus-visible {

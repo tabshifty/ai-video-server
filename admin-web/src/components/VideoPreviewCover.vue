@@ -6,7 +6,7 @@ import { formatVideoDuration, getVideoThumbnailURL, getVideoStatusMeta, shouldSh
 import { isPlayable } from '../views/videoPreview'
 
 const props = defineProps<{ row: Record<string, any>, hover: boolean, grid?: boolean }>()
-const emit = defineEmits<{ preview: [] }>()
+const emit = defineEmits<{ preview: []; inspect: [] }>()
 const playable = computed(() => isPlayable(props.row))
 const thumbnail = computed(() => getVideoThumbnailURL(props.row))
 const name = computed(() => props.row.title || props.row.id)
@@ -74,19 +74,21 @@ onBeforeUnmount(stop)
 </script>
 
 <template>
-  <div class="video-cover-cell" :class="{ 'is-grid': grid }">
+  <div class="video-cover-cell" :class="{ 'is-grid': grid, 'is-poster': grid && row.type !== 'av' }">
     <button
-      type="button" class="cover-open" :disabled="!playable"
-      :title="playable ? '播放预览' : getVideoStatusMeta(row.status).label"
-      :aria-label="playable ? '预览视频：' + name : name + ' 暂不可播放'"
-      @pointerenter="enter" @pointerleave="stop" @pointermove="scrub" @click="stop(); emit('preview')"
+      type="button" class="cover-open" :disabled="!playable && !grid"
+      :title="grid ? '查看影片详情' : playable ? '播放预览' : getVideoStatusMeta(row.status).label"
+      :aria-label="grid ? '查看影片详情：' + name : playable ? '预览视频：' + name : name + ' 暂不可播放'"
+      @pointerenter="enter" @pointerleave="stop" @pointermove="scrub" @click="stop(); grid ? emit('inspect') : emit('preview')"
     >
       <el-image v-if="shouldShowVideoThumbnail(row) && !failed" class="video-cover-image"
         :src="thumbnail" :alt="`${row.title || row.id} 封面`" fit="cover" loading="lazy" @error="failed = true" />
       <span v-else class="video-cover-placeholder">{{ playable ? '' : '未就绪' }}</span>
-      <el-icon v-if="playable" class="play-mark"><VideoPlay /></el-icon>
+      <el-icon v-if="playable && !grid" class="play-mark"><VideoPlay /></el-icon>
       <span v-if="playable" class="duration">{{ formatVideoDuration(row.duration_seconds) }}</span>
     </button>
+    <button v-if="grid && playable" class="quick-play" type="button" :aria-label="'预览视频：' + name"
+      @click="stop(); emit('preview')"><el-icon><VideoPlay /></el-icon></button>
     <button v-if="shouldShowVideoThumbnail(row) && !failed" type="button" class="zoom"
       aria-label="放大封面" title="放大封面" @click="stop(); enlarged = true">
       <el-icon><ZoomIn /></el-icon>
@@ -117,8 +119,27 @@ onBeforeUnmount(stop)
   width: 100%;
   height: auto;
   aspect-ratio: 16 / 9;
-  border-radius: 0;
+  border-radius: var(--radius-sm);
 }
+.video-cover-cell.is-poster { aspect-ratio: 2 / 3; }
+.is-grid:not(.is-poster) :deep(.el-image__inner) { object-fit: contain !important; }
+.quick-play {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  color: var(--on-dark);
+  border-radius: 50%;
+  background: var(--bg-overlay);
+  display: grid;
+  place-items: center;
+  font-size: 23px;
+  padding: 0;
+  cursor: pointer;
+}
+.quick-play:hover { color: var(--primary); }
 
 .cover-open, .zoom {
   position: absolute;
@@ -157,7 +178,7 @@ onBeforeUnmount(stop)
 }
 
 .play-mark { font-size: 20px; border-radius: 50%; }
-.is-grid .play-mark { font-size: 36px; }
+@media (hover: none) { .is-grid .zoom { opacity: 1; } }
 .zoom { top: 0; right: 0; width: 22px; height: 22px; opacity: 0; }
 .is-grid .zoom { top: 6px; right: 6px; width: 30px; height: 30px; }
 .duration {

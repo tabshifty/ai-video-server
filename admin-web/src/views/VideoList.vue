@@ -2,11 +2,13 @@
 import { confirmAction } from '../utils/confirmAction'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, EditPen, Grid, List, MagicStick, MoreFilled, Refresh, Setting, Search, VideoPlay } from '@element-plus/icons-vue'
+import { Plus, Delete, EditPen, Grid, List, MagicStick, MoreFilled, Refresh, Setting, Search, VideoPlay } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storageMessage } from './compressionResult'
 import { batchDeleteFeedback, confirmVideoDelete } from './videoDelete'
 import CompressionResult from '../components/CompressionResult.vue'
+import StudioInspector from '../components/base/StudioInspector.vue'
+import VideoInspectorContent from '../components/VideoInspectorContent.vue'
 import VideoPreviewCover from '../components/VideoPreviewCover.vue'
 import { subtitleOrigin } from '../components/subtitleStatus'
 import SubtitleBadges from '../components/SubtitleBadges.vue'
@@ -164,10 +166,16 @@ const magnetBatch = ref(null)
 const router = useRouter()
 
 const query = reactive({ page: 1, page_size: 20, q: '', type: '', status: '', collection_id: '', sort_by: '', sort_order: '' })
-const initialType = useRoute().query.type
+const { type: initialType, focus: focusID } = useRoute().query
+const fromOverview = initialType === 'movie' && typeof focusID === 'string' && !!focusID
+if (fromOverview) query.status = 'ready'
+const inspectedID = ref(fromOverview ? focusID : undefined)
+const focusedMovie = computed(() => list.value.find(item => item.id === inspectedID.value))
+// 目标已离开当前列表时关闭详情，避免误编辑另一部影片。
+const inspectedMovie = computed(() => inspectedID.value === undefined ? list.value[0] : focusedMovie.value ?? null)
 if (['short', 'movie', 'av'].includes(initialType)) query.type = initialType
 const quickSearch = ref(query.q)
-const gridMode = ref(false)
+const gridMode = ref(true)
 const hoverPreview = ref(false)
 const preview = ref(null)
 const selectedIDs = computed(() => selectedVideoIDSet())
@@ -1672,9 +1680,9 @@ async function removeSubtitle(row) {
 
 onMounted(() => {
   try {
-    gridMode.value = localStorage.getItem('admin-video-grid') === '1'
+    gridMode.value = fromOverview || localStorage.getItem('admin-video-grid') !== '0'
     hoverPreview.value = localStorage.getItem('admin-video-hover') === '1'
-  } catch { /* 默认列表模式 */ }
+  } catch { /* 禁用存储时使用默认网格 */ }
   if (typeof ResizeObserver === 'function') {
     pageObserver = new ResizeObserver(([entry]) => {
       videoPageWidth.value = entry.contentRect.width
@@ -1702,6 +1710,17 @@ onBeforeUnmount(() => {
 
 <template>
   <Layout>
+    <template #inspector>
+      <StudioInspector v-if="gridMode && inspectedMovie" title="影片详情" :automatic="!focusedMovie" @close="inspectedID = null">
+        <VideoInspectorContent :row="inspectedMovie" @preview="openPreview(inspectedMovie)"
+          @subtitles="showDetail(inspectedMovie, 'subtitles')" />
+        <template #actions>
+          <el-button :icon="EditPen" @click="showDetail(inspectedMovie)">编辑资料</el-button>
+          <el-button v-if="inspectedMovie.status === 'ready' && supportsSubtitleManage(inspectedMovie.type)"
+            @click="showDetail(inspectedMovie, 'subtitles')">管理字幕</el-button>
+        </template>
+      </StudioInspector>
+    </template>
     <template #header-actions>
       <AVJobs :ids="selectedRows.map(row=>row.id)" />
       <div class="video-header-actions">
@@ -1723,11 +1742,16 @@ onBeforeUnmount(() => {
             </el-checkbox>
           </el-checkbox-group>
         </el-popover>
-        <el-button plain @click="magnetDialog.open()">磁力链下载</el-button>
-        <el-button type="primary" plain @click="cloudPicker.open()">从 115 网盘选择</el-button>
-        <RouterLink v-slot="{ href, navigate }" to="/upload" custom>
-          <el-button tag="a" type="primary" :href="href" @click="navigate">上传视频</el-button>
-        </RouterLink>
+        <el-popover trigger="click" placement="bottom-end" :width="200">
+          <template #reference><el-button type="primary" :icon="Plus">添加影片</el-button></template>
+          <div class="video-add-options">
+            <RouterLink v-slot="{ href, navigate }" to="/upload" custom>
+              <el-button tag="a" type="primary" :href="href" @click="navigate">上传视频</el-button>
+            </RouterLink>
+            <el-button plain @click="cloudPicker.open()">从 115 网盘选择</el-button>
+            <el-button plain @click="magnetDialog.open()">磁力链下载</el-button>
+          </div>
+        </el-popover>
       </div>
     </template>
 
@@ -1826,30 +1850,33 @@ onBeforeUnmount(() => {
           </template>
         </EmptyState>
         <section v-else-if="gridMode" class="video-grid" aria-label="视频网格">
-          <article v-for="row in list" :key="row.id" class="grid-video" :class="{ 'is-selected': selectedIDs.has(row.id) }">
-            <VideoPreviewCover grid :row="row" :hover="hoverPreview && !preview && !row.cloud_only" @preview="openPreview(row)" />
+          <article v-for="row in list" :key="row.id" class="grid-video" :class="{ 'is-selected': selectedIDs.has(row.id), 'is-focused': inspectedMovie?.id === row.id }">
+            <VideoPreviewCover grid :row="row" @inspect="inspectedID = row.id" :hover="hoverPreview && !preview && !row.cloud_only" @preview="openPreview(row)" />
             <el-checkbox class="grid-check" :model-value="selectedIDs.has(row.id)" :disabled="!rotationRowSelectable(row)"
               :aria-label="'选择视频：' + row.title" @change="selectGridRow(row)" />
             <div class="grid-copy">
               <button class="video-media-title" :disabled="!canPreviewVideoStatus(row.status)" :title="row.title"
                 @click="openPreview(row)">{{ row.title || '未命名视频' }}</button>
-              <SubtitleBadges v-if="row.status === 'ready' && supportsSubtitleManage(row.type)" :summary="row.subtitles" :cloud="row.cloud_only" @click.stop="showDetail(row, 'subtitles')" />
               <div class="grid-meta">
-                  <CloudActions v-if="row.cloud_only" :row="row" @changed="load" />
                 <StatusIndicator :label="statusLabel(row.status)" :tone="videoStatusTone(row.status)" />
-                <span>{{ typeLabel(row.type) }}</span>
-                <el-button link type="primary" @click="showDetail(row)">编辑</el-button>
-                <el-dropdown trigger="click" @command="command => handleVideoRowAction(command, row)">
-                  <el-button :icon="MoreFilled" circle aria-label="更多视频操作" />
-                  <template #dropdown>
-                    <el-dropdown-menu>
-                      <el-dropdown-item v-if="!row.cloud_only && row.status === 'ready' && row.duration_seconds >= 1800" command="storage" :disabled="!!estimatingVideo">预估节省空间</el-dropdown-item>
-                      <el-dropdown-item v-if="!row.cloud_only && row.status !== 'cloud_pending'" command="retranscode">重新转码</el-dropdown-item>
-                      <el-dropdown-item command="delete" class="danger-menu-item" :icon="Delete" divided>删除</el-dropdown-item>
-                    </el-dropdown-menu>
-                  </template>
-                </el-dropdown>
+                <span>{{ row.cloud_only ? '115 云端' : typeLabel(row.type) }}</span>
               </div>
+              <el-popover trigger="click" placement="bottom-end" :width="224" :persistent="false">
+                <template #reference>
+                  <el-button class="grid-more" :icon="MoreFilled" text aria-label="更多视频操作" title="更多视频操作" />
+                </template>
+                <div class="grid-options">
+                  <el-button text @click="inspectedID = row.id">影片详情</el-button>
+                  <el-button text @click="showDetail(row)">编辑资料</el-button>
+                  <SubtitleBadges v-if="row.status === 'ready' && supportsSubtitleManage(row.type)" :summary="row.subtitles" :cloud="row.cloud_only" @click.stop="showDetail(row, 'subtitles')" />
+                  <CloudActions v-if="row.cloud_only" :row="row" @changed="load" />
+                  <el-button v-if="!row.cloud_only && row.status === 'ready' && row.duration_seconds >= 1800" text
+                    :disabled="!!estimatingVideo" @click="handleVideoRowAction('storage', row)">预估节省空间</el-button>
+                  <el-button v-if="!row.cloud_only && row.status !== 'cloud_pending'" text
+                    @click="handleVideoRowAction('retranscode', row)">重新转码</el-button>
+                  <el-button text type="danger" :icon="Delete" @click="handleVideoRowAction('delete', row)">删除</el-button>
+                </div>
+              </el-popover>
             </div>
           </article>
         </section>
@@ -2602,7 +2629,7 @@ onBeforeUnmount(() => {
 
 .rotation-selection-actions {
   display: flex;
-  overflow-x: auto;
+  flex-wrap: wrap;
   white-space: nowrap;
   align-items: center;
   gap: var(--space-2);
@@ -2771,24 +2798,35 @@ onBeforeUnmount(() => {
 
 .preview-options { margin-left: auto; flex: none; gap: var(--space-4); }
 .mode-label { gap: var(--space-1); }
+.video-add-options { display: grid; gap: var(--space-2); }
+.video-add-options .el-button { width: 100%; margin: 0; text-decoration: none; }
+.video-list-page :deep(.section-card:has(.video-grid)) { padding-inline: 0; background: transparent; border-color: transparent; }
 .video-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(208px, (100% - 80px) / 6)), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(143px, (100% - 96px) / 7)), 1fr));
   gap: var(--space-4);
 }
 
 .grid-video {
   position: relative;
   min-width: 0;
-  overflow: hidden;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
+  border-radius: var(--radius-sm);
 }
-
+@media (min-width: 64rem) {
+  .grid-video.is-focused :deep(.video-cover-cell) { outline: 2px solid var(--line-focus); outline-offset: 2px; }
+  .grid-video.is-focused .video-media-title { color: var(--primary-text); }
+}
+.grid-video:has(.video-cover-cell:not(.is-poster)) { grid-column: span 2; }
+.video-list-page { container-type: inline-size; }
+@container (max-width: 304px) {
+  .grid-video:has(.video-cover-cell:not(.is-poster)) { grid-column: 1 / -1; }
+}
+@media (max-width: 420px) {
+  .video-grid { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px 10px; }
+}
 .storage-hint { margin: 0; font-size: 13px; line-height: 1.6; color: var(--el-text-color-secondary); }
-.grid-video:hover { border-color: var(--line-strong); }
-.grid-video.is-selected { border-color: var(--ink); background: var(--bg-surface-strong); }
+.grid-video:hover .video-media-title { color: var(--primary-text); }
+.grid-video.is-selected { background: var(--selection-bg); }
 .grid-check {
   position: absolute;
   top: 6px;
@@ -2802,10 +2840,16 @@ onBeforeUnmount(() => {
   background: var(--bg-surface);
 }
 
-.grid-copy { display: grid; grid-template-columns: minmax(0, 1fr); padding: var(--space-3); gap: var(--space-1); }
-.grid-meta { color: var(--text-muted); font-size: var(--text-caption); white-space: nowrap; }
+.grid-copy { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); padding: 8px 0; gap: 4px; }
+.grid-copy .video-media-title { margin-right: 24px; }
+.grid-copy .grid-more { position: absolute; right: -4px; top: 5px; padding: 0; width: 28px; height: 28px; min-height: 28px; color: var(--text-muted); }
+.grid-options { display: grid; grid-template-columns: minmax(0,1fr); gap: 4px; }
+.grid-options .el-button { margin: 0; justify-content: start; padding: 0 10px; }
+.grid-options :deep(.cloud-actions), .grid-options :deep(.subtitle-badges) { padding: 6px 10px; }
+:global(.admin-compact .video-grid) { grid-template-columns: repeat(auto-fill, minmax(min(100%, max(124px, (100% - 96px) / 8)), 1fr)); }
+.grid-meta { flex-wrap: wrap; gap: 3px 6px; color: var(--text-muted); font-size: var(--text-caption); white-space: nowrap; }
 .grid-meta > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.grid-meta > .el-button { margin-left: auto; }
+
 
 .video-media-title {
   min-width: 0;
@@ -2983,8 +3027,11 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 47.9375rem) {
-  .video-column-settings-label {
-    display: none;
-  }
+  .video-column-settings-label { display: none; }
+  .video-header-actions { flex-wrap: wrap; }
+  .preview-options { max-width: 100%; flex-wrap: wrap; gap: 8px; }
+  .grid-copy .grid-more { width: 38px; height: 38px; top: 4px; }
+  .grid-copy .video-media-title { margin-right: 34px; }
+  .grid-copy .grid-meta { padding-right: 23px; }
 }
 </style>

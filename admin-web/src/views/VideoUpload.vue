@@ -4,6 +4,7 @@ import { categoryForFile } from './fc2Category'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, UploadFilled } from '@element-plus/icons-vue'
+import IngestSources from '../components/IngestSources.vue'
 import Layout from '../components/Layout.vue'
 import SectionCard from '../components/base/SectionCard.vue'
 import UploadProgress from '../components/UploadProgress.vue'
@@ -31,6 +32,10 @@ const limitHint = computed(() => {
 })
 const uploadFileList = ref([])
 const uploadRef = ref(null)
+const uploadArea = ref(null)
+function selectLocalFiles() {
+  uploadArea.value?.closest('.el-upload')?.click()
+}
 const progress = ref(0)
 const hashProgress = ref(0)
 const uploading = ref(false)
@@ -601,6 +606,7 @@ onMounted(() => {
 <template>
   <Layout>
     <div class="page-shell upload-page" data-density="form">
+      <IngestSources :uploading="uploading" @local="selectLocalFiles" />
       <p class="page-context-note">选择文件与媒体类型，补充关联信息后开始上传。</p>
 
       <SectionCard>
@@ -619,7 +625,7 @@ onMounted(() => {
               class="upload-drop"
             >
               <el-icon><UploadFilled /></el-icon>
-              <div>拖拽文件到此，或点击选择文件</div>
+              <div ref="uploadArea">拖拽文件到此，或点击选择文件</div>
             </el-upload>
             <p v-if="uploadLimit > 0 && selectedFiles.some(file => file.size > uploadLimit)" role="alert" class="upload-warning">
               所选文件中有超出单文件上限的项目。未命中秒传时，服务器将拒绝这些文件。
@@ -822,6 +828,8 @@ onMounted(() => {
   background: var(--bg-surface-muted);
 }
 
+.upload-drop :deep(.el-upload-dragger .el-icon) { font-size: 32px; color: var(--primary-text); margin-bottom: 12px; }
+.upload-drop :deep(.el-upload-dragger:hover) { border-color: var(--line-focus); background: var(--selection-bg); }
 .upload-tip {
   margin-top: var(--space-3);
   display: flex;

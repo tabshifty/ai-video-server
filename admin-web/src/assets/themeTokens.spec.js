@@ -63,35 +63,35 @@ describe('theme tokens', () => {
     expect(css).toContain('--admin-sidebar-width: 224px')
     expect(css).toContain('--admin-sidebar-collapsed-width: 56px')
     expect(css).toContain('--admin-header-height: 68px')
-    expect(css).toContain('--muted: #6a6a6a')
-    expect(css).toContain('--success-600: #0a7d55')
-    expect(css).toContain('--warning-600: #9a5b13')
+    expect(css).toContain('--muted: #a2a8b1')
+    expect(css).toContain('--success-600: #4fd398')
+    expect(css).toContain('--warning-600: #f9bc62')
     expect(css).toContain('--danger-600: var(--error-text)')
-    expect(css).toContain('--error-text: #c13515')
-    expect(css).toContain('--info-600: #4d4d4d')
+    expect(css).toContain('--error-text: #ff796e')
+    expect(css).toContain('--info-600: #69b7ff')
     expect(css).toMatch(/\[data-density="compact"\][\s\S]*--control-height:\s*36px/)
     expect(css).toMatch(/\[data-density="monitor"\][\s\S]*--table-row-height:\s*48px/)
     expect(css).toMatch(/\[data-density="form"\][\s\S]*--control-height:\s*40px/)
     expect(css).toMatch(/--radius-sm:\s*8px/)
-    expect(css).toMatch(/--radius-md:\s*14px/)
-    expect(css).toMatch(/--radius-lg:\s*20px/)
-    expect(css).toMatch(/--radius-xl:\s*32px/)
+    expect(css).toMatch(/--radius-md:\s*10px/)
+    expect(css).toMatch(/--radius-lg:\s*12px/)
+    expect(css).toMatch(/--radius-xl:\s*16px/)
   })
 
   it('exports the approved admin shell and semantic tokens', () => {
     expect(css).toContain('--admin-sidebar-width: 224px')
     expect(css).toContain('--admin-sidebar-collapsed-width: 56px')
     expect(css).toContain('--admin-header-height: 68px')
-    expect(css).toContain('--canvas: #ffffff')
+    expect(css).toContain('--canvas: #101215')
     expect(css).toContain('--bg-canvas: var(--canvas)')
-    expect(css).toContain('--ink: #222222')
+    expect(css).toContain('--ink: #f2f3f5')
     expect(css).toContain('--text-primary: var(--ink)')
-    expect(css).toContain('--rausch: #ff385c')
-    expect(css).toContain('--primary: var(--rausch)')
-    expect(css).toContain('--primary-strong: var(--rausch-active)')
+    expect(css).toContain('--primary: #ffb553')
+    expect(css).toContain('--on-primary: #201607')
+    expect(css).toContain('--primary-strong: #ffc36f')
   })
 
-  it('fills the whole primary scale so Element hover states stay on Rausch', () => {
+  it('fills the whole primary scale so Element hover states follow the amber palette', () => {
     for (const level of ['1', '2', '3', '4', '5', '6', '7', '8', '9']) {
       expect(css).toContain(`--el-color-primary-light-${level}:`)
     }
@@ -100,14 +100,22 @@ describe('theme tokens', () => {
     expect(css).toContain('--el-input-focus-border-color: var(--ink)')
     expect(css).toContain('--el-input-hover-border-color: var(--ink)')
     expect(css).toContain('--el-text-color-placeholder: var(--text-muted)')
-    expect(css).toContain('--primary-text: #d3203f')
+    expect(css).toContain('--primary-text: #a35800')
+  })
+
+  it('默认使用石墨画布，浅色主题与系统浮层共享映射', () => {
+    expect(css).toMatch(/:root\s*\{\s*color-scheme: dark;/)
+    expect(css).toContain(':root[data-theme="light"]')
+    expect(css).toContain('--bg-sidebar: #191b1f')
+    expect(css).toContain('--el-bg-color-overlay: var(--bg-surface)')
+    expect(css).not.toMatch(/#ff385c|#ff8a9e/i)
   })
 
   it('uses plain selectors for Element state overrides that :where() could not win', () => {
     expect(overrides).toContain('.el-button--primary:hover,')
     expect(overrides).toContain('.el-input__wrapper.is-focus,')
     expect(overrides).toContain('.el-card {\n  --el-card-border-radius: var(--radius-md);')
-    expect(overrides).toContain('.el-tag {\n  --el-tag-border-radius: var(--radius-full);')
+    expect(overrides).toContain('.el-tag {\n  --el-tag-border-radius: var(--radius-xs);')
     expect(overrides).not.toContain(':where(.el-button--primary)')
   })
 
@@ -126,8 +134,8 @@ describe('theme tokens', () => {
     for (const type of ['success', 'warning', 'danger', 'info']) {
       expect(overrides).not.toContain(`.el-button--${type} {`)
     }
-    expect(css).toContain('--rausch-soft: #2a1418')
-    expect(css).toContain('--rausch-disabled: #4a2229')
+    expect(css).toContain('--primary-soft: #302820')
+    expect(css).toContain('--primary-disabled: #896642')
   })
 
   it('scopes compact sizing instead of applying it to every form', () => {

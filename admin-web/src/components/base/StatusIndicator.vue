@@ -36,16 +36,11 @@ defineProps({
   display: inline-flex;
   max-width: 100%;
   min-width: 0;
-  /* 作为 grid 子项时不要被拉伸成整行胶囊 */
   justify-self: start;
   align-items: center;
-  gap: var(--space-1);
-  padding: 1px var(--space-2);
-  border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
-  border-radius: var(--radius-full);
+  gap: 6px;
   color: var(--text-secondary);
-  background: color-mix(in srgb, currentColor 7%, var(--bg-surface));
-  font-size: var(--text-caption);
+  font-size: var(--text-small);
   line-height: var(--leading-caption);
   font-weight: 500;
 }
@@ -64,6 +59,7 @@ defineProps({
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--text-secondary);
 }
 
 .status-indicator--success {

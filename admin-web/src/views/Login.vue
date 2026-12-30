@@ -5,6 +5,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import PageHeader from '../components/base/PageHeader.vue'
 import { useAuthStore } from '../stores/auth'
+import brandIcon from '../assets/video-server.svg'
+import AppearanceToggle from '../components/base/AppearanceToggle.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -36,11 +38,11 @@ async function submit() {
   <main class="login-page" data-density="form">
     <section class="login-card" aria-label="管理员登录">
       <div class="login-brand">
-        <div class="login-brand__mark">VS</div>
+        <img class="login-brand__mark" :src="brandIcon" alt="" />
         <div class="login-brand__copy">
-          <span>Video Server</span>
-          <strong>管理后台</strong>
+          <strong>Video Server</strong>
         </div>
+        <AppearanceToggle />
       </div>
 
       <PageHeader title="管理员登录" subtitle="请使用具有后台权限的账号继续" />
@@ -89,34 +91,10 @@ async function submit() {
   gap: var(--space-3);
 }
 
-.login-brand__mark {
-  display: grid;
-  width: calc(var(--space-8) + var(--space-1));
-  height: calc(var(--space-8) + var(--space-1));
-  place-items: center;
-  border-radius: var(--radius-md);
-  color: var(--on-primary);
-  background: var(--primary);
-  font-weight: 600;
-}
+.login-brand__mark { width: 36px; height: 32px; }
 
-.login-brand__copy {
-  display: grid;
-  min-width: 0;
-}
-
-.login-brand__copy span {
-  color: var(--text-muted);
-  font-size: var(--text-caption);
-  line-height: var(--leading-caption);
-}
-
-.login-brand__copy strong {
-  color: var(--text-primary);
-  font-size: var(--text-body);
-  line-height: var(--leading-body);
-  font-weight: 600;
-}
+.login-brand__copy { flex: 1; min-width: 0; }
+.login-brand__copy strong { color: var(--text-primary); font-size: 20px; font-weight: 650; }
 
 .login-form :deep(.el-form-item) {
   margin-bottom: var(--space-4);

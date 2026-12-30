@@ -713,7 +713,7 @@ async function submit() {
 }
 
 .ingest-unknown {
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--line-soft);
   border-radius: 8px;
   padding: 8px 12px;
 }

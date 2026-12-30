@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import AdminTablePagination from '../components/AdminTablePagination.vue'
+import StudioInspector from '../components/base/StudioInspector.vue'
 import Layout from '../components/Layout.vue'
 import Toolbar from '../components/base/Toolbar.vue'
 import CompressionResult from '../components/CompressionResult.vue'
@@ -18,6 +19,10 @@ import { copyTextToClipboard } from '../utils/clipboard'
 const route = useRoute()
 const videoFilter = typeof route.query.video_id === 'string' ? route.query.video_id : ''
 const list = ref([])
+const wideTable = ref(false)
+const inspectedID = ref()
+const selectedTask = computed(() => list.value.find(item => item.id === inspectedID.value))
+const inspectedTask = computed(() => inspectedID.value === undefined ? list.value[0] : selectedTask.value ?? null)
 const failures = computed(() => taskFailures(list.value))
 const failureSummary = ref(null)
 const retrying = ref(null)
@@ -173,11 +178,11 @@ function progressStatus(row) {
   return ''
 }
 
-// 进度条按状态取色：运行中用墨色，失败/完成才用语义色，避免与品牌红混淆
+// 下载、转码中的进度统一使用蓝色，完成和失败使用各自的状态色。
 function progressColor(row) {
   if (row.status === 'failed') return 'var(--danger-600)'
   if (row.status === 'success') return 'var(--success-600)'
-  return 'var(--ink)'
+  return 'var(--info-600)'
 }
 
 function resetQueryIdentity() {
@@ -267,6 +272,7 @@ async function retryTask(row) {
 }
 
 onMounted(() => {
+  if (statusOptions.some(option => option.value === route.query.status)) query.status = route.query.status
   load()
   timer = setInterval(() => load({ skipIfLoading: true }), 5000)
 })
@@ -279,7 +285,52 @@ onUnmounted(() => {
 
 <template>
   <Layout>
+    <template #inspector>
+      <StudioInspector v-if="inspectedTask && !wideTable" title="任务详情" :automatic="!selectedTask" @close="inspectedID = null">
+        <div class="task-detail">
+          <StatusIndicator :label="statusLabel(inspectedTask.status)" :tone="taskStatusTone(inspectedTask.status)" />
+          <h2>{{ taskTitle(inspectedTask) }}</h2>
+          <el-progress :percentage="resolveProgress(inspectedTask)" :color="progressColor(inspectedTask)" />
+          <dl>
+            <dt>任务 ID</dt><dd>{{ inspectedTask.id }}</dd>
+            <dt>视频 ID</dt><dd>{{ inspectedTask.video_id || '—' }}</dd>
+            <dt>已耗时</dt><dd>{{ formatElapsed(inspectedTask) }}</dd>
+            <dt>剩余时间</dt><dd>{{ formatRemaining(inspectedTask) }}</dd>
+            <dt>开始时间</dt><dd>{{ formatDateTime(inspectedTask.started_at) }}</dd>
+            <dt>进度更新</dt><dd>{{ formatDateTime(inspectedTask.progress_updated_at) }}</dd>
+            <dt>自动重试</dt><dd>{{ inspectedTask.retry_count > 0 ? '第 ' + inspectedTask.retry_count + ' 次' : inspectedTask.failure_kind ? '首次' : '—' }}</dd>
+            <template v-if="inspectedTask.video_failure_count > 0">
+              <dt>同片累计失败</dt><dd>{{ inspectedTask.video_failure_count }} 次</dd>
+            </template>
+          </dl>
+          <div v-if="inspectedTask.status === 'failed'" class="diagnosis">
+            <b>{{ taskDiagnosis(inspectedTask).label }}</b>
+            <p v-if="inspectedTask.video_status === 'ready'">视频已就绪，这条记录是历史失败。</p>
+            <p v-else-if="['uploaded', 'processing'].includes(inspectedTask.video_status)">视频待处理或处理中。</p>
+            <p v-else>{{ taskDiagnosis(inspectedTask).advice }}</p>
+          </div>
+          <div v-if="inspectedTask.error">
+            <div class="error-header">错误信息
+              <el-button link type="primary" @click="copyTaskError(inspectedTask)">
+                {{ copiedErrorID === String(inspectedTask.id) ? '已复制' : '复制' }}
+              </el-button>
+            </div>
+            <pre>{{ inspectedTask.error }}</pre>
+          </div>
+          <CompressionResult v-if="inspectedTask.compression?.mode" :result="inspectedTask.compression" />
+          <div v-if="inspectedTask.video_id" class="task-links">
+            <RouterLink v-if="!videoFilter" :to="{ path: '/tasks', query: { video_id: inspectedTask.video_id } }">同片任务</RouterLink>
+            <RouterLink :to="{ path: '/settings', query: { video_id: inspectedTask.video_id } }">播放日志</RouterLink>
+          </div>
+        </div>
+        <template v-if="inspectedTask.status === 'failed' && inspectedTask.can_retry" #actions>
+          <el-button type="primary" :loading="retrying === inspectedTask.id" :disabled="!!retrying || !!loadError"
+            @click="retryTask(inspectedTask)">重试转码</el-button>
+        </template>
+      </StudioInspector>
+    </template>
     <template #header-actions>
+      <el-button @click="wideTable = !wideTable">{{ wideTable ? '任务概览' : '完整表格' }}</el-button>
       <el-button class="task-refresh" :loading="loading" @click="load">立即刷新</el-button>
     </template>
 
@@ -345,7 +396,23 @@ onUnmounted(() => {
           </template>
         </EmptyState>
         <template v-else>
-          <div class="table-wrap">
+          <div v-if="!wideTable" class="job-list">
+            <div class="job-line job-head" aria-hidden="true">
+              <span>任务</span><span>状态</span><span>进度</span><span class="elapsed">已耗时</span>
+            </div>
+            <button v-for="row in list" :key="row.id" class="job-line" type="button"
+              :aria-pressed="inspectedTask?.id === row.id" @click="inspectedID = row.id">
+              <div>
+                <strong :title="taskTitle(row)">{{ taskTitle(row) }}</strong>
+                <small v-if="row.status === 'failed'">{{ taskDiagnosis(row).label }} · {{ row.video_status === 'ready' ? '视频已就绪' : '任务 ' + row.id }}</small>
+                <small v-else>任务 {{ row.id }} · {{ formatDateTime(row.progress_updated_at || row.started_at) }}</small>
+              </div>
+              <StatusIndicator :label="statusLabel(row.status)" :tone="taskStatusTone(row.status)" />
+              <el-progress :percentage="resolveProgress(row)" :color="progressColor(row)" />
+              <span class="elapsed">{{ formatElapsed(row) }}</span>
+            </button>
+          </div>
+          <div v-else class="table-wrap">
             <el-table :data="list" border :row-class-name="taskRowClassName">
               <el-table-column prop="video_title" label="任务" min-width="160">
                 <template #default="{ row }">
@@ -455,6 +522,54 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.job-list { container-type: inline-size; }
+.job-line {
+  width: 100%;
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: minmax(0, 1fr) 80px 23% 80px;
+  align-items: center;
+  text-align: left;
+  padding: 14px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  border: 0;
+  border-bottom: 1px solid var(--line-soft);
+  border-left: 3px solid transparent;
+  cursor: pointer;
+}
+.job-head { background: var(--bg-surface-muted); color: var(--text-muted); font-size: 13px; cursor: default; padding-block: 10px; }
+button.job-line:hover { background: var(--bg-surface-muted); }
+@media (min-width: 64rem) {
+  .job-line[aria-pressed="true"] { background: var(--selection-bg); border-left-color: var(--line-focus); }
+}
+.job-line strong, .job-line small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.job-line strong { color: var(--text-primary); font-weight: 600; }
+.job-line small { color: var(--text-muted); font-size: 12px; margin-top: 5px; }
+.job-line :deep(.el-progress__text) { min-width: 42px; text-align: right; font-size: 13px !important; }
+@container (max-width: 610px) {
+  .job-line { grid-template-columns: minmax(0, 1fr) 68px 28%; padding-inline: 9px; }
+  .elapsed { display: none; }
+}
+@container (max-width: 460px) {
+  .job-head { display: none; }
+  .job-line { grid-template-columns: minmax(0, 1fr) 68px; gap: 6px; }
+  .job-line .el-progress { grid-column: 1/-1; }
+}
+.task-detail { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.task-detail h2 { font-size: 19px; line-height: 1.45; margin: 0; }
+.task-detail dl { display: grid; gap: 12px; grid-template-columns: auto minmax(0,1fr); margin: 0; font-size: 13px; }
+.task-detail dt { color: var(--text-muted); }
+.task-detail dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.error-header { display: flex; align-items: center; justify-content: space-between; }
+.task-detail pre, .diagnosis { font-size: 13px; line-height: 1.7; padding: 12px; border-radius: var(--radius-sm); }
+.task-detail pre { color: var(--text-secondary); background: var(--bg-canvas); white-space: pre-wrap; margin-bottom: 0; }
+.diagnosis { background: var(--danger-surface); }
+.diagnosis b { color: var(--danger-600); }
+.diagnosis p { margin: 4px 0 0; }
+
 .task-diagnostics {
   border: 1px solid var(--line-soft);
   border-radius: var(--radius-sm);

@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as echarts from 'echarts'
 import { ArrowRight, Film, FolderOpened, List, Picture, Refresh, Upload, User } from '@element-plus/icons-vue'
+import StudioOverview from '../components/StudioOverview.vue'
+import { appearance } from '../components/adminAppearance'
 import Layout from '../components/Layout.vue'
 import SectionCard from '../components/base/SectionCard.vue'
 import EmptyState from '../components/base/EmptyState.vue'
@@ -90,7 +92,10 @@ function renderChart() {
   chart.setOption({
     animation: !prefersReducedMotion(),
     grid: { left: 8, right: 16, top: 18, bottom: 8, containLabel: true },
-    tooltip: { trigger: 'axis', confine: true },
+    tooltip: {
+      trigger: 'axis', confine: true, backgroundColor: resolveColor('--bg-surface'),
+      borderColor: lineSoft, textStyle: { color: textSecondary }
+    },
     xAxis: {
       type: 'category',
       data: trendPoints.value.map((item) => item.day),
@@ -140,7 +145,7 @@ function handleResize() {
 
 onMounted(load)
 
-watch([chartRef, trendPoints], renderChart, { flush: 'post' })
+watch([chartRef, trendPoints, appearance], renderChart, { flush: 'post' })
 
 function disposeChart() {
   chartObserver?.disconnect()
@@ -156,7 +161,8 @@ onBeforeUnmount(disposeChart)
 <template>
   <Layout>
     <template #header-actions>
-      <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
+      <el-button :icon="Refresh" :loading="loading" @click="load" aria-label="刷新工作台" title="刷新工作台" />
+      <el-button type="primary" :icon="Upload" @click="$router.push('/upload')">上传视频</el-button>
     </template>
 
     <div class="page-shell dashboard-page" data-density="compact">
@@ -170,6 +176,7 @@ onBeforeUnmount(disposeChart)
       </div>
 
       <template v-else-if="stats">
+        <StudioOverview :stats="stats" />
         <MetricStrip :items="metricGroups.runtime" aria-label="运行摘要">
           <template #icon="{ item }">
             <el-icon class="runtime-icon" aria-hidden="true"><component :is="metricIcons[item.key]" /></el-icon>

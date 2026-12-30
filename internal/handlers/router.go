@@ -421,6 +421,7 @@ func (a *API) Register(r *gin.Engine) {
 			admin.POST("/archive-import/batches/:id/retry-extract", a.AdminRetryArchiveImportExtract)
 			admin.POST("/archive-import/batches/:id/expand-nested", a.AdminExpandArchiveImportNestedArchives)
 			admin.GET("/tasks", a.AdminTasks)
+			admin.GET("/tasks/overview", taskOverview(a.repo))
 			admin.POST("/tasks/:id/retry", a.AdminRetryTranscode)
 			// Keep the routes registered when the feature is off so every
 			// endpoint returns the same 503 envelope instead of a raw 404.

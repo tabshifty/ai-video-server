@@ -57,8 +57,8 @@ describe('toolbox pages', () => {
     })
   })
 
-  it('keeps the toolbox menu responsive with at most four items per row', () => {
-    expect(toolbox).toContain('grid-template-columns: repeat(4, minmax(0, 1fr))')
+  it('工具箱从桌面三列收缩到手机单列', () => {
+    expect(toolbox).not.toContain('grid-template-columns: repeat(4, minmax(0, 1fr))')
     expect(toolbox).toContain('grid-template-columns: repeat(3, minmax(0, 1fr))')
     expect(toolbox).toContain('grid-template-columns: repeat(2, minmax(0, 1fr))')
     expect(toolbox).toContain('grid-template-columns: 1fr')

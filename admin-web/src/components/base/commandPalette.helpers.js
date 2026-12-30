@@ -8,7 +8,7 @@ export const adminShellNavGroups = [
         label: '仪表盘',
         title: '系统仪表盘',
         icon: 'DataAnalysis',
-        alias: 'dashboard overview home ybp'
+        alias: 'dashboard overview home ybp 工作台 gzt'
       }
     ]
   },
@@ -16,7 +16,7 @@ export const adminShellNavGroups = [
     key: 'content',
     label: '内容管理',
     items: [
-      { path: '/videos', label: '视频管理', title: '视频管理', icon: 'Film', alias: 'video videos sj spgl' },
+      { path: '/videos', label: '视频管理', title: '视频管理', icon: 'Film', alias: 'video videos sj spgl 片库 pk' },
       { path: '/tv-series', label: '电视剧管理', title: '电视剧管理', icon: 'VideoCamera', alias: 'tv series dianshiju dsj' },
       { path: '/dramas', label: '短剧管理', title: '短剧管理', icon: 'VideoCamera', alias: 'drama dramas short drama duanju dj' },
       { path: '/short-pending-delete', label: '待删除短视频', title: '待删除短视频', icon: 'Delete', alias: 'short pending delete cleanup dsc dsp dscdsp ql' },
@@ -32,7 +32,7 @@ export const adminShellNavGroups = [
     key: 'ingest',
     label: '采集与导入',
     items: [
-      { path: '/upload', label: '上传视频', title: '上传中心', icon: 'UploadFilled', alias: 'upload uploader spsc' },
+      { path: '/upload', label: '上传视频', title: '上传中心', icon: 'UploadFilled', alias: 'upload uploader spsc 入库 rk' },
       { path: '/scrape', label: '通用刮削', title: '通用刮削', icon: 'MagicStick', alias: 'scrape tmdb ty' },
       { path: '/av-scrape', label: 'AV 手动刮削', title: 'AV 手动刮削', icon: 'MagicStick', alias: 'av scrape manual' },
       { path: '/forum-posts', label: '论坛资源', title: '论坛资源', icon: 'Link', alias: 'forum forums hermes forum-posts hermes-forum luntan ziyuan ltz y' },
@@ -50,7 +50,7 @@ export const adminShellNavGroups = [
         label: '任务监控',
         title: '任务监控',
         icon: 'List',
-        alias: 'task tasks jobs rw'
+        alias: 'task tasks jobs rw 转码任务'
       }
     ]
   },

@@ -2,10 +2,13 @@
 import { confirmAction } from '../utils/confirmAction'
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { Clock, CopyDocument, Document, FolderDelete, FolderOpened, MagicStick, RefreshRight, VideoPlay, Warning } from '@element-plus/icons-vue'
+import { appearance, setAppearance } from '../components/adminAppearance'
+import { Sunny, Clock, CopyDocument, Document, FolderDelete, FolderOpened, MagicStick, RefreshRight, VideoPlay, Warning } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import PlaybackErrors from '../components/PlaybackErrors.vue'
 import ArchiveAssistantSettings from '../components/ArchiveAssistantSettings.vue'
+import WorkspacePinDialog from '../components/base/WorkspacePinDialog.vue'
+import { pinnedLinks } from '../components/base/workspacePins'
 import Layout from '../components/Layout.vue'
 import SectionCard from '../components/base/SectionCard.vue'
 import EmptyState from '../components/base/EmptyState.vue'
@@ -14,14 +17,16 @@ import { getSystemLogs, previewSystemCleanup, systemCleanup } from '../api/admin
 import { copyTextToClipboard } from '../utils/clipboard'
 
 const route = useRoute()
+const pinsDialog = ref<InstanceType<typeof WorkspacePinDialog>>()
 const tabs = [
+  { id: 'appearance', label: '外观', icon: Sunny },
   { id: 'assistant', label: '智能整理', icon: MagicStick },
   { id: 'playback', label: '播放错误', icon: VideoPlay },
   { id: 'logs', label: '系统日志', icon: Document },
   { id: 'cleanup', label: '暂存清理', icon: FolderDelete }
 ] as const
 type Tab = typeof tabs[number]['id']
-const active = ref<Tab>(typeof route.query.video_id === 'string' && route.query.video_id ? 'playback' : 'assistant')
+const active = ref<Tab>(typeof route.query.video_id === 'string' && route.query.video_id ? 'playback' : 'appearance')
 const visited = ref(new Set<Tab>([active.value]))
 function selectTab(id: Tab) {
   visited.value.add(id)
@@ -125,6 +130,26 @@ async function runCleanup() {
         </button>
       </nav>
 
+      <div v-show="active === 'appearance'" id="settings-appearance" role="tabpanel" aria-labelledby="settings-tab-appearance">
+        <SectionCard>
+          <template #title>界面与显示</template>
+          <template #description>偏好保存在当前浏览器中。</template>
+          <div class="preference-row">
+            <span>主题</span>
+            <el-segmented aria-label="主题" :model-value="appearance.light ? '浅色' : '深色'"
+              :options="['深色', '浅色']" @change="setAppearance({ light: $event === '浅色' })" />
+          </div>
+          <div class="preference-row">
+            <span>紧凑布局<small>缩小列表行距，增加每行海报数量</small></span>
+            <el-switch aria-label="紧凑布局" :model-value="appearance.compact" @change="setAppearance({ compact: Boolean($event) })" />
+          </div>
+          <div class="preference-row">
+            <span>侧栏常用入口<small>{{ pinnedLinks.map(item => item.label).join('、') || '暂无常用入口' }}</small></span>
+            <el-button @click="pinsDialog?.open()">自定义</el-button>
+          </div>
+          <WorkspacePinDialog ref="pinsDialog" />
+        </SectionCard>
+      </div>
       <div v-show="active === 'assistant'" id="settings-assistant" role="tabpanel" aria-labelledby="settings-tab-assistant">
         <ArchiveAssistantSettings v-if="visited.has('assistant')" />
       </div>
@@ -204,8 +229,18 @@ async function runCleanup() {
   margin-inline: auto;
   grid-template-columns: minmax(0, 1fr);
 }
+.preference-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-block: var(--space-3);
+}
+.preference-row + .preference-row { border-top: 1px solid var(--line-soft); }
+.preference-row small { display: block; color: var(--text-muted); margin-top: var(--space-1); }
 .settings-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: clamp(20px, 3vw, 40px);
   border-bottom: 1px solid var(--line-strong);
 }
@@ -228,7 +263,7 @@ async function runCleanup() {
 .settings-tabs .el-icon { font-size: 18px; }
 .settings-tabs button:hover { color: var(--text-primary); }
 .settings-tabs button[aria-selected="true"] {
-  border-color: var(--ink);
+  border-color: var(--accent);
   color: var(--ink);
   font-weight: 650;
 }

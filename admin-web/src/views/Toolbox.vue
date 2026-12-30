@@ -1,10 +1,13 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { FolderOpened, Key, Link, MapLocation, Picture, Search, TopRight } from '@element-plus/icons-vue'
+import WorkspacePinDialog from '../components/base/WorkspacePinDialog.vue'
+import { pinnedLinks, pinned, setPinned } from '../components/base/workspacePins'
 import Layout from '../components/Layout.vue'
 
 const router = useRouter()
+const pinsDialog = ref(null)
 
 const ed2kToolHref = computed(() => router.resolve('/toolbox/ed2k').href)
 const archiveImportHref = computed(() => router.resolve('/toolbox/archive-import').href)
@@ -17,6 +20,7 @@ const chinaMapHref = computed(() => router.resolve('/toolbox/china-map').href)
 <template>
   <Layout>
     <div class="page-shell toolbox-page" data-density="form">
+      <h2>媒体工具</h2>
       <p class="page-context-note">工具会在独立标签页打开，并保持当前管理端上下文。</p>
 
       <div class="tool-menu-grid" aria-label="工具箱菜单">
@@ -99,6 +103,17 @@ const chinaMapHref = computed(() => router.resolve('/toolbox/china-map').href)
             </span>
           </a>
       </div>
+      <header class="pins-heading">
+        <h2>常用入口</h2>
+        <el-button text @click="pinsDialog.open()">编辑常用入口</el-button>
+      </header>
+      <div v-if="pinnedLinks.length" class="tool-links">
+        <div v-for="item in pinnedLinks" :key="item.path">
+          <RouterLink :to="item.path">{{ item.label }}<small>{{ item.groupLabel }}</small></RouterLink>
+          <el-button @click="setPinned(pinned.filter(path => path !== item.path))">取消固定</el-button>
+        </div>
+      </div>
+      <WorkspacePinDialog ref="pinsDialog" />
     </div>
   </Layout>
 </template>
@@ -113,19 +128,19 @@ const chinaMapHref = computed(() => router.resolve('/toolbox/china-map').href)
 
 .tool-menu-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-3);
 }
 
 .tool-menu-item {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: 1fr auto;
+  grid-template-rows: auto minmax(0, 1fr);
   align-items: start;
   gap: var(--space-3);
   min-width: 0;
   min-height: 44px;
-  padding: var(--space-4);
+  padding: var(--space-5);
   border: 1px solid var(--line-soft);
   border-radius: 8px;
   box-shadow: none;
@@ -162,6 +177,8 @@ const chinaMapHref = computed(() => router.resolve('/toolbox/china-map').href)
 }
 
 .tool-menu-item__content {
+  grid-column: 1 / -1;
+  grid-row: 2;
   display: grid;
   gap: var(--space-1);
   min-width: 0;
@@ -183,8 +200,8 @@ const chinaMapHref = computed(() => router.resolve('/toolbox/china-map').href)
 
 .tool-menu-item__meta {
   grid-column: 2;
-  grid-row: 3;
-  align-self: end;
+  grid-row: 1;
+  align-self: start;
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
@@ -193,11 +210,17 @@ const chinaMapHref = computed(() => router.resolve('/toolbox/china-map').href)
   line-height: var(--leading-caption);
 }
 
-@media (max-width: 80rem) {
-  .tool-menu-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
+.tool-menu-item__icon { color: var(--primary-text); background: var(--selection-bg); border: none; }
+.tool-menu-item:nth-child(3n+1) .tool-menu-item__icon { color: var(--info-600); background: var(--info-surface); }
+.tool-menu-item:nth-child(3n) .tool-menu-item__icon { color: var(--success-600); background: var(--success-surface); }
+h2 { margin: 0; font-size: 18px; }
+.pins-heading, .tool-links > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.pins-heading { margin-top: 12px; }
+.tool-links { background: var(--bg-surface); border-radius: var(--radius-md); border: 1px solid var(--line-soft); padding-inline: var(--space-5); }
+.tool-links > div + div { border-top: 1px solid var(--line-soft); }
+.tool-links a { color: var(--text-primary); text-decoration: none; padding-block: 14px; flex: 1; }
+.tool-links a:hover { color: var(--primary-text); }
+.tool-links small { display: block; margin-top: 4px; color: var(--text-muted); }
 
 @media (max-width: 64rem) {
   .tool-menu-grid {

@@ -175,7 +175,7 @@ onMounted(load)
           <g stroke-linecap="round" stroke-linejoin="round">
             <ellipse cx="111" cy="120" rx="72" ry="6" fill="var(--line-soft)" />
             <path d="M51 106 42 47Q41 40 48 40H79L90 49H160Q167 49 168 56L174 106Z"
-              fill="var(--rausch-soft-strong)" stroke="var(--primary)" stroke-width="2" />
+              fill="var(--primary-soft-strong)" stroke="var(--primary)" stroke-width="2" />
             <g transform="rotate(-12 91 63)" stroke="var(--ink)" stroke-width="1.8">
               <rect x="59" y="25" width="61" height="71" rx="7" fill="var(--bg-surface)" />
               <rect x="69" y="35" width="41" height="30" rx="3" fill="var(--bg-surface-strong)" />
@@ -190,7 +190,7 @@ onMounted(load)
             </g>
             <path d="M50 107 58 70Q59 64 66 64H175Q182 64 180 72L170 109Q168 117 160 117H61Q48 117 50 107Z"
               fill="var(--primary)" stroke="var(--primary-text)" stroke-width="1.7" />
-            <path d="M68 72H135" stroke="var(--rausch-soft-strong)" stroke-width="2" />
+            <path d="M68 72H135" stroke="var(--primary-soft-strong)" stroke-width="2" />
             <path d="M114 78Q116 90 128 92Q116 94 114 106Q112 94 100 92Q112 90 114 78Z" fill="var(--on-primary)" />
             <path d="M187 25Q188 34 197 35Q188 36 187 45Q186 36 177 35Q186 34 187 25Z" stroke="var(--ink)" stroke-width="1.8" />
             <path d="M28 70V80M23 75H33M41 15V23M37 19H45" stroke="var(--primary)" stroke-width="2" />

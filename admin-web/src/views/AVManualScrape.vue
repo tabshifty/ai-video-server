@@ -625,8 +625,8 @@ async function confirmProfile() {
   margin-right: var(--space-2);
   place-items: center;
   border-radius: var(--radius-full);
-  background: var(--ink);
-  color: var(--text-on-inverse);
+  background: var(--selection-bg);
+  color: var(--primary-text);
   font-size: var(--text-small);
   vertical-align: middle;
 }
@@ -726,9 +726,9 @@ summary {
 }
 
 .candidate-item.active {
-  border-color: var(--ink);
-  background: var(--bg-surface-muted);
-  box-shadow: inset 3px 0 0 var(--ink);
+  border-color: var(--line-focus);
+  background: var(--selection-bg);
+  box-shadow: inset 3px 0 0 var(--line-focus);
 }
 
 .candidate-item:focus-visible {

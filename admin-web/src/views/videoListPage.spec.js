@@ -504,7 +504,7 @@ async function load() {
   })
 
   it('在视频列表左下侧提供复用当前查询条件的刷新按钮', () => {
-    expect(script).toContain("import { Delete, EditPen, Grid, List, MagicStick, MoreFilled, Refresh, Setting, Search, VideoPlay } from '@element-plus/icons-vue'")
+    expect(script).toMatch(/import \{[^}]*\bRefresh\b[^}]*\} from '@element-plus\/icons-vue'/)
     expect(template).toContain('<div class="toolbar-row video-list-pagination-row">')
     expect(template).toMatch(/<el-button\b(?=[^>]*:icon="Refresh")(?=[^>]*:loading="listLoading")(?=[^>]*@click="load")(?=[^>]*aria-label="刷新视频列表")(?=[^>]*title="刷新视频列表")[^>]*>\s*刷新\s*<\/el-button>/)
     expect(template).toContain('<AdminTablePagination')

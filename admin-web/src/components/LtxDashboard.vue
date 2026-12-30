@@ -114,8 +114,10 @@ async function switchPage(page: number) {
           <template v-if="stats.quota_remaining >= 0 && stats.quota_total > 0">
             <span>今日上限 {{ stats.daily_limit }}</span>
             <b>剩余 {{ stats.daily_left }}</b>
+            <progress v-if="stats.daily_limit > 0" aria-label="今日共享名额已用" :max="stats.daily_limit" :value="stats.daily_used" />
             <span>本月自动提交 {{ stats.monthly_used }} / {{ stats.monthly_limit }} 次</span>
             <span>115 余额 {{ stats.quota_remaining }} / {{ stats.quota_total }} 次，预留 {{ stats.quota_reserved }} 次</span>
+            <progress class="remaining" aria-label="115 本月剩余额度" :max="stats.quota_total" :value="stats.quota_remaining" />
           </template>
           <span v-else>等待核实 115 月额度</span>
         </div>
@@ -185,7 +187,13 @@ button:not(.el-button):hover, button[aria-pressed="true"] { color:var(--el-color
   display:grid; text-align:left; gap:4px; font-size:var(--text-small);
 }
 .metrics button:hover, .metrics button[aria-pressed="true"] { outline:1px solid var(--el-color-primary); }
-.metrics b { font-size:var(--text-h2); font-variant-numeric:tabular-nums; }
+.metrics button[aria-pressed="true"] { background: var(--selection-bg); }
+.quota progress { height: 6px; border: 0; width: 104px; appearance: none; background: var(--bg-surface-strong); border-radius: 8px; overflow: hidden; color: var(--info-600); }
+.quota .remaining { color: var(--primary); }
+.quota progress::-webkit-progress-bar { background: transparent; }
+.quota progress::-webkit-progress-value { background: currentColor; }
+.quota progress::-moz-progress-bar { background: currentColor; }
+.metrics b { font-size:20px; font-variant-numeric:tabular-nums; }
 .warning { color:var(--warning-600); }
 .danger { color:var(--danger-600); }
 .queues { margin-top:var(--space-3); }
