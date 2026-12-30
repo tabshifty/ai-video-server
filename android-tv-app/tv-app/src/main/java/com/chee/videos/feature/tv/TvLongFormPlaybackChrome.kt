@@ -2,6 +2,7 @@ package com.chee.videos.feature.tv
 
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -191,6 +192,8 @@ internal fun TvLongFormPlaybackChrome(
     var lastInteractionAt by remember { mutableLongStateOf(0L) }
     var pendingStepSeek by remember { mutableStateOf<TvStepSeek?>(null) }
     val confirmKey = remember { TvPlaybackConfirmKey() }
+    val backKey = remember { TvPlaybackBackKey() }
+    val backDispatcher = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
     var precisionSeekStartMs by remember { mutableLongStateOf(0L) }
     var precisionSeekTargetMs by remember { mutableLongStateOf(0L) }
     var centerFeedback by remember { mutableStateOf<TvChromeCenterFeedback?>(null) }
@@ -339,7 +342,13 @@ internal fun TvLongFormPlaybackChrome(
                 updateMode(TvLongFormInteractionMode.Controls)
                 actionFocusRequesters[TvLongFormControlAction.PlayPause]?.tryRequestFocus()
             }
-            TvLongFormBackAction.HideControls -> hideControls()
+            TvLongFormBackAction.HideControls -> {
+                if (centerFeedback?.stepSeek == false) {
+                    centerFeedbackJob?.cancel()
+                    centerFeedback = null
+                }
+                hideControls()
+            }
             TvLongFormBackAction.ExitPlayback -> onExitPlayback()
         }
     }
@@ -399,6 +408,10 @@ internal fun TvLongFormPlaybackChrome(
                 if (blockingUiVisible) return@onPreviewKeyEvent false
                 val nativeEvent = event.nativeKeyEvent
                 val keyCode = nativeEvent.keyCode
+                // Compose 默认会先把焦点退到父容器。提前分发返回，保留倒计时等上层回调的优先级。
+                if (backKey.handle(keyCode, nativeEvent.action, nativeEvent.repeatCount, mode, backDispatcher::onBackPressed)) {
+                    return@onPreviewKeyEvent true
+                }
                 val confirmation = confirmKey.resolve(
                     keyCode, nativeEvent.action, nativeEvent.repeatCount, mode,
                     pending = pendingStepSeek != null, stepFeedback = centerFeedback?.stepSeek == true,

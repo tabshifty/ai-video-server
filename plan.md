@@ -1,5 +1,22 @@
 # plan.md
 
+## 2026-12-30 09:54 +0800 完成 TV 返回键和配对流程复验
+- 临时副本用 Robolectric 在 Android 8、14、15 重跑 TvPlaybackBackTest.kt，三组系统共 9 项通过。另在 Android 14 运行临时配对页面测试，用 OkHttp 模拟响应经过 TvPairingScreen、ViewModel 和仓储，确认显示二维码和配对码、自动轮询、授权提示与登录凭据保存。隔离测试未引入仓库依赖，未使用线上账号，未在实体电视与手机间扫码。
+- 在 CONTEXT.md 追加返回键优先级与配对请求约定。TV 版本 0.1.186，变更仅涉及 TV 代码、测试、版本及根目录记录。差异空白和乱码检查通过。按 TV 工程约定未构建和发布 APK。
+
+## 2026-12-30 09:53 +0800 TV 控制层拦截返回键并验证登录凭据保存
+- 在 TvLongFormPlaybackChrome.kt 与 TvLongFormPlaybackSession.kt 对控制栏、时间轴和面板的返回键及 Esc 做预处理。首次按下交给现有返回分发器，重复与抬起随本次按键消费，后续独立返回保留退出。关闭控制栏时同步清除播放或暂停提示，保持步进定位逻辑不变。TV 版本更新为 0.1.186（186）。
+- 扩展 TvAuthEnvelopeSpecTest.kt，经过 TvAuthRepository 读写隔离的 DataStore，检查二维码内容、授权和两种令牌保存。TV 全部 682 项 JVM 测试通过。旧代码在 Robolectric Android 14 的三项界面用例均失败，修复后通过，并补验控制栏消失后再次返回退出。
+- 常规设备测试源码编译受 TvCinemaHomeFocusTest.kt、TvCloudPlaybackTest.kt、TvPlaybackErrorFocusTest.kt 三个旧文件共 26 处错误阻塞。使用临时 Gradle 脚本仅排除这三个文件后其余设备测试编译通过，已检查新测试产物，项目构建配置没有加入排除规则。
+
+## 2026-12-30 09:50 +0800 TV 配对请求复现与播放按键回归用例
+- 在 TvAuthEnvelopeSpecTest.kt 通过应用实际的 Retrofit 和 OkHttp 本地响应验证配对请求。修改前创建会话时报 GET 和 POST 冲突，删除 ApiService.kt 的多余 GET 后 6 项配对测试通过，覆盖 POST 设备信息、配对码解析、按会话 ID 发 GET 和授权结果解析。
+- 在 TvPlaybackBackTest.kt 增加从 Activity 发送遥控按键的界面回归，在 TvLongFormPlaybackSessionTest.kt 增加跨层长按用例。将用临时副本在 Android 14 的 Robolectric 环境对比修复前后，仓库不增加测试依赖。
+
+## 2026-12-30 09:45 +0800 修复 TV 播放控制栏首次返回失效和配对登录失败
+- 0.1.185 正式包在隔离模拟器上复现。电视剧和电影按确定唤起控制栏后，第一次返回仅将按钮焦点移到父容器，第二次才收起。计划在 Compose 默认焦点退出前接管可见控制层的返回，复用当前分层处理，保留纯观看、片尾倒计时及独立弹窗的返回优先级。
+- 清除 TV 配对创建会话接口上多余的 GET，按服务端约定验证 POST 创建和 GET 轮询。范围为 TV 播放控制层、ApiService.kt、两类回归测试、TV 版本、CONTEXT.md 和本记录。先复现再修复，验证确定、方向键、长按、取消进度调整、二级面板、配对请求与响应，并跑 TV 全量单测。按模块规则跳过 APK 构建和发布。
+
 ## 2026-12-30 01:30 +0800 完成安装包管理改版、自动淘汰和验证
 - 上传接口直接返回事务内加载的完整版本快照，避免提交后再次读取造成误报。提交范围仅为安装包管理页面与管理端 API、Go 安装包模型、仓储、服务、处理器、对应测试、0091 迁移、CONTEXT.md 和本文件。未改 Android 客户端，未推送部署或操作线上安装包。
 - 本地隔离 PostgreSQL 验证 0091 连续升级、降级、再升级，六条既有记录全程保留。设置 TV_APK_TEST_DATABASE_URL 后 Go 全量测试、安装包相关竞态测试连续五轮、go vet 和增量 golangci-lint 通过。管理端 102 个测试文件共 1235 项通过，生产构建成功，保留既有大文件提示。

@@ -173,6 +173,24 @@ internal fun resolveTvLongFormBackAction(
     -> TvLongFormBackAction.ExitPlayback
 }
 
+// 首次按下收起当前层后，长按重复和抬起仍属于同一次返回，不能再穿透到下一层。
+internal class TvPlaybackBackKey {
+    private var captured: Int? = null
+
+    fun handle(
+        key: Int, action: Int, repeats: Int, mode: TvLongFormInteractionMode, onBack: () -> Unit,
+    ): Boolean {
+        if (key != AndroidKeyEvent.KEYCODE_BACK && key != AndroidKeyEvent.KEYCODE_ESCAPE) return false
+        if (action == AndroidKeyEvent.ACTION_DOWN && repeats == 0) {
+            captured = key.takeUnless { resolveTvLongFormBackAction(mode) == TvLongFormBackAction.ExitPlayback }
+            if (captured != null) onBack()
+        }
+        if (captured != key) return false
+        if (action == AndroidKeyEvent.ACTION_UP) captured = null
+        return true
+    }
+}
+
 internal fun shouldAutoHideTvLongFormControls(
     isPlaying: Boolean,
     mode: TvLongFormInteractionMode,

@@ -130,9 +130,6 @@ interface ApiService {
         @Query("sort_order") sortOrder: String,
     ): ApiEnvelope<TvCatalogWallPayload>
 
-    @GET
-
-
     @POST
     suspend fun createTvAuthSession(
         @Url url: String,

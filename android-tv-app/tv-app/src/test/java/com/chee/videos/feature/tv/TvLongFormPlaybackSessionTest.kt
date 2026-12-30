@@ -166,6 +166,30 @@ class TvLongFormPlaybackSessionTest {
     }
 
     @Test
+    fun holdingBackDoesNotDismissAnotherLayerOrExitAfterFocusMoves() {
+        for (key in listOf(AndroidKeyEvent.KEYCODE_BACK, AndroidKeyEvent.KEYCODE_ESCAPE)) {
+            val back = TvPlaybackBackKey()
+            var dispatched = 0
+            fun send(mode: TvLongFormInteractionMode, action: Int, repeats: Int = 0) =
+                back.handle(key, action, repeats, mode) { dispatched++ }
+
+            val controls = TvLongFormInteractionMode.Controls
+            val hidden = TvLongFormInteractionMode.Hidden
+            assertTrue(send(TvLongFormInteractionMode.SpeedPanel, AndroidKeyEvent.ACTION_DOWN))
+            assertTrue(send(controls, AndroidKeyEvent.ACTION_DOWN, repeats = 1))
+            assertTrue(send(controls, AndroidKeyEvent.ACTION_UP))
+            assertEquals(1, dispatched)
+            assertTrue(send(controls, AndroidKeyEvent.ACTION_DOWN))
+            assertTrue(send(hidden, AndroidKeyEvent.ACTION_DOWN, repeats = 1))
+            assertTrue(send(hidden, AndroidKeyEvent.ACTION_UP))
+            assertEquals(2, dispatched)
+            assertFalse(send(hidden, AndroidKeyEvent.ACTION_DOWN))
+            assertFalse(send(hidden, AndroidKeyEvent.ACTION_UP))
+            assertEquals(2, dispatched)
+        }
+    }
+
+    @Test
     fun backActionClosesDeepestLayerBeforeExit() {
         assertEquals(
             TvLongFormBackAction.ClosePanel,
