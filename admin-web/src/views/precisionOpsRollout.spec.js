@@ -588,6 +588,7 @@ describe('Precision Ops 第一阶段 rollout', () => {
   it('图片合集保留预览请求契约并使用紧凑媒体网格', () => {
     const source = readView('ImageCollectionManage.vue')
     const template = extractTemplate(source)
+    expect(template).toMatch(/<el-drawer\b[^>]*v-model="editDrawerVisible"[^>]*size="min\(100vw, 560px\)"/)
     const style = extractStyle(source)
     const helpers = readFileSync(new URL('./imageCollectionManage.helpers.js', import.meta.url), 'utf8')
 
@@ -809,6 +810,7 @@ describe('Precision Ops 独立工具工作区', () => {
     const inputOpening = template.match(/<aside class="workbench-panel workbench-panel--input"[^>]*>/)?.[0] || ''
     const drawer = template.match(/<el-drawer\b[\s\S]*?<\/el-drawer>/)?.[0] || ''
     const drawerOpening = drawer.match(/<el-drawer\b[\s\S]*?>/)?.[0] || ''
+    expect(drawer).toMatch(/<AdminTablePagination\b[^>]*:total="libraryTotal"/)
     const closeSelector = ':global\\(\\.image-workbench-library-drawer \\.el-drawer__close-btn\\)'
     const desktopCloseRule = style.match(new RegExp(`${closeSelector}\\s*\\{([^}]*)\\}`))?.[1] || ''
     const mobileCloseRule = style.match(new RegExp(`@media \\(max-width: 63\\.9375rem\\)\\s*\\{[\\s\\S]*?${closeSelector}\\s*\\{([^}]*)\\}`))?.[1] || ''

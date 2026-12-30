@@ -39,7 +39,6 @@ const imageDrawerApplyingCoverID = ref('')
 const imageDrawerPreviewURLs = ref({})
 const imageDrawerPreviewErrors = ref({})
 const imageDrawerCoverPreviewURL = ref('')
-const viewportWidth = ref(readViewportWidth())
 
 const query = reactive({
   page: 1,
@@ -73,7 +72,6 @@ const editDrawerDirty = computed(() => (
   || form.sort_order !== editDrawerSnapshot.value.sort_order
   || form.active !== editDrawerSnapshot.value.active
 ))
-const editDrawerSize = computed(() => (viewportWidth.value < 1024 ? '100%' : '560px'))
 const activeDrawerCoverSrc = computed(() => {
   const collection = imageDrawerCollection.value
   if (!collection) return ''
@@ -96,17 +94,6 @@ function createEmptyForm() {
 
 function formatDateTime(value) {
   return formatAdminDateTime(value, '--')
-}
-
-function readViewportWidth() {
-  if (typeof window === 'undefined') {
-    return 1440
-  }
-  return window.innerWidth
-}
-
-function updateViewportWidth() {
-  viewportWidth.value = readViewportWidth()
 }
 
 function extractErrorMessage(error, fallback) {
@@ -471,15 +458,10 @@ function setImageDrawerPageSize(size) {
 
 onMounted(() => {
   load()
-  updateViewportWidth()
-  window.addEventListener('resize', updateViewportWidth)
 })
 
 onBeforeUnmount(() => {
   clearImageDrawerPreviews()
-  if (typeof window !== 'undefined') {
-    window.removeEventListener('resize', updateViewportWidth)
-  }
 })
 </script>
 
@@ -576,7 +558,7 @@ onBeforeUnmount(() => {
       v-model="editDrawerVisible"
       data-density="form"
       :before-close="handleEditDrawerBeforeClose"
-      :size="editDrawerSize"
+      size="min(100vw, 560px)"
       destroy-on-close
       direction="rtl"
       :title="editingID ? '编辑图片合集' : '创建图片合集'"

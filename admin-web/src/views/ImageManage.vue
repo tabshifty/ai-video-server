@@ -60,7 +60,6 @@ const tableRef = ref(null)
 const selectedImageRows = ref([])
 const bulkOperating = ref(false)
 const filterDrawerVisible = ref(false)
-const viewportWidth = ref(readViewportWidth())
 const viewMode = ref(readStoredImageView())
 let loadSeq = 0
 let listPreviewSeq = 0
@@ -147,7 +146,6 @@ const failedCount = computed(() => list.value.filter((item) => item.status === '
 const inactiveCount = computed(() => list.value.filter((item) => !item.active).length)
 const allPageSelected = computed(() => list.value.length > 0 && list.value.every((item) => isGridSelected(item)))
 const somePageSelected = computed(() => !allPageSelected.value && list.value.some((item) => isGridSelected(item)))
-const drawerSize = computed(() => (viewportWidth.value < 1024 ? '100%' : '560px'))
 const uploadDrawerDirty = computed(() => uploadDrawerSnapshot.value !== serializeUploadDrawerState())
 const detailDrawerDirty = computed(() => detailDrawerSnapshot.value !== serializeDetailDrawerState())
 const hasActiveFilters = computed(() => hasImageActiveFilters(query))
@@ -174,15 +172,6 @@ const bulkActions = computed(() => [
   { label: '批量删除', icon: Delete, type: 'danger', loading: bulkOperating.value, disabled: bulkOperating.value, onClick: doBulkDelete },
   { label: '取消选择', disabled: bulkOperating.value, onClick: clearImageSelection }
 ])
-
-function readViewportWidth() {
-  if (typeof window === 'undefined') return 1440
-  return window.innerWidth
-}
-
-function updateViewportWidth() {
-  viewportWidth.value = readViewportWidth()
-}
 
 function readStoredImageView() {
   if (typeof window === 'undefined') return 'grid'
@@ -1046,13 +1035,11 @@ function onDetailClosed() {
 }
 
 onMounted(async () => {
-  window.addEventListener('resize', updateViewportWidth)
   await Promise.all([load(), searchActors(''), searchImageCollections('')])
   await openDetailFromRouteQuery()
 })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('resize', updateViewportWidth)
   clearListPreviews()
   clearPreview()
 })
@@ -1265,7 +1252,7 @@ onBeforeUnmount(() => {
       data-density="form"
       title="新增图片"
       direction="rtl"
-      :size="drawerSize"
+      size="min(100vw, 560px)"
       :close-on-click-modal="!uploading"
       :close-on-press-escape="!uploading"
       :show-close="false"
@@ -1386,7 +1373,7 @@ onBeforeUnmount(() => {
       data-density="form"
       title="图片详情"
       direction="rtl"
-      :size="drawerSize"
+      size="min(100vw, 560px)"
       :show-close="false"
       :before-close="handleDetailDrawerBeforeClose"
       @closed="onDetailClosed"
@@ -1502,7 +1489,7 @@ onBeforeUnmount(() => {
       data-density="form"
       title="更多筛选"
       direction="rtl"
-      :size="drawerSize"
+      size="min(100vw, 560px)"
       :show-close="false"
       @closed="syncFilterDraftFromQuery"
     >

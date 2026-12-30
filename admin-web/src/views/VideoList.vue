@@ -140,7 +140,6 @@ const shiftKeyPressed = ref(false)
 let loadSeq = 0
 const batchEditVisible = ref(false)
 const batchEditSnapshot = ref('')
-const batchEditDrawerSize = computed(() => detailDrawerSize.value)
 const batchEditDirty = computed(() => batchEditSnapshot.value !== serializeBatchEditState())
 const detailRequestToken = ref(0)
 const subtitleForm = reactive({
@@ -308,7 +307,6 @@ const retagTypeOptions = [
   { value: 'av', label: 'AV' }
 ]
 const manualStatusOptions = getManualVideoStatusOptions()
-const detailDrawerSize = computed(() => (viewportWidth.value < 1024 ? '100%' : '560px'))
 const videoPageRef = ref(null)
 const videoPageWidth = ref(0)
 let pageObserver
@@ -1990,7 +1988,7 @@ onBeforeUnmount(() => {
       data-density="form"
       title="批量编辑"
       direction="rtl"
-      :size="batchEditDrawerSize"
+      size="min(100vw, 560px)"
       destroy-on-close
       :close-on-click-modal="!updatingBatch"
       :close-on-press-escape="!updatingBatch"
@@ -2105,7 +2103,7 @@ onBeforeUnmount(() => {
       data-density="form"
       title="视频详情"
       direction="rtl"
-      :size="detailDrawerSize"
+      size="min(100vw, 560px)"
       destroy-on-close
       :show-close="false"
       :before-close="handleDetailBeforeClose"
@@ -2561,7 +2559,7 @@ onBeforeUnmount(() => {
       data-density="form"
       title="更多筛选"
       direction="rtl"
-      :size="detailDrawerSize"
+      size="min(100vw, 560px)"
       :show-close="false"
       @closed="syncFilterDraftFromQuery"
     >

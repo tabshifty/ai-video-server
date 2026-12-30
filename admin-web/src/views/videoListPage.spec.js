@@ -647,7 +647,7 @@ async function load() {
     expect(script).toContain('applySelectionByIDs(Array.from(selectedSet), selectionAnchorIndex.value)')
     expect(script).toContain('function clearSelection()')
     expect(script).toContain('const batchActionBusy = computed(() => deletingBatch.value || updatingBatch.value)')
-    expect(script).toContain("const detailDrawerSize = computed(() => (viewportWidth.value < 1024 ? '100%' : '560px'))")
+    expect(template.match(/<el-drawer\b[^>]*size="min\(100vw, 560px\)"/g)).toHaveLength(3)
     expect(script).toContain("formData.append('file', file)")
     expect(script).toContain('actor_ids: actorIDs')
     expect(template).toContain(':before-close="handleDetailBeforeClose"')

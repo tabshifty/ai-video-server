@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Back, Download, FolderOpened, Picture, Plus, Refresh, Search, Upload, WarningFilled } from '@element-plus/icons-vue'
+import AdminTablePagination from '../components/AdminTablePagination.vue'
 import AdminDrawerHeader from '../components/base/AdminDrawerHeader.vue'
 import EmptyState from '../components/base/EmptyState.vue'
 import PageHeader from '../components/base/PageHeader.vue'
@@ -1239,7 +1240,7 @@ function formatLibraryItemMeta(item) {
           </div>
 
           <div class="library-picker__pager">
-            <el-pagination
+            <AdminTablePagination
               v-model:current-page="libraryQuery.page"
               v-model:page-size="libraryQuery.page_size"
               :page-sizes="[12, 24, 48, 96]"
@@ -1678,7 +1679,16 @@ function formatLibraryItemMeta(item) {
 
 .library-picker {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
+}
+
+.library-picker :deep(.section-card__actions) {
+  flex-shrink: 0;
+}
+
+.library-picker__filters .el-button + .el-button {
+  margin-left: 0;
 }
 
 .library-picker__filters {
@@ -1848,7 +1858,11 @@ function formatLibraryItemMeta(item) {
   }
 
   .library-picker__filters {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .library-picker__filters > :is(.el-input, .el-select) {
+    grid-column: 1 / -1;
   }
 
   .library-picker__footer {

@@ -634,7 +634,7 @@ async function load() {
     expect(script).toContain('sha256File(file)')
     expect(script).toContain('checkAdminImageUpload({ hash, file_size: file.size })')
     expect(script).toContain('uploadAdminImages(buildFormData())')
-    expect(script).toContain("const drawerSize = computed(() => (viewportWidth.value < 1024 ? '100%' : '560px'))")
+    expect(template.match(/<el-drawer\b[^>]*size="min\(100vw, 560px\)"/g)).toHaveLength(3)
     expect(script).toContain('const uploadDrawerDirty = computed(')
     expect(script).toContain('const detailDrawerDirty = computed(')
     expect(script).toContain("const imageID = String(route.query.image_id || '').trim()")

@@ -117,6 +117,23 @@ describe('theme tokens', () => {
     expect(overrides).toMatch(/\.el-message__content\s*\{[^}]*min-width:\s*0\b/)
   })
 
+  it('对话框只在分区内留白，长表单在正文滚动并保留操作区', () => {
+    const dialog = overrides.match(/\.el-dialog\s*\{([^}]*)\}/)?.[1] || ''
+    expect(dialog).toContain('--el-dialog-padding-primary: 0px')
+    expect(dialog).toContain('max-width: calc(100vw - var(--space-8))')
+    expect(dialog).toContain('max-height: calc(100dvh')
+    expect(dialog).toContain('flex-direction: column')
+    expect(overrides).toMatch(/\.el-dialog__body\s*\{[^}]*overflow:\s*auto/)
+    expect(overrides).toMatch(/\.el-dialog__header\.show-close\s*\{[^}]*padding-right:/)
+    expect(overrides).toMatch(/\.el-dialog__footer[^{]*\{[^}]*flex-wrap:\s*wrap/)
+  })
+
+  it('长标题、文件名和错误详情在浮层内换行，保留小屏边距', () => {
+    expect(overrides).toMatch(/\.el-popper\.is-dark[^{]*\{[^}]*max-width:\s*min\(420px,[^}]*overflow-wrap:\s*anywhere/)
+    expect(overrides).toMatch(/\.el-message-box__title[^{]*\{[^}]*max-height:[^}]*overflow:\s*auto/)
+    expect(overrides).toMatch(/\.el-message-box__content\s*\{[^}]*overflow:\s*auto/)
+  })
+
   it('uses plain selectors for Element state overrides that :where() could not win', () => {
     expect(overrides).toContain('.el-button--primary:hover,')
     expect(overrides).toContain('.el-input__wrapper.is-focus,')
