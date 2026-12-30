@@ -7,6 +7,7 @@ import android.view.KeyEvent as AndroidKeyEvent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -82,17 +83,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
-import coil.imageLoader
-import coil.memory.MemoryCache
-import coil.request.ImageRequest
 import com.chee.videos.core.ui.AppChrome
 import com.chee.videos.core.ui.KeepScreenOnEffect
 import com.chee.videos.core.ui.LaunchedTvInitialFocus
@@ -103,8 +99,6 @@ import com.chee.videos.core.util.UrlBuilder
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 
 @Composable
 fun TvShortFeedScreen(
@@ -119,18 +113,11 @@ fun TvShortFeedScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val rootFocusRequester = remember { FocusRequester() }
     val coroutineScope = rememberCoroutineScope()
-    val dataSourceFactory = rememberTvPlaybackDataSource(accessToken)
-    val sharedPlayer = remember(context) {
-        createTvShortPlayer(context)
-    }
-    val reportFailure by rememberUpdatedState(LocalPlaybackErrors.current)
-    val diagnostics = remember { TvShortPlaybackDiagnostics().apply { report = { reportFailure(it) } } }
-    val imageLoader = remember { context.imageLoader }
-    // 预加载并发上限：配合 execute（挂起）把封面预抓取并发钉在 2，外盘休眠时单条缩略图阻塞数秒也不并发打爆磁盘。
-    val thumbnailPrefetchSemaphore = remember { Semaphore(permits = 2) }
+    val playback = rememberTvShortPlayback(TvShortPlaybackEntry.Local, accessToken)
+    val sharedPlayer = playback.player
 
-    var renderedVideoId by remember { mutableStateOf<String?>(null) }
-    var lastHistoryVideoId by remember { mutableStateOf("") }
+    val renderedVideoId = playback.renderedVideoId
+    var playingIndex by remember(playback) { mutableIntStateOf(-1) }
     var isPlayerActuallyPlaying by remember { mutableStateOf(false) }
     var hasEndedAtCurrentVideo by remember { mutableStateOf(false) }
     var playerPlaybackState by remember { mutableIntStateOf(Player.STATE_IDLE) }
@@ -146,14 +133,13 @@ fun TvShortFeedScreen(
     // 中心指示器与 seek 进度条保留各自独立计时，触发时顺带唤起 chrome，对齐投放页真实结构。
     var showChrome by rememberSaveable { mutableStateOf(true) }
     var chromeHideJob by remember { mutableStateOf<Job?>(null) }
-    var playbackRetryNonce by remember { mutableIntStateOf(0) }
-    var playbackAttemptSequence by remember { mutableLongStateOf(0L) }
     // 双按返回确认：与长视频播放器同款状态机（复用 resolveTvPlayerBackAction）。
     var backPromptAtMillis by remember { mutableStateOf<Long?>(null) }
     var showBackConfirmPrompt by remember { mutableStateOf(false) }
 
     val currentItem = uiState.items.getOrNull(uiState.currentIndex)
     val currentVideoId = currentItem?.id.orEmpty()
+    var playbackRetryNonce by remember(uiState.currentIndex, currentVideoId) { mutableIntStateOf(0) }
     var savedOpen by remember { mutableStateOf(false) }
     var actionIndex by remember { mutableIntStateOf(-1) }
     var pressedVideo by remember { mutableStateOf<String?>(null) }
@@ -186,8 +172,6 @@ fun TvShortFeedScreen(
         busy = uiState.loading || (currentVideoId.isNotBlank() && !currentPausedByUser &&
             !hasEndedAtCurrentVideo && playbackErrorMessage == null),
     )
-    val latestCurrentIndex by rememberUpdatedState(uiState.currentIndex)
-    val latestLastIndex by rememberUpdatedState(uiState.items.lastIndex)
 
     fun showChromeTemporarily() {
         showChrome = true
@@ -273,19 +257,7 @@ fun TvShortFeedScreen(
     KeepScreenOnEffect(enabled = isPlayerActuallyPlaying)
 
     DisposableEffect(sharedPlayer) {
-        diagnostics.attach(sharedPlayer)
         val listener = object : Player.Listener {
-            override fun onRenderedFirstFrame() {
-                // 只有真实首帧可撤除封面；STATE_READY 只代表播放器就绪，画面仍可能是黑色 shutter。
-                // 仅当首帧属于当前条目时才写，避免切条后旧条目的迟到事件摘掉新条目封面。
-                val renderedFor = sharedPlayer.currentMediaItem?.mediaId
-                if (renderedFor != null && renderedFor == latestCurrentVideoId &&
-                    renderedVideoId != latestCurrentVideoId
-                ) {
-                    renderedVideoId = renderedFor
-                }
-            }
-
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 isPlayerActuallyPlaying = isPlaying
             }
@@ -293,14 +265,13 @@ fun TvShortFeedScreen(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 playerPlaybackState = playbackState
                 if (playbackState == Player.STATE_ENDED) {
-                    if (latestCurrentVideoId.isBlank()) {
+                    val latest = viewModel.uiState.value
+                    if (playingIndex != latest.currentIndex ||
+                        sharedPlayer.currentMediaItem?.mediaId != latest.items.getOrNull(playingIndex)?.id
+                    ) {
                         return
                     }
-                    if (latestCurrentIndex < latestLastIndex && viewModel.moveNext()) {
-                        hasEndedAtCurrentVideo = false
-                    } else {
-                        hasEndedAtCurrentVideo = true
-                    }
+                    hasEndedAtCurrentVideo = !viewModel.moveNext()
                 }
             }
 
@@ -319,7 +290,7 @@ fun TvShortFeedScreen(
         playerPlaybackState = sharedPlayer.playbackState
         isPlayerActuallyPlaying = sharedPlayer.isPlaying
         onDispose {
-            val finalVideoId = latestCurrentVideoId.ifBlank { sharedPlayer.currentMediaItem?.mediaId.orEmpty() }
+            val finalVideoId = sharedPlayer.currentMediaItem?.mediaId.orEmpty()
             if (finalVideoId.isNotBlank()) {
                 val (watchSeconds, completed) = readTvShortWatchSnapshot(sharedPlayer)
                 viewModel.reportHistory(finalVideoId, watchSeconds, completed)
@@ -328,67 +299,47 @@ fun TvShortFeedScreen(
             seekOverlayHideJob?.cancel()
             chromeHideJob?.cancel()
             sharedPlayer.removeListener(listener)
-            diagnostics.detach(sharedPlayer)
             isPlayerActuallyPlaying = false
             playerPlaybackState = Player.STATE_IDLE
-            sharedPlayer.release()
+            playback.release()
         }
     }
 
-    LaunchedEffect(currentVideoId) {
-        val previousVideoId = lastHistoryVideoId
-        if (previousVideoId.isNotBlank() && previousVideoId != currentVideoId) {
-            val (watchSeconds, completed) = readTvShortWatchSnapshot(sharedPlayer)
-            viewModel.reportHistory(previousVideoId, watchSeconds, completed)
+    LaunchedEffect(playback, uiState.currentIndex, currentVideoId, baseUrl, playbackRetryNonce) {
+        // 小库允许相邻条目重复。换条前只读取当前播放器，重试、预读和列表补页均不结算历史。
+        val previousVideoId = sharedPlayer.currentMediaItem?.mediaId.orEmpty()
+        if (playingIndex != uiState.currentIndex || previousVideoId != currentVideoId) {
+            if (previousVideoId.isNotBlank()) {
+                val (watchSeconds, completed) = readTvShortWatchSnapshot(sharedPlayer)
+                viewModel.reportHistory(previousVideoId, watchSeconds, completed)
+            }
+            playingIndex = uiState.currentIndex
+            showCenterIndicator = false
+            centerIndicatorHideJob?.cancel()
+            showSeekOverlay = false
+            seekOverlayHideJob?.cancel()
+            showChromeTemporarily()
         }
-        lastHistoryVideoId = currentVideoId
-        renderedVideoId = null
         playbackErrorMessage = null
         hasEndedAtCurrentVideo = false
-        showCenterIndicator = false
-        centerIndicatorHideJob?.cancel()
-        showSeekOverlay = false
-        seekOverlayHideJob?.cancel()
-        playbackRetryNonce = 0
-        showChromeTemporarily()
-    }
-
-    LaunchedEffect(currentVideoId, baseUrl, dataSourceFactory, playbackRetryNonce) {
         if (currentVideoId.isBlank()) {
-            sharedPlayer.stop()
-            sharedPlayer.clearMediaItems()
-            renderedVideoId = null
+            playback.stop()
             return@LaunchedEffect
         }
         val normalizedBase = UrlBuilder.normalizeBaseUrl(baseUrl)
         if (normalizedBase.isBlank()) {
+            playback.stop()
             playbackErrorMessage = "服务器地址无效，无法播放短视频"
             return@LaunchedEffect
         }
-        playbackErrorMessage = null
-        renderedVideoId = null
-        hasEndedAtCurrentVideo = false
-        sharedPlayer.stop()
-        sharedPlayer.clearMediaItems()
         val sourceUrl = buildTvShortPlaybackSourceUrl(normalizedBase, currentVideoId)
-        playbackAttemptSequence += 1L
-        val attempt = createTvShortPlaybackAttempt(
-            entry = TvShortPlaybackEntry.Local,
-            attemptId = playbackAttemptSequence,
-            retries = playbackRetryNonce,
-            videoId = currentVideoId,
-            sourceUrl = sourceUrl,
-        )
-        diagnostics.sourcePrepared(attempt)
-        val mediaItem = MediaItem.Builder()
-            .setUri(sourceUrl)
-            .setMediaId(currentVideoId)
-            .setTag(attempt)
-            .build()
-        val mediaSource = ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
-        sharedPlayer.setMediaSource(mediaSource, true)
-        sharedPlayer.prepare()
+        playback.switchTo(TvShortTarget(currentVideoId, sourceUrl), playbackRetryNonce)
     }
+
+    TvShortPreloadEffect(
+        playback, baseUrl, currentVideoId, uiState.items.getOrNull(uiState.currentIndex + 1)?.id,
+        isPlayerActuallyPlaying,
+    )
 
     LaunchedEffect(uiState.currentIndex, uiState.items.size) {
         if (uiState.items.isNotEmpty()) {
@@ -396,43 +347,10 @@ fun TvShortFeedScreen(
         }
     }
 
-    // 预热封面缓存：对当前条 ±2 条窗口预热 Coil 内存/磁盘缓存，让相邻切条命中缓存瞬时显示封面。
-    // 去重：先查内存缓存命中即跳过；用 execute（挂起）+ Semaphore(2) 真正把并发抓取上限钉在 2，
-    // 外盘休眠时单条缩略图阻塞数秒也不至于并发打爆磁盘；分页补货时重叠前缀走缓存命中、仅新尾部发请求。
-    LaunchedEffect(uiState.items, uiState.currentIndex, baseUrl) {
-        val items = uiState.items
-        if (items.isEmpty()) {
-            return@LaunchedEffect
-        }
-        val center = uiState.currentIndex
-        val start = (center - 2).coerceAtLeast(0)
-        val end = (center + 2).coerceAtMost(items.lastIndex)
-        for (idx in start..end) {
-            val item = items.getOrNull(idx) ?: continue
-            if (item.id.isBlank()) {
-                continue
-            }
-            val thumbUrl = resolveThumbnailUrl(baseUrl, item.thumbnailPath) ?: continue
-            val cacheKey = MemoryCache.Key(thumbUrl)
-            if (imageLoader.memoryCache?.get(cacheKey) != null) {
-                continue
-            }
-            thumbnailPrefetchSemaphore.withPermit {
-                // 拿到许可后二次检查：窗口内更早的请求或当前封面 AsyncImage 可能已填满缓存。
-                if (imageLoader.memoryCache?.get(cacheKey) != null) {
-                    return@withPermit
-                }
-                val request = ImageRequest.Builder(context)
-                    .data(thumbUrl)
-                    .memoryCacheKey(thumbUrl)
-                    .diskCacheKey(thumbUrl)
-                    .build()
-                // execute 挂起至抓取完成，配合 Semaphore 把并发抓取上限钉在 2（enqueue 非阻塞会让信号量形同虚设）。
-                // 抓取失败静默丢弃：封面 AsyncImage 仍会在该条成为当前条时自行重试。
-                runCatching { imageLoader.execute(request) }
-            }
-        }
+    val nearbyPosters = remember(baseUrl, uiState.items, uiState.currentIndex) {
+        tvShortNearbyPosters(baseUrl, uiState.currentIndex) { uiState.items.getOrNull(it)?.thumbnailPath }
     }
+    TvShortPosterPreloadEffect(nearbyPosters)
 
     LaunchedEffect(uiState.items.size, uiState.currentIndex, currentVideoId, hasEndedAtCurrentVideo) {
         if (hasEndedAtCurrentVideo && currentVideoId.isNotBlank() && uiState.currentIndex < uiState.items.lastIndex) {
@@ -473,12 +391,18 @@ fun TvShortFeedScreen(
     val showInitialLoading = uiState.loading && uiState.items.isEmpty()
     val showInitialError = !uiState.loadErrorMessage.isNullOrBlank() && uiState.items.isEmpty()
     val showEmptyState = !showInitialLoading && !showInitialError && uiState.items.isEmpty()
-    val showPlaybackLoading = currentVideoId.isNotBlank() &&
+    val waitingForPlayback = currentVideoId.isNotBlank() &&
         playbackErrorMessage == null &&
         (renderedVideoId != currentVideoId || playerPlaybackState == Player.STATE_BUFFERING)
+    var showPlaybackLoading by remember(currentVideoId, playbackRetryNonce, waitingForPlayback) {
+        mutableStateOf(false)
+    }
+    LaunchedEffect(currentVideoId, playbackRetryNonce, waitingForPlayback) {
+        if (waitingForPlayback) delayTvShortLoading { showPlaybackLoading = true }
+    }
 
     val coverUrl = remember(baseUrl, currentVideoId, currentItem?.thumbnailPath) {
-        resolveThumbnailUrl(baseUrl, currentItem?.thumbnailPath)
+        tvShortPosterUrl(baseUrl, currentItem?.thumbnailPath)
     }
     val showPoster = currentVideoId.isNotBlank() &&
         coverUrl != null &&
@@ -670,7 +594,6 @@ fun TvShortFeedScreen(
                                 if (playbackErrorMessage != null) {
                                     // 失败态：OK/中键重试当前条（等价于旧“重试”按钮）
                                     playbackErrorMessage = null
-                                    renderedVideoId = null
                                     hasEndedAtCurrentVideo = false
                                     playbackRetryNonce += 1
                                     return@onPreviewKeyEvent true
@@ -728,8 +651,8 @@ fun TvShortFeedScreen(
 
                 AnimatedVisibility(
                     visible = showPoster,
-                    enter = fadeIn(animationSpec = tween(150)),
-                    exit = fadeOut(animationSpec = tween(150)),
+                    enter = EnterTransition.None,
+                    exit = fadeOut(animationSpec = tween(90)),
                 ) {
                     AsyncImage(
                         model = coverUrl,
@@ -1119,26 +1042,3 @@ private const val TvShortCenterIndicatorDurationMillis = 700L
 private const val TvShortSeekOverlayDurationMillis = 1_200L
 // 与远程投放页 TvRemoteChromeAutoHideDurationMillis 同值，保持两页标题浮层显隐手感一致。
 private const val TvShortChromeAutoHideDurationMillis = 3_000L
-
-/**
- * 把 [FeedVideoDto.thumbnailPath] 解析成可被 Coil 直接加载的绝对封面 URL。
- *
- * 服务端短信息流（`RandomShort` → `RecommendedVideo.ThumbnailPath`）恒为
- * `/api/v1/videos/:id/thumbnail` 形态的服务端相对路径，前置拼接规范化 base 即得公开端点
- * 绝对 URL（该端点无需鉴权）；已是 `http(s)://` 绝对地址则原样返回。该实现留在 `feature/tv`
- * 包内独立维护，不复用手机端 `feature/shorts` 等源码。
- */
-private fun resolveThumbnailUrl(baseUrl: String, rawPath: String?): String? {
-    val path = rawPath?.trim().orEmpty()
-    if (path.isBlank()) {
-        return null
-    }
-    if (path.startsWith("http://") || path.startsWith("https://")) {
-        return path
-    }
-    val normalizedBase = UrlBuilder.normalizeBaseUrl(baseUrl)
-    if (normalizedBase.isBlank()) {
-        return null
-    }
-    return if (path.startsWith("/")) "$normalizedBase$path" else "$normalizedBase/$path"
-}

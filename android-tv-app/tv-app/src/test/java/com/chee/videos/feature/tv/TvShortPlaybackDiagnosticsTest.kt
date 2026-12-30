@@ -65,6 +65,28 @@ class TvShortPlaybackDiagnosticsTest {
     }
 
     @Test
+    fun switchingUsesOnePlayerAndReportsTheActualSourceAttempt() {
+        val dir = Path.of("src/main/java/com/chee/videos/feature/tv")
+        val playback = dir.resolve("TvShortPlayback.kt").readText()
+        val switch = playback.substringAfter("fun switchTo(").substringBefore("fun preload(")
+        assertTrue(playback.contains("setEnableDecoderFallback(true)"))
+        assertTrue(playback.contains("PreloadMediaSource.Factory("))
+        assertTrue(playback.contains("TvShortPlaybackDiagnostics(report)"))
+        assertTrue(playback.contains("attach(player)"))
+        assertTrue(playback.contains("diagnostics.detach(player)"))
+        assertTrue(switch.contains("diagnostics.sourcePrepared(attempt, preloaded)"))
+        assertTrue(switch.contains("player.setMediaSource(source, true)"))
+        assertFalse(switch.contains("player.stop()"))
+        assertFalse(switch.contains("player.clearMediaItems()"))
+        assertFalse(playback.contains("player.addMediaSource("))
+        val listener = dir.resolve("TvShortPlaybackDiagnostics.kt").readText()
+            .substringAfter("override fun onRenderedFirstFrame(").substringBefore("override fun onPlayerError")
+        assertTrue(listener.contains("eventTime.playbackAttempt()"))
+        assertTrue(listener.contains("firstFrame(attempt)"))
+        assertTrue(listener.contains("prepareToFrameMs="))
+    }
+
+    @Test
     fun diagnosticsAreLimitedToApprovedPlaybackEvents() {
         val source = Path.of(
             "src/main/java/com/chee/videos/feature/tv/TvShortPlaybackDiagnostics.kt",

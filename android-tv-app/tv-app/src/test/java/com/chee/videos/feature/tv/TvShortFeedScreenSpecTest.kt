@@ -76,36 +76,37 @@ class TvShortFeedScreenSpecTest {
 
         listOf(
             "buildTvShortPlaybackSourceUrl(normalizedBase, currentVideoId)",
-            "TvShortPlaybackDiagnostics()",
-            "diagnostics.attach(sharedPlayer)",
-            "diagnostics.sourcePrepared(attempt)",
-            "diagnostics.detach(sharedPlayer)",
-            "createTvShortPlaybackAttempt(",
-            "entry = TvShortPlaybackEntry.Local",
+            "rememberTvShortPlayback(TvShortPlaybackEntry.Local, accessToken)",
+            "playback.switchTo(TvShortTarget(currentVideoId, sourceUrl), playbackRetryNonce)",
+            "TvShortPreloadEffect(",
+            "uiState.items.getOrNull(uiState.currentIndex + 1)?.id",
+            "playback.release()",
         ).forEach { line ->
             assertTrue("TV 本地短视频页必须包含 $line", source.contains(line))
         }
     }
 
     @Test
-    fun shortFeedPosterWaitsForCurrentVideoFirstFrame() {
-        val source = Path.of("src/main/java/com/chee/videos/feature/tv/TvShortFeedScreen.kt").readText()
-        val firstFrameBlock = source
-            .substringAfter("override fun onRenderedFirstFrame()")
-            .substringBefore("override fun onIsPlayingChanged")
-        val playbackStateBlock = source
-            .substringAfter("override fun onPlaybackStateChanged(playbackState: Int)")
-            .substringBefore("override fun onPlayerError")
+    fun consecutiveEntriesWithTheSameVideoHaveSeparatePlaybackAndHistory() {
+        val screen = Path.of("src/main/java/com/chee/videos/feature/tv/TvShortFeedScreen.kt").readText()
+        val prepare = screen.substringAfter("LaunchedEffect(playback, uiState.currentIndex, currentVideoId,")
+            .substringBefore("TvShortPreloadEffect(")
+        assertTrue(screen.contains("remember(uiState.currentIndex, currentVideoId)"))
+        assertTrue(prepare.contains("sharedPlayer.currentMediaItem?.mediaId"))
+        assertTrue(prepare.contains("viewModel.reportHistory(previousVideoId"))
+        assertTrue(prepare.indexOf("viewModel.reportHistory(previousVideoId") < prepare.indexOf("playback.switchTo("))
+    }
 
-        assertTrue(
-            "TV 短视频封面只能在当前媒体真实首帧到达后撤除",
-            firstFrameBlock.contains("renderedFor == latestCurrentVideoId") &&
-                firstFrameBlock.contains("renderedVideoId = renderedFor"),
-        )
-        assertFalse(
-            "STATE_READY 早于画面首帧，不能提前写 renderedVideoId 导致封面后露出黑帧",
-            playbackStateBlock.contains("Player.STATE_READY") &&
-                playbackStateBlock.contains("renderedVideoId ="),
-        )
+    @Test
+    fun shortFeedPosterWaitsForCurrentVideoFirstFrame() {
+        val dir = Path.of("src/main/java/com/chee/videos/feature/tv")
+        val screen = dir.resolve("TvShortFeedScreen.kt").readText()
+        val poster = screen.substringAfter("val showPoster =").substringBefore("LaunchedTvInitialFocus")
+        assertTrue(screen.contains("val renderedVideoId = playback.renderedVideoId"))
+        assertTrue(poster.contains("renderedVideoId != currentVideoId"))
+        assertFalse("加载提示延迟不能控制封面", poster.contains("showPlaybackLoading"))
+        val playback = dir.resolve("TvShortPlayback.kt").readText()
+        assertTrue(playback.contains("if (queue.isCurrent(attempt)) renderedVideoId = attempt.videoId"))
+        assertFalse("播放器就绪不能代替首帧", playback.contains("Player.STATE_READY"))
     }
 }

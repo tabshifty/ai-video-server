@@ -50,12 +50,13 @@ class TvRemotePlaybackControlsSpecTest {
 
         listOf(
             "buildTvShortPlaybackSourceUrl(baseUrl, currentVideoId)",
-            "TvShortPlaybackDiagnostics()",
-            "diagnostics.attach(sharedPlayer)",
-            "diagnostics.sourcePrepared(attempt)",
-            "diagnostics.detach(sharedPlayer)",
-            "createTvShortPlaybackAttempt(",
-            "entry = TvShortPlaybackEntry.Remote",
+            "rememberTvShortPlayback(TvShortPlaybackEntry.Remote, accessToken)",
+            "LaunchedEffect(playback, currentAutoplayKey, uiState.currentSourceUrl)",
+            "playback.switchTo(TvShortTarget(currentVideoId, uiState.currentSourceUrl))",
+            "TvShortPreloadEffect(",
+            "session?.nextKnownShort()?.videoId",
+            "playback.renderedVideoId != currentVideoId",
+            "playback.release()",
         ).forEach { line ->
             assertTrue("TV 远程投屏页必须包含 $line", source.contains(line))
         }

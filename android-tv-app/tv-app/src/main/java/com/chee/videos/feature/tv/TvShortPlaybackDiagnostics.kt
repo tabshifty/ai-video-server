@@ -2,12 +2,10 @@
 
 package com.chee.videos.feature.tv
 
-import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import androidx.media3.common.Format
-import androidx.media3.common.Player
 import androidx.media3.exoplayer.DecoderReuseEvaluation
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import com.chee.videos.core.util.UrlBuilder
@@ -34,12 +32,6 @@ internal data class TvShortPlaybackAttempt(
     fun diagnosticPrefix(event: String): String =
         "event=$event entry=${entry.wireValue} attempt=$attemptId videoId=$videoId " +
             "source=$sourcePath profile=$profile"
-}
-
-// 初始化失败时仅尝试系统为同一格式列出的其他解码器，沿用当前片源和播放位置。
-internal fun createTvShortPlayer(context: Context): ExoPlayer {
-    val renderers = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
-    return ExoPlayer.Builder(context, renderers).build().apply { repeatMode = Player.REPEAT_MODE_OFF }
 }
 
 internal fun buildTvShortPlaybackSourceUrl(baseUrl: String, videoId: String): String =
@@ -94,8 +86,12 @@ private fun sanitizeTvShortPlaybackSource(sourceUrl: String): SanitizedTvShortPl
     return SanitizedTvShortPlaybackSource(path = path, profile = profile)
 }
 
-internal class TvShortPlaybackDiagnostics {
-    var report: (TvFailure) -> Unit = {}
+internal class TvShortPlaybackDiagnostics(
+    private val report: (TvFailure) -> Unit,
+    private val firstFrame: (TvShortPlaybackAttempt) -> Unit,
+) {
+    private var waitingFor: TvShortPlaybackAttempt? = null
+    private var preparedAtMs = 0L
     private val analyticsListener = object : AnalyticsListener {
         override fun onVideoDecoderInitialized(
             eventTime: AnalyticsListener.EventTime,
@@ -132,9 +128,13 @@ internal class TvShortPlaybackDiagnostics {
             renderTimeMs: Long,
         ) {
             val attempt = eventTime.playbackAttempt() ?: return
+            if (attempt !== waitingFor) return
+            waitingFor = null
+            firstFrame(attempt)
             Log.i(
                 TvShortPlaybackDiagnosticLogTag,
-                "${attempt.diagnosticPrefix("first_frame")} renderTimeMs=$renderTimeMs",
+                "${attempt.diagnosticPrefix("first_frame")} renderTimeMs=$renderTimeMs " +
+                    "prepareToFrameMs=${(renderTimeMs - preparedAtMs).coerceAtLeast(0L)}",
             )
         }
 
@@ -164,8 +164,10 @@ internal class TvShortPlaybackDiagnostics {
         player.removeAnalyticsListener(TvCodecEvents)
     }
 
-    fun sourcePrepared(attempt: TvShortPlaybackAttempt) {
-        Log.i(TvShortPlaybackDiagnosticLogTag, attempt.diagnosticPrefix("source_prepared"))
+    fun sourcePrepared(attempt: TvShortPlaybackAttempt, preloaded: Boolean) {
+        waitingFor = attempt
+        preparedAtMs = SystemClock.elapsedRealtime()
+        Log.i(TvShortPlaybackDiagnosticLogTag, "${attempt.diagnosticPrefix("source_prepared")} preloaded=$preloaded")
     }
 }
 

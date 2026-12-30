@@ -40,7 +40,6 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusRequester
@@ -51,7 +50,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -64,10 +62,8 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
@@ -80,11 +76,12 @@ import com.chee.videos.core.ui.TvIconActionButton
 import com.chee.videos.core.ui.TvMotionTokens
 import com.chee.videos.core.ui.TvPageLoadingState
 import com.chee.videos.core.ui.tryRequestFocus
-import com.chee.videos.core.util.UrlBuilder
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -100,12 +97,17 @@ fun buildTvRemotePlaybackRoute(sessionId: String): String =
 data class TvRemotePlaybackUiState(
     val loading: Boolean = true,
     val session: TvRemoteSessionDto? = null,
+    val baseUrl: String = "",
     val currentSourceUrl: String = "",
     val currentPosterUrl: String = "",
     val seekStepSeconds: Int = TvPlaybackSeekStepSetting.defaultSeconds,
     val actionLoading: Boolean = false,
     val errorMessage: String? = null,
-)
+) {
+    val currentItem get() = session?.currentItem ?: session?.items?.getOrNull(session.currentIndex)
+    val currentVideoId get() = session?.currentVideoId ?: currentItem?.videoId.orEmpty()
+    val autoplayKey get() = session?.let { "${it.sessionId}:${it.currentIndex}:$currentVideoId" }.orEmpty()
+}
 
 @HiltViewModel
 class TvRemotePlaybackViewModel @Inject constructor(
@@ -117,6 +119,7 @@ class TvRemotePlaybackViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(TvRemotePlaybackUiState())
     val uiState: StateFlow<TvRemotePlaybackUiState> = _uiState.asStateFlow()
     private var pollingJob: Job? = null
+    private var actionVersion = 0L
 
     init {
         viewModelScope.launch {
@@ -138,10 +141,6 @@ class TvRemotePlaybackViewModel @Inject constructor(
         runAction { repository.tvRemoteAutoNext(sessionId) }
     }
 
-    fun refreshNow() {
-        viewModelScope.launch { refreshSession() }
-    }
-
     fun setPollingEnabled(enabled: Boolean) {
         if (enabled) {
             startPolling()
@@ -154,14 +153,13 @@ class TvRemotePlaybackViewModel @Inject constructor(
         if (pollingJob?.isActive == true) {
             return
         }
-        pollingJob?.cancel()
         pollingJob = viewModelScope.launch {
             while (true) {
-                refreshSession()
+                val success = refreshSession()
                 if (_uiState.value.session?.status == "ended") {
                     return@launch
                 }
-                delay(5_000L)
+                delay(if (success) 1_000L else 5_000L)
             }
         }
     }
@@ -172,14 +170,14 @@ class TvRemotePlaybackViewModel @Inject constructor(
     }
 
     private fun runAction(block: suspend () -> Result<TvRemoteSessionDto>) {
-        if (_uiState.value.actionLoading) {
+        if (_uiState.value.actionLoading || _uiState.value.session?.status == "ended") {
             return
         }
+        val version = ++actionVersion
+        _uiState.update { it.copy(actionLoading = true, errorMessage = null) }
         viewModelScope.launch {
-            _uiState.update { it.copy(actionLoading = true, errorMessage = null) }
             block().onSuccess { session ->
-                applySession(session)
-                _uiState.update { it.copy(actionLoading = false) }
+                applySession(session, version)
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
@@ -191,9 +189,14 @@ class TvRemotePlaybackViewModel @Inject constructor(
         }
     }
 
-    private suspend fun refreshSession() {
-        repository.fetchTvRemoteSession(sessionId)
-            .onSuccess { session -> applySession(session) }
+    private suspend fun refreshSession(): Boolean {
+        // 指令本身会返回完整会话。更早发出的查询即使晚到，也不能覆盖新位置或错误状态。
+        if (_uiState.value.actionLoading) return true
+        val version = actionVersion
+        val result = repository.fetchTvRemoteSession(sessionId)
+        currentCoroutineContext().ensureActive()
+        if (version != actionVersion) return true
+        result.onSuccess { session -> applySession(session, version) }
             .onFailure { err ->
                 _uiState.update {
                     it.copy(
@@ -202,33 +205,30 @@ class TvRemotePlaybackViewModel @Inject constructor(
                     )
                 }
             }
+        return result.isSuccess
     }
 
-    private fun applySession(session: TvRemoteSessionDto) {
-        viewModelScope.launch {
-            val currentVideoId = session.currentVideoId ?: session.currentItem?.videoId
-            val baseUrl = repository.readActiveBaseUrl().orEmpty()
-            val sourceUrl = if (session.status == "active" && !currentVideoId.isNullOrBlank()) {
-                buildTvShortPlaybackSourceUrl(baseUrl, currentVideoId)
-            } else {
-                ""
-            }
-            val posterUrl = session.currentItem?.thumbnailPath
-                ?.takeIf { it.isNotBlank() }
-                ?.let { raw ->
-                    if (raw.startsWith("http://") || raw.startsWith("https://")) raw
-                    else UrlBuilder.normalizeBaseUrl(baseUrl) + raw
-                }
-                .orEmpty()
-            _uiState.update {
-                it.copy(
-                    loading = false,
-                    session = session,
-                    currentSourceUrl = sourceUrl,
-                    currentPosterUrl = posterUrl,
-                    errorMessage = if (session.status == "ended") null else it.errorMessage,
-                )
-            }
+    private suspend fun applySession(session: TvRemoteSessionDto, version: Long) {
+        val item = session.currentItem ?: session.items.getOrNull(session.currentIndex)
+        val currentVideoId = session.currentVideoId ?: item?.videoId
+        val baseUrl = repository.readActiveBaseUrl().orEmpty()
+        currentCoroutineContext().ensureActive()
+        if (version != actionVersion) return
+        val sourceUrl = if (session.status == "active" && !currentVideoId.isNullOrBlank()) {
+            buildTvShortPlaybackSourceUrl(baseUrl, currentVideoId)
+        } else {
+            ""
+        }
+        _uiState.update {
+            it.copy(
+                loading = false,
+                actionLoading = false,
+                session = session,
+                baseUrl = baseUrl,
+                currentSourceUrl = sourceUrl,
+                currentPosterUrl = tvShortPosterUrl(baseUrl, item?.thumbnailPath).orEmpty(),
+                errorMessage = null,
+            )
         }
     }
 }
@@ -241,18 +241,12 @@ fun TvRemotePlaybackScreen(
     viewModel: TvRemotePlaybackViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val coroutineScope = rememberCoroutineScope()
     val rootFocusRequester = remember { FocusRequester() }
-    val dataSourceFactory = rememberTvPlaybackDataSource(accessToken)
-    val sharedPlayer = remember(context) {
-        createTvShortPlayer(context)
-    }
-    val reportFailure by rememberUpdatedState(LocalPlaybackErrors.current)
-    val diagnostics = remember { TvShortPlaybackDiagnostics().apply { report = { reportFailure(it) } } }
+    val playback = rememberTvShortPlayback(TvShortPlaybackEntry.Remote, accessToken)
+    val sharedPlayer = playback.player
 
-    var renderedVideoId by remember { mutableStateOf<String?>(null) }
     var isPlayerActuallyPlaying by remember { mutableStateOf(false) }
     var screensaverPlayWhenReady by remember { mutableStateOf(false) }
     var screensaverPlaybackEnded by remember { mutableStateOf(false) }
@@ -267,11 +261,10 @@ fun TvRemotePlaybackScreen(
     var seekOverlayDurationMs by remember { mutableLongStateOf(0L) }
     var seekOverlayHideJob by remember { mutableStateOf<Job?>(null) }
     var playbackErrorMessage by remember { mutableStateOf<String?>(null) }
-    var playbackAttemptSequence by remember { mutableLongStateOf(0L) }
     val session = uiState.session
-    val currentItem = session?.currentItem ?: session?.items?.getOrNull(session.currentIndex)
-    val currentVideoId = session?.currentVideoId ?: currentItem?.videoId.orEmpty()
-    val currentAutoplayKey = session?.let { "${it.sessionId}:${it.currentIndex}:$currentVideoId" }.orEmpty()
+    val currentItem = uiState.currentItem
+    val currentVideoId = uiState.currentVideoId
+    val currentAutoplayKey = uiState.autoplayKey
     val visibleErrorMessage = uiState.errorMessage ?: playbackErrorMessage
     TvScreensaverPlaybackEffect(
         busy = uiState.loading || isPlayerActuallyPlaying || (currentVideoId.isNotBlank() && playbackErrorMessage == null &&
@@ -279,10 +272,7 @@ fun TvRemotePlaybackScreen(
                 sharedPlayer.currentMediaItem?.mediaId != currentVideoId)),
     )
     val keepChromeVisible = !visibleErrorMessage.isNullOrBlank()
-    val latestHasNext by rememberUpdatedState(session?.hasNext == true)
-    val latestActionLoading by rememberUpdatedState(uiState.actionLoading)
-    val latestLoading by rememberUpdatedState(uiState.loading)
-    val latestCurrentAutoplayKey by rememberUpdatedState(currentAutoplayKey)
+    var playingKey by remember(playback) { mutableStateOf("") }
     var lastAutoplayAdvancedKey by remember { mutableStateOf<String?>(null) }
 
     fun scheduleChromeAutoHide() {
@@ -346,20 +336,12 @@ fun TvRemotePlaybackScreen(
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> {
-                    viewModel.setPollingEnabled(true)
-                    viewModel.refreshNow()
-                }
-
+                Lifecycle.Event.ON_START -> viewModel.setPollingEnabled(true)
                 Lifecycle.Event.ON_STOP -> viewModel.setPollingEnabled(false)
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-            viewModel.setPollingEnabled(true)
-            viewModel.refreshNow()
-        }
         onDispose {
             viewModel.setPollingEnabled(false)
             lifecycleOwner.lifecycle.removeObserver(observer)
@@ -374,13 +356,7 @@ fun TvRemotePlaybackScreen(
     KeepScreenOnEffect(enabled = isPlayerActuallyPlaying)
 
     DisposableEffect(sharedPlayer) {
-        diagnostics.attach(sharedPlayer)
         val listener = object : Player.Listener {
-            override fun onRenderedFirstFrame() {
-                renderedVideoId = sharedPlayer.currentMediaItem?.mediaId
-                playbackErrorMessage = null
-            }
-
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 isPlayerActuallyPlaying = isPlaying
             }
@@ -391,18 +367,21 @@ fun TvRemotePlaybackScreen(
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 screensaverPlaybackEnded = playbackState == Player.STATE_ENDED
-                if (playbackState != Player.STATE_ENDED) {
+                if (playbackState != Player.STATE_ENDED) return
+                // 手机指令可能已经换条，旧播放器的结束事件不能再推进一次服务端会话。
+                val latest = viewModel.uiState.value
+                if (latest.session?.status != "active" || latest.autoplayKey != playingKey) {
                     return
                 }
                 if (shouldTvRemoteAutoplayNext(
-                        hasNext = latestHasNext,
-                        actionLoading = latestActionLoading,
-                        loading = latestLoading,
-                        currentAutoplayKey = latestCurrentAutoplayKey,
+                        hasNext = latest.session.hasNext,
+                        actionLoading = latest.actionLoading,
+                        loading = latest.loading,
+                        currentAutoplayKey = playingKey,
                         lastAutoplayAdvancedKey = lastAutoplayAdvancedKey,
                     )
                 ) {
-                    lastAutoplayAdvancedKey = latestCurrentAutoplayKey
+                    lastAutoplayAdvancedKey = playingKey
                     viewModel.autoNext()
                 }
             }
@@ -419,46 +398,39 @@ fun TvRemotePlaybackScreen(
             centerIndicatorHideJob?.cancel()
             seekOverlayHideJob?.cancel()
             sharedPlayer.removeListener(listener)
-            diagnostics.detach(sharedPlayer)
-            sharedPlayer.release()
+            playback.release()
         }
     }
 
-    LaunchedEffect(currentVideoId, uiState.currentSourceUrl) {
+    LaunchedEffect(playback, currentAutoplayKey, uiState.currentSourceUrl) {
         if (currentVideoId.isBlank() || uiState.currentSourceUrl.isBlank()) {
-            sharedPlayer.stop()
-            sharedPlayer.clearMediaItems()
-            renderedVideoId = null
+            playingKey = ""
+            playback.stop()
             return@LaunchedEffect
         }
         isPausedByUser = false
+        playingKey = currentAutoplayKey
         lastAutoplayAdvancedKey = null
-        renderedVideoId = null
         playbackErrorMessage = null
         showSeekOverlay = false
         showCenterIndicator = false
-        sharedPlayer.stop()
-        sharedPlayer.clearMediaItems()
-        playbackAttemptSequence += 1L
-        val attempt = createTvShortPlaybackAttempt(
-            entry = TvShortPlaybackEntry.Remote,
-            attemptId = playbackAttemptSequence,
-            videoId = currentVideoId,
-            sourceUrl = uiState.currentSourceUrl,
-        )
-        diagnostics.sourcePrepared(attempt)
-        val mediaItem = MediaItem.Builder()
-            .setUri(uiState.currentSourceUrl)
-            .setMediaId(currentVideoId)
-            .setTag(attempt)
-            .build()
-        val mediaSource = ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
-        sharedPlayer.setMediaSource(mediaSource, true)
-        sharedPlayer.prepare()
+        playback.switchTo(TvShortTarget(currentVideoId, uiState.currentSourceUrl))
         sharedPlayer.playWhenReady = true
     }
 
-    LaunchedEffect(currentVideoId) {
+    TvShortPreloadEffect(
+        playback, uiState.baseUrl, currentVideoId, session?.nextKnownShort()?.videoId, isPlayerActuallyPlaying,
+    )
+    if (session?.status == "active") {
+        val nearbyPosters = remember(uiState.baseUrl, session.items, session.currentIndex) {
+            tvShortNearbyPosters(uiState.baseUrl, session.currentIndex) {
+                session.items.getOrNull(it)?.thumbnailPath
+            }
+        }
+        TvShortPosterPreloadEffect(nearbyPosters)
+    }
+
+    LaunchedEffect(currentAutoplayKey) {
         if (currentVideoId.isNotBlank()) {
             showChromeTemporarily()
         }
@@ -570,7 +542,7 @@ fun TvRemotePlaybackScreen(
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
-                if (renderedVideoId != currentVideoId && uiState.currentPosterUrl.isNotBlank()) {
+                if (playback.renderedVideoId != currentVideoId && uiState.currentPosterUrl.isNotBlank()) {
                     AsyncImage(
                         model = uiState.currentPosterUrl,
                         contentDescription = "${currentItem?.title.orEmpty()} 封面",
@@ -777,6 +749,12 @@ private fun TvRemoteActionBubble(
         Text(label, color = Color.White.copy(alpha = alpha), style = MaterialTheme.typography.bodySmall)
     }
 }
+
+// hasNext 也可能表示服务端还能补页，不能据此越过当前投放快照。
+internal fun TvRemoteSessionDto.nextKnownShort() =
+    if (status == "active" && hasNext && currentIndex in items.indices) {
+        items.getOrNull(currentIndex + 1)?.takeIf { it.type == "short" && it.videoId.isNotBlank() }
+    } else null
 
 internal fun calculateTvRemoteSeekTarget(
     currentPositionMs: Long,
