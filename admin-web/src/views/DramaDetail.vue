@@ -813,6 +813,7 @@ onMounted(load)
 
 .episode-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 

@@ -50,6 +50,12 @@ describe('resolvePageJump', () => {
     expect(paginationRule).toContain('overscroll-behavior-inline: contain')
   })
 
+  it('窄栏内的总数另起一行，给每页条数与两个翻页按钮留出空间', () => {
+    const compact = style.slice(style.indexOf('@container (max-width: 300px)'))
+    expect(findRule(compact, '.admin-table-pagination :deep(.el-pagination)')).toContain('flex-wrap: wrap')
+    expect(findRule(compact, '.admin-table-pagination :deep(.el-pagination__total)')).toContain('flex-basis: 100%')
+  })
+
   it('只在共享分页根节点内为上一页和下一页补齐中文名称与原生提示', () => {
     expect(source).toContain('ref="paginationRef"')
     expect(source).toContain("['.btn-prev', '上一页']")

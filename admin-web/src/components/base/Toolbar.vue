@@ -54,7 +54,8 @@ defineProps({
   margin-left: 0;
 }
 
-@media (min-width: 64rem) {
+/* 平板展开导航和详情栏后，筛选与操作按剩余宽度换行。 */
+@media (min-width: 80rem) {
   .admin-toolbar,
   .admin-toolbar__filters,
   .admin-toolbar__actions {

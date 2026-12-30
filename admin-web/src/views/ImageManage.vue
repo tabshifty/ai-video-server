@@ -1165,7 +1165,7 @@ onBeforeUnmount(() => {
 
         <div v-else class="table-wrap has-media-rows">
           <el-table ref="tableRef" :data="list" row-key="id" border>
-            <el-table-column width="44">
+            <el-table-column width="48" align="center" class-name="image-selection-column">
               <template #header>
                 <el-checkbox
                   class="image-table-selection"
@@ -1563,6 +1563,16 @@ onBeforeUnmount(() => {
 .image-page {
   gap: var(--space-4);
   padding-bottom: var(--space-1);
+}
+
+.image-page :deep(.image-selection-column .cell) {
+  padding-inline: 0;
+}
+
+.image-table-selection {
+  width: 44px;
+  justify-content: center;
+  margin: 0;
 }
 
 .image-header-actions,

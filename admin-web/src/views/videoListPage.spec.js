@@ -512,6 +512,12 @@ async function load() {
     expect(findRule(style, '.video-list-pagination-row :deep(.admin-table-pagination)')).toContain('flex: 1 1 auto')
   })
 
+  it('更多操作在卡片内占用独立列，刷新与分页在窄屏可分行', () => {
+    expect(findRule(style, '.grid-copy')).toContain('grid-template-columns: minmax(0, 1fr) auto')
+    expect(findRule(style, '.grid-copy .grid-more')).not.toContain('position: absolute')
+    expect(findRule(style, '#app .video-list-pagination-row')).toContain('flex-wrap: wrap')
+  })
+
   it('为动态视频封面提供由标题或 ID 派生的替代文本', () => {
     expect(videoCoverImage).toContain(':alt="`${row.title || row.id} 封面`"')
   })

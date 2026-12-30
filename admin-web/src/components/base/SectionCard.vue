@@ -86,12 +86,19 @@ const expanded = ref(props.defaultExpanded)
 .section-card__header {
   display: flex;
   min-width: 0;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: var(--space-2);
 }
 
 .section-card__copy {
   min-width: 0;
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+
+.section-card__toggle + .section-card__copy {
+  max-width: calc(100% - max(44px, var(--control-height)) - var(--space-2));
 }
 
 .section-card__title,
@@ -100,9 +107,6 @@ const expanded = ref(props.defaultExpanded)
 }
 
 .section-card__title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--text-primary);
   font-size: var(--text-h2);
   line-height: var(--leading-h2);
@@ -119,9 +123,13 @@ const expanded = ref(props.defaultExpanded)
 .section-card__actions {
   display: inline-flex;
   min-width: 0;
-  overflow-x: auto;
-  margin-left: auto;
+  max-width: 100%;
+  flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+.section-card__actions :deep(.el-button + .el-button) {
+  margin-left: 0;
 }
 
 .section-card__toggle {

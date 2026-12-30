@@ -264,7 +264,7 @@ onMounted(loadPlaylist)
               </el-table-column>
               <el-table-column label="播放地址" min-width="260" show-overflow-tooltip>
                 <template #default="{ row }">
-                  <el-link v-if="row.url" :href="row.url" target="_blank" type="primary">{{ row.url }}</el-link>
+                  <el-link v-if="row.url" class="channel-link" :href="row.url" target="_blank" type="primary">{{ row.url }}</el-link>
                   <span v-else>暂无</span>
                 </template>
               </el-table-column>
@@ -377,6 +377,18 @@ onMounted(loadPlaylist)
 
 .channel-table :deep(.el-table__row) {
   height: var(--table-row-height);
+}
+
+.channel-link {
+  max-width: 100%;
+}
+
+.channel-link :deep(.el-link__inner) {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .logo-image {

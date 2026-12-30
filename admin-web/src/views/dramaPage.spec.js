@@ -15,6 +15,11 @@ describe('短剧管理端契约', () => {
     expect(nav).toContain("label: '短剧管理'")
   })
 
+  it('短剧网格最小列宽不超过容器，详情页允许上传操作换行', () => {
+    expect(read('./DramaManage.vue')).toContain('minmax(min(100%, 320px), 1fr)')
+    expect(read('./DramaDetail.vue')).toMatch(/\.episode-actions\s*\{[^}]*flex-wrap:\s*wrap/)
+  })
+
   it('详情页以 drama 类型、drama_id 与 episode_no 走分片上传', () => {
     const source = read('./DramaDetail.vue')
     expect(source).toContain("type: 'drama'")

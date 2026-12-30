@@ -475,6 +475,7 @@ describe('ToolboxArchiveImport', () => {
     expect(style).toMatch(/\.archive-drawer,[\s\S]*?\.quick-collection-form\s*\{[^}]*max-width:\s*100%;/s)
     expect(style).toMatch(/@media \(max-width: 63\.9375rem\)[\s\S]*?\.archive-file-item__selection\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/s)
     expect(style).toMatch(/@media \(max-width: 63\.9375rem\)[\s\S]*?\.archive-group-panel__actions,[\s\S]*?\.archive-drawer__hero-actions\s*\{[^}]*width:\s*100%;[^}]*flex-wrap:\s*wrap;/s)
+    expect(style).toMatch(/@media \(max-width: 63\.9375rem\)[\s\S]*?\.archive-import-tool :deep\(\.page-header-shell\)\s*\{[^}]*flex-wrap:\s*wrap;/s)
     expect(style).toMatch(/@media \(max-width: 63\.9375rem\)[\s\S]*?\.archive-import-tool :deep\(\.page-header-shell__actions\),[\s\S]*?\.archive-file-panel :deep\(\.section-card__actions\)\s*\{[^}]*width:\s*100%;[^}]*margin-left:\s*0;[^}]*flex-wrap:\s*wrap;/s)
     expect(style).toMatch(/@media \(max-width: 63\.9375rem\)[\s\S]*?\.archive-batch-panel :deep\(\.section-card__header\),[\s\S]*?\.archive-file-panel :deep\(\.section-card__header\)\s*\{[^}]*flex-wrap:\s*wrap;/s)
     expect(style).toMatch(/@media \(max-width: 48rem\)[\s\S]*?\.archive-group-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\);/s)

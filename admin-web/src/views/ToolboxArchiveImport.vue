@@ -4081,6 +4081,10 @@ onUnmounted(() => {
 }
 
 @media (max-width: 63.9375rem) {
+  .archive-import-tool :deep(.page-header-shell) {
+    flex-wrap: wrap;
+  }
+
   .archive-import-tool :deep(.page-header-shell__actions),
   .archive-batch-panel :deep(.section-card__actions),
   .archive-group-panel :deep(.section-card__actions),

@@ -581,6 +581,9 @@ async function load() {
 
     expect(mainTable).not.toContain('type="selection"')
     expect(mainTable).toContain('aria-label="选择本页全部图片"')
+    expect(mainTable).toContain('class-name="image-selection-column"')
+    expect(findRule(style, '.image-page :deep(.image-selection-column .cell)')).toContain('padding-inline: 0')
+    expect(findRule(style, '.image-table-selection')).toContain('justify-content: center')
     expect(mainTable).toContain(':aria-label="`选择图片：${row.title || row.id}`"')
     expect(mainTable).toContain(':model-value="isGridSelected(row)"')
     expect(mainTable).toContain('@update:model-value="(checked) => toggleGridSelection(row, checked)"')

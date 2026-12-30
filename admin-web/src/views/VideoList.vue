@@ -2652,14 +2652,14 @@ onBeforeUnmount(() => {
 }
 
 #app .video-list-pagination-row {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   margin-top: var(--space-3);
 }
 
 .video-list-pagination-row :deep(.admin-table-pagination) {
   flex: 1 1 auto;
   width: auto;
-  min-width: 0;
+  min-width: min(100%, 300px);
 }
 
 .video-header-actions,
@@ -2838,9 +2838,17 @@ onBeforeUnmount(() => {
   background: var(--bg-surface);
 }
 
-.grid-copy { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); padding: 8px 0; gap: 4px; }
-.grid-copy .video-media-title { margin-right: 24px; }
-.grid-copy .grid-more { position: absolute; right: -4px; top: 5px; padding: 0; width: 28px; height: 28px; min-height: 28px; color: var(--text-muted); }
+.grid-copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 8px 0; gap: 4px; }
+.grid-copy .grid-more {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  align-self: start;
+  padding: 0;
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  color: var(--text-muted);
+}
 .grid-options { display: grid; grid-template-columns: minmax(0,1fr); gap: 4px; }
 .grid-options .el-button { margin: 0; justify-content: start; padding: 0 10px; }
 .grid-options :deep(.cloud-actions), .grid-options :deep(.subtitle-badges) { padding: 6px 10px; }
@@ -3028,8 +3036,11 @@ onBeforeUnmount(() => {
   .video-column-settings-label { display: none; }
   .video-header-actions { flex-wrap: wrap; }
   .preview-options { max-width: 100%; flex-wrap: wrap; gap: 8px; }
-  .grid-copy .grid-more { width: 38px; height: 38px; top: 4px; }
-  .grid-copy .video-media-title { margin-right: 34px; }
-  .grid-copy .grid-meta { padding-right: 23px; }
+  .grid-copy .grid-more { width: 38px; height: 38px; }
+}
+
+@media (max-width: 24rem) {
+  .video-header-actions { display: contents; }
+  .video-column-settings-label { display: inline; }
 }
 </style>

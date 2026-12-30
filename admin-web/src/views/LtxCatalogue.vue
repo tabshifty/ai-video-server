@@ -267,4 +267,8 @@ onBeforeUnmount(() => window.clearInterval(timer))
   .actions { justify-content:flex-start; }
   .resource .cover, .cover .el-image { height:74px; }
 }
+@container (max-width: 350px) {
+  .filters { grid-template-columns:minmax(0,1fr); }
+  .filters .el-input, .filters > .el-button { grid-column:1; }
+}
 </style>

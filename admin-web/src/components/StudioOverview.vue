@@ -332,6 +332,9 @@ progress::-moz-progress-bar { background: currentColor; }
   .arrivals header > span, .running .el-icon { display: none; }
   .running progress { width: 25%; }
 }
+@media (max-width: 23rem) {
+  .film-strip { grid-auto-columns: calc((100% - var(--space)) / 2); }
+}
 @media (prefers-reduced-motion: no-preference) {
   .film-strip { scroll-behavior: smooth; }
 }

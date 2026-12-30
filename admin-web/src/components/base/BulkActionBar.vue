@@ -87,6 +87,9 @@ defineProps({
   .bulk-action-bar {
     align-items: stretch;
     flex-direction: column;
+    bottom: var(--space-2);
+    gap: var(--space-1);
+    padding: var(--space-2) var(--space-3);
   }
 
   .bulk-action-bar__actions {

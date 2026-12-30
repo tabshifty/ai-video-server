@@ -134,6 +134,20 @@ a.metric-strip__item:focus-visible { outline: 2px solid var(--line-focus); outli
 }
 
 @media (min-width: 64rem) {
+  .metric-strip:not(.metric-strip--five) {
+    container: metric-row / inline-size;
+  }
+
+  @container metric-row (max-width: 700px) {
+    .metric-strip__item {
+      grid-column: span 2;
+    }
+
+    .metric-strip__item:nth-child(2n) {
+      border-right: 0;
+    }
+  }
+
   .metric-strip--five {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }

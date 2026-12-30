@@ -223,6 +223,23 @@ onUpdated(syncPaginationNavigationHints)
   }
 }
 
+@container (max-width: 300px) {
+  .admin-table-pagination :deep(.el-pagination) {
+    width: 100%;
+    flex-wrap: wrap;
+    row-gap: var(--space-1);
+  }
+
+  .admin-table-pagination :deep(.el-pagination__total) {
+    flex-basis: 100%;
+    justify-content: flex-start;
+  }
+
+  .admin-table-pagination :deep(.btn-prev) {
+    margin-left: auto;
+  }
+}
+
 @media (max-width: 63.9375rem) {
   .admin-table-pagination {
     justify-content: flex-start;

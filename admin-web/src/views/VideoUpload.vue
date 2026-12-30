@@ -739,7 +739,7 @@ onMounted(() => {
               clearable
               :remote-method="searchActors"
               :loading="loadingActors"
-              placeholder="可搜索演员，也可直接输入新演员姓名"
+              placeholder="搜索演员或输入新演员姓名"
               style="width: 100%"
             >
               <el-option

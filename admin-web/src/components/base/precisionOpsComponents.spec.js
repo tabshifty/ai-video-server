@@ -116,6 +116,12 @@ describe('Precision Ops base components', () => {
     expect(metricStyle).toMatch(/@media \(max-width: 36rem\)[\s\S]*?\.metric-strip__item\s*\{[^}]*border-right:\s*0/)
   })
 
+  it('双侧栏挤窄内容区时筛选与操作可分行，四列指标按内容宽度转两列', () => {
+    const toolbar = readFileSync(new URL('./Toolbar.vue', import.meta.url), 'utf8')
+    expect(toolbar).not.toMatch(/@media \(min-width: 64rem\)\s*\{[^}]*flex-wrap: nowrap/)
+    expect(metricStyle).toMatch(/@container metric-row \(max-width: 700px\)[\s\S]*?grid-column: span 2/)
+  })
+
   it('requires a non-empty status label', () => {
     const validateLabel = getValidator(StatusIndicator, 'label')
 
@@ -244,6 +250,13 @@ describe('Precision Ops base components', () => {
     expect(toggle).toContain('@click="expanded = !expanded"')
     expect(sectionCardTemplate).toContain('<el-icon aria-hidden="true">')
     expect(sectionCardTemplate).toContain('<div v-show="expanded" class="section-card__body">')
+  })
+
+  it('区块标题和操作空间不足时分行显示，操作按钮自身也能换行', () => {
+    expect(findRule(sectionCardStyle, '.section-card__header')).toContain('flex-wrap: wrap')
+    expect(findRule(sectionCardStyle, '.section-card__copy')).toContain('overflow-wrap: anywhere')
+    expect(sectionCardStyle).not.toMatch(/\.section-card__title\s*\{[^}]*white-space:\s*nowrap/)
+    expect(findRule(sectionCardStyle, '.section-card__actions')).toContain('flex-wrap: wrap')
   })
 
   it('共享折叠区块按钮消费桌面密度并在窄屏提升为 44px', () => {

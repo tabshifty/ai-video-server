@@ -556,6 +556,7 @@ button.job-line:hover { background: var(--bg-surface-muted); }
 @container (max-width: 460px) {
   .job-head { display: none; }
   .job-line { grid-template-columns: minmax(0, 1fr) 68px; gap: 6px; }
+  .job-line small { white-space: normal; overflow-wrap: anywhere; }
   .job-line .el-progress { grid-column: 1/-1; }
 }
 .task-detail { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
@@ -686,13 +687,6 @@ button.job-line:hover { background: var(--bg-surface-muted); }
 
   .status-filter {
     max-width: 100%;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-  }
-
-  .status-filter :deep(.el-segmented__group) {
-    width: max-content;
-    min-width: max-content;
   }
 
   :deep(.el-segmented__item) {
@@ -705,6 +699,30 @@ button.job-line:hover { background: var(--bg-surface-muted); }
     overflow: visible;
     text-overflow: clip;
     white-space: nowrap;
+  }
+}
+
+@media (max-width: 31.25rem) {
+  .status-filter {
+    width: 100%;
+    height: auto;
+  }
+
+  .status-filter :deep(.el-segmented__group) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  /* 单行滑块只跟随横坐标，换行后由每个选项自己显示选中背景。 */
+  .status-filter :deep(.el-segmented__item-selected) {
+    visibility: hidden;
+  }
+
+  .status-filter :deep(.el-segmented__item.is-selected) {
+    background: var(--el-segmented-item-selected-bg-color);
+    outline: 1px solid var(--line-strong);
+    outline-offset: -1px;
   }
 }
 </style>

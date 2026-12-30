@@ -180,7 +180,7 @@ onMounted(load)
             </div>
             <div class="drama-body">
               <div class="drama-title-row">
-                <h3 class="drama-title">{{ row.title }}</h3>
+                <h3 class="drama-title" :title="row.title">{{ row.title }}</h3>
                 <el-tag :type="row.status === 'completed' ? 'success' : 'warning'" size="small" effect="plain">
                   {{ statusLabels[row.status] || row.status }}
                 </el-tag>
@@ -269,12 +269,13 @@ onMounted(load)
 
 .drama-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
   gap: 16px;
 }
 
 .drama-card {
   display: flex;
+  min-width: 0;
   gap: 14px;
   padding: 12px;
   border: 1px solid var(--el-border-color-lighter);
@@ -317,6 +318,7 @@ onMounted(load)
 
 .drama-body {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 6px;
   min-width: 0;
@@ -328,8 +330,13 @@ onMounted(load)
   gap: 8px;
 }
 
+.drama-title-row .el-tag {
+  flex: none;
+}
+
 .drama-title {
   margin: 0;
+  max-width: 100%;
   overflow: hidden;
   font-size: 15px;
   font-weight: 600;
@@ -347,5 +354,23 @@ onMounted(load)
   display: flex;
   justify-content: flex-end;
   padding-top: 16px;
+}
+
+@media (max-width: 25rem) {
+  .drama-card {
+    gap: 10px;
+    padding: 10px;
+  }
+
+  .drama-cover {
+    flex-basis: 64px;
+    width: 64px;
+    height: 86px;
+  }
+
+  .drama-title-row {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
 }
 </style>
