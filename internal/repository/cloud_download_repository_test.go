@@ -162,6 +162,9 @@ func TestCloudDownloadArchive(t *testing.T) {
 	}
 	visible := seed("visible", "completed", &batch.ID)
 	done := seed("done", "completed", &batch.ID)
+	if _, err := pool.Exec(ctx, "UPDATE cloud_download_tasks SET declared_name='海港Movie%_1.mp4' WHERE ingest_batch_id=$1", batch.ID); err != nil {
+		t.Fatal(err)
+	}
 	active := seed("active", "downloading", nil)
 	ids := []int64{done.ID, active.ID, done.ID}
 	for _, want := range []int64{2, 0} {
@@ -175,6 +178,8 @@ func TestCloudDownloadArchive(t *testing.T) {
 		id          int64
 	}{
 		{models.CloudDownloadFilter{}, 1, 1, visible.ID},
+		{models.CloudDownloadFilter{Archived: true, Filename: "海港movie%_1"}, 1, 1, done.ID},
+		{models.CloudDownloadFilter{Filename: "%_", IngestBatchID: &batch.ID}, 1, 1, visible.ID},
 		{models.CloudDownloadFilter{Archived: true}, 1, 2, active.ID},
 		{models.CloudDownloadFilter{Archived: true}, 2, 2, done.ID},
 		{models.CloudDownloadFilter{Archived: true, Status: "completed", IngestBatchID: &batch.ID}, 1, 1, done.ID},
@@ -184,6 +189,9 @@ func TestCloudDownloadArchive(t *testing.T) {
 		if err != nil || total != tc.total || len(rows) != 1 || rows[0].ID != tc.id || (rows[0].ArchivedAt != nil) != tc.filter.Archived {
 			t.Fatalf("归档分页结果有误 %+v，数量 %d，错误 %v", tc, total, err)
 		}
+	}
+	if _, total, err := repo.List(ctx, models.CloudDownloadFilter{Filename: "movie%1"}, 1, 10); err != nil || total != 0 {
+		t.Fatalf("文件名必须按字面包含匹配，数量 %d，错误 %v", total, err)
 	}
 	statuses, err := repo.StatusByHashes(ctx, []string{"active", "done"})
 	if err != nil || statuses["active"].Status != "downloading" || statuses["done"].TaskID != done.ID {

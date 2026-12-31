@@ -11,6 +11,7 @@ import { formatAdminDateTime } from '../utils/dateTime'
 
 type Runs = Awaited<ReturnType<typeof ltx.runs>>
 const props = defineProps<{
+  showQuota?: boolean
   overview?: Overview
   runs?: Runs
   version?: string
@@ -29,7 +30,7 @@ const latest = computed(() => props.runs?.items?.[0])
 const stats = computed(() => props.overview?.stats)
 const settings = computed(() => props.overview?.settings)
 const logOpen = ref(false)
-const expanded = ref(false)
+const expanded = ref(props.showQuota)
 const olderRuns = shallowRef<Runs>()
 const logLoading = ref(false)
 const logs = computed(() => olderRuns.value || props.runs)
@@ -48,6 +49,10 @@ async function switchPage(page: number) {
 
 <template>
   <SectionCard dense>
+    <button type="button" class="mobile-toggle" :aria-expanded="expanded" @click="expanded = !expanded">
+      <span>待确认 {{ stats?.review ?? '—' }} · 本月剩余 {{ stats && stats.quota_total > 0 && stats.quota_remaining >= 0 ? stats.quota_remaining : '未知' }}</span>
+      <span>同步与额度 {{ expanded ? '收起' : '展开' }}</span>
+    </button>
     <div class="command">
       <div class="source">
         <a href="https://github.com/liqman/ltx-catalogue" rel="noopener noreferrer" target="_blank">liqman/ltx-catalogue</a>
@@ -88,7 +93,7 @@ async function switchPage(page: number) {
         </button>
       </div>
       <button type="button" class="mobile-summary" :aria-expanded="expanded" @click="expanded = !expanded">
-        <span>目录 {{ stats.total }} 条 · 去重 {{ stats.distinct_codes ?? '—' }} 个番号</span>
+        <span>目录 {{ stats.total ?? '—' }} 条 · 去重 {{ stats.distinct_codes ?? '—' }} 个番号</span>
         <span>队列与容量 <el-icon><component :is="expanded ? ArrowUp : ArrowDown" /></el-icon></span>
       </button>
       <div class="coverage">
@@ -215,6 +220,7 @@ button:not(.el-button):hover, button[aria-pressed="true"] { color:var(--el-color
 .log { display:grid; gap:6px; border-bottom:1px solid var(--line-soft); padding:14px 0; overflow-wrap:anywhere; }
 .el-alert { margin-bottom:var(--space-3); }
 button.mobile-summary { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; width:100%; margin-block:12px; font-size:var(--text-small); }
+.mobile-summary[aria-expanded="false"] ~ .metrics,
 .mobile-summary[aria-expanded="false"] ~ .coverage,
 .mobile-summary[aria-expanded="false"] ~ .queues { display:none; }
 @container (max-width: 450px) {
@@ -233,5 +239,12 @@ button.mobile-summary { display:flex; align-items:center; justify-content:space-
 @container (max-width: 740px) {
   .metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); }
   .metrics button { padding:6px; flex-wrap:wrap; justify-content:space-between; min-height:44px; }
+}
+.work-summary.highlights { border:0; border-radius:0; }
+button.mobile-toggle { display:none; }
+@container (max-width: 670px) {
+  button.mobile-toggle { display:flex; align-items:center; min-height:40px; width:100%; justify-content:space-between; gap:6px; flex-wrap:wrap; font-size:var(--text-small); }
+  .mobile-toggle[aria-expanded="false"] ~ :is(.command, .highlights, .mobile-summary) { display:none; }
+  .mobile-toggle[aria-expanded="true"] ~ .command { margin-top:12px; }
 }
 </style>

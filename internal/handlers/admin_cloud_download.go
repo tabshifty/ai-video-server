@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -77,7 +78,16 @@ func (a *API) AdminCloudDownloadList(c *gin.Context) {
 		response.Error(c, 400, "归档筛选参数无效")
 		return
 	}
-	filter := models.CloudDownloadFilter{Status: status, IngestBatchID: batchID, Archived: archived}
+	filename := strings.TrimSpace(c.Query("q"))
+	if !utf8.ValidString(filename) || strings.ContainsRune(filename, 0) {
+		response.Error(c, 400, "文件名包含无效字符")
+		return
+	}
+	if utf8.RuneCountInString(filename) > 200 {
+		response.Error(c, 400, "文件名最多 200 个字符")
+		return
+	}
+	filter := models.CloudDownloadFilter{Filename: filename, Status: status, IngestBatchID: batchID, Archived: archived}
 	items, total, err := a.cloudDownload.List(c.Request.Context(), filter, page, pageSize)
 	if err != nil {
 		response.Error(c, 500, err.Error())

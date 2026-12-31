@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, shallowRef } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, VideoPause, VideoPlay, Lock } from '@element-plus/icons-vue'
 import Layout from '../components/Layout.vue'
@@ -15,7 +16,7 @@ const clear = ref(false)
 const busy = ref(false)
 const warning = ref('')
 const tab = ref('transfer')
-const dirty = computed(() => !!state.value && (token.value || clear.value || chat.value !== state.value.chat_id ||
+const dirty = computed(() => !!state.value && (!!token.value || clear.value || chat.value !== (state.value.chat_id ?? '') ||
   Object.entries(form.value).some(([k,v]) => state.value!.config[k as keyof typeof defaults] !== v)))
 const ratio = computed(() => {
   const s = state.value
@@ -77,8 +78,26 @@ async function unlock() {
   try { await ElMessageBox.confirm('请确认已在 115 官方客户端处理提示并核实账号状态。片头片尾保护若单独暂停，仍需在电视剧管理中恢复。', '解除本次风险暂停', { type: 'warning', confirmButtonText: '已核实，解除暂停' }) } catch { return }
   await sync({ action: 'resume', risk_id: ticket })
 }
-onMounted(() => { sync(); timer = window.setInterval(() => { if (!document.hidden) sync() }, 15000) })
-onBeforeUnmount(() => { version++; window.clearInterval(timer) })
+function warnBeforeClose(event: BeforeUnloadEvent) {
+  if (!dirty.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+onBeforeRouteLeave(async () => {
+  if (!dirty.value) return true
+  if (busy.value) {
+    ElMessage.info('正在更新保护设置，请稍候')
+    return false
+  }
+  try {
+    await ElMessageBox.confirm('离开后将丢失本次修改。要放弃修改并离开吗？', '保护设置尚未保存', {
+      confirmButtonText: '放弃并离开', cancelButtonText: '继续编辑', type: 'warning', autofocus: false
+    })
+    return true
+  } catch { return false }
+})
+onMounted(() => { window.addEventListener('beforeunload', warnBeforeClose); sync(); timer = window.setInterval(() => { if (!document.hidden) sync() }, 15000) })
+onBeforeUnmount(() => { version++; window.clearInterval(timer); window.removeEventListener('beforeunload', warnBeforeClose) })
 </script>
 
 <template>
@@ -148,9 +167,9 @@ onBeforeUnmount(() => { version++; window.clearInterval(timer) })
                   <el-checkbox v-else-if="state.has_bot" v-model="clear">保存时移除已存令牌</el-checkbox>
                 </template>
               </div>
-              <div class="actions">
+              <div class="actions" :class="{ dirty }">
                 <el-button text :disabled="busy" @click="form = { ...defaults }">恢复推荐值</el-button>
-                <span v-if="dirty">有未保存的修改</span>
+                <span v-if="dirty" role="status">有未保存的修改</span>
                 <el-button :disabled="busy || !dirty" @click="fill(state)">撤销</el-button>
                 <el-button type="primary" :loading="busy" :disabled="!dirty" @click="save">保存设置</el-button>
               </div>
@@ -184,7 +203,8 @@ strong small { display: inline; font-weight: normal; }
 .number { min-width: 198px; font-size: 13px; color: var(--text-secondary); gap: 8px; }
 .el-input-number { width: 136px; }
 .actions { margin-top: 18px; flex-wrap: wrap; gap: 8px; }
-.actions span { font-size: 12px; color: var(--text-muted); }
+.actions.dirty { position: sticky; bottom: 0; z-index: 5; padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+.actions span { font-size: 13px; color: var(--text-primary); }
 .actions .el-button { margin: 0; }
 .actions .el-button:first-child { margin-right: auto; }
 a { color: var(--el-color-primary); }
@@ -201,7 +221,7 @@ a { color: var(--el-color-primary); }
   .status > div { flex-basis: 70%; }
   .stats strong { font-size: 17px; }
   .stats { gap: 16px 8px; }
-  .actions span { display: none; }
+  .actions span { order: -1; flex-basis: 100%; }
   .actions :deep(.el-button) { padding: 8px; }
 }
 

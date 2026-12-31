@@ -63,6 +63,7 @@ function ownsQueryIdentityReset(sourceText) {
   const setPageStatements = extractFunctionStatements(sourceText, /function setPage\(page\)\s*\{/)
 
   return JSON.stringify(resetStatements) === JSON.stringify([
+    'inspectedID.value = undefined',
     "lastRefreshedAt.value = ''",
     'list.value = []',
     'total.value = 0',
@@ -96,7 +97,6 @@ const template = extractBlock('template')
 const style = extractBlock('style')
 const loadBlock = script.match(/async function load\(options = \{\}\) \{[\s\S]*?\n\}(?=\n\nfunction toNumber)/)?.[0] || ''
 const statusOptionsBlock = script.match(/const statusOptions = \[[\s\S]*?\n\]/)?.[0] || ''
-const summaryMetricsBlock = script.match(/const summaryMetrics = computed\(\(\) => \[[\s\S]*?\n\]\)/)?.[0] || ''
 const rowsResetInCatchPattern = /catch\s*\(error\)\s*\{(?:(?!\}\s*finally)[\s\S])*?list\.value\s*=\s*\[\]/
 const paginationTag = template.match(/<AdminTablePagination\b[\s\S]*?\/>/)?.[0] || ''
 
@@ -108,8 +108,8 @@ describe('任务监控页', () => {
     expect(script).not.toContain('PageHeader')
     expect(script).not.toContain('StatCard')
     expect(template).toContain('<template #header-actions>')
-    expect(template).toContain('summaryMetrics[0].scope')
-    expect(template).toContain('本页 {{ pageCount(item.value) }}')
+    expect(template).toContain('当前筛选 · 全部页')
+    expect(template).toContain('summaryCount(item.value)')
     expect(template).toContain('@update:model-value="setStatus"')
     expect(template).not.toContain('<PageHeader')
     expect(template).not.toContain('<StatCard')
@@ -118,16 +118,11 @@ describe('任务监控页', () => {
   it('移除混合口径成功率并逐项标明摘要范围', () => {
     expect(script).not.toContain('successRate')
     expect(script).not.toContain('successCount')
-    expect([...summaryMetricsBlock.matchAll(/label: '([^']+)'/g)].map((match) => match[1])).toEqual([
-      '任务总量',
-      '排队',
-      '处理中',
-      '失败'
-    ])
-    expect(summaryMetricsBlock).toContain("scope: hasStatusFilter.value ? '当前筛选·全部页' : '全库'")
-    expect(summaryMetricsBlock).toContain("{ key: 'queued', label: '排队', value: queuedCount.value, scope: '本页', tone: 'info' }")
-    expect(summaryMetricsBlock).toContain("{ key: 'running', label: '处理中', value: runningCount.value, scope: '本页', tone: 'warning' }")
-    expect(summaryMetricsBlock).toContain("{ key: 'failed', label: '失败', value: failedCount.value, scope: '本页', tone: 'danger' }")
+    expect(script).toContain("['pending', 'running', 'unresolved']")
+    expect(script).toContain("failureSummary.value?.[status] ?? '—'")
+    expect(script).toContain('failureSummary.value?.attempts')
+    expect(template).not.toContain('本页 {{ pageCount(')
+    expect(template).toContain('全部页 · 未恢复')
   })
 
   it('状态机门禁能区分最新响应与未受保护的 loaded 更新', () => {
@@ -206,7 +201,7 @@ describe('任务监控页', () => {
     expect(script).toContain('const initialLoading = computed(() => loading.value && !loaded.value)')
     expect(script).toContain('const backgroundRefreshing = computed(() => loading.value && loaded.value)')
     expect(loadBlock).toContain("loadError.value = ''")
-    expect(loadBlock).toContain("loadError.value = error?.message || '加载任务失败'")
+    expect(loadBlock).toContain("loadError.value = taskLoadMessage(error)")
     expect(script).not.toContain('ElMessage')
     expect(template).not.toContain('<el-table v-loading="loading"')
     expect(template).toContain('<el-alert v-if="loadError"')
@@ -252,6 +247,7 @@ describe('任务监控页', () => {
 
   it('分页查询身份门禁能拒绝直接加载与错误重置顺序', () => {
     const validFixture = `function resetQueryIdentity() {
+  inspectedID.value = undefined
   lastRefreshedAt.value = ''
   list.value = []
   total.value = 0

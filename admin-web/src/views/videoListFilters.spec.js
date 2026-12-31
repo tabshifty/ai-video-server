@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { formatAdminDateTime } from '../utils/dateTime'
 import * as helpers from './videoList.helpers'
 import * as remoteHelpers from './videoUpload.remote'
+import { parseListQuery } from '../router/listState'
 import { useSavedViews } from '../components/base/useSavedViews'
 
 const source = readFileSync(new URL('./VideoList.vue', import.meta.url), 'utf8')
@@ -17,6 +18,9 @@ function createPage(overrides = {}) {
   const bindings = {
     ...helpers, ...remoteHelpers, formatAdminDateTime, computed, nextTick, reactive, ref, useSavedViews,
     onMounted: () => {}, onBeforeUnmount: () => {}, useRouter: () => ({}), useRoute: () => ({ query: {} }),
+    useListState(query, choices, { initial }) {
+      Object.assign(query, parseListQuery(query, { ...bindings.useRoute().query, ...initial }, choices))
+    },
     getAdminVideos, getAdminCollections, getRotationSelection,
     EditPen: {}, Delete: {}, MoreFilled: {},
     ElMessage: { error: vi.fn(), warning: vi.fn(), success: vi.fn() }, ...overrides
@@ -94,15 +98,22 @@ describe('快速预览与网格选择', () => {
 
 describe('视频列表合集筛选行为', () => {
   it('仪表盘链接只预填支持的视频类型，重置后回到全部视频', () => {
-    const replace = vi.fn()
-    const from = type => createPage({ useRoute: () => ({ query: { type } }), useRouter: () => ({ replace }) }).page
+    const from = type => createPage({ useRoute: () => ({ query: { type } }) }).page
     const page = from('movie')
     expect(page.query.type).toBe('movie')
     expect(page.filterDraft.type).toBe('movie')
     page.resetFilters()
     expect(page.query.type).toBe('')
-    expect(replace).toHaveBeenCalledWith('/videos')
+    expect(page.query.page).toBe(1)
     expect(from('episode').query.type).toBe('')
+  })
+  it('刷新地址中的筛选、分页和排序与列表及筛选抽屉保持一致', () => {
+    const query = { type: 'short', q: '夜航', status: 'ready', page: '3', page_size: '50', sort_by: 'duration', sort_order: 'asc' }
+    const { page } = createPage({ useRoute: () => ({ query }) })
+    expect(page.query).toMatchObject({ ...query, page: 3, page_size: 50 })
+    expect(page.quickSearch.value).toBe('夜航')
+    expect(page.filterDraft).toMatchObject({ q: '夜航', status: 'ready', type: 'short' })
+    expect(page.sortMode.value).toBe('duration_asc')
   })
   it('抽屉取消不改变查询，应用合集后组合查询并回到第一页', async () => {
     const { page, getAdminVideos } = createPage()

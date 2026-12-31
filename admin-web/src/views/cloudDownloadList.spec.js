@@ -27,7 +27,8 @@ describe('115 云下载列表页', () => {
 
   it('失败和需处理任务仍然可以重试下载', () => {
     expect(template).toContain("resolveCloudImportAction(row) === 'retry-download'")
-    expect(template).toContain('@click="retryTask(row)"')
+    expect(template).toContain('@click="recover(row)"')
+    expect(source).toContain('return retryTask(row)')
     expect(script).toContain('retryCloudDownload(row.id)')
   })
 
@@ -159,7 +160,9 @@ describe('115 云下载列表页', () => {
   })
 
   it('操作列加宽，窄屏导入与下载按钮保持 44px 触控目标', () => {
-    expect(template).toMatch(/label="操作" width="210" fixed="right"/)
+    expect(template).toContain(':width="compactTable ? undefined : 210"')
+    expect(template).toContain(":fixed=\"compactTable ? false : 'right'\"")
+    expect(template).toContain('v-if="compactTable" class="compact-file"')
     expect(style).toContain('.cloud-actions')
     expect(style).toMatch(/\.cloud-actions\s*\{[^}]*flex-wrap:\s*nowrap/)
     expect(style).toMatch(/\.cloud-actions > \*\s*\{[^}]*flex:\s*0 0 auto/)
@@ -167,7 +170,7 @@ describe('115 云下载列表页', () => {
   })
 
   it('不新增论坛操作列', () => {
-    expect([...template.matchAll(/label="操作"/g)]).toHaveLength(1)
+    expect([...template.matchAll(/:label="compactTable \? '文件与操作' : '操作'"/g)]).toHaveLength(1)
     expect(template).not.toContain('发送到115')
   })
 

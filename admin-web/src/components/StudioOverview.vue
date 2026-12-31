@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { reactive, computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { ArrowLeft, ArrowRight, Cloudy, Film, FolderOpened, MagicStick, VideoPlay, Warning } from '@element-plus/icons-vue'
 import { getTaskOverview, getAdminVideos, listCloudDownloads } from '../api/admin'
 import { ltx, type Overview } from '../api/ltx'
@@ -22,15 +22,20 @@ const resources = shallowRef<Overview>()
 const blocked = ref<number>()
 const filmState = ref<'loading'|'error'|'ready'>('loading')
 const tasks = computed(() => [
-  { name: '转码未恢复', caption: '检查失败原因并重试', to: '/tasks?status=unresolved', count: jobs.value?.failure_summary?.unresolved, icon: Warning, tone: 'danger' },
-  { name: '资源待确认', caption: '核对 LTX 影片匹配', to: '/ltx?state=review', count: resources.value?.stats?.review, icon: MagicStick, tone: 'warning' },
-  { name: '云下载需处理', caption: '检查 115 阻塞原因', to: '/cloud-downloads?status=blocked', count: blocked.value, icon: Cloudy, tone: 'info' }
+  { key: 'jobs', name: '转码未恢复', caption: '检查失败原因并重试', to: '/tasks?status=unresolved', count: jobs.value?.failure_summary?.unresolved, icon: Warning, tone: 'danger' },
+  { key: 'resources', name: '资源待确认', caption: '核对 LTX 影片匹配', to: '/ltx?state=review', count: resources.value?.stats?.review, icon: MagicStick, tone: 'warning' },
+  { key: 'cloud', name: '云下载需处理', caption: '检查 115 阻塞原因', to: '/cloud-downloads?status=blocked', count: blocked.value, icon: Cloudy, tone: 'info' }
 ])
 const quota = computed(() => resources.value?.stats)
-const diskUsed = computed(() => {
+const errors = reactive<Record<string, boolean>>({})
+const feature = ref<HTMLElement>()
+const featurePreference = ref<boolean>()
+const urgent = computed(() => tasks.value.some(item => !!item.count || errors[item.key]))
+const showFeature = computed(() => featurePreference.value ?? !urgent.value)
+const diskFree = computed(() => {
   const total = props.stats.disk_total_bytes
   const free = props.stats.disk_free_bytes
-  return total > 0 && free >= 0 && total >= free ? total - free : undefined
+  return total > 0 && free >= 0 && total >= free ? free : undefined
 })
 function movieLink(m: Movie) {
   return { path: '/videos', query: { type: 'movie', focus: m.id } }
@@ -45,33 +50,65 @@ function scroll(n: number) {
   const end = n > 0 && node.scrollLeft + node.clientWidth >= node.scrollWidth - 1
   node.scrollTo({ left: start ? node.scrollWidth : end ? 0 : node.scrollLeft + n * node.clientWidth })
 }
-let revision = 0
-// 四个区域独立读取，局部失败不能阻塞仪表盘或把未知数量算成零。
-function refresh() {
-  const ticket = ++revision
-  function update<T>(request: Promise<T>, apply: (value?: T) => void) {
-    request.then(data => { if (ticket === revision) apply(data) },
-      () => { if (ticket === revision) apply() })
+function toggleFeature() {
+  featurePreference.value = !showFeature.value
+  if (featurePreference.value) nextTick(() => feature.value?.scrollIntoView({ block: 'nearest' }))
+}
+onMounted(() => {
+  if (location.hash === '#storage') document.getElementById('storage')?.scrollIntoView({ block: 'center' })
+})
+const revisions: Record<string, number> = {}
+let disposed = false
+// 每个分区独立控制响应顺序，重试一个分区不会重置片库或覆盖其他分区的新结果。
+function refresh(only?: string) {
+  function update<T>(key: string, request: () => Promise<T>, apply: (value?: T) => void) {
+    if (only && key !== only) return
+    const ticket = revisions[key] = (revisions[key] || 0) + 1
+    errors[key] = false
+    request().then(data => {
+      if (!disposed && ticket === revisions[key]) apply(data)
+    }, () => {
+      if (disposed || ticket !== revisions[key]) return
+      errors[key] = true
+      apply()
+    })
   }
-  update(getAdminVideos({ page: 1, page_size: 14, type: 'movie', status: 'ready' }), data => {
+  update('films', () => getAdminVideos({ page: 1, page_size: 14, type: 'movie', status: 'ready' }), data => {
     const rows: Movie[] = data?.items || []
     films.value = rows.filter(m => m.type === 'movie' && m.status === 'ready')
     focus.value = 0
     failedImages.value.clear()
     filmState.value = data ? 'ready' : 'error'
   })
-  update(getTaskOverview(), data => { jobs.value = data })
-  update(ltx.overview(), data => { resources.value = data })
-  update(listCloudDownloads({ page: 1, page_size: 1, archived: false, status: 'blocked' }), data => { blocked.value = data?.total_count })
+  update('jobs', () => getTaskOverview(), data => { jobs.value = data })
+  update('resources', () => ltx.overview(), data => { resources.value = data })
+  update('cloud', () => listCloudDownloads({ page: 1, page_size: 1, archived: false, status: 'blocked' }), data => { blocked.value = data?.total_count })
 }
-watch(() => props.stats, refresh, { immediate: true })
-onBeforeUnmount(() => { revision++ })
+watch(() => props.stats, () => refresh(), { immediate: true })
+onBeforeUnmount(() => { disposed = true })
 </script>
 
 <template>
-  <div class="overview">
-    <div class="overview-top">
-      <section class="feature" aria-label="最近入库电影">
+  <div class="overview" :class="{ urgent }">
+    <div class="overview-top" :class="{ compact: !showFeature }">
+      <section class="panel pending">
+        <header><h2>待处理</h2><RouterLink to="/tasks">查看转码任务 <el-icon><ArrowRight /></el-icon></RouterLink></header>
+        <div class="todo-list">
+          <template v-for="item in tasks" :key="item.to">
+            <div v-if="errors[item.key]" class="todo">
+              <span>{{ item.name }}<small>暂时无法读取</small></span>
+              <el-button link type="primary" @click="refresh(item.key)">重试</el-button>
+            </div>
+            <RouterLink v-else class="todo" :to="item.to">
+              <el-icon :class="item.tone"><component :is="item.icon" /></el-icon>
+              <span>{{ item.name }}<small>{{ item.caption }}</small></span>
+              <strong>{{ item.count ?? '—' }}</strong>
+              <el-icon><ArrowRight /></el-icon>
+            </RouterLink>
+          </template>
+        </div>
+      </section>
+      <section v-if="showFeature" ref="feature" class="feature" aria-label="最近入库电影">
         <template v-if="current">
           <img v-if="!failedImages.has(current.id)" class="backdrop" :src="getVideoThumbnailURL(current)" alt=""
             @error="failedImages.add(current.id)" />
@@ -93,32 +130,26 @@ onBeforeUnmount(() => { revision++ })
           <span class="feature-label"><el-icon><Film /></el-icon>电影片库</span>
           <h2>{{ filmState === 'loading' ? '正在读取片库' : filmState === 'error' ? '影片暂不可用' : '暂无就绪电影' }}</h2>
           <div class="feature-buttons">
-            <button v-if="filmState === 'error'" type="button" @click="refresh">重试</button>
+            <button v-if="filmState === 'error'" type="button" @click="refresh('films')">重试</button>
             <RouterLink to="/upload">上传视频</RouterLink>
             <RouterLink to="/cloud-downloads">115 云下载</RouterLink>
           </div>
         </div>
       </section>
-      <section class="panel pending">
-        <header><h2>待处理</h2><RouterLink to="/tasks">查看任务 <el-icon><ArrowRight /></el-icon></RouterLink></header>
-        <RouterLink v-for="item in tasks" :key="item.to" class="todo" :to="item.to">
-          <el-icon :class="item.tone"><component :is="item.icon" /></el-icon>
-          <span>{{ item.name }}<small>{{ item.caption }}</small></span>
-          <strong>{{ item.count ?? '—' }}</strong>
-          <el-icon><ArrowRight /></el-icon>
-        </RouterLink>
-      </section>
     </div>
-    <section v-if="films.length" class="arrivals" aria-label="最近入库">
+    <section class="arrivals" aria-label="最近入库">
       <header>
-        <h2>最近入库</h2><span>电影</span>
+        <h2>最近入库</h2>
+        <el-button link :aria-expanded="showFeature" @click="toggleFeature">{{ showFeature ? '收起大图' : '展开大图' }}</el-button>
         <RouterLink to="/videos?type=movie">查看片库 <el-icon><ArrowRight /></el-icon></RouterLink>
         <template v-if="films.length > 3">
           <el-button :icon="ArrowLeft" aria-label="上一组电影" @click="scroll(-1)" />
           <el-button :icon="ArrowRight" aria-label="下一组电影" @click="scroll(1)" />
         </template>
       </header>
-      <div ref="strip" class="film-strip">
+      <p v-if="!showFeature && filmState === 'error'">影片暂不可用 <el-button link @click="refresh('films')">重试</el-button></p>
+      <p v-else-if="!films.length && filmState === 'ready'" class="placeholder">暂无就绪电影</p>
+      <div v-if="films.length" ref="strip" class="film-strip">
         <RouterLink v-for="movie in films" :key="movie.id" :to="movieLink(movie)" :title="movie.title">
           <div class="poster">
             <img v-if="!failedImages.has(movie.id)" :src="getVideoThumbnailURL(movie)" loading="lazy" alt=""
@@ -140,12 +171,12 @@ onBeforeUnmount(() => { revision++ })
           <small>{{ job.progress_percent != null ? Math.round(job.progress_percent) + '%' : '处理中' }}</small>
         </RouterLink>
       </section>
-      <section class="panel">
-        <header><h2>资源用量</h2><RouterLink to="/cloud-guard">账号保护 <el-icon><ArrowRight /></el-icon></RouterLink></header>
+      <section id="storage" class="panel">
+        <header><h2>剩余资源</h2><RouterLink to="/cloud-guard">账号保护 <el-icon><ArrowRight /></el-icon></RouterLink></header>
         <div class="resource">
-          <span><el-icon><FolderOpened /></el-icon>本地存储</span>
-          <small>{{ diskUsed == null ? '—' : formatFileSize(diskUsed) + ' / ' + formatFileSize(stats.disk_total_bytes) }}</small>
-          <progress v-if="diskUsed != null" :max="stats.disk_total_bytes" :value="diskUsed" aria-label="本地存储已用" />
+          <span><el-icon><FolderOpened /></el-icon>本地剩余</span>
+          <small>{{ diskFree == null ? '—' : formatFileSize(diskFree) + ' / ' + formatFileSize(stats.disk_total_bytes) }}</small>
+          <progress v-if="diskFree != null" :max="stats.disk_total_bytes" :value="diskFree" aria-label="本地存储剩余" />
         </div>
         <div class="resource">
           <span><el-icon><Cloudy /></el-icon>115 本月剩余</span>
@@ -272,9 +303,9 @@ header > span { font-size: 12px; padding: 1px 7px; background: var(--bg-surface-
 .warning { color: var(--warning-600); }
 .info, .running .el-icon { color: var(--info-600); }
 .todo .el-icon:last-child, .arrivals header > span { color: var(--text-muted); }
-.arrivals header { margin-bottom: 13px; gap: 8px; }
+.arrivals header { margin-bottom: 13px; gap: 8px; flex-wrap: wrap; }
 .arrivals header > span { background: none; padding: 0; }
-.arrivals header .el-button { width: 29px; height: 29px; padding: 0; margin: 0; }
+.arrivals header .el-button:not(.is-link) { width: 29px; height: 29px; padding: 0; margin: 0; }
 .film-strip {
   display: grid;
   grid-auto-flow: column;
@@ -337,5 +368,18 @@ progress::-moz-progress-bar { background: currentColor; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .film-strip { scroll-behavior: smooth; }
+}
+.todo-list { display:flex; flex:1; flex-direction:column; }
+.todo .el-button { margin-left:auto; }
+.overview-top .feature { scroll-margin-top:calc(var(--admin-header-height) + 16px); order:-1; }
+.overview-top.compact { grid-template-columns:minmax(0,1fr); }
+.urgent .arrivals { order:1; }
+#storage { scroll-margin-top:calc(var(--admin-header-height) + 16px); }
+@media (min-width: 960px) {
+  .compact .todo-list { flex-direction:row; gap:var(--gap); }
+  .compact .todo + .todo { border-top:0; border-left:1px solid var(--line-soft); padding-left:var(--gap); }
+}
+@media (max-width: 800px) {
+  .urgent .overview-top .feature { order:1; }
 }
 </style>

@@ -21,12 +21,12 @@ const pinsDialog = ref<InstanceType<typeof WorkspacePinDialog>>()
 const tabs = [
   { id: 'appearance', label: '外观', icon: Sunny },
   { id: 'assistant', label: '智能整理', icon: MagicStick },
-  { id: 'playback', label: '播放错误', icon: VideoPlay },
+  { id: 'playback', label: '播放错误日志', icon: VideoPlay },
   { id: 'logs', label: '系统日志', icon: Document },
   { id: 'cleanup', label: '暂存清理', icon: FolderDelete }
 ] as const
 type Tab = typeof tabs[number]['id']
-const active = ref<Tab>(typeof route.query.video_id === 'string' && route.query.video_id ? 'playback' : 'appearance')
+const active = ref<Tab>(typeof route.query.video_id === 'string' && route.query.video_id ? 'playback' : tabs.find(tab => tab.id === route.query.tab)?.id ?? 'appearance')
 const visited = ref(new Set<Tab>([active.value]))
 function selectTab(id: Tab) {
   visited.value.add(id)

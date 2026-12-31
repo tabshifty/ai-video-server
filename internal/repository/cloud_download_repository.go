@@ -203,6 +203,10 @@ func (r *CloudDownloadRepository) List(ctx context.Context, filter models.CloudD
 		args = append(args, status)
 		where += fmt.Sprintf(" AND t.status = $%d", len(args))
 	}
+	if filter.Filename != "" {
+		args = append(args, filter.Filename)
+		where += fmt.Sprintf(" AND strpos(lower(t.declared_name), lower($%d::text)) > 0", len(args))
+	}
 	if batchID := filter.IngestBatchID; batchID != nil {
 		args = append(args, *batchID)
 		where += fmt.Sprintf(" AND t.ingest_batch_id = $%d", len(args))

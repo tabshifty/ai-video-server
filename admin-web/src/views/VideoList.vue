@@ -1,4 +1,5 @@
 ﻿<script setup>
+import { useListState } from '../router/listState'
 import { confirmAction } from '../utils/confirmAction'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -167,12 +168,15 @@ const router = useRouter()
 const query = reactive({ page: 1, page_size: 20, q: '', type: '', status: '', collection_id: '', sort_by: '', sort_order: '' })
 const { type: initialType, focus: focusID } = useRoute().query
 const fromOverview = initialType === 'movie' && typeof focusID === 'string' && !!focusID
-if (fromOverview) query.status = 'ready'
 const inspectedID = ref(fromOverview ? focusID : undefined)
 const focusedMovie = computed(() => list.value.find(item => item.id === inspectedID.value))
 // 目标已离开当前列表时关闭详情，避免误编辑另一部影片。
 const inspectedMovie = computed(() => inspectedID.value === undefined ? list.value[0] : focusedMovie.value ?? null)
-if (['short', 'movie', 'av'].includes(initialType)) query.type = initialType
+useListState(query, {
+  type: ['short', 'movie', 'av'],
+  status: ['cloud_pending', 'uploaded', 'scraping', 'av_scrape_pending', 'processing', 'ready', 'pending_delete', 'failed'],
+  sort_by: ['storage', 'duration'], sort_order: ['asc', 'desc']
+}, { rows: list, inspected: inspectedID, initial: fromOverview ? { status: 'ready' } : {} })
 const quickSearch = ref(query.q)
 const gridMode = ref(true)
 const hoverPreview = ref(false)
@@ -190,6 +194,37 @@ function setViewOption(key, enabled) {
   try {
     localStorage.setItem('admin-video-' + key, enabled ? '1' : '0')
   } catch { /* 禁用存储时仍可切换 */ }
+}
+
+const toolbarOpen = ref(false)
+let inspectorOrigin
+function inspectVideo(row, event) {
+  inspectedID.value = row.id
+  inspectorOrigin = event.currentTarget
+  if (event.detail === 0) {
+    nextTick(() => document.querySelector('.studio-inspector')?.focus({ preventScroll: true }))
+  }
+}
+function closeInspector() {
+  inspectedID.value = null
+  nextTick(() => inspectorOrigin?.focus({ preventScroll: true }))
+}
+function moveInGrid(event) {
+  if (!event.target.matches('.cover-open, .video-media-title') || event.altKey || event.ctrlKey || event.metaKey) return
+  const grid = event.currentTarget
+  const cards = [...grid.querySelectorAll('.grid-video')]
+  const index = cards.indexOf(event.target.closest('.grid-video'))
+  if (index < 0) return
+  if (event.key === ' ') {
+    event.preventDefault()
+    if (!event.repeat && rotationRowSelectable(list.value[index])) selectGridRow(list.value[index])
+    return
+  }
+  if (!event.key.startsWith('Arrow')) return
+  const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').length
+  const delta = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: columns, ArrowUp: -columns }[event.key]
+  event.preventDefault()
+  cards[index + delta]?.querySelector('.cover-open')?.focus()
 }
 
 function selectGridRow(row) {
@@ -753,6 +788,7 @@ function openStuckScrape() {
 }
 
 function resetQueryIdentity() {
+  inspectedID.value = undefined
   if (rotationSelectionFilter && rotationSelectionFilter !== rotationFilterKey()) {
     clearRotationSnapshot()
   }
@@ -807,6 +843,11 @@ async function load() {
     if (seq !== loadSeq) {
       return null
     }
+    const lastPage = Math.max(1, Math.ceil((data.total_count || 0) / query.page_size))
+    if (!data.items?.length && query.page > lastPage) {
+      query.page = lastPage
+      return load()
+    }
     list.value = data.items || []
     total.value = data.total_count || 0
     listError.value = ''
@@ -857,8 +898,6 @@ function resetFilters() {
   quickSearch.value = query.q
   syncFilterDraftFromQuery()
   resetQueryIdentity()
-  // 从库存卡跳转时移除初始类型，刷新页面也应保持重置后的范围。
-  if (initialType) return router.replace('/videos')
   load()
 }
 
@@ -1709,7 +1748,7 @@ onBeforeUnmount(() => {
 <template>
   <Layout>
     <template #inspector>
-      <StudioInspector v-if="gridMode && inspectedMovie" title="影片详情" :automatic="!focusedMovie" @close="inspectedID = null">
+      <StudioInspector v-if="inspectedMovie && (gridMode || focusedMovie)" title="影片详情" :automatic="!focusedMovie" @close="closeInspector">
         <VideoInspectorContent :row="inspectedMovie" @preview="openPreview(inspectedMovie)"
           @subtitles="showDetail(inspectedMovie, 'subtitles')" />
         <template #actions>
@@ -1720,10 +1759,13 @@ onBeforeUnmount(() => {
       </StudioInspector>
     </template>
     <template #header-actions>
-      <AVJobs :ids="selectedRows.map(row=>row.id)" />
       <div class="video-header-actions">
+        <el-popover trigger="click" placement="bottom-end" :width="240">
+          <template #reference><el-button plain>管理</el-button></template>
+          <div class="video-add-options">
+            <AVJobs :ids="selectedRows.map(row=>row.id)" />
         <el-button plain @click="rotationBatchPanel?.openRecent()">最近旋转批次</el-button>
-        <el-popover trigger="click" :width="240" :persistent="false" popper-class="video-column-settings-popper">
+        <el-popover v-if="!gridMode" trigger="click" :width="240" :persistent="false" popper-class="video-column-settings-popper">
           <template #reference>
             <el-button :icon="Setting" aria-label="列设置" title="列设置">
               <span class="video-column-settings-label">列设置</span>
@@ -1739,6 +1781,8 @@ onBeforeUnmount(() => {
               {{ column.label }}
             </el-checkbox>
           </el-checkbox-group>
+        </el-popover>
+          </div>
         </el-popover>
         <el-popover trigger="click" placement="bottom-end" :width="200">
           <template #reference><el-button type="primary" :icon="Plus">添加影片</el-button></template>
@@ -1758,8 +1802,8 @@ onBeforeUnmount(() => {
     <DriveMagnetDialog ref="magnetDialog" @batch="magnetBatch.open($event)" />
     <MagnetBatchDialog ref="magnetBatch" @changed="load()" />
     <div class="page-shell video-list-page" data-density="compact" ref="videoPageRef">
-      <div class="library-toolbar">
-        <SavedViewTabs
+      <div class="library-toolbar" :class="{ expanded: toolbarOpen, selecting: selectedRows.length || rotationSnapshot }">
+        <SavedViewTabs class="library-views"
           :items="availableViews"
           :active-id="activeViewId"
           :editable-source-id="editableSourceId"
@@ -1773,7 +1817,7 @@ onBeforeUnmount(() => {
           <template #filters>
             <el-input
               v-model="quickSearch"
-              class="quick-search"
+              class="quick-search" maxlength="200" aria-keyshortcuts="/" enterkeyhint="search"
               aria-label="视频标题或标签搜索"
               placeholder="标题/标签搜索"
               clearable
@@ -1781,8 +1825,11 @@ onBeforeUnmount(() => {
               @keyup.enter="applyFilters"
               @clear="applyFilters"
             />
-            <el-button plain @click="openFilterDrawer">更多筛选</el-button>
-            <el-select v-model="sortMode" aria-label="视频列表排序" style="width: 176px" @change="applySort">
+            <el-button class="mobile-options" :aria-expanded="toolbarOpen" @click="toolbarOpen = !toolbarOpen">
+              {{ toolbarOpen ? '收起' : '筛选' + (hasActiveFilters || sortMode !== 'default' ? ' · 已用' : '') }}
+            </el-button>
+            <el-button class="advanced" plain @click="openFilterDrawer">更多筛选</el-button>
+            <el-select class="advanced" v-model="sortMode" aria-label="视频列表排序" style="width: 176px" @change="applySort">
               <el-option label="默认排序" value="default" />
               <el-option label="长视频大文件优先" value="storage" />
               <el-option label="时长从短到长" value="duration_asc" />
@@ -1826,6 +1873,9 @@ onBeforeUnmount(() => {
           </template>
           <el-button v-else-if="list.length" plain :disabled="listLoading || batchActionBusy" :loading="rotationSnapshotLoading" @click="selectRotationFilterResults">全选筛选结果</el-button>
           <div class="preview-options">
+            <el-tooltip v-if="gridMode" content="方向键移动，回车查看详情，空格勾选，Esc 关闭详情，/ 搜索">
+              <span tabindex="0" class="key-help">键盘操作 ⓘ</span>
+            </el-tooltip>
             <el-switch :model-value="hoverPreview" active-text="悬停预览" aria-label="悬停预览"
               @change="setViewOption('hover', $event)" />
           </div>
@@ -1848,14 +1898,14 @@ onBeforeUnmount(() => {
             <el-button @click="resetFilters">清除筛选</el-button>
           </template>
         </EmptyState>
-        <section v-else-if="gridMode" class="video-grid" aria-label="视频网格">
+        <section v-else-if="gridMode" class="video-grid" aria-label="视频网格" @keydown="moveInGrid">
           <article v-for="row in list" :key="row.id" class="grid-video" :class="{ 'is-selected': selectedIDs.has(row.id), 'is-focused': inspectedMovie?.id === row.id }">
-            <VideoPreviewCover grid :row="row" @inspect="inspectedID = row.id" :hover="hoverPreview && !preview && !row.cloud_only" @preview="openPreview(row)" />
+            <VideoPreviewCover grid :row="row" @inspect="inspectVideo(row, $event)" :hover="hoverPreview && !preview && !row.cloud_only" @preview="openPreview(row)" />
             <el-checkbox class="grid-check" :model-value="selectedIDs.has(row.id)" :disabled="!rotationRowSelectable(row)"
               :aria-label="'选择视频：' + row.title" @change="selectGridRow(row)" />
             <div class="grid-copy">
-              <button class="video-media-title" :disabled="!canPreviewVideoStatus(row.status)" :title="row.title"
-                @click="openPreview(row)">{{ row.title || '未命名视频' }}</button>
+              <button class="video-media-title" :title="row.title"
+                @click="inspectVideo(row, $event)">{{ row.title || '未命名视频' }}</button>
               <div class="grid-meta">
                 <StatusIndicator :label="statusLabel(row.status)" :tone="videoStatusTone(row.status)" />
                 <span>{{ row.cloud_only ? '115 云端' : typeLabel(row.type) }}</span>
@@ -1893,11 +1943,11 @@ onBeforeUnmount(() => {
             <el-table-column v-if="isColumnVisible('title')" prop="title" label="视频" min-width="260">
               <template #default="{ row }">
                 <div class="video-media-cell">
-                  <VideoPreviewCover :row="row" :hover="hoverPreview && !preview && !row.cloud_only" @preview="openPreview(row)" />
+                  <VideoPreviewCover :row="row" @inspect="inspectVideo(row, $event)" :hover="hoverPreview && !preview && !row.cloud_only" @preview="openPreview(row)" />
                   <div class="video-media-copy">
                   <CloudActions v-if="row.cloud_only" :row="row" @changed="load" />
-                    <button class="video-media-title" :disabled="!canPreviewVideoStatus(row.status)"
-                      :title="row.title || '未命名视频'" @click="openPreview(row)">{{ row.title || '未命名视频' }}</button>
+                    <button class="video-media-title"
+                      :title="row.title || '未命名视频'" @click="inspectVideo(row, $event)">{{ row.title || '未命名视频' }}</button>
                     <span v-if="mediaMeta.get(row.id)" class="video-media-meta" :title="mediaMeta.get(row.id)">
                       {{ mediaMeta.get(row.id) }}
                     </span>
@@ -3050,4 +3100,17 @@ onBeforeUnmount(() => {
 .library-toolbar :deep(.admin-toolbar) { padding:0; background:none; border:0; }
 .library-toolbar :deep(.admin-toolbar__actions) { flex-wrap:wrap; }
 .library-toolbar .el-segmented { margin-left:4px; }
+.library-toolbar .mobile-options { display: none; }
+.key-help { font-size: var(--text-caption); color: var(--text-muted); cursor: help; }
+.grid-video:focus-within { outline: 2px solid var(--line-focus); outline-offset: 3px; border-radius: var(--radius-sm); }
+.grid-video { scroll-margin-top: calc(var(--admin-header-height) + 18px); }
+@media (max-width: 47.9375rem) {
+  .library-toolbar .mobile-options { display: inline-flex; }
+  .library-toolbar:not(.expanded) :deep(.admin-toolbar__actions),
+  .library-toolbar:not(.expanded) > :not(.admin-toolbar, .rotation-selection-actions),
+  .library-toolbar:not(.expanded, .selecting) .rotation-selection-actions,
+  .library-toolbar:not(.expanded) .advanced, .key-help { display: none; }
+  .library-toolbar :deep(.admin-toolbar__filters) { display: flex; width: 100%; flex-wrap: wrap; }
+  .library-toolbar .quick-search { width: auto; flex: 1 1 50%; min-width: 0; }
+}
 </style>

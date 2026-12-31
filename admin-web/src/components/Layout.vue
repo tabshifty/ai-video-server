@@ -101,6 +101,7 @@ const profile = ref({
 
 const matchedNavItem = computed(() => findAdminNavItemByPath(route.path))
 const activeGroupKey = computed(() => matchedNavItem.value?.groupKey || '')
+const siblingPages = computed(() => navGroups.find(group => group.key === activeGroupKey.value)?.items || [])
 const pageTitle = computed(() => workspaceHeadings[route.path] || matchedNavItem.value?.title || route.meta?.title || '管理后台')
 const pageGroupLabel = computed(() => matchedNavItem.value?.groupLabel || '管理后台')
 const recentNavItems = computed(() => recentRoutePaths.value
@@ -255,7 +256,20 @@ watch(mobileNavVisible, (visible) => {
   }
 })
 
+function focusListSearch(event) {
+  if (event.key !== '/' || event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return
+  if (event.target?.closest?.('input, textarea, select, [contenteditable], [role="dialog"], [role="combobox"]')) return
+  if (document.querySelector('.el-overlay:not([style*="display: none"]), .el-image-viewer__wrapper')) return
+  const input = mainContentRef.value?.querySelector('.quick-search input, form[role="search"] input')
+  if (input?.getClientRects().length) {
+    event.preventDefault()
+    input.focus()
+    input.select()
+  }
+}
+
 onMounted(() => {
+  window.addEventListener('keydown', focusListSearch)
   updateViewportWidth()
   loadProfile()
   navRef.value?.querySelector('.nav-link.is-active')?.scrollIntoView({ block: 'nearest' })
@@ -266,6 +280,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  window.removeEventListener('keydown', focusListSearch)
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', updateViewportWidth)
     window.removeEventListener('orientationchange', updateViewportWidth)
@@ -419,6 +434,15 @@ onUnmounted(() => {
             <span class="workspace-identity__crumb">{{ pageGroupLabel }}</span>
             <span class="workspace-identity__divider" aria-hidden="true">›</span>
             <h1 :title="pageTitle">{{ pageTitle }}</h1>
+            <template v-if="siblingPages.length > 1">
+              <span class="switch-mark" aria-hidden="true">⌄</span>
+              <select class="workspace-switch" :aria-label="'切换' + pageGroupLabel + '页面'"
+                :value="matchedNavItem?.path" @change="router.push($event.target.value)">
+                <option v-for="item in siblingPages" :key="item.path" :value="item.path">
+                  {{ item.path === '/collections' ? '短视频合集' : workspaceHeadings[item.path] || item.label }}
+                </option>
+              </select>
+            </template>
             <span v-if="route.path === '/dashboard'" class="dashboard-date">{{ today }}</span>
           </div>
         </div>
@@ -1127,6 +1151,7 @@ button.drawer-nav__label,
   }
 }
 
+.admin-shell:has(> .studio-inspector.wide) { --inspector-width: clamp(350px, 30vw, 496px); }
 .admin-shell:has(> .studio-inspector) .shell-content { margin-right: var(--inspector-width); }
 .shell-content { min-width: 0; }
 .shell-header__left { flex: 0 1 auto; }
@@ -1181,5 +1206,12 @@ button.drawer-nav__label,
 }
 @media (max-height: 30rem) {
   .shell-header { position: relative; }
+}
+.workspace-switch, .switch-mark { display: none; }
+@media (max-width: 47.9375rem) {
+  .workspace-identity { position: relative; align-items: center; gap: 4px; min-height: 44px; }
+  .workspace-identity .switch-mark { display: inline; color: var(--text-muted); font-size: 17px; flex-shrink: 0; }
+  .workspace-switch { display: block; position:absolute; inset:0; width:100%; opacity:0; cursor:pointer; }
+  .workspace-identity:focus-within { outline:2px solid var(--line-focus); }
 }
 </style>

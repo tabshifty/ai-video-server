@@ -53,4 +53,7 @@ a[aria-current] { font-weight: 600; border-bottom-color: var(--primary); }
   .workspace-tabs { flex-wrap: nowrap; overflow: auto; scrollbar-width: thin; }
   a { white-space: nowrap; }
 }
+@media (max-width: 47.9375rem) {
+  .workspace-tabs { display: none; }
+}
 </style>

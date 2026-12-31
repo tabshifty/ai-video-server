@@ -172,6 +172,8 @@ type AdminUserListItem struct {
 
 // TranscodeFailureSummary 独立于状态筛选与分页，可限定到一部视频。
 type TranscodeFailureSummary struct {
+	Pending    int `json:"pending"`
+	Running    int `json:"running"`
 	Attempts   int `json:"attempts"`
 	Videos     int `json:"videos"`
 	Unresolved int `json:"unresolved"`

@@ -66,7 +66,11 @@ function move(delta) {
 function select(item = results.value[activeIndex.value]) {
   if (!item) return
   close()
-  router.push(item.path)
+  if (item.path.startsWith('/toolbox/')) {
+    window.open(router.resolve(item.path).href, '_blank', 'noopener')
+  } else {
+    router.push(item.path)
+  }
 }
 
 function onPanelKeydown(event) {
@@ -155,8 +159,8 @@ onUnmounted(() => {
               @click="select(item)"
             >
               <span>
-                <strong>{{ item.label }}</strong>
-                <small>{{ item.groupLabel }} · {{ item.path }}</small>
+                <strong>{{ item.displayLabel }}</strong>
+                <small>{{ item.groupLabel }} · {{ item.path }}{{ item.path.startsWith('/toolbox/') ? ' · 新标签页' : '' }}</small>
               </span>
               <el-icon><ArrowRight /></el-icon>
             </button>

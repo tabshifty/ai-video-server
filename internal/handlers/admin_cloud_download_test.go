@@ -358,6 +358,12 @@ func TestAdminCloudDownloadArchive(t *testing.T) {
 	if list("?archived=true&status=failed&ingest_batch_id="+id.String()) != 0 || !fake.filter.Archived || fake.filter.Status != "failed" || fake.filter.IngestBatchID == nil || *fake.filter.IngestBatchID != id {
 		t.Fatalf("归档筛选未传递 %+v", fake.filter)
 	}
+	if list("?q=%20Movie%25_1%20&archived=true") != 0 || fake.filter.Filename != "Movie%_1" || !fake.filter.Archived {
+		t.Fatalf("文件名与归档联合筛选失败 %+v", fake.filter)
+	}
+	if list("?q="+strings.Repeat("片", 201)) != 400 || list("?q=%00") != 400 || list("?q=%FF") != 400 {
+		t.Fatal("应拒绝过长或无效的文件名")
+	}
 	if list("") != 0 || fake.filter.Archived || list("?archived=invalid") != 400 {
 		t.Fatal("默认范围或非法归档参数处理不正确")
 	}

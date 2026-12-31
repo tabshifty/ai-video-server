@@ -21,7 +21,7 @@ export const adminShellNavGroups = [
       { path: '/dramas', label: '短剧管理', title: '短剧管理', icon: 'VideoCamera', alias: 'drama dramas short drama duanju dj' },
       { path: '/short-pending-delete', label: '待删除短视频', title: '待删除短视频', icon: 'Delete', alias: 'short pending delete cleanup dsc dsp dscdsp ql' },
       { path: '/actors', label: '演员管理', title: '演员管理', icon: 'Avatar', alias: 'actor actors yy' },
-      { path: '/collections', label: '合集管理', title: '合集管理', icon: 'List', alias: 'collection collections hj' },
+      { path: '/collections', label: '合集管理', title: '合集管理', icon: 'List', alias: 'collection collections hj 短视频合集' },
       { path: '/movie-collections', label: '电影合集', title: '电影合集', icon: 'Film', alias: 'movie collections dianying dyhj' },
       { path: '/av-collections', label: 'AV 合集', title: 'AV 合集', icon: 'Film', alias: 'av collections avhj' },
       { path: '/images', label: '图片管理', title: '图片管理', icon: 'PictureFilled', alias: 'image images tp' },
@@ -165,6 +165,8 @@ export function matchMenuItem(query, item) {
   const path = String(item?.path || '').toLowerCase()
   const label = String(item?.label || '')
   const alias = String(item?.alias || '').toLowerCase()
+  if (path === q || label.toLowerCase() === q || shortcutNames[item?.path] === q) return { score: 110, matched: true }
+  if (item?.path === '/tasks' && q === '任务') return { score: 105, matched: true }
   if (path.startsWith(q)) return { score: 100, matched: true }
   if (label.toLowerCase().includes(q)) return { score: 80, matched: true }
   if (alias.includes(q)) return { score: 60, matched: true }
@@ -172,9 +174,28 @@ export function matchMenuItem(query, item) {
   return { score: 0, matched: false }
 }
 
+const shortcutNames = {
+  '/dashboard': '工作台', '/videos': '片库', '/tasks': '转码任务', '/upload': '入库', '/collections': '短视频合集'
+}
+
+const shortcuts = [
+  ['/settings?tab=playback', '播放错误日志', '播放日志 播放记录'],
+  ['/settings?tab=logs', '系统日志', '日志查询'],
+  ['/settings?tab=cleanup', '暂存清理', '清理暂存'],
+  ['/tasks?status=unresolved', '未恢复的转码任务', '转码失败'],
+  ['/toolbox/orphan-files', '孤儿文件扫描', '孤儿文件'],
+  ['/toolbox/archive-import', '压缩包导入', '解压'],
+  ['/toolbox/password-vault', '密码库', '密码管理'],
+  ['/toolbox/image-workbench', '图片工作台', '图片处理'],
+  ['/toolbox/ed2k', 'ED2K 导入', '批量链接']
+].map(([path, label, alias]) => ({
+  path, label, title: label, alias, groupLabel: '快捷入口', icon: 'Tools'
+}))
+
 export function searchMenuItems(query, items = adminShellNavItems) {
-  return items
-    .map((item, index) => ({ ...item, ...matchMenuItem(query, item), index }))
+  const candidates = items === adminShellNavItems && normalizeQuery(query) ? [...shortcuts, ...items] : items
+  return candidates
+    .map((item, index) => ({ ...item, displayLabel: shortcutNames[item.path] || item.label, ...matchMenuItem(query, item), index }))
     .filter((item) => item.matched)
     .sort((a, b) => b.score - a.score || a.index - b.index)
 }

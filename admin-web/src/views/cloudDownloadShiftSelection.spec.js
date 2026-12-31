@@ -27,7 +27,7 @@ function createPage(rows) {
   }
   const bindings = {
     computed, nextTick, reactive, ref, watch,
-    useRouter: () => ({}),
+    useListState: () => {}, useRouter: () => ({}),
     useRoute: () => ({ query: {} }),
     canDeleteCloudDownloadFile,
     cloudDownloadRowKey,
@@ -42,11 +42,11 @@ function createPage(rows) {
   }
   const page = new Function(
     ...Object.keys(bindings),
-    `${setup}\nreturn { list, cloudTableRef, selectedCloudFileRows, selectionAnchorID, updateShiftKeyState, onCloudFileRowSelect, onCloudFileSelectionChange, onCloudFileSelectAll, clearCloudFileSelection };`
+    `${setup}\nreturn { list, fileSearch, query, searchFiles, switchQueue, clearStatusFilter, cloudTableRef, selectedCloudFileRows, selectionAnchorID, updateShiftKeyState, onCloudFileRowSelect, onCloudFileSelectionChange, onCloudFileSelectAll, clearCloudFileSelection };`
   )(...Object.values(bindings))
   page.list.value = rows
   page.cloudTableRef.value = tableRef
-  return { page, tableSelection }
+  return { page, tableSelection, request: bindings.listCloudDownloads }
 }
 
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve() }
@@ -66,6 +66,26 @@ function clickRow(page, tableSelection, row, { shift = false } = {}) {
 const selectedIDs = (page) => page.selectedCloudFileRows.value.map((row) => row.id).sort((a, b) => a - b)
 
 describe('115 云下载列表 Shift 区间勾选行为', () => {
+  it('文件名检索清空旧勾选并保留归档、批次与队列视图间的条件', async () => {
+    const rows = [1, 2].map(completedRow)
+    const { page, tableSelection, request } = createPage(rows)
+    clickRow(page, tableSelection, rows[0])
+    Object.assign(page.query, { page: 3, archived: true, status: 'completed', ingest_batch_id: 'batch' })
+    page.fileSearch.value = '  电影%_1  '
+    page.searchFiles()
+    await flush()
+    expect(request).toHaveBeenCalledWith({
+      page: 1, page_size: 20, q: '电影%_1', archived: true, status: 'completed', ingest_batch_id: 'batch'
+    })
+    expect(selectedIDs(page)).toEqual([])
+    page.switchQueue(true)
+    expect(page.query.q).toBe('电影%_1')
+    page.clearStatusFilter()
+    await flush()
+    expect(request).toHaveBeenLastCalledWith({ page: 1, page_size: 20, archived: true })
+    expect(page.fileSearch.value).toBe('')
+  })
+
   it('先点一行再 Shift 点另一行，中间可勾选行整体被选中', async () => {
     const rows = [1, 2, 3, 4, 5].map(completedRow)
     const { page, tableSelection } = createPage(rows)

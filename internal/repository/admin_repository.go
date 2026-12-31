@@ -810,14 +810,17 @@ const retryableTranscodeSQL = `t.status = 'failed' AND v.status = 'failed' AND v
 const unresolvedTranscodeSQL = `EXISTS (SELECT 1 FROM videos current_video WHERE current_video.id=t.video_id AND current_video.status='failed')
   AND NOT EXISTS (SELECT 1 FROM transcoding_jobs later WHERE later.video_id=t.video_id AND later.id>t.id)`
 
-// AdminTranscodeFailures 返回所有失败次数、同片去重数量与当前未恢复数量。
+// AdminTranscodeFailures 返回全量或指定视频的失败统计和队列计数。
 func (r *VideoRepository) AdminTranscodeFailures(ctx context.Context, videoID string) (models.TranscodeFailureSummary, error) {
 	var summary models.TranscodeFailureSummary
 	err := r.pool.QueryRow(ctx, `
-SELECT COUNT(*),COUNT(DISTINCT t.video_id),COUNT(*) FILTER (WHERE `+unresolvedTranscodeSQL+`)
+SELECT COUNT(*) FILTER (WHERE t.status='failed'),
+ COUNT(DISTINCT t.video_id) FILTER (WHERE t.status='failed'),
+ COUNT(*) FILTER (WHERE t.status='failed' AND `+unresolvedTranscodeSQL+`),
+ COUNT(*) FILTER (WHERE t.status='pending'), COUNT(*) FILTER (WHERE t.status='running')
 FROM transcoding_jobs t
-WHERE t.status='failed' AND ($1::text='' OR t.video_id=NULLIF($1::text,'')::uuid)`, videoID).
-		Scan(&summary.Attempts, &summary.Videos, &summary.Unresolved)
+WHERE t.status IN ('failed','pending','running') AND ($1::text='' OR t.video_id=NULLIF($1::text,'')::uuid)`, videoID).
+		Scan(&summary.Attempts, &summary.Videos, &summary.Unresolved, &summary.Pending, &summary.Running)
 	return summary, err
 }
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useListState } from '../router/listState'
 import { useRoute } from 'vue-router'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -17,7 +18,11 @@ import { canStart, coverURL, message, progressLabel, scopes, sourceSummary, stat
 
 const route = useRoute()
 const { load, list, query, loading, error, reset } = useResourceList()
-const keyword = ref('')
+useListState(query, {
+  scope: Object.keys(scopes), state: Object.keys(states), protocol: ['ed2k', 'magnet'],
+  sort: ['added_at', 'date', 'score'], order: ['asc', 'desc']
+}, { rows: () => list.value?.items })
+const keyword = ref(query.q)
 const detail = ref<number>()
 const settingTab = ref<'network' | 'automation' | 'target'>()
 const overview = shallowRef<Overview>()
@@ -97,7 +102,6 @@ async function play(id: string) {
 }
 
 onMounted(() => {
-  if (route.query.state === 'review') query.state = 'review'
   refresh()
   let idle = 0
   timer = window.setInterval(() => {
@@ -120,16 +124,19 @@ const extraFilters = ref(false)
     </template>
     <div class="page-shell ltx-page" data-density="compact">
       <el-alert v-if="warning" :title="warning" type="warning" show-icon :closable="false" />
-      <LtxDashboard :overview="overview" :runs="runs" :version="list?.stats?.version"
+      <LtxDashboard :show-quota="route.query.quota === '1'" :overview="overview" :runs="runs" :version="list?.stats?.version"
         :syncing="syncing" :checking="checking" :state="query.state" :scope="query.scope"
         @filter="filter" @settings="settingTab = $event" @sync="run('sync')" @check="run('check')" />
 
       <SectionCard dense>
-        <form class="filters catalogue-search" role="search" @submit.prevent="load({ q: keyword.trim() })">
+        <form class="filters catalogue-search" :class="{ expanded: extraFilters }" role="search" @submit.prevent="load({ q: keyword.trim() })">
           <el-input v-model="keyword" aria-label="搜索资源" placeholder="番号、片名、演员或片商" clearable
             @clear="load({ q: '' })" maxlength="200">
             <template #append><el-button native-type="submit" :icon="Search" aria-label="搜索" /></template>
           </el-input>
+          <el-button class="mobile-filter" :aria-expanded="extraFilters" @click="extraFilters = !extraFilters">
+            筛选{{ query.state || query.scope || query.protocol || query.sort !== 'added_at' || query.order !== 'desc' ? ' · 已用' : '' }}
+          </el-button>
           <el-select :model-value="query.state" placeholder="全部状态" aria-label="关联状态" @change="select({ state: $event })">
             <el-option label="全部状态" value="" />
             <el-option v-for="(state, key) in states" :key="key" :label="state.label" :value="key" />
@@ -144,7 +151,7 @@ const extraFilters = ref(false)
               @click="select({ order: query.order === 'desc' ? 'asc' : 'desc' })" />
           </div>
           <div class="work-controls">
-            <el-button :aria-expanded="extraFilters" @click="extraFilters = !extraFilters">更多筛选{{ query.scope || query.protocol ? ' · 已用' : '' }}</el-button>
+            <el-button class="desktop-filter" :aria-expanded="extraFilters" @click="extraFilters = !extraFilters">更多筛选{{ query.scope || query.protocol ? ' · 已用' : '' }}</el-button>
             <el-button v-show="showReset" text @click="clear">重置</el-button>
           </div>
           <div v-show="extraFilters" class="resource-filters">
@@ -287,4 +294,13 @@ const extraFilters = ref(false)
 .catalogue-line details span { display:block; }
 @container(max-width:850px) { .catalogue-search {grid-template-columns:repeat(2,minmax(0,1fr));} .catalogue-search > .el-input {grid-column:1/-1;} }
 @container(max-width:420px) { .catalogue-search, .resource-filters {grid-template-columns:minmax(0,1fr);} }
+.mobile-filter { display:none; }
+@container (max-width: 670px) {
+  .catalogue-search { grid-template-columns:minmax(0,1fr) auto; gap:8px; }
+  .catalogue-search > .el-input { grid-column:1; }
+  .catalogue-search .mobile-filter { display:inline-flex; grid-column:2; }
+  .catalogue-search > :is(.el-select, .sort, .work-controls) { grid-column:1/-1; }
+  .catalogue-search:not(.expanded) > :is(.el-select, .sort, .work-controls),
+  .catalogue-search .desktop-filter { display:none; }
+}
 </style>

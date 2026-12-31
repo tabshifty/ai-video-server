@@ -94,6 +94,7 @@ func CloudDownloadTerminal(status string) bool {
 
 // CloudDownloadFilter 仅用于管理端列表，归档与下载状态独立。
 type CloudDownloadFilter struct {
+	Filename      string
 	Status        string
 	IngestBatchID *uuid.UUID
 	Archived      bool

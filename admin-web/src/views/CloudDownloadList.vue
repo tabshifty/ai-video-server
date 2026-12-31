@@ -1,9 +1,11 @@
 <script setup>
+import { useListState } from '../router/listState'
+import { blockedAction, taskLoadMessage } from './recovery'
 import StudioInspector from '../components/base/StudioInspector.vue'
 import DriveMagnetDialog from '../components/DriveMagnetDialog.vue'
 import MagnetBatchDialog from '../components/MagnetBatchDialog.vue'
 import CloudPicker from '../components/CloudPicker.vue'
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Document, MoreFilled, Plus } from '@element-plus/icons-vue'
@@ -101,18 +103,13 @@ const inspectedID = ref()
 const fullTable = ref(false)
 const fileSearch = ref('')
 const showTable = computed(() => fullTable.value || archiveSelection.value)
-const queueFiles = computed(() => {
-  const term = fileSearch.value.trim().toLowerCase()
-  return term ? list.value.filter(row => fileLabel(row).toLowerCase().includes(term)) : list.value
-})
 const inspectedFile = computed(() => {
-  if (inspectedID.value === undefined) return showTable.value ? null : queueFiles.value[0]
-  return (showTable.value ? list.value : queueFiles.value).find(item => item.id === inspectedID.value)
+  if (inspectedID.value === undefined) return showTable.value ? null : list.value[0]
+  return list.value.find(item => item.id === inspectedID.value)
 })
 function switchQueue(table) {
   inspectedID.value = undefined
   fullTable.value = table
-  fileSearch.value = ''
 }
 function fileLabel(row) {
   return row.declared_name || (row.protocol === 'magnet' ? '磁力链任务 #' + row.id : '文件任务 #' + row.id)
@@ -121,11 +118,21 @@ const total = ref(0)
 const loading = ref(false)
 const loaded = ref(false)
 const loadError = ref('')
-const query = reactive({ page: 1, page_size: 20, status: '', ingest_batch_id: '', archived: false })
+const query = reactive({ page: 1, page_size: 20, status: '', q: '', ingest_batch_id: '', archived: false })
 const batchArchiveMode = ref(false)
 const archiveSelection = computed(() => query.archived || batchArchiveMode.value)
 const savingArchive = ref(false)
 const route = useRoute()
+const filtersOpen = ref(false)
+const narrow = typeof window !== 'undefined' && window.matchMedia?.('(max-width: 48rem)')
+const compactTable = ref(!!narrow?.matches)
+function resizeTable() { compactTable.value = narrow.matches }
+if (route.name !== 'CloudArchiveImport') {
+  useListState(query, { status: statusOptions.map(item => item.value) }, {
+    rows: list, inspected: inspectedID, table: fullTable
+  })
+  fileSearch.value = query.q
+}
 const ingestBatchOptions = ref([])
 const ingestBatchLoading = ref(false)
 const browserState = ref({})
@@ -181,7 +188,7 @@ const hasActiveImport = computed(() => hasActiveImportTasks(list.value))
 const hasActiveFileDeletion = computed(() => hasActiveCloudFileDeletions(list.value))
 const shouldPoll = computed(() => hasActiveTasks.value || hasActiveImport.value || hasActiveFileDeletion.value)
 const hasStatusFilter = computed(
-  () => query.status !== '' || normalizedIngestBatchID(query.ingest_batch_id) !== ''
+  () => query.q !== '' || query.status !== '' || normalizedIngestBatchID(query.ingest_batch_id) !== ''
 )
 const refreshIndicatorLabel = computed(() => {
   if (backgroundRefreshing.value) return '正在刷新'
@@ -228,6 +235,7 @@ async function load(options = {}) {
       page_size: query.page_size,
       archived: query.archived
     }
+    if (query.q) params.q = query.q
     if (query.status) {
       params.status = query.status
     }
@@ -266,7 +274,7 @@ async function load(options = {}) {
     if (seq !== loadSeq) {
       return
     }
-    loadError.value = extractErrorMessage(error, '加载云下载任务失败')
+    loadError.value = taskLoadMessage(error)
   } finally {
     if (seq === loadSeq) {
       loaded.value = true
@@ -308,17 +316,17 @@ async function refreshAll() {
   await Promise.all([load(), loadBrowserState()])
 }
 
+function searchFiles() {
+  query.q = fileSearch.value.trim()
+  applyStatusFilter()
+}
+
 function applyStatusFilter() {
-  query.page = 1
-  clearCloudFileSelection()
-  list.value = []
-  total.value = 0
-  loaded.value = false
-  loadError.value = ''
-  load()
+  setPage(1)
 }
 
 function clearStatusFilter() {
+  fileSearch.value = query.q = ''
   query.status = ''
   query.ingest_batch_id = ''
   applyStatusFilter()
@@ -400,12 +408,13 @@ function applyIngestBatchFilter(value) {
 }
 
 function showDriveBatch(batchId) {
+  fileSearch.value = query.q = ''
   query.archived = false
   query.status = ''
   batchArchiveMode.value = false
   applyIngestBatchFilter(batchId)
   loadIngestBatchOptions()
-  router.replace({ path: '/cloud-downloads', query: { ingest_batch_id: batchId || undefined } })
+  if (route.name === 'CloudArchiveImport') router.replace({ path: '/cloud-downloads', query: { ingest_batch_id: batchId || undefined } })
 }
 
 function onIngestBatchDropdown(visible) {
@@ -415,22 +424,9 @@ function onIngestBatchDropdown(visible) {
   }
 }
 
-// 从工具箱跳过来时带 ingest_batch_id，首屏就要是这一批。
-function applyRouteBatchQuery() {
-  const raw = Array.isArray(route.query.ingest_batch_id)
-    ? route.query.ingest_batch_id[0]
-    : route.query.ingest_batch_id
-  const id = typeof raw === 'string' ? raw.trim() : ''
-  if (id === normalizedIngestBatchID(query.ingest_batch_id)) {
-    return false
-  }
-  // 地址栏移除筛选（例如点了侧边栏同名入口）时必须同步清空，否则列表仍被旧批过滤。
-  query.ingest_batch_id = id
-  return true
-}
-
 function setPage(page) {
   query.page = page
+  inspectedID.value = undefined
   clearCloudFileSelection()
   list.value = []
   total.value = 0
@@ -441,13 +437,7 @@ function setPage(page) {
 
 function setPageSize(size) {
   query.page_size = Number(size) || query.page_size
-  query.page = 1
-  clearCloudFileSelection()
-  list.value = []
-  total.value = 0
-  loaded.value = false
-  loadError.value = ''
-  load()
+  setPage(1)
 }
 
 const STATUS_TONE = {
@@ -489,6 +479,30 @@ function formatBytes(bytes) {
 
 function formatDateTime(value) {
   return formatAdminDateTime(value, '--')
+}
+
+const recoveryLabels = { login: '扫码登录', quota: '查看额度', browser: '检查浏览器', guide: '处理指引', retry: '重试' }
+function recoveryFor(row) {
+  return blockedAction(row.blocked_reason, browserState.value)
+}
+
+async function recover(row) {
+  const action = recoveryFor(row)
+  if (action === 'login') return openQrDialog()
+  if (action === 'quota') return router.push('/ltx?quota=1')
+  if (action === 'browser') {
+    await loadBrowserState()
+    if (!browserState.value.up) ElMessage.warning('请启动服务端的 115 浏览器，再点「立即刷新」')
+    else if (browserState.value.logged_in) ElMessage.success('浏览器已恢复，可重试该任务')
+    return
+  }
+  if (action === 'guide') {
+    try {
+      await ElMessageBox.confirm('请先在 115 浏览器中完成验证，检查任务提示和账号保护状态。确认问题已处理后再重试。', '需要人工确认',
+        { confirmButtonText: '已处理，重试', cancelButtonText: '返回检查', type: 'warning' })
+    } catch { return }
+  }
+  return retryTask(row)
 }
 
 async function retryTask(row) {
@@ -1024,13 +1038,9 @@ function openQrDialog() {
 }
 
 onMounted(() => {
-  if (route.query.status === 'blocked') query.status = 'blocked'
+  narrow?.addEventListener('change', resizeTable)
   if (route.name === 'CloudArchiveImport') {
     openArchiveImport({ id: route.params.id }, null, String(route.query.reimport || ''))
-  }
-  const fromRoute = applyRouteBatchQuery()
-  if (fromRoute) {
-    query.page = 1
   }
   // 先补占位选项再发请求：否则首帧选项为空，el-select 会把原始值当标签显示。
   ingestBatchLoading.value = true
@@ -1045,16 +1055,8 @@ onMounted(() => {
   window.addEventListener('blur', updateShiftKeyFromBlur)
 })
 
-watch(
-  () => route.query.ingest_batch_id,
-  () => {
-    if (applyRouteBatchQuery()) {
-      applyStatusFilter()
-    }
-  }
-)
-
 onUnmounted(() => {
+  narrow?.removeEventListener('change', resizeTable)
   disposed = true
   loadSeq += 1
   clearInterval(browserTimer)
@@ -1101,8 +1103,10 @@ onUnmounted(() => {
           <el-button v-if="resolveCloudImportAction(inspectedFile) === 'import'" type="primary"
             :loading="previewingImportId === inspectedFile.id" @click="startImport(inspectedFile)">入媒体库</el-button>
           <el-button v-else-if="resolveCloudImportAction(inspectedFile) === 'retry-download'" type="primary"
-            :loading="retryingId === inspectedFile.id" @click="retryTask(inspectedFile)">重试</el-button>
+            :loading="retryingId === inspectedFile.id" @click="recover(inspectedFile)">{{ recoveryLabels[recoveryFor(inspectedFile)] }}</el-button>
           <el-button v-else @click="inspectedID = null">返回列表</el-button>
+          <el-button v-if="recoveryFor(inspectedFile) === 'quota' && inspectedFile.status === 'blocked'"
+            :loading="retryingId === inspectedFile.id" @click="retryTask(inspectedFile)">额度恢复后重试</el-button>
           <el-button v-if="!showTable" :disabled="savingArchive" @click="changeArchive([inspectedFile])">归档</el-button>
           <el-button v-if="!showTable" @click="switchQueue(true)">完整表格</el-button>
         </template>
@@ -1153,7 +1157,31 @@ onUnmounted(() => {
       <el-skeleton v-if="initialLoading" :rows="10" animated />
 
       <SectionCard v-else-if="!loadError || list.length > 0" dense>
-        <Toolbar dense>
+        <div class="file-controls">
+          <form class="file-search" role="search" @submit.prevent="searchFiles">
+            <el-input v-model="fileSearch" clearable maxlength="200" placeholder="跨页搜文件名" aria-label="搜索文件名" @clear="searchFiles" />
+            <el-button native-type="submit">搜索</el-button>
+          </form>
+          <el-button v-if="!archiveSelection" class="toggle-filters" :aria-expanded="filtersOpen" @click="filtersOpen = !filtersOpen">
+            {{ filtersOpen ? '收起' : '筛选' + (query.status || query.ingest_batch_id ? ' · 已用' : '') }}
+          </el-button>
+          <div class="file-tools" :class="{ expanded: filtersOpen || archiveSelection }">
+            <el-button type="primary" @click="cloudPicker.openShort()">从 115 导入短视频</el-button>
+            <el-button
+              v-if="!query.archived && (list.length || batchArchiveMode)"
+              :type="batchArchiveMode ? 'primary' : 'default'"
+              :disabled="savingArchive"
+              @click="toggleBatchArchive"
+            >
+              {{ batchArchiveMode ? '退出批量归档' : '批量归档' }}
+            </el-button>
+            <StatusIndicator
+              :label="refreshIndicatorLabel"
+              :tone="backgroundRefreshing ? 'info' : 'neutral'"
+            />
+          </div>
+        </div>
+        <Toolbar dense class="queue-filters" :class="{ expanded: filtersOpen || archiveSelection }">
           <template #filters>
             <el-radio-group
               v-model="query.archived"
@@ -1169,7 +1197,7 @@ onUnmounted(() => {
               v-model="query.status"
               class="cloud-status-filter"
               aria-label="云下载状态筛选"
-              placeholder="状态筛选"
+              placeholder="全部状态"
               @change="applyStatusFilter"
             >
               <el-option
@@ -1204,19 +1232,13 @@ onUnmounted(() => {
             </el-select>
           </template>
           <template #actions>
-            <el-button type="primary" @click="cloudPicker.openShort()">从 115 导入短视频</el-button>
-            <el-button
-              v-if="!query.archived && (list.length || batchArchiveMode)"
-              :type="batchArchiveMode ? 'primary' : 'default'"
-              :disabled="savingArchive"
-              @click="toggleBatchArchive"
-            >
-              {{ batchArchiveMode ? '退出批量归档' : '批量归档' }}
-            </el-button>
-            <StatusIndicator
-              :label="refreshIndicatorLabel"
-              :tone="backgroundRefreshing ? 'info' : 'neutral'"
-            />
+            <div v-if="!archiveSelection && list.length" class="work-bar queue-head">
+              <div class="work-mode" aria-label="下载视图">
+                <button :aria-pressed="!fullTable" :disabled="!!selectedCloudFileRows.length" @click="switchQueue(false)">文件队列</button>
+                <button :aria-pressed="fullTable" @click="switchQueue(true)">完整表格</button>
+              </div>
+              <small v-if="selectedCloudFileRows.length">取消勾选后可返回文件队列</small>
+            </div>
           </template>
         </Toolbar>
         <el-alert
@@ -1237,17 +1259,9 @@ onUnmounted(() => {
         </EmptyState>
 
         <template v-else>
-          <div v-if="!archiveSelection" class="work-bar queue-head">
-            <div class="work-mode" aria-label="下载视图">
-              <button :aria-pressed="!fullTable" :disabled="!!selectedCloudFileRows.length" @click="switchQueue(false)">文件队列</button>
-              <button :aria-pressed="fullTable" @click="switchQueue(true)">完整表格</button>
-            </div>
-            <el-input v-if="!fullTable" v-model="fileSearch" clearable placeholder="筛选本页文件名" aria-label="筛选本页文件名" @input="inspectedID = undefined" />
-            <small v-else-if="selectedCloudFileRows.length">取消勾选后可返回文件队列</small>
-          </div>
           <div v-if="!showTable" v-loading="loading" class="download-queue work-list">
             <div class="work-row is-label" aria-hidden="true"><span>文件 / 大小</span><span>下载状态</span><span>进度</span></div>
-            <button v-for="row in queueFiles" :key="row.id" class="work-row" type="button"
+            <button v-for="row in list" :key="row.id" class="work-row" type="button"
               :aria-pressed="inspectedFile?.id === row.id" @click="inspectedID = row.id">
               <span>
                 <strong :title="fileLabel(row)">{{ fileLabel(row) }}</strong>
@@ -1261,7 +1275,7 @@ onUnmounted(() => {
                 :status="row.status === 'completed' ? 'success' : ''" />
               <span v-else class="work-caption">—</span>
             </button>
-            <el-empty v-if="!queueFiles.length" description="本页没有匹配文件" />
+
           </div>
           <div v-show="showTable" class="table-wrap">
             <el-table
@@ -1278,6 +1292,13 @@ onUnmounted(() => {
               <el-table-column type="expand" width="44">
                 <template #default="{ row }">
                   <dl class="cloud-detail">
+                    <template v-if="compactTable">
+                      <div class="cloud-detail__item"><dt>文件名</dt><dd>{{ fileLabel(row) }}</dd></div>
+                      <div class="cloud-detail__item"><dt>入库状态</dt><dd>{{ ingestMeta(row)?.label || dramaImportStatusMeta(row)?.label || '—' }}{{ row.ingest_forced ? ' · 强制' : '' }}</dd></div>
+                      <div class="cloud-detail__item"><dt>来源</dt><dd>{{ row.protocol === 'drive' ? '115 网盘' : row.source === 'toolbox' ? '工具箱' : row.source === 'manual' ? '手动' : row.post_title || '原帖已删除' }}</dd></div>
+                      <div class="cloud-detail__item"><dt>创建时间</dt><dd>{{ formatDateTime(row.created_at) }}</dd></div>
+                      <div v-if="cloudFileDeletionMeta(row)" class="cloud-detail__item"><dt>云盘清理</dt><dd>{{ cloudFileDeletionMeta(row).label }} {{ cloudFileDeletionMeta(row).detail }}</dd></div>
+                    </template>
                     <div class="cloud-detail__item">
                       <dt>错误信息</dt>
                       <dd>{{ row.error_message || '--' }}</dd>
@@ -1305,6 +1326,7 @@ onUnmounted(() => {
                   </dl>
                 </template>
               </el-table-column>
+              <template v-if="!compactTable">
               <el-table-column label="文件名" min-width="190" show-overflow-tooltip>
                 <template #default="{ row }">
                   <button type="button" class="file-label" :title="fileLabel(row)"
@@ -1388,8 +1410,17 @@ onUnmounted(() => {
               <el-table-column label="创建时间" width="160">
                 <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
               </el-table-column>
-              <el-table-column label="操作" width="210" fixed="right">
+              </template>
+              <el-table-column :label="compactTable ? '文件与操作' : '操作'" :width="compactTable ? undefined : 210" :fixed="compactTable ? false : 'right'">
                 <template #default="{ row }">
+                  <div v-if="compactTable" class="compact-file">
+                  <button type="button" class="file-label" :title="fileLabel(row)"
+                    :aria-pressed="inspectedID === row.id" @click.stop="inspectedID = row.id">
+                    <el-icon><Document /></el-icon><span>{{ fileLabel(row) }}</span>
+                  </button>
+                  <small v-if="row.cloud_only" :title="row.target?.path">提交目录：{{ row.target?.path || '115 默认目录' }}</small>
+                    <span>{{ formatBytes(row.declared_size) }} · {{ statusMeta(row.status).label }} {{ resolveDownloadProgress(row) != null ? resolveDownloadProgress(row) + '%' : '' }}</span>
+                  </div>
                   <div class="cloud-actions">
                     <el-button v-if="row.magnet_state" size="small" type="primary" plain @click="magnetBatch.open(row.ingest_batch_id)">批次与选片</el-button>
                     <el-tooltip v-if="row.cloud_playback_linked" content="视频仍需此文件播放，不能移入 115 回收站" placement="top">
@@ -1471,10 +1502,12 @@ onUnmounted(() => {
                       <el-button
                         size="small"
                         :loading="retryingId === row.id"
-                        @click="retryTask(row)"
+                        @click="recover(row)"
                       >
-                        重试
+                        {{ recoveryLabels[recoveryFor(row)] }}
                       </el-button>
+                      <el-button v-if="recoveryFor(row) === 'quota'" size="small" :disabled="!!retryingId"
+                        @click="retryTask(row)">重试</el-button>
                     </template>
                     <span v-else class="cloud-empty-action">--</span>
                     <el-dropdown
@@ -1784,18 +1817,33 @@ onUnmounted(() => {
   gap: var(--space-4);
 }
 
+.file-controls, .file-search, .file-tools { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.file-controls { flex-wrap: wrap; justify-content: space-between; }
+.file-search { max-width: 28rem; flex: 1 1 18rem; }
+.file-tools { flex-wrap: wrap; }
+.file-tools .el-button { margin: 0; }
+.queue-filters.admin-toolbar { margin-bottom: 12px; }
+.file-controls .toggle-filters { display: none; }
+@media (max-width: 48rem) {
+  .file-controls .toggle-filters { display: inline-flex; margin: 0; }
+  .file-search { max-width: none; flex: 1; }
+  .file-tools { flex-basis: 100%; }
+  .file-tools:not(.expanded), .queue-filters:not(.expanded) :deep(.admin-toolbar__filters) { display: none; }
+}
 .cloud-archive-filter {
   flex-shrink: 0;
   flex-wrap: nowrap;
 }
 
-.cloud-status-filter {
-  width: min(14rem, 60vw);
+.queue-filters.admin-toolbar { flex-wrap: wrap; row-gap: 6px; margin-top: 8px; }
+.queue-filters :deep(.admin-toolbar__filters) { flex-wrap: wrap; overflow: visible; }
+.queue-filters .cloud-status-filter.el-select {
+  width: min(10rem, 100%); min-width: 8.5rem; flex-shrink: 0;
 }
 
 /* el-select 默认只有 128px，入库批标签（类型/条数/时间）会被截断。 */
 .cloud-ingest-filter {
-  width: min(22rem, 62vw);
+  width: min(18rem, 100%);
 }
 
 .cloud-ingest-filter__label {
@@ -2005,12 +2053,19 @@ onUnmounted(() => {
   }
 }
 
-.queue-head { margin-block:12px; }
-.queue-head .el-input { width:min(100%,220px); }
+.queue-head { margin:0; }
+.compact-file { display: grid; min-width: 0; grid-template-columns:minmax(0,1fr); margin-bottom:8px; gap:6px; }
+.compact-file .file-label span { white-space:normal; overflow-wrap:anywhere; text-align:left; }
 .download-queue .work-row { grid-template-columns:minmax(0,1fr) 20% 24%; }
 .download-queue .work-row strong { white-space:normal; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
 .download-queue .el-progress { width:100%; }
 @media(max-width:48rem) {
+  .cloud-actions { flex-wrap:wrap; }
+  .cloud-actions .el-button { margin-left:0; }
+  .queue-filters.admin-toolbar .el-select { width:100%; }
+  .queue-filters.admin-toolbar :deep(.admin-toolbar__actions) { justify-content:flex-start; }
+  .queue-filters :deep(.admin-toolbar__actions) { flex-wrap:wrap; }
+  .queue-filters :deep(.admin-toolbar__filters) { gap:8px; }
   .download-queue .work-row { grid-template-columns:minmax(0,1fr) auto; }
   .download-queue .is-label, .download-queue .work-caption { display:none; }
   .download-queue .el-progress { grid-column:1/-1; }

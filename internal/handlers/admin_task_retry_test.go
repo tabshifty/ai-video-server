@@ -61,12 +61,20 @@ func TestAdminTranscodeDiagnostics(t *testing.T) {
 	check(err)
 	items, total, err := repo.AdminListTranscodingTasks(ctx, "unresolved", "", 1, 20)
 	check(err)
-	if summary != (models.TranscodeFailureSummary{Attempts: 2, Videos: 2, Unresolved: 1}) ||
+	if summary != (models.TranscodeFailureSummary{Attempts: 2, Videos: 2, Unresolved: 1, Running: 1}) ||
 		total != 1 || len(items) != 1 || items[0].ID != job || items[0].RetryCount != 2 || items[0].FailureKind != "validation" {
 		t.Fatalf("失败统计或重试序号不符，%+v，%d", summary, total)
 	}
 	if s := items[0].Error; !strings.HasPrefix(s, "开头") || !strings.HasSuffix(s, "末尾") || !strings.Contains(s, "截短") || len(s) > 8192 {
 		t.Fatal("未正确保留长日志首尾")
+	}
+	if _, err := repo.InsertTranscodingJob(ctx, other, nil, "pending", 0); err != nil {
+		t.Fatal(err)
+	}
+	single, err := repo.AdminTranscodeFailures(ctx, other.String())
+	check(err)
+	if single.Pending != 1 || single.Running != 1 || single.Unresolved != 0 || single.Attempts != 1 {
+		t.Fatalf("单片统计口径错误 %+v", single)
 	}
 	// 回滚和再次迁移不改历史内容，旧数据仍可查询。
 	for _, direction := range []string{"down", "up"} {

@@ -1,4 +1,6 @@
 <script setup>
+import { taskLoadMessage } from './recovery'
+import { useListState } from '../router/listState'
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import AdminTablePagination from '../components/AdminTablePagination.vue'
 import StudioInspector from '../components/base/StudioInspector.vue'
@@ -29,6 +31,7 @@ const total = ref(0)
 const loading = ref(false)
 const loaded = ref(false)
 const loadError = ref('')
+const loadDetail = ref('')
 const query = reactive({ page: 1, page_size: 20, status: '' })
 const lastRefreshedAt = ref('')
 const copiedErrorID = ref('')
@@ -36,9 +39,6 @@ let timer = null
 let copyTimer = null
 let loadSeq = 0
 
-const queuedCount = computed(() => list.value.filter((item) => item.status === 'pending').length)
-const runningCount = computed(() => list.value.filter((item) => item.status === 'running').length)
-const failedCount = computed(() => list.value.filter((item) => item.status === 'failed').length)
 const initialLoading = computed(() => loading.value && !loaded.value)
 const backgroundRefreshing = computed(() => loading.value && loaded.value)
 const hasStatusFilter = computed(() => query.status !== '' || !!videoFilter)
@@ -50,12 +50,14 @@ const statusOptions = [
   { label: '失败', value: 'failed' },
   { label: '未恢复', value: 'unresolved' }
 ]
-const summaryMetrics = computed(() => [
-  { key: 'total', label: '任务总量', value: total.value, scope: hasStatusFilter.value ? '当前筛选·全部页' : '全库' },
-  { key: 'queued', label: '排队', value: queuedCount.value, scope: '本页', tone: 'info' },
-  { key: 'running', label: '处理中', value: runningCount.value, scope: '本页', tone: 'warning' },
-  { key: 'failed', label: '失败', value: failedCount.value, scope: '本页', tone: 'danger' }
-])
+useListState(query, { status: statusOptions.map(option => option.value) }, {
+  rows: list, inspected: inspectedID, table: wideTable, keep: ['video_id']
+})
+
+function summaryCount(status) {
+  if (status === 'failed') return failureSummary.value?.attempts
+  if (['pending', 'running', 'unresolved'].includes(status)) return failureSummary.value?.[status] ?? '—'
+}
 
 function taskStatusTone(status) {
   if (status === 'success') return 'success'
@@ -86,6 +88,11 @@ async function load(options = {}) {
       return
     }
     loadError.value = ''
+    const lastPage = Math.max(1, Math.ceil((data.total_count || 0) / query.page_size))
+    if (query.page > lastPage) {
+      query.page = lastPage
+      return load()
+    }
     list.value = data.items || []
     failureSummary.value = data.failure_summary ?? null
     total.value = data.total_count || 0
@@ -94,7 +101,8 @@ async function load(options = {}) {
     if (seq !== loadSeq) {
       return
     }
-    loadError.value = error?.message || '加载任务失败'
+    loadError.value = taskLoadMessage(error)
+    loadDetail.value = [error?.response?.status && 'HTTP ' + error.response.status, error?.message].filter(Boolean).join(' · ')
   } finally {
     if (seq === loadSeq) {
       loaded.value = true
@@ -184,6 +192,7 @@ function progressColor(row) {
 }
 
 function resetQueryIdentity() {
+  inspectedID.value = undefined
   lastRefreshedAt.value = ''
   list.value = []
   total.value = 0
@@ -270,7 +279,6 @@ async function retryTask(row) {
 }
 
 onMounted(() => {
-  if (statusOptions.some(option => option.value === route.query.status)) query.status = route.query.status
   load()
   timer = setInterval(() => load({ skipIfLoading: true }), 5000)
 })
@@ -280,11 +288,6 @@ onUnmounted(() => {
   if (copyTimer) clearTimeout(copyTimer)
 })
 
-function pageCount(status) {
-  if (!status) return list.value.length
-  const key = status === 'pending' ? 'queued' : status
-  return summaryMetrics.value.find(item => item.key === key)?.value ?? list.value.filter(row => row.status === status).length
-}
 </script>
 
 <template>
@@ -324,7 +327,9 @@ function pageCount(status) {
           <CompressionResult v-if="inspectedTask.compression?.mode" :result="inspectedTask.compression" />
           <div v-if="inspectedTask.video_id" class="task-links">
             <RouterLink v-if="!videoFilter" :to="{ path: '/tasks', query: { video_id: inspectedTask.video_id } }">同片任务</RouterLink>
-            <RouterLink :to="{ path: '/settings', query: { video_id: inspectedTask.video_id } }">播放日志</RouterLink>
+            <RouterLink :to="{ path: '/settings', query: { video_id: inspectedTask.video_id } }">播放错误日志</RouterLink>
+            <RouterLink v-if="inspectedTask.status === 'failed' && taskDiagnosis(inspectedTask).label === '空间不足'" to="/dashboard#storage">查看存储空间</RouterLink>
+            <RouterLink v-if="inspectedTask.status === 'failed' && ['文件缺失', '源文件异常'].includes(taskDiagnosis(inspectedTask).label)" to="/settings?tab=logs">查看系统日志</RouterLink>
           </div>
           <p v-if="inspectedTask.status === 'failed'" class="work-caption">
             {{ inspectedTask.can_retry ? '可在此重试转码' : '这条失败记录不支持重试' }}
@@ -344,7 +349,7 @@ function pageCount(status) {
     <div class="page-shell task-monitor-page" data-density="monitor">
       <div class="job-summary">
         <div class="work-bar">
-          <h2>转码队列 <small>{{ summaryMetrics[0].scope }} · {{ lastRefreshedAt ? total : '—' }} 项</small></h2>
+          <h2>转码队列 <small>{{ hasStatusFilter ? '当前筛选 · 全部页' : '全库' }} · {{ lastRefreshedAt ? total : '—' }} 项</small></h2>
           <div class="work-controls">
             <span v-if="lastRefreshedAt" class="refresh-meta tabular-num">最后刷新 {{ lastRefreshedAt }}</span>
             <StatusIndicator
@@ -353,24 +358,30 @@ function pageCount(status) {
             />
           </div>
         </div>
+        <el-select class="mobile-status" placeholder="全部状态" aria-label="任务状态筛选" :model-value="query.status" @change="setStatus">
+          <el-option v-for="option in statusOptions" :key="option.value" :value="option.value"
+            :label="option.label + (lastRefreshedAt && summaryCount(option.value) != null ? ' · ' + summaryCount(option.value) : '')" />
+        </el-select>
         <el-segmented class="status-filter" aria-label="任务状态筛选"
           :model-value="query.status" :options="statusOptions" @update:model-value="setStatus">
           <template #default="{ item }">
             {{ item.label }}
-            <small v-if="lastRefreshedAt && item.value === 'unresolved' && failureSummary">视频 {{ failureSummary.unresolved }}</small>
-            <small v-else-if="lastRefreshedAt && item.value !== 'unresolved'">本页 {{ pageCount(item.value) }}</small>
+            <small v-if="lastRefreshedAt && summaryCount(item.value) != null">{{ summaryCount(item.value) }}</small>
           </template>
         </el-segmented>
         <div v-if="videoFilter" class="task-scope">
           <span>视频 ID {{ videoFilter }}</span>
           <RouterLink to="/tasks">清除视频筛选</RouterLink>
         </div>
-        <div v-if="lastRefreshedAt && failureSummary" class="task-scope task-history tabular-num">
+        <details v-if="lastRefreshedAt && failureSummary" class="task-history tabular-num">
+          <summary>{{ videoFilter ? '该视频' : '全库' }} · 全部页 · 未恢复 {{ failureSummary.unresolved }} 个视频 · 失败统计</summary>
+          <div class="task-scope">
           <span>{{ videoFilter ? '该视频' : '全库' }}累计失败 {{ failureSummary.attempts }} 次</span>
           <span v-if="!videoFilter">涉及 {{ failureSummary.videos }} 个视频</span>
           <el-button link type="primary" @click="setStatus('unresolved')">未恢复 {{ failureSummary.unresolved }} 个</el-button>
           <span>视频和最新任务都失败时，计入未恢复。</span>
-        </div>
+          </div>
+        </details>
       </div>
 
       <el-alert v-if="retryNotice" :type="retryNotice.type" :title="retryNotice.message" @close="retryNotice = null">
@@ -386,6 +397,7 @@ function pageCount(status) {
       <el-alert v-if="loadError" type="error" :closable="false" :title="loadError">
         <template #default>
           <el-button link type="primary" @click="load">重新加载</el-button>
+          <details v-if="loadDetail"><summary>技术详情</summary>{{ loadDetail }}</details>
         </template>
       </el-alert>
 
@@ -737,4 +749,18 @@ button.job-line:hover { background: var(--bg-surface-muted); }
 .job-summary .status-filter { width:100%; height:auto; }
 .job-summary .status-filter :deep(.el-segmented__item) { min-height:48px; flex:1 1 0; min-width:0; }
 .status-filter small { display:block; font-size:var(--text-caption); opacity:.85; }
+.mobile-status { display: none; }
+summary { cursor: pointer; overflow-wrap: anywhere; }
+@media (max-width: 47.9375rem) {
+  .job-summary { gap: 8px; grid-template-columns:minmax(0,1fr) 42%; align-items:center; }
+  .job-summary .work-bar h2 small { display:block; margin-left:0; }
+  .job-summary > :is(.task-history, .task-scope) { grid-column:1/-1; }
+  .job-summary .status-filter { display: none; }
+  .job-summary .mobile-status { display: inline-flex; width: 100%; min-width: 0; }
+  .mobile-status :deep(.el-select__wrapper) { width: 100%; }
+  .job-summary .work-bar .work-controls { display: none; }
+  .task-monitor-page { gap: 10px; }
+  .task-diagnostics summary { font-size: var(--text-small); }
+  .task-diagnostics { padding: 8px 12px; }
+}
 </style>

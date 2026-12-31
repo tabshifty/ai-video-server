@@ -25,7 +25,7 @@ function createPage() {
     listCloudIngestBatches: vi.fn().mockResolvedValue({ items: [] })
   }
   const bindings = {
-    computed, nextTick, reactive, ref, useRouter: () => ({}),
+    computed, nextTick, reactive, ref, useListState: () => {}, useRouter: () => ({}),
     useRoute: () => ({ query: {} }),
     watch: () => () => {},
     resolveIngestStatusMeta,
