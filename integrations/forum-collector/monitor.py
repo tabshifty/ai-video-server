@@ -23,6 +23,7 @@ EXCLUDE_FIDS = {"143"}
 EXCLUDE_KEYWORDS = ("求片问答悬赏区",)
 
 
+POST_MESSAGE_RE = re.compile(r"""\bid=["']postmessage_\d+["']""", re.I)
 ED2K_RE = re.compile(r"ed2k://\|file\|.*?\|/", re.I)
 ATTACHMENT_HINT_RE = re.compile(
     r"(attachment\.php\?aid=\d+[^\s\]<>\"']*|"
@@ -728,11 +729,18 @@ def deliver_notification_queue(state):
     return errors
 
 
+def has_access_gate(html):
+    # 回帖可能出现“先确认访问范围”。有正文时看确认按钮，不能用全文中的动词判断。
+    if 'enter-btn' in html and re.search(r"""<[^>]+\bclass\s*=\s*["'][^"']*\benter-btn\b""", html, re.I):
+        return True
+    return ("确认访问" in html or "您即将访问" in html) and not POST_MESSAGE_RE.search(html)
+
+
 def readable_post(html):
     # 错误页、重定向和站点验证可能返回 200 且保留原 URL。只接收真实首帖或论坛明确提示。
-    if re.search(r"Just a moment|Verify you are human|正在进行安全验证|确认访问|您即将访问", html, re.I):
+    if has_access_gate(html) or re.search(r"Just a moment|Verify you are human|正在进行安全验证", html, re.I):
         return False
-    if re.search(r"""(?i)\bid=["']postmessage_\d+["']""", html):
+    if POST_MESSAGE_RE.search(html):
         return True
     # 审核中与已删除共用提示。仍按原资源等待规则复查，不能触发切换浏览器和验证提醒。
     if re.search(r"""<div\b[^>]*\bid=["']messagetext["'][^>]*>\s*<p>\s*抱歉，指定的主题不存在或已被删除或正在被审核\s*</p>""", html, re.I):
@@ -787,8 +795,8 @@ def quick_read(browser, url):
         if not data or data.get('url') != url or not data.get('html'):
             return None
         html = data['html']
-        if is_blocked_or_permission_text(html) or re.search(
-                r'Just a moment|Verify you are human|challenge-platform|确认访问|您即将访问', html, re.I):
+        if is_blocked_or_permission_text(html) or has_access_gate(html) or re.search(
+                r'Just a moment|Verify you are human|challenge-platform', html, re.I):
             return None
         attachments, ed2k = resources(data, url)
         if not (attachments or ed2k) or ('ed2k://' in html.lower() and not ed2k):
@@ -826,6 +834,7 @@ def enrich_thread(item, browser):
     item.update(source=browser.backend + ('-cdp-fetch' if fast else '-cdp'),
                 inspection_status='restricted' if blocked else 'inspected',
                 permission_note='帖子需要权限。' if blocked else '', error_summary='', preview_media='')
-    if should_notify(item):
+    # 单帖权限提示没有首帖，重开同一页只会再次加载登录表单。部分可读时保留原有预览。
+    if should_notify(item) and (not blocked or POST_MESSAGE_RE.search(data['html'])):
         item['preview_media'] = preview(browser, item, data.get('previews'))
     return item

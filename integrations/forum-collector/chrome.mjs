@@ -2,9 +2,9 @@
 import { spawnSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { getJson, wsRequest, evaluate } from './cdp.mjs';
+import { getJson, wsRequest } from './cdp.mjs';
 import { forumPage } from './shared-115.mjs';
-import { protectPage } from './page-state.mjs';
+import { canCloseIdlePage } from './page-state.mjs';
 import { createHash } from 'node:crypto';
 
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -63,16 +63,7 @@ async function idleTicket(browser = {}) {
   const page = pages[0];
   if (page && page.url !== 'about:blank') {
     if (!forumPage(page.url)) return '';
-    try { await protectPage(page); } catch { return ''; }
-    const safe = await evaluate(page.webSocketDebuggerUrl, `(() => {
-      if (document.querySelector('.enter-btn') || document.activeElement?.matches(
-          'input, textarea, [contenteditable=true]')) return false;
-      if (Array.from(document.querySelectorAll('input[type=password]')).some(el => el.value)) return false;
-      if (/请稍候|Just a moment|正在进行安全验证|Verify you are human|确认访问|满18岁，请点此进入/i.test(
-          document.title + ' ' + document.body.innerText)) return false;
-      return Boolean(document.querySelector('tbody[id^=normalthread_], [id^=postmessage_], #messagetext'));
-    })()`);
-    if (!safe) return '';
+    if (!await canCloseIdlePage(page).catch(() => false)) return '';
   }
   return createHash('sha256').update(JSON.stringify([browser.ws, page?.id, page?.url])).digest('hex');
 }

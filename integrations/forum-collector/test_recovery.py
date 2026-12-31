@@ -112,6 +112,41 @@ class RecoveryTest(unittest.TestCase):
         self.assertGreater(state['candidates'][0]['resource_wait_until'], 1)
         self.assertFalse(state['notifications'])
 
+    def test_restricted_notice_does_not_refetch_preview_or_block_next_thread(self):
+        first, second = candidate(), candidate('102')
+        state = dict(candidates=[first, second], notifications=[])
+        notice = '<div id="messagetext"><p>抱歉，本帖要求阅读权限高于 10 才能浏览</p></div>'
+        b = Mock(backend='115', verify=False)
+        b.command.side_effect = [None, dict(ok=True, url=first['url'], html=notice),
+                                 None, dict(ok=True, url=second['url'], html='<td id="postmessage_9">正文</td>')]
+        with (patch.object(monitor, 'discover_forum_threads', return_value=[
+                dict(id=x['tid'], disposition='pending') for x in (first, second)]),
+              patch.object(monitor, 'submit_forum_inspection') as submit,
+              patch.object(monitor, 'preview', return_value='') as preview):
+            self.assertFalse(monitor.process_candidate_queue(state, b))
+        self.assertEqual([c.args[1]['inspection_status'] for c in submit.call_args_list],
+                         ['restricted', 'inspected'])
+        self.assertFalse(state['candidates'])
+        self.assertEqual([x['tid'] for x in state['notifications']], ['101'])
+        self.assertFalse(b.verify)
+        b.fallback.assert_not_called()
+        preview.assert_not_called()
+
+    def test_reply_mentioning_access_confirmation_is_not_a_gate(self):
+        html = ('<td id="postmessage_1">正文</td>'
+                '<td id="postmessage_2">升级后可以先确认访问范围，再开放给其他人</td>')
+        url = candidate()['url']
+        b = Mock(backend='115', verify=False)
+        b.command.return_value = dict(ok=True, url=url, html=html)
+        self.assertEqual(monitor.extract(b, url)['html'], html)
+        b.fallback.assert_not_called()
+        self.assertFalse(monitor.readable_post('<div class="enter-btn">确认访问</div>'))
+        self.assertFalse(monitor.readable_post('<div class="enter-btn">确认访问</div>' + html))
+        self.assertFalse(monitor.readable_post('您即将访问，需要阅读权限'))
+        reply = dict(url=url, html=html + '<a href="forum.php?mod=attachment&aid=2">附件</a>')
+        b.command.return_value = reply
+        self.assertEqual(monitor.quick_read(b, url), reply)
+
     def test_115_fallback_keeps_attachments_with_level_notice(self):
         item = candidate()
         b = Mock(backend='115')
@@ -203,7 +238,11 @@ class RecoveryTest(unittest.TestCase):
                 self.assertEqual(timer.call_args.kwargs['env']['FORUM_BROWSER'], 'chrome')
                 browser.verify = True
                 browser.close()
-                ticket.assert_called_once()
+                self.assertEqual(ticket.call_count, 2)
+                self.assertEqual(timer.call_count, 2)
+                browser.challenges.add('chrome')
+                browser.close()
+                self.assertEqual(ticket.call_count, 2)
 
 
 class DeliveryTest(unittest.IsolatedAsyncioTestCase):

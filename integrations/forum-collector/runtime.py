@@ -88,7 +88,8 @@ class Browser:
         self.release()
         # 相邻任务会刷新站点锁，让前一次的空闲检查失效。即使本轮用了 115，
         # 若专用 Chrome 仍在也要重新计时，退出前仍核对进程、页面和前台状态。
-        if not self.verify and 'chrome' not in self.challenges and (
+        # 整轮读取失败不等于 Chrome 需要验证。只有当前页面通过两次安全检查才会退出。
+        if 'chrome' not in self.challenges and (
                 self.backend == 'chrome' or os.path.lexists(ROOT / 'chrome' / 'SingletonLock')):
             idle_env = dict(self.env, FORUM_BROWSER='chrome')
             try:

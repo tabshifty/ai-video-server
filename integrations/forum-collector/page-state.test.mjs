@@ -3,26 +3,68 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {forumState} from './page-state.mjs';
 
-function probe({text = '', content = false, challenge = false, input = false, origin, advance = true} = {}) {
+function probe({text = '', content = false, challenge = false, input = false, origin, advance = true,
+                notice = '', username = null, password = '', activated = false, idle = false,
+                thread = true, otherUsername = '', button = text.includes('确认访问')} = {}) {
   let clicks = 0;
+  const activeElement = {
+    value: username,
+    matches: selector => selector === 'input[type=text][name=username]' ? username !== null : input || username !== null,
+  };
   const document = {
     title: '', body: {innerText: text},
-    activeElement: {matches: () => input},
-    querySelectorAll: () => [],
+    activeElement,
+    querySelectorAll: selector => selector === 'input[type=password]' ? [{value:password}] :
+      [activeElement, {value:otherUsername}],
     querySelector(selector) {
       if (selector.startsWith('#challenge')) return challenge;
       if (selector.startsWith('tbody')) return content;
-      if (selector === '.enter-btn' && text.includes('确认访问')) {
+      if (selector === '#messagetext' && notice) return {innerText: notice};
+      if (selector === '.enter-btn' && button) {
         return {innerText: '确认访问', closest: () => null, click() { clicks++; }};
       }
       return null;
     },
   };
-  const state = vm.runInNewContext(`(${forumState})(${advance})`, {
+  const state = vm.runInNewContext(`(${forumState})(mode, pageType)`, {
+    mode: idle ? 'idle' : advance ? 'advance' : 'protect',
+    pageType: thread ? 'viewthread' : 'forumdisplay',
+    navigator: {userActivation: {hasBeenActive: activated}},
     location: {origin: origin || 'https://sehuatang.org'}, document,
   });
   return [state, clicks];
 }
+
+test('明确的单帖阅读权限提示自动聚焦空用户名时可读取、复用和空闲回收', () => {
+  const notice = '\n抱歉，本帖要求阅读权限高于 10 才能浏览\n';
+  for (const mode of [{advance:true}, {advance:false}, {advance:false, idle:true}]) {
+    const page = {...mode, text:notice, notice, username:''};
+    assert.deepEqual(probe(page), ['ok',0]);
+    for (const change of [{activated:true}, {username:'访客'}, {otherUsername:'访客'}, {password:'已填'}, {thread:false},
+                          {username:null, input:true}, {content:true}, {notice:'阅读权限: 10'},
+                          {notice:'请先登录'}, {notice:''}]) {
+      assert.deepEqual(probe({...page,...change}), ['manual',0]);
+    }
+    assert.deepEqual(probe({...page,challenge:true}), ['verification',0]);
+  }
+});
+
+test('空闲检查拒绝未知页面、人工输入和未完成的确认跳转', () => {
+  const idle = {idle:true, advance:false};
+  assert.notEqual(probe(idle)[0], 'ok');
+  assert.deepEqual(probe({...idle,content:true}), ['ok',0]);
+  assert.deepEqual(probe({...idle,content:true,input:true}), ['manual',0]);
+  assert.notEqual(probe({...idle,text:'您即将访问 确认访问'})[0], 'ok');
+});
+
+test('回帖提到确认访问范围不阻止回收，实际的确认按钮与验证组件仍受保护', () => {
+  const reply = {idle:true, content:true, text:'升级后可以先确认访问范围', button:false};
+  assert.deepEqual(probe(reply), ['ok',0]);
+  assert.deepEqual(probe({...reply,button:true}), ['verification',0]);
+  assert.deepEqual(probe({...reply,challenge:true}), ['verification',0]);
+  assert.deepEqual(probe({...reply,text:'正在进行安全验证'}), ['verification',0]);
+  assert.deepEqual(probe({...reply,content:false,notice:'确认访问'}), ['verification',0]);
+});
 
 test('真人验证、交互输入、跨站页面均保留，不点击', () => {
   for (const advance of [true, false]) {
