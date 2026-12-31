@@ -141,6 +141,8 @@ type CloudDownloadTask struct {
 	// DownloadTriggeredAt is set exactly once before the native download is
 	// triggered, so a redelivered job does not start a second local copy.
 	DownloadTriggeredAt *time.Time `json:"download_triggered_at"`
+	// GuardTransfer 只用于识别历史受管续传。凭据不下发，新任务由 115 浏览器下载。
+	GuardTransfer *uuid.UUID `json:"-"`
 	// LocalFileDeletedAt marks an explicit admin deletion of the downloaded
 	// file. Local cleanup is orthogonal to the 115 download result, so the
 	// task keeps status=completed; LocalPath stays as history.

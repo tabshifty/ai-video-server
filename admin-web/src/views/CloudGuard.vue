@@ -26,7 +26,7 @@ const sections = {
   transfer: [
     ['daily_gb', '每日后台流量', 'GB', '按北京时间零点重置。仅统计受控媒体读取，包含失败前已读的数据。'],
     ['mbps', '后台总带宽', 'Mbps', '按并发名额均分。转本地按分片平均限速，原画播放不限速。'],
-    ['concurrency', '同时传输上限', '个', '本地下载、字幕、指纹、转本地和片头片尾共用。'],
+    ['concurrency', '同时传输上限', '个', '字幕、指纹、转本地、片头片尾分析和旧任务的受管续传共用。'],
     ['confirm_gb', '批量下载确认', 'GB', '达到此大小或存在未知大小的文件时，入队前再次确认。'],
     ['poll_seconds', '云下载页检查间隔', '秒', '仅在页面可见时检查登录状态。扫码期间每 10 秒检查，风险暂停时停止自动检查。'],
     ['session_seconds', '会话验证缓存', '秒', '仅复用同一页面和账号的有效验证。设为 0 关闭复用。']
@@ -145,8 +145,9 @@ onBeforeUnmount(() => { version++; window.clearInterval(timer); window.removeEve
               </el-tabs>
               <div class="settings" v-loading="busy">
                 <template v-if="tab === 'transfer'">
-                  <div class="row"><div>启用后台访问限制<small>关闭后不限制新下载、后台带宽和 LTX 名额。独立的风险、手动暂停和取样保护仍有效。</small></div><el-switch v-model="form.enabled" aria-label="启用后台访问限制" /></div>
-                  <div class="row"><div>播放时暂停后台任务<small>暂停领取新任务，在分段或分片间让行。已交给 115 客户端的旧下载无法中途控制。</small></div><el-switch v-model="form.pause_playing" :disabled="!form.enabled" aria-label="播放时暂停后台任务" /></div>
+                  <p>新建的本地下载由 115 浏览器管理，不占后台流量和并发名额。可在浏览器下载列表查看进度、暂停或继续下载。</p>
+                  <div class="row"><div>启用后台访问限制<small>限制后台流量、带宽、并发和 LTX 名额。关闭后仍保留异常保护、手动暂停和取样保护。</small></div><el-switch v-model="form.enabled" aria-label="启用后台访问限制" /></div>
+                  <div class="row"><div>播放时暂停后台任务<small>后台取流在分段或分片间让行。播放不影响 115 浏览器下载。</small></div><el-switch v-model="form.pause_playing" :disabled="!form.enabled" aria-label="播放时暂停后台任务" /></div>
                 </template>
                 <template v-if="tab === 'ltx'">
                   <p>以下限制与 <router-link to="/ltx">LTX 资源库</router-link> 的自动入库设置同时生效，保留现有月额度和预留规则。</p>

@@ -94,15 +94,14 @@ func decodeConfig(raw []byte, c *cloudguard.Config) bool {
 	return true
 }
 
-// Admin batch endpoints confirm before creating the first task. This prompt
-// never grants an exemption from the worker's hard traffic budget.
+// 大批量入队前仍提醒管理员核对大小，浏览器传输不占后台额度。
 func (a *API) confirmLocalBatch(c *gin.Context, links []string, files []cloud.DriveFile) bool {
 	if a.repo == nil || a.drive == nil || a.drive.Guard() == nil {
 		return true
 	}
 	st, err := a.repo.CloudGuard().State(c.Request.Context())
 	if err != nil {
-		response.Error(c, 503, "无法检查下载预算")
+		response.Error(c, 503, "无法读取批量下载确认设置")
 		return false
 	}
 	if !st.Config.Enabled {
@@ -142,7 +141,7 @@ func (a *API) confirmLocalBatch(c *gin.Context, links []string, files []cloud.Dr
 	if unknown > 0 {
 		msg += fmt.Sprintf("另有 %d 项大小未知。", unknown)
 	}
-	msg += "确认加入本地下载队列？仍受后台流量预算限制。"
+	msg += "新任务将交给 115 浏览器下载，可在浏览器的下载列表查看进度。确认加入队列？"
 	response.JSON(c, 409, msg, gin.H{"cloud_batch_confirmation": ticket})
 	return false
 }

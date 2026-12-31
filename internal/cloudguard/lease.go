@@ -120,14 +120,3 @@ func (g *Guard) Take(ctx context.Context, kind string, n int64, heartbeat func()
 		}
 	}
 }
-
-// Transfer never converts an already triggered browser job into a second download.
-// A managed task keeps its identity even if the protection switch changes later.
-func (g *Guard) Transfer(ctx context.Context, id int64, enabled bool) (uuid.UUID, error) {
-	var key uuid.UUID
-	err := g.db.QueryRow(ctx, `UPDATE cloud_download_tasks SET
- guard_transfer=CASE WHEN $2 AND download_triggered_at IS NULL THEN gen_random_uuid() ELSE guard_transfer END,
- download_triggered_at=CASE WHEN $2 THEN coalesce(download_triggered_at,now()) ELSE download_triggered_at END
- WHERE id=$1 AND status='ready' AND NOT cloud_only RETURNING coalesce(guard_transfer,'00000000-0000-0000-0000-000000000000')`, id, enabled).Scan(&key)
-	return key, err
-}

@@ -502,6 +502,8 @@ func runWorker(cfg config.Config, repo *repository.VideoRepository, transSvc *se
 		cloudSvc.SetIngestBatchRepository(cloudBatchRepo)
 		cloudSvc.SetBatchAutoImporter(cloudImportSvc)
 		cloudImportSvc.SetIngestBatchRepository(cloudBatchRepo)
+		stopBrowserWatch := cloudSvc.StartBrowserFileWatch(workspaceCtx)
+		defer stopBrowserWatch()
 		processor.SetCloudDownloadService(cloudSvc)
 		drive := cloud.NewDrive(cloudClient)
 		scrapeSvc.SetAVDrive(drive)

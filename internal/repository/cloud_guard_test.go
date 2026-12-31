@@ -137,21 +137,28 @@ func TestCloudGuardRaceAndRecovery(t *testing.T) {
 	if !g.Allowed(ctx) {
 		t.Fatal("冷却到期未恢复")
 	}
-	exec("INSERT INTO cloud_download_tasks(source,protocol,info_hash,source_url,status) VALUES ('toolbox','ed2k','local','ed2k://local','ready')")
+	exec(`INSERT INTO cloud_download_tasks(source,protocol,info_hash,source_url,status,guard_transfer,download_triggered_at)
+	      VALUES ('toolbox','ed2k','local','ed2k://local','ready',gen_random_uuid(),now())`)
 	var id int64
 	if err = db.QueryRow(ctx, "SELECT id FROM cloud_download_tasks LIMIT 1").Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	ticket, err := g.Transfer(ctx, id, true)
-	if err != nil || ticket == uuid.Nil {
+	repo := NewCloudDownloadRepository(db)
+	task, err := repo.GetByID(ctx, id)
+	if err != nil || task.GuardTransfer == nil || task.DownloadTriggeredAt == nil {
 		t.Fatal(err)
 	}
-	if ticket2, err := g.Transfer(ctx, id, false); err != nil || ticket2 != ticket {
-		t.Fatal("续传凭据不稳定", err)
+	if won, err := repo.ClaimDownloadTrigger(ctx, id, task.DownloadTriggeredAt); err != nil || won {
+		t.Fatal("不能为受管续传额外创建原生下载", err)
 	}
-	exec("UPDATE cloud_download_tasks SET guard_transfer=NULL")
-	if key, err := g.Transfer(ctx, id, true); err != nil || key != uuid.Nil {
-		t.Fatal("已有原生任务不能重新取源", err)
+	exec("UPDATE cloud_download_tasks SET status='blocked'")
+	if won, err := repo.BumpRetry(ctx, id); err != nil || !won {
+		t.Fatal("重试旧任务失败", err)
+	}
+	retry, err := repo.GetByID(ctx, id)
+	if err != nil || retry.GuardTransfer == nil || *retry.GuardTransfer != *task.GuardTransfer ||
+		retry.DownloadTriggeredAt == nil || !retry.DownloadTriggeredAt.Equal(*task.DownloadTriggeredAt) {
+		t.Fatal("重试丢失续传凭据或原触发时间", err)
 	}
 	exec(readMigrationForTest(t, "0088_cloud_guard.down.sql"))
 	exec(readMigrationForTest(t, "0088_cloud_guard.up.sql"))

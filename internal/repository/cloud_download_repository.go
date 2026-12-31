@@ -69,6 +69,7 @@ SELECT
     t.progress_updated_at,
     COALESCE(t.local_path, ''),
     t.download_triggered_at,
+    t.guard_transfer,
     t.local_file_deleted_at,
     t.local_file_deleted_by,
     t.ingest_batch_id,
@@ -110,6 +111,7 @@ func scanCloudDownload(row interface{ Scan(...any) error }) (models.CloudDownloa
 		&task.ProgressUpdatedAt,
 		&task.LocalPath,
 		&task.DownloadTriggeredAt,
+		&task.GuardTransfer,
 		&task.LocalFileDeletedAt,
 		&task.LocalFileDeletedBy,
 		&task.IngestBatchID,
@@ -391,7 +393,7 @@ func (r *CloudDownloadRepository) ClaimDownloadTrigger(ctx context.Context, id i
 UPDATE cloud_download_tasks SET
     download_triggered_at = now(),
     updated_at = now()
-WHERE id = $1 AND status = 'ready'
+WHERE id = $1 AND status = 'ready' AND guard_transfer IS NULL
   AND download_triggered_at IS NOT DISTINCT FROM $2::timestamptz`, id, previous)
 	if err != nil {
 		return false, fmt.Errorf("claim cloud download trigger: %w", err)

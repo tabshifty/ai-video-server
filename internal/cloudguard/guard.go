@@ -114,14 +114,24 @@ func (g *Guard) Resume(ctx context.Context, id uuid.UUID) error {
 	}
 	return err
 }
+
+type browserDownloadKey struct{}
+
+// ForBrowserDownload 仅供原生下载的提交和轮询使用。保留手动暂停、冷却和账号风险检查。
+// 媒体读取仍由 AcquireTx 独立核验播放状态、流量和并发。
+func ForBrowserDownload(ctx context.Context) context.Context {
+	return context.WithValue(ctx, browserDownloadKey{}, true)
+}
+
 func (g *Guard) Allowed(ctx context.Context) bool {
 	if g == nil {
 		return true
 	}
 	var ok bool
 	err := g.db.QueryRow(ctx, `SELECT NOT paused AND risk_id IS NULL AND (retry_at IS NULL OR retry_at<=now()) AND
- (NOT (config->>'enabled')::boolean OR NOT (config->>'pause_playing')::boolean OR
- ((playback_until IS NULL OR playback_until<=now()) AND NOT EXISTS (SELECT FROM tv_skip_guard WHERE playing_until>now()))) FROM cloud_guard`).Scan(&ok)
+ ($1 OR NOT (config->>'enabled')::boolean OR NOT (config->>'pause_playing')::boolean OR
+ ((playback_until IS NULL OR playback_until<=now()) AND NOT EXISTS (SELECT FROM tv_skip_guard WHERE playing_until>now()))) FROM cloud_guard`,
+		ctx.Value(browserDownloadKey{}) != nil).Scan(&ok)
 	return err == nil && ok
 }
 

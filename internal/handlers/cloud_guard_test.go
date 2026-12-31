@@ -69,6 +69,9 @@ func TestCloudGuardAdmin(t *testing.T) {
 		if json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.Code != want || strings.Contains(rec.Body.String(), token) {
 			t.Fatal(path, want, rec.Body.String())
 		}
+		if path == "/batch" && want == 409 && (!strings.Contains(rec.Body.String(), "115 浏览器") || strings.Contains(rec.Body.String(), "仍受后台流量预算限制")) {
+			t.Fatal("批量下载提示未说明浏览器接管", rec.Body.String())
+		}
 		return out.Data
 	}
 	call("/guard", "viewer", nil, "", 403)

@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"video-server/internal/cloud"
+	"video-server/internal/cloudguard"
 	"video-server/internal/models"
 	"video-server/internal/repository"
 )
@@ -145,6 +146,7 @@ type CloudDownloadService struct {
 	fileSizeMismatchGrace time.Duration
 	heartbeatInterval     time.Duration
 	ensureSession         cloudSessionProvider
+	browserFiles          *browserFileWatch
 }
 
 // NewCloudDownloadService builds the service.
@@ -755,6 +757,9 @@ func (s *CloudDownloadService) Reconcile(ctx context.Context) error {
 	enqueued := 0
 	recovered := 0
 	for _, task := range tasks {
+		if s.watchingBrowserFile(task.ID) {
+			continue
+		}
 		enqueueTask := task
 		switch task.Status {
 		case models.CloudDownloadSubmitting, models.CloudDownloadQueued,
@@ -834,6 +839,9 @@ func (s *CloudDownloadService) MarkFailed(ctx context.Context, id int64, message
 // Process advances one task. It is idempotent: every step tolerates the task
 // having already been submitted, finished or downloaded before a restart.
 func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
+	if s.watchingBrowserFile(id) {
+		return nil
+	}
 	task, err := s.repo.GetByID(ctx, id)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -845,15 +853,13 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 		// blocked needs an explicit user retry, which resets the row to pending.
 		return nil
 	}
-	// 保留非终态，等待协调器在保护解除后重投。额度不足时避免重复向 115 核对同一任务。
-	if s.client != nil && s.client.Guard != nil {
-		g, e := s.client.Guard.State(ctx)
-		if e != nil || g.Reason != "" {
-			return nil
-		}
-		if g.Config.Enabled && !task.CloudOnly && !task.DriveMagnet() && task.MagnetState == "" && g.Used+g.Reserved >= int64(g.Config.DailyGB)*1e9 {
-			return nil
-		}
+	// 原生下载不必等待播放结束。云端入库和旧续传保留原策略。
+	requestCtx := ctx
+	if !task.CloudOnly && task.MagnetState == "" && task.GuardTransfer == nil {
+		requestCtx = cloudguard.ForBrowserDownload(ctx)
+	}
+	if !s.downloadAllowed(requestCtx, task) {
+		return nil // 保留非终态，等待协调器重投。
 	}
 	// Refresh updated_at while this worker owns the task. The reconciler uses
 	// that lease to distinguish a live long wait from an abandoned queue job.
@@ -864,7 +870,7 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 		return s.fail(ctx, id, "云下载浏览器客户端未配置")
 	}
 
-	session, state, err := s.ensureSession(ctx)
+	session, state, err := s.ensureSession(requestCtx)
 	if err != nil {
 		return s.handleSessionError(ctx, id, err)
 	}
@@ -872,7 +878,7 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 
 	// 复投、重试和重新下载同样走文件身份，绝不把网盘文件当作外部链接提交。
 	if task.Protocol == models.CloudProtocolDrive {
-		return s.downloadDriveFile(ctx, task, session, state.UserID)
+		return s.downloadDriveFile(requestCtx, task, session, state.UserID)
 	}
 	if task.Target.ID != "" && task.Target.Account != state.UserID {
 		return s.fail(ctx, id, "115 保存目录所属账号与当前账号不一致，请切回原账号后重试")
@@ -905,7 +911,7 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 		if quotaErr == nil && quota.Known && quota.SurplusKnown && quota.Surplus <= 0 {
 			return s.block(ctx, id, models.CloudBlockedQuotaExhausted, "115 云下载配额已用尽")
 		}
-		if s.client != nil && !s.client.Guard.Allowed(ctx) {
+		if s.client != nil && !s.client.Guard.Allowed(requestCtx) {
 			return nil
 		}
 		if cloudTaskUnusable(existing) {
@@ -957,7 +963,7 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 
 	cloudTask := existing
 	if submitNeeded || cloudTask == nil || !cloudTask.Finished() || cloudTask.PickCode == "" {
-		cloudTask, err = session.WaitForTask(ctx, task.InfoHash, s.pollInterval, func(progress cloud.Task) {
+		cloudTask, err = session.WaitForTask(requestCtx, task.InfoHash, s.pollInterval, func(progress cloud.Task) {
 			if progress.Percent > 0 {
 				_ = s.repo.SetProgress(ctx, id, progress.Percent, progress.StatusText)
 			}
@@ -1042,33 +1048,28 @@ func (s *CloudDownloadService) Process(ctx context.Context, id int64) error {
 		strictSize: cloudTask.Size > 0,
 		exactName:  task.LocalPath != "",
 	}
-	return s.downloadToLocal(ctx, task, session, cloudTask.PickCode, target)
+	return s.downloadToLocal(requestCtx, task, session, cloudTask.PickCode, target)
+}
+
+func (s *CloudDownloadService) downloadAllowed(ctx context.Context, task models.CloudDownloadTask) bool {
+	if s.client == nil || s.client.Guard == nil {
+		return task.GuardTransfer == nil
+	}
+	if task.GuardTransfer == nil {
+		return s.client.Guard.Allowed(ctx)
+	}
+	g, err := s.client.Guard.State(ctx)
+	return err == nil && g.Reason == "" && (!g.Config.Enabled || g.Used+g.Reserved < int64(g.Config.DailyGB)*1e9)
 }
 
 func (s *CloudDownloadService) downloadToLocal(ctx context.Context, task models.CloudDownloadTask, session cloudSession, pick string, target localDownloadTarget) error {
 	id := task.ID
-	if s.client != nil && s.client.Guard != nil {
-		g, e := s.client.Guard.State(ctx)
-		if e != nil {
-			return e
-		}
-		if g.Reason != "" {
-			return nil
-		}
-		if g.Config.Enabled && g.Used+g.Reserved >= int64(g.Config.DailyGB)*1e9 {
-			return nil
-		}
-		ticket, e := s.client.Guard.Transfer(ctx, id, g.Config.Enabled)
-		if e != nil {
-			return e
-		}
-		if ticket != uuid.Nil {
-			return s.guardedDownload(ctx, task, pick, target, ticket)
-		}
-		if g.Config.Enabled {
-			// 旧原生下载只等待落盘，绝不跨机制再次触发。
-			return s.finishLocalDownload(ctx, id, target, nil)
-		}
+	if !s.downloadAllowed(ctx, task) {
+		return nil
+	}
+	// 仅已有凭据的任务继续写原 .guard 文件，新任务始终使用浏览器原生下载。
+	if task.GuardTransfer != nil {
+		return s.guardedDownload(ctx, task, pick, target, *task.GuardTransfer)
 	}
 	claimed, err := s.claimLocalDownload(ctx, task, target)
 	if err != nil {
@@ -1087,12 +1088,20 @@ func (s *CloudDownloadService) downloadToLocal(ctx context.Context, task models.
 		}
 	}
 
+	if s.browserFiles != nil {
+		s.watchBrowserFile(id, target, triggerErr)
+		return nil
+	}
 	return s.finishLocalDownload(ctx, id, target, triggerErr)
 }
 
 func (s *CloudDownloadService) finishLocalDownload(ctx context.Context, id int64, target localDownloadTarget, triggerErr error) error {
 	path, err := s.waitForFile(ctx, target)
 	if err != nil {
+		if errors.Is(err, context.Canceled) && s.browserFiles != nil && s.browserFiles.ctx.Err() != nil {
+			// 进程退出不改变浏览器任务状态。下次启动由对账流程接手。
+			return nil
+		}
 		if errors.Is(err, ErrDownloadNotStarted) {
 			if triggerErr != nil {
 				return s.fail(ctx, id, fmt.Sprintf("触发本地下载失败: %v", triggerErr))
@@ -1193,10 +1202,13 @@ func (s *CloudDownloadService) claimLocalDownload(ctx context.Context, task mode
 				return false, nil
 			}
 		}
-		// A recently changing partial file may belong to an attempt whose
-		// trigger marker was cleared by an older worker.
+		// 浏览器里手动暂停的文件可能已长时间没写入，保留本次触发后出现的部分文件。
+		since := time.Now().Add(-s.downloadStartTimeout())
+		if previous != nil && previous.Before(since) {
+			since = *previous
+		}
 		if (previous != nil || (task.PickCode != "" && task.LocalPath == "")) &&
-			downloadFilePresent(s.downloadDir, target.name, stem, time.Now().Add(-s.downloadStartTimeout())) {
+			downloadFilePresent(s.downloadDir, target.name, stem, since) {
 			return false, nil
 		}
 	}
@@ -1248,6 +1260,10 @@ func (s *CloudDownloadService) waitForFile(ctx context.Context, target localDown
 	for {
 		if !started && downloadFilePresent(s.downloadDir, name, stem, time.Time{}) {
 			started = true
+			if s.browserFiles != nil {
+				s.browserFiles.started.Add(1)
+				defer s.browserFiles.started.Add(-1)
+			}
 		}
 		path, info, ok := findDownloadedFile(s.downloadDir, name, stem, wantSize)
 		sizeMatched := ok
@@ -1281,8 +1297,13 @@ func (s *CloudDownloadService) waitForFile(ctx context.Context, target localDown
 			clear(seen)
 			clear(firstSeen)
 		}
-		if !started && time.Now().After(startDeadline) {
-			return "", ErrDownloadNotStarted
+		if !started {
+			// 浏览器可能等前面的文件完成才创建下一个文件。空闲后留出完整启动期，仍受总超时约束。
+			if s.browserFiles != nil && s.browserFiles.started.Load() > 0 {
+				startDeadline = time.Now().Add(s.downloadStartTimeout())
+			} else if time.Now().After(startDeadline) {
+				return "", ErrDownloadNotStarted
+			}
 		}
 		if time.Now().After(deadline) {
 			return "", fmt.Errorf("timed out waiting for %q in %s", name, s.downloadDir)
