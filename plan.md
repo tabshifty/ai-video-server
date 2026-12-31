@@ -1,5 +1,16 @@
 # plan.md
 
+## 2026-12-31 11:52 +0800 论坛历史补漏每 10 分钟调度已生效
+- 仅纳入 integrations/forum-collector 下的 agents.py、test_recovery.py、README.md 和根目录 CONTEXT.md、plan.md。采集器 Python 24 项、Node 19 项及部署机调度定向测试通过，启动项语法、文件哈希、差异和乱码检查通过。
+- 持锁核对空闲后备份至部署机 backups/before-backfill-10min-20261231-115156，仅重载补漏。launchd 已加载 600 秒，查新仍为 900 秒，Telegram 进程未变。加载触发的首轮于 11:52:16 正常结束，第 386 页读取 30 条、检查入库 2 条，下一页 385，无待发和错误。
+
+## 2026-12-31 11:51 +0800 更新补漏启动配置与回归断言
+- 将 test_recovery.py 的补漏预期改为 600 秒，定向测试在旧配置上报 1800 与 600 不符。已调整 agents.py 和 README.md，在 CONTEXT.md 记录调度与单帖复查的区别。待模块回归与部署核验。
+
+## 2026-12-31 11:50 +0800 调整论坛历史补漏间隔
+- 计划将独立采集器的历史补漏从每 30 分钟改为每 10 分钟，保留查新 15 分钟、单帖资源复查退避、站点锁、队列和翻页规则。涉及 integrations/forum-collector 下的 agents.py、test_recovery.py、README.md 及根目录运维记录。
+- 部署机当前补漏空闲，下一页为 386。待验证启动配置、模块回归，备份后仅重载补漏启动项，核对实际调度、首次运行、查新及 Telegram 接收进程。
+
 ## 2026-12-31 09:51 +0800 完成 115 单集分析隔离和失败诊断
 - 仅提交 internal/cloud 的浏览器响应、取流和取样错误分类，internal/repository/tv_skip_jobs.go 的领取字段，internal/services 的分析、受管下载日志与相关测试，admin-web/src/components/TvSkipGuard.vue 的说明及 CONTEXT.md、plan.md。已复核请求范围、错误脱敏、预算结算、下载及播放保护，无数据库迁移。
 - 使用隔离 PostgreSQL 16 设置 CLOUD_VIDEO_TEST_DATABASE_URL，go test -p 1 ./... -count=1、四包 30 项定向竞态、go vet ./... 通过。管理端 106 个测试文件共 1295 项通过，npm run build 通过，保留既有大包提示。格式、差异及乱码检查通过，临时数据库已关闭清理。

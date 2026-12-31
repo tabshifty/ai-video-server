@@ -5,7 +5,7 @@
 | 启动项 | 触发方式 | 职责 |
 | --- | --- | --- |
 | `local.forum-collector.monitor` | 加载时及每 15 分钟 | 从第一页查新，保留待补资源和未送达通知 |
-| `local.forum-collector.backfill` | 加载时及每 30 分钟 | 从历史游标向第一页补漏，处理完当前页候选后才翻页 |
+| `local.forum-collector.backfill` | 加载时及每 10 分钟 | 从历史游标向第一页补漏，处理完当前页候选后才翻页 |
 | `local.forum-collector.telegram` | 常驻，退出后由 launchd 恢复 | 仅接收原 Bot 的论坛按钮，处理持久化下载操作和回执 |
 
 ## 发布

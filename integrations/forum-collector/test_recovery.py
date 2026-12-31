@@ -159,7 +159,7 @@ class RecoveryTest(unittest.TestCase):
         self.assertFalse(monitor.is_blocked_or_permission_text(data['html']))
 
     def test_agents_only_run_forum_components(self):
-        for name, interval in [('monitor',900), ('backfill',1800), ('telegram',None)]:
+        for name, interval in [('monitor',900), ('backfill',600), ('telegram',None)]:
             spec = agents.service(name)
             self.assertEqual(spec.get('StartInterval'),interval)
             self.assertEqual(spec.get('KeepAlive',False),interval is None)

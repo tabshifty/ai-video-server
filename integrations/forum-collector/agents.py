@@ -7,7 +7,7 @@ LABEL = 'local.forum-collector.'
 
 
 def service(name):
-    interval = {'monitor': 900, 'backfill': 1800}.get(name)
+    interval = {'monitor': 900, 'backfill': 600}.get(name)
     if interval:
         args = ['collect.py', name]
     elif name == 'telegram':
