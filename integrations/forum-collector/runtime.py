@@ -41,6 +41,7 @@ class Browser:
         self.env = {k: os.environ[k] for k in ('PATH', 'HOME', 'LANG', 'TMPDIR') if k in os.environ}
         self.env['FORUM_BROWSER'] = '115'
         self.challenges = set()
+        self.waiting_115 = None
         self.verify = False
 
     @property
@@ -66,6 +67,8 @@ class Browser:
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
             log('论坛页面收起失败')
         finally:
+            if '115' in self.challenges:
+                self.waiting_115 = self.env.copy()
             self.env.pop('SEHUATANG_115_LEASE', None)
 
     def fallback(self):
@@ -73,19 +76,37 @@ class Browser:
         self.env['FORUM_BROWSER'] = 'chrome'
         log('启用独立备用 Chrome', verification='115' in self.challenges)
 
-    def command(self, *args, data=None, timeout=35):
+    def command(self, *args, data=None, timeout=35, env=None):
+        env = self.env if env is None else env
+        backend = env['FORUM_BROWSER']
+        if args[0] in ('extract', 'download-image', 'park'):
+            # 预览遇到验证后，同一轮不能为后续每个帖子反复等待或刷新原页。
+            if backend in self.challenges:
+                return dict(ok=False, reason='verification')
+            timeout += 30
+        if args[0] == 'light-thread' and backend in self.challenges:
+            return None
         result = subprocess.run(['node', CDP, *args], input=data, text=True, capture_output=True,
-                                timeout=timeout, env=self.env)
+                                timeout=timeout, env=env)
         if not result.stdout.strip():
             raise RuntimeError('浏览器无返回数据')
         data = json.loads(result.stdout)
-        if isinstance(data, dict) and data.get('reason') == 'verification':
-            self.challenges.add(self.backend)
-            log('论坛等待人工验证', browser=self.backend)
+        if isinstance(data, dict) and data.get('reason') == 'verification' and backend not in self.challenges:
+            self.challenges.add(backend)
+            log('论坛等待人工验证', browser=backend)
         return data
 
     def close(self):
         self.release()
+        # 备用采集可能持续较久，提醒前再核实原 115 标签。此处不新建页面或重新等待。
+        if self.waiting_115 and self.backend == 'chrome':
+            try:
+                result = self.command('park-ready', timeout=10, env=self.waiting_115)
+                if result.get('ok'):
+                    self.challenges.discard('115')
+                    log('备用采集期间 115 验证已结束')
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                log('115 验证状态复查失败')
         # 相邻任务会刷新站点锁，让前一次的空闲检查失效。即使本轮用了 115，
         # 若专用 Chrome 仍在也要重新计时，退出前仍核对进程、页面和前台状态。
         # 整轮读取失败不等于 Chrome 需要验证。只有当前页面通过两次安全检查才会退出。

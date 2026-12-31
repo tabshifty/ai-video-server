@@ -171,7 +171,7 @@ class RecoveryTest(unittest.TestCase):
         owned = dict(context='forum', browser='browser', page='page')
         ready = dict(ok=True, lease=owned, reused=True)
         reply = dict(ok=True, html='<td id="postmessage_9">内容</td>', url=candidate()['url'])
-        responses = [ready, dict(ok=False, reason='verification'), reply,
+        responses = [ready, dict(ok=False, reason='verification'), reply, dict(ok=False, reason='verification'),
                      ready, reply, dict(ok=True)]
         alert = Mock()
         with (patch.object(runtime, 'LOCK', monitor.LAST_THREADS_PATH.parent / 'lock'),
@@ -188,8 +188,62 @@ class RecoveryTest(unittest.TestCase):
                 self.assertEqual(monitor.extract(browser, reply['url']), reply)
                 self.assertEqual(browser.backend, '115')
             self.assertEqual([a.args[0][2] for a in run.call_args_list],
-                             ['acquire','extract','extract','acquire','extract','park'])
+                             ['acquire','extract','extract','park-ready','acquire','extract','park'])
             alert.assert_called_once()
+
+    def test_115_finishes_during_chrome_run_no_stale_alert(self):
+        lease = dict(context='forum', browser='browser', page='page')
+        reply = dict(ok=True, html='<td id="postmessage_9">正文</td>', url=candidate()['url'])
+        responses = [dict(ok=True, lease=lease, reused=True), dict(ok=False, reason='verification'),
+                     reply, dict(ok=True)]
+        alert = Mock()
+        with (patch.object(runtime, 'LOCK', monitor.LAST_THREADS_PATH.parent / 'lock'),
+              patch.object(runtime.subprocess, 'run', side_effect=[
+                  SimpleNamespace(stdout=json.dumps(r)) for r in responses]) as run,
+              patch.object(runtime.subprocess, 'check_output', return_value='')):
+            with runtime.browser_session(on_alert=alert) as browser:
+                self.assertEqual(monitor.extract(browser, reply['url']), reply)
+            self.assertEqual(run.call_args.args[0][2], 'park-ready')
+            self.assertEqual(json.loads(run.call_args.kwargs['env']['SEHUATANG_115_LEASE']), lease)
+            self.assertEqual(run.call_args.kwargs['env']['FORUM_BROWSER'], '115')
+            self.assertNotIn('SEHUATANG_115_LEASE', browser.env)
+            alert.assert_not_called()
+
+    def test_both_waits_expire_keep_queue_and_alert_once_after_recheck(self):
+        lease = dict(context='forum', browser='browser', page='page')
+        blocked = dict(ok=False, reason='verification')
+        replies = [dict(ok=True, lease=lease, reused=True), None, blocked, blocked, blocked]
+        alert = Mock()
+        state = dict(candidates=[candidate(), candidate('102')], notifications=[])
+        with (patch.object(runtime, 'LOCK', monitor.LAST_THREADS_PATH.parent / 'lock'),
+              patch.object(runtime.subprocess, 'run', side_effect=[
+                  SimpleNamespace(stdout=json.dumps(r)) for r in replies]) as run,
+              patch.object(runtime.subprocess, 'check_output') as idle,
+              patch.object(monitor, 'discover_forum_threads', return_value=[
+                  dict(id=x['tid'], disposition='pending') for x in state['candidates']]),
+              patch.object(monitor, 'submit_forum_inspection') as submit):
+            with runtime.browser_session(on_alert=alert) as browser:
+                self.assertTrue(monitor.process_candidate_queue(state, browser))
+                alert.assert_not_called()
+            alert.assert_called_once_with({'115', 'chrome'}, True)
+            self.assertEqual([c.args[0][2] for c in run.call_args_list],
+                             ['acquire', 'light-thread', 'extract', 'extract', 'park-ready'])
+            idle.assert_not_called()
+            submit.assert_not_called()
+            self.assertEqual({x['tid'] for x in monitor.load_monitor_state()['candidates']}, {'101', '102'})
+
+    def test_verification_time_fits_outer_deadline_and_is_not_repeated_after_timeout(self):
+        b = runtime.Browser()
+        success = SimpleNamespace(stdout='{"ok":true}')
+        timeout = SimpleNamespace(stdout='{"ok":false,"reason":"verification"}')
+        with patch.object(runtime.subprocess, 'run', side_effect=[success, success, timeout]) as run:
+            b.command('extract', candidate()['url'])
+            b.command('light-thread', candidate()['url'], timeout=15)
+            b.command('download-image', candidate()['url'], timeout=55)
+            self.assertEqual([c.kwargs['timeout'] for c in run.call_args_list], [65, 15, 85])
+            self.assertEqual(b.challenges, {'115'})
+            self.assertEqual(b.command('extract', candidate()['url'])['reason'], 'verification')
+            self.assertEqual(run.call_count, 3)
 
     def test_timeout_falls_back_without_applying_115_lease_to_chrome(self):
         with (patch.object(runtime, 'LOCK', monitor.LAST_THREADS_PATH.parent / 'lock'),
@@ -212,6 +266,8 @@ class RecoveryTest(unittest.TestCase):
             bot.send_message.assert_awaited_once()
             first = bot.send_message.await_args.args[1]
             self.assertIn('115 浏览器', first)
+            self.assertIn('30 秒', first)
+            self.assertNotIn('Chrome', first)
             self.assertNotIn('受阻', first)
             delivery.verification_alert({'115','chrome'}, True)
             blocked = bot.send_message.await_args.args[1]

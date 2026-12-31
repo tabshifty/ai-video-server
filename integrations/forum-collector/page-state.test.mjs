@@ -1,11 +1,54 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import {forumState} from './page-state.mjs';
+import {forumState, verificationReader, checkForum, protectPage} from './page-state.mjs';
+
+function simulation(states) {
+  let elapsed = 0;
+  const modes = [];
+  const read = verificationReader({
+    now: () => elapsed,
+    pause: async ms => { elapsed += ms; },
+    read: async (_ws, mode) => {
+      modes.push(mode);
+      const value = states.length > 1 ? states.shift() : states[0];
+      if (value instanceof Error) throw value;
+      return value;
+    },
+  });
+  return {read, modes, elapsed: () => elapsed};
+}
+
+test('原页验证自动结束后继续，过渡文档和短暂断连不能当作成功', async () => {
+  const sim = simulation(['verification', Error('导航中'), 'loading', 'ok']);
+  await protectPage({url:'https://sehuatang.org/thread-1-1-1.html'}, sim.read);
+  assert.equal(sim.elapsed(), 3000);
+  assert.deepEqual(sim.modes, ['protect', 'resume', 'resume', 'resume']);
+});
+
+test('导航前后共用 30 秒，超时不触发确认点击，等待不消耗普通跳转次数', async () => {
+  const sim = simulation(['verification', 'ok', 'verification']);
+  await protectPage({url:'https://sehuatang.org/thread-1-1-1.html'}, sim.read);
+  await assert.rejects(checkForum('ws', sim.read), /verification/);
+  assert.equal(sim.elapsed(), 30000);
+  assert.equal(sim.modes.filter(m => m === 'advance').length, 1);
+  assert.equal(sim.modes.at(-1), 'resume');
+});
+
+test('验证后出现普通确认页需再核实，输入、跨站及普通错误不重复等待', async () => {
+  const sim = simulation(['verification','verification','wait','ok']);
+  await checkForum('ws', sim.read);
+  assert.deepEqual(sim.modes, ['advance','resume','resume','advance']);
+  for (const value of ['manual', 'invalid', Error('读取出错')]) {
+    const probe = simulation([value]);
+    await assert.rejects(checkForum('ws', probe.read));
+    assert.equal(probe.elapsed(), 0);
+  }
+});
 
 function probe({text = '', content = false, challenge = false, input = false, origin, advance = true,
                 notice = '', username = null, password = '', activated = false, idle = false,
-                thread = true, otherUsername = '', button = text.includes('确认访问')} = {}) {
+                thread = true, otherUsername = '', button = text.includes('确认访问'), resume = false} = {}) {
   let clicks = 0;
   const activeElement = {
     value: username,
@@ -27,13 +70,21 @@ function probe({text = '', content = false, challenge = false, input = false, or
     },
   };
   const state = vm.runInNewContext(`(${forumState})(mode, pageType)`, {
-    mode: idle ? 'idle' : advance ? 'advance' : 'protect',
+    mode: resume ? 'resume' : idle ? 'idle' : advance ? 'advance' : 'protect',
     pageType: thread ? 'viewthread' : 'forumdisplay',
     navigator: {userActivation: {hasBeenActive: activated}},
     location: {origin: origin || 'https://sehuatang.org'}, document,
   });
   return [state, clicks];
 }
+
+test('验证后空白文档不能收起，已恢复的正文和权限提示才可继续', () => {
+  assert.deepEqual(probe({resume:true}), ['loading',0]);
+  assert.deepEqual(probe({resume:true,content:true}), ['ok',0]);
+  assert.deepEqual(probe({resume:true,notice:'抱歉，本帖要求阅读权限高于 10 才能浏览',username:''}), ['ok',0]);
+  assert.deepEqual(probe({resume:true,text:'您即将访问 确认访问'}), ['wait',0]);
+  assert.deepEqual(probe({resume:true,input:true}), ['manual',0]);
+});
 
 test('明确的单帖阅读权限提示自动聚焦空用户名时可读取、复用和空闲回收', () => {
   const notice = '\n抱歉，本帖要求阅读权限高于 10 才能浏览\n';

@@ -45,13 +45,13 @@ export async function withWsSession(address, run, timeout = 45000) {
   }
 }
 
-export const wsRequest = (address, method, params) =>
-  withWsSession(address, ({send}) => send(method, params), 12000);
+export const wsRequest = (address, method, params, timeout = 12000) =>
+  withWsSession(address, ({send}) => send(method, params), timeout);
 
-export async function evaluate(address, expression) {
+export async function evaluate(address, expression, timeout) {
   const result = await wsRequest(address, 'Runtime.evaluate', {
     expression, returnByValue: true, awaitPromise: true,
-  });
+  }, timeout);
   if (result.exceptionDetails) throw Error('页面读取失败');
   return result.result.value;
 }

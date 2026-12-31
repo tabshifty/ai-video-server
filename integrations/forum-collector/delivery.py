@@ -95,9 +95,9 @@ def verification_alert(challenges, blocked):
                if name in challenges]
     message = '论坛采集受阻。' if blocked else '论坛需要人工验证。'
     if windows:
-        message += '请在部署机的' + '和'.join(windows) + '完成验证，保留页面，下一轮自动复查。'
-        if not blocked and challenges == {'115'}:
-            message += '论坛页面读取失败时会改用备用 Chrome。'
+        message += '等待 30 秒后仍未通过。请在部署机上打开' + '和'.join(windows) + '，手动完成验证并保留页面。下一轮会自动复查。'
+        if '115' in challenges:
+            message += '无需操作网盘页面。'
     else:
         message += '未读取到完整论坛页面，请检查部署机网络与备用 Chrome。'
     stamp = STATE / 'sehuatang_verification_alert.json'

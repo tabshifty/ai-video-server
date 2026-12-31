@@ -4,11 +4,13 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { evaluate, wsRequest, withWsSession, waitForEvent } from './cdp.mjs';
 import { forumPage, canReadThread, sharedPage, sharedPreview, acquireShared, parkShared } from './shared-115.mjs';
 import { backupPage, chromePreview, idleTicket, closeIdle } from './chrome.mjs';
-import { protectPage, checkForum } from './page-state.mjs';
+import { protectPage, checkForum, verificationReader, requireRecoveredPage } from './page-state.mjs';
 
 const backup = process.env.FORUM_BROWSER === 'chrome';
 const currentPage = backup ? backupPage : sharedPage;
 const previewTab = backup ? chromePreview : sharedPreview;
+// 每个浏览器命令单独运行一次 Node，页面保护和导航结果共享等待时间。
+const readPage = verificationReader();
 
 async function boardNavigate(page, url) {
   // 过滤仅在版块首次导航的 CDP 会话内生效，验证、正文与图片兜底沿用原路径。
@@ -68,14 +70,14 @@ async function lightThread(url) {
 
 async function extract(targetUrl = '') {
   const page = await currentPage();
-  await protectPage(page);
+  await protectPage(page, readPage);
   if (forumPage(targetUrl) === 'forumdisplay') {
     await boardNavigate(page, targetUrl);
   } else if (targetUrl) {
     await wsRequest(page.webSocketDebuggerUrl, 'Page.navigate', { url: targetUrl });
     await sleep(3600);
   }
-  await checkForum(page.webSocketDebuggerUrl);
+  await checkForum(page.webSocketDebuggerUrl, readPage);
   const value = await evaluate(page.webSocketDebuggerUrl, `(() => {
     const links = Array.from(document.links).map(a => ({url: a.href, text: (a.innerText || a.textContent || '').trim()}));
     return {url: location.href, title: document.title, text: document.body ? document.body.innerText : '', html: document.documentElement ? document.documentElement.outerHTML : '', links};
@@ -105,10 +107,10 @@ async function downloadFirstImage(targetUrl = '', outDir = '', basename = '') {
   }
 
   const page = await currentPage();
-  await protectPage(page);
+  await protectPage(page, readPage);
   await wsRequest(page.webSocketDebuggerUrl, 'Page.navigate', { url: targetUrl });
   await sleep(3600);
-  await checkForum(page.webSocketDebuggerUrl);
+  await checkForum(page.webSocketDebuggerUrl, readPage);
   const image = await evaluate(page.webSocketDebuggerUrl, `(() => {
     const skipPath = new RegExp('(?:static|template|uc_server|source/plugin|avatar|face|smiley|common|images?)/', 'i');
     const skipName = new RegExp('(?:avatar|smiley|logo|icon|loading|placeholder|blank|none)\\.', 'i');
@@ -186,7 +188,8 @@ async function savePreview(page, targetUrl, image, outDir, basename) {
 const [cmd, target, dir, name] = process.argv.slice(2);
 try {
   if (cmd === 'acquire' && !backup) console.log(JSON.stringify(await acquireShared()));
-  else if (cmd === 'park' && !backup) console.log(JSON.stringify(await parkShared(protectPage)));
+  else if (cmd === 'park' && !backup) console.log(JSON.stringify(await parkShared(page => protectPage(page, readPage))));
+  else if (cmd === 'park-ready' && !backup) console.log(JSON.stringify(await parkShared(requireRecoveredPage)));
   else if (cmd === 'idle-ticket' && backup) console.log(await idleTicket());
   else if (cmd === 'idle-close' && backup) await closeIdle(target);
   else if (!forumPage(target)) throw Error('不在论坛采集范围内');
