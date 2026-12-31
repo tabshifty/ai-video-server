@@ -66,9 +66,27 @@ func TestTVSkipPart(t *testing.T) {
 }
 
 func TestTVSkipRisk(t *testing.T) {
-	for _, e := range []error{skipResponseError([]byte(`{"msg":"\u8d26\u53f7\u5f02\u5e38"}`)), mediaStatus(429), mediaStatus(401), mediaStatus(403), errDriveAccount, errDriveLogin, ErrLoginRequired, skipResponseError([]byte("{\"message\":\"账号异常，请完成验证\"}"))} {
+	for _, e := range []error{skipResponseError([]byte(`{"msg":"\u8d26\u53f7\u5f02\u5e38"}`)), mediaStatus(429), errDriveAccount, errDriveLogin, ErrLoginRequired, skipResponseError([]byte("{\"message\":\"账号异常，请完成验证\"}"))} {
 		if SkipRisk(e) == "" {
 			t.Fatal(e)
+		}
+	}
+	for _, status := range []int{401, 403} {
+		err := mediaStatus(status)
+		if SkipRisk(err) != "" || !RiskStop(err) {
+			t.Fatalf("单集拒绝不能暂停分析，其他后台请求仍需保护 %d", status)
+		}
+		p := DirectPlaylist{Agent: "Test", Parts: []string{"https://cpats2.115.com/sample.ts"}}
+		for _, body := range []string{"forbidden", "请完成安全验证"} {
+			client := skipClient()
+			client.Transport = skipTransport(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})
+			_, e := skipPart(context.Background(), client, p, 0, 4096, nil)
+			var code mediaStatusCode
+			if !errors.As(e, &code) || int(code) != status || (SkipRisk(e) != "") != (body != "forbidden") {
+				t.Fatal("分片权限与显式验证混淆", status, body, e)
+			}
 		}
 	}
 	for _, e := range []error{context.Canceled, mediaStatus(500), errMedia, io.ErrUnexpectedEOF} {

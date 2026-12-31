@@ -142,13 +142,20 @@ func watchFetch(expr string) string {
  })()`
 }
 
-func RiskStop(err error) bool { return SkipRisk(err) != "" }
+// 普通后台操作仍在 401/403 时停止，单集分析的判定不能改变其重试语义。
+func RiskStop(err error) bool {
+	status := HTTPStatus(err)
+	return status == 401 || status == 403 || SkipRisk(err) != ""
+}
 
 func (c *Client) observeResponse(ctx context.Context, status int, warning bool) error {
 	var err error
 	switch {
 	case warning:
 		err = errSkipWarning
+		if status >= 400 {
+			err = errors.Join(err, mediaStatus(status))
+		}
 	case status == 401 || status == 403 || status == 429 || status >= 500:
 		err = mediaStatus(status)
 	default:

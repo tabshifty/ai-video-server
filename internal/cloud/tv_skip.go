@@ -30,8 +30,12 @@ func skipQuality(qs []Quality) (string, string) {
 	return qs[len(qs)-1].ID, ""
 }
 
+// 只标记取样清单。登录探针和其他后台任务仍走原有账号保护。
+type skipPlaylistKey struct{}
+
 // SkipPlaylist 保留账号和 HTTP 错误类型，供后台决定是否暂停整个分析队列。
 func (d *Drive) SkipPlaylist(ctx context.Context, f DriveFile) (DirectPlaylist, bool, error) {
+	ctx = context.WithValue(ctx, skipPlaylistKey{}, true)
 	qs, err := d.Qualities(ctx, f)
 	if err != nil {
 		return DirectPlaylist{}, false, err
@@ -80,9 +84,16 @@ func skipPart(ctx context.Context, client *http.Client, p DirectPlaylist, i int,
 	req.Header.Set("Accept-Encoding", "identity")
 	res, err := client.Do(req)
 	if err != nil {
-		return nil, errMedia
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, context.DeadlineExceeded
+		}
+		return nil, mediaFailure("分片网络请求失败")
 	}
 	defer func() { _ = res.Body.Close() }()
+	if skipResourceStatus(res.StatusCode) {
+		body, _ := io.ReadAll(io.LimitReader(res.Body, min(limit, 8192)))
+		return body, skipResourceFailure(res.StatusCode, body)
+	}
 	if res.StatusCode != http.StatusOK {
 		return nil, mediaStatus(res.StatusCode)
 	}
@@ -142,13 +153,14 @@ func skipResponseError(data []byte) error {
 	prefix := data[:min(len(data), 8192)]
 	// JSON 消息有时以 Unicode 转义返回，只解码已知的错误描述字段。
 	var msg struct {
-		Message string `json:"message"`
-		Msg     string `json:"msg"`
-		Error   string `json:"error"`
+		Message  string `json:"message"`
+		Msg      string `json:"msg"`
+		Error    string `json:"error"`
+		ErrorMsg string `json:"error_msg"`
 	}
 	text := strings.ToLower(string(prefix))
 	if strings.Contains(text, `\u`) && json.Unmarshal(prefix, &msg) == nil {
-		text += msg.Message + msg.Msg + msg.Error
+		text += msg.Message + msg.Msg + msg.Error + msg.ErrorMsg
 	}
 	for _, mark := range []string{"账号异常", "帐号异常", "账号存在异常", "帐号存在异常", "账号已被", "账号被冻结", "账号已封禁", "登录失效", "登录已过期", "请重新登录", "访问过于频繁", "请求过于频繁", "访问频繁", "操作过于频繁", "操作频繁", "安全验证", "验证码", "风控", "风险验证", "captcha", "too many requests"} {
 		if strings.Contains(text, mark) {
@@ -158,21 +170,27 @@ func skipResponseError(data []byte) error {
 	return nil
 }
 
-// SkipRisk 只按明确的上游信号暂停取样，不猜测普通网络错误。
+func skipResourceStatus(status int) bool {
+	return status == 401 || status == 403 || status >= 500
+}
+
+// 清单和分片可能仅对本集不可用。拒绝响应中有明确验证提示时优先保护账号。
+func skipResourceFailure(status int, body []byte) error {
+	if warning := skipResponseError(body); warning != nil {
+		return errors.Join(warning, mediaStatus(status))
+	}
+	return mediaStatus(status)
+}
+
+// SkipRisk 只按明确的账号信号暂停取样，单个媒体资源拒绝访问只记录单集失败。
 func SkipRisk(err error) string {
-	var status mediaStatusCode
 	switch {
 	case errors.Is(err, errDriveAccount), errors.Is(err, errDriveLogin), errors.Is(err, ErrLoginRequired):
 		return "115 登录会话不可用或账号不匹配"
 	case errors.Is(err, errSkipWarning):
 		return PlaybackFailureReason(errSkipWarning)
-	case errors.As(err, &status):
-		switch status {
-		case 429:
-			return "115 限制请求频率（HTTP 429）"
-		case 401, 403:
-			return "115 拒绝访问（HTTP " + strconv.Itoa(int(status)) + "），请核对账号或播放权限"
-		}
+	case HTTPStatus(err) == 429:
+		return "115 限制请求频率（HTTP 429）"
 	}
 	return ""
 }

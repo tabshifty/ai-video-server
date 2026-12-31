@@ -9,7 +9,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"video-server/internal/cloud"
-	"video-server/internal/cloudguard"
 	"video-server/internal/repository"
 	"video-server/internal/tvskip"
 )
@@ -25,7 +24,7 @@ func RunTVSkip(ctx context.Context, repo *repository.VideoRepository, drive *clo
 			return
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
-			logger.Warn("电视剧跳过分析暂不可用", "error", err)
+			logTVSkipError(logger, err)
 		}
 		select {
 		case <-ctx.Done():
@@ -33,6 +32,23 @@ func RunTVSkip(ctx context.Context, repo *repository.VideoRepository, drive *clo
 		case <-time.After(20 * time.Second):
 		}
 	}
+}
+
+// 只带入可公开的诊断字段，不把包含取流凭据的 job 或完整上游错误传给日志。
+type tvSkipFailure struct {
+	reason string
+	fields []any
+}
+
+func (e *tvSkipFailure) Error() string { return e.reason }
+
+func logTVSkipError(logger *slog.Logger, err error) {
+	var failure *tvSkipFailure
+	if errors.As(err, &failure) {
+		logger.Warn("电视剧片头片尾分析失败", failure.fields...)
+		return
+	}
+	logger.Warn("电视剧跳过分析暂不可用", "error", err)
 }
 
 func processTVSkip(ctx context.Context, repo *repository.VideoRepository, source tvSkipSource, downloadDir string) error {
@@ -92,24 +108,21 @@ func processTVSkip(ctx context.Context, repo *repository.VideoRepository, source
 	<-done
 	var billErr error
 	if result.Risk != "" {
-		if e := repo.CloudGuard().Report(context.WithoutCancel(ctx), cloudguard.Verification); e != nil {
-			billErr = e
-		}
+		billErr = repo.CloudGuard().Report(context.WithoutCancel(ctx), result.Fault)
 	}
 	result.ElapsedMS = time.Since(start).Milliseconds()
 	finish, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer stop()
-	if err = repo.EndTVSkip(finish, job.Ticket, result); err != nil {
+	err = errors.Join(billErr, repo.EndTVSkip(finish, job.Ticket, result))
+	reason, scope := result.Failure, "单集"
+	if result.Risk != "" {
+		reason, scope = result.Risk, "片头片尾分析"
+	}
+	if reason == "" {
 		return err
 	}
-	if billErr != nil {
-		return billErr
-	}
-	if result.Risk != "" {
-		return errors.New(result.Risk)
-	}
-	if result.Failure != "" {
-		return errors.New(result.Failure)
-	}
-	return nil
+	fields := cloudFailureFields(ctx, repo.CloudGuard(), scope, result.Stage, reason, result.HTTPStatus)
+	fields = append(fields, "series", job.SeriesTitle, "season", job.Season, "episode", job.Episode,
+		"bytes", result.Bytes, "elapsed_ms", result.ElapsedMS, "settled", err == nil)
+	return errors.Join(&tvSkipFailure{reason: reason, fields: fields}, err)
 }

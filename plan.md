@@ -1,5 +1,26 @@
 # plan.md
 
+## 2026-12-31 09:51 +0800 完成 115 单集分析隔离和失败诊断
+- 仅提交 internal/cloud 的浏览器响应、取流和取样错误分类，internal/repository/tv_skip_jobs.go 的领取字段，internal/services 的分析、受管下载日志与相关测试，admin-web/src/components/TvSkipGuard.vue 的说明及 CONTEXT.md、plan.md。已复核请求范围、错误脱敏、预算结算、下载及播放保护，无数据库迁移。
+- 使用隔离 PostgreSQL 16 设置 CLOUD_VIDEO_TEST_DATABASE_URL，go test -p 1 ./... -count=1、四包 30 项定向竞态、go vet ./... 通过。管理端 106 个测试文件共 1295 项通过，npm run build 通过，保留既有大包提示。格式、差异及乱码检查通过，临时数据库已关闭清理。
+- 线上只读核实带宽仍为 200 Mbps，未改动已有下载任务或重启服务。错误响应由模拟浏览器和分片服务提供，未触发真实 115 风险，不回填旧记录缺失的状态码。本次未部署。
+
+## 2026-12-31 09:49 +0800 收紧单集错误计数范围并补充验证
+- 在隔离库将连续失败阈值设成 1，新增 503 场景复现单集清单错误进入全局冷却。internal/cloud 已将单集媒体的拒绝和服务异常与全局冷却分开，针对拒绝及服务异常最多检查 8192 字节的异常提示，保留安全验证和 429 限流。internal/services/cloud_failure.go 复用两类任务的日志字段，增加超时与脱敏日志断言。
+- 首轮全量测试包含新增 503 红灯，整理日志辅助函数期间的并发检查读取了不同阶段源码，需重新执行。最新定向 401、403、503、429、附带验证的 403、超时和下载日志均通过。管理端跳过设置 24 项与生产构建通过，有原有大包提示。待最终全量、竞态和静态复核。
+
+## 2026-12-31 09:46 +0800 单集错误隔离和受管下载诊断首轮通过
+- internal/cloud 区分取样清单与账号探针，在拒绝响应中识别明确验证信息并保留状态码。internal/repository/tv_skip_jobs.go 随领取取得剧名、季集，internal/services 在结算时保留单集原因和脱敏日志。受管下载按阶段保留故障原因与任务编号，不改变打开方式、续传票据或重试策略。
+- 模拟 401、403 后依旧能领取下一集和原文件读取名额，429 触发保护。受管下载取地址 403 日志、取样中断及预算回归通过。复查发现 admin-web/src/components/TvSkipGuard.vue 原说明对拒绝访问一概称暂停，需同步校正。待补充异常及脱敏断言、全量验证。
+
+## 2026-12-31 09:43 +0800 复现单集拒绝误停与下载诊断缺失
+- internal/services/tv_skip_failure_test.go 用模拟浏览器和仅监听本机 Unix 套接字的 PostgreSQL 16 复现清单 401 写入全局风险，分集只剩通用错误。受管下载获取原文件地址返回 403 后任务阻塞却未记录失败日志。
+- internal/cloud/tv_skip_test.go 补充分片权限与安全验证区分。定向运行 TestTVSkipRisk、TestTVSkipFailureIsolation 和 TestGuardedDownloadFailureLog，原实现三项均失败。
+
+## 2026-12-31 09:40 +0800 115 片头片尾分析单集失败隔离与失败日志方案
+- 已确认单集清单或分片拒绝、超时及解码失败只标记本集，保留明确账号异常、登录失效、验证及限流保护。检查浏览器响应观察和任务结算两条上报路径，保留其他后台请求、播放及下载续传逻辑。
+- 影响 internal/cloud、internal/services、internal/repository、相关测试及根级文档。复用跳过设置的单集原因，分析和本地受管下载失败记脱敏日志。先复现，再用模拟响应、隔离 PostgreSQL 和 Go 测试核对触发范围、流量结算、日志及重试。仅修改并测试，不部署或改线上配置。
+
 ## 2026-12-31 09:27 +0800 完成独立论坛采集验证等待与定时任务复验
 - 09:26 正式查新复用 115，读取 26 行，4 篇入库并确认投递，09:27 退出码 0，无待发通知或新验证提醒。115 论坛标签已收起，原进程与其他三个标签不变，备用 Chrome 未启动。真实第三方验证未触发，30 秒恢复和超时分支以隔离联调及单测为依据。
 - 提交限于 integrations/forum-collector 的 browser.mjs、cdp.mjs、page-state.mjs、runtime.py、delivery.py、page-state.test.mjs、test_recovery.py、README.md 及根级 CONTEXT.md、plan.md。Node 19 项、Python 24 项、依赖、差异与编码检查通过，无其他工作区改动。

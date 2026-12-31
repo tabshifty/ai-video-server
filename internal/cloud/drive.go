@@ -88,6 +88,13 @@ func (d *Drive) session(ctx context.Context, account string, run func(*Session, 
 	}
 	s, state, err := d.client.EnsureSession(ctx)
 	if err != nil {
+		if ctx.Value(skipPlaylistKey{}) != nil {
+			// 会话检查超时或浏览器断连不能据此判定掉线。探针本身被拒绝仍保留账号保护。
+			if code := HTTPStatus(err); code == 401 || code == 403 {
+				return errors.Join(errDriveLogin, err)
+			}
+			return err
+		}
 		if RiskStop(err) {
 			return err
 		}
@@ -300,10 +307,21 @@ const (
 	maxPlaylistBytes = 2 << 20
 )
 
-func mediaExpression(raw string, limit int) string {
+func mediaExpression(raw string, limit int, episodePlaylist bool) string {
 	// 已确认超限后不再等待响应体，取消传输失败也不应掩盖超限而触发重新取片。
 	return fmt.Sprintf(`(async()=>{
- const r=await fetch(%s,{credentials:'include',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(18000)})
+ let r
+ try{r=await fetch(%s,{credentials:'include',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(18000)})}
+ catch(e){if(e.name==='TimeoutError')return {timeout:true};throw e}
+ if(%t && (r.status===401||r.status===403||r.status>=500) && r.body){
+   const reader=r.body.getReader()
+   try{
+     const chunks=[];let n=0
+     while(n<8192){const {done,value}=await reader.read();if(done)break
+       const part=value.subarray(0,8192-n);chunks.push(String.fromCharCode(...part));n+=part.length}
+     return {status:r.status,data:btoa(chunks.join(''))}
+   }catch{return {status:r.status}}finally{reader.cancel().catch(()=>{})}
+ }
  if(!r.ok||!r.body)return {status:r.status}
  const limit=%d, reader=r.body.getReader(),chunks=[]
  const stop=result=>{reader.cancel().catch(()=>{});return result}
@@ -314,7 +332,7 @@ func mediaExpression(raw string, limit int) string {
  n+=value.length;if(n>limit)return stop({oversize:n,atLeast:true})
  for(let i=0;i<value.length;i+=16384)chunks.push(String.fromCharCode(...value.subarray(i,i+16384)))}
  return {data:btoa(chunks.join(''))}
- })()`, jsString(raw), limit)
+ })()`, jsString(raw), episodePlaylist, limit)
 }
 
 func fetchMedia(ctx context.Context, s *Session, raw string, part bool) ([]byte, error) {
@@ -328,14 +346,25 @@ func fetchMedia(ctx context.Context, s *Session, raw string, part bool) ([]byte,
 	var r struct {
 		Data     []byte
 		Status   int
+		Timeout  bool
 		Oversize int64
 		AtLeast  bool
 	}
-	if s.Evaluate(ctx, mediaExpression(raw, limit), &r) != nil {
+	episodePlaylist := !part && ctx.Value(skipPlaylistKey{}) != nil
+	if err := s.evaluate(ctx, mediaExpression(raw, limit, episodePlaylist), &r, episodePlaylist); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		if episodePlaylist && RiskStop(err) {
+			return nil, err
+		}
 		return nil, mediaFailure("浏览器请求媒体失败或超时")
+	}
+	if r.Timeout {
+		return nil, context.DeadlineExceeded
+	}
+	if episodePlaylist && skipResourceStatus(r.Status) {
+		return nil, skipResourceFailure(r.Status, r.Data)
 	}
 	if r.Status != 0 {
 		return nil, mediaStatus(r.Status)

@@ -133,7 +133,13 @@ func downloadRedirect(ctx context.Context, s *Session, encoded string) (string, 
 	defer func() { s.onEvent = nil }()
 	var ua string
 	expr := fmt.Sprintf(`(async()=>{await fetch(%s,{method:"POST",referrerPolicy:"no-referrer",credentials:"include",redirect:"manual",body:new URLSearchParams({data:%s}),signal:AbortSignal.timeout(10000)});return navigator.userAgent})()`, jsString(endpoint), jsString(encoded))
-	if s.Evaluate(ctx, expr, &ua) != nil || ua == "" || link == "" {
+	if err := s.Evaluate(ctx, expr, &ua); err != nil {
+		if RiskStop(err) {
+			return "", "", err
+		}
+		return "", "", errMedia
+	}
+	if ua == "" || link == "" {
 		return "", "", errMedia
 	}
 	return link, ua, nil
@@ -149,6 +155,9 @@ func loadOriginal(ctx context.Context, s *Session, f DriveFile) (*OriginalSource
 	raw, _ := json.Marshal(map[string]string{"pickcode": f.Pick})
 	link, ua, err := downloadRedirect(ctx, s, m115.Encode(raw, key))
 	if err != nil {
+		if RiskStop(err) {
+			return nil, err
+		}
 		return nil, mediaFailure("无法获取原文件下载地址")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
@@ -160,7 +169,10 @@ func loadOriginal(ctx context.Context, s *Session, f DriveFile) (*OriginalSource
 	get.Header.Set("User-Agent", ua)
 	rsp, err := originalClient.Do(get)
 	if err != nil {
-		return nil, errMedia
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, context.DeadlineExceeded
+		}
+		return nil, mediaFailure("获取原文件地址时网络请求失败")
 	}
 	defer rsp.Body.Close()
 	var result struct {
@@ -261,6 +273,9 @@ func (src *OriginalSource) open(ctx context.Context, start, end int64, client *h
 	req.Header.Set("Accept-Encoding", "identity")
 	res, err := client.Do(req)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, context.DeadlineExceeded
+		}
 		return nil, mediaFailure("原文件分段请求失败")
 	}
 	want := fmt.Sprintf("bytes %d-%d/%d", start, end, src.Size)

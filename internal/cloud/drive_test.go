@@ -26,7 +26,7 @@ async function check(length, chunks, expected, playlist=false, encoding=null) {
    }
  }
  const fetch=async()=>({ok:true,headers:{get:k=>k==='content-length'?length:encoding},body:{getReader:()=>reader}})
- const result=await (playlist ? ` + mediaExpression("https://115.com/list", maxPlaylistBytes) + ` : ` + mediaExpression("https://115.com/part", maxSegmentBytes) + `)
+ const result=await (playlist ? ` + mediaExpression("https://115.com/list", maxPlaylistBytes, false) + ` : ` + mediaExpression("https://115.com/part", maxSegmentBytes, false) + `)
  if (expected) {
    assert.deepEqual(result,expected)
    assert.equal(cancelled,true)
@@ -122,5 +122,26 @@ func TestDriveFileFingerprint(t *testing.T) {
 	f.SHA = ""
 	if f.verifySHA(strings.Repeat("c", 40)) != nil || len(f.SHA) != 40 {
 		t.Fatal("应补齐文件指纹")
+	}
+}
+
+func TestTVSkipDeniedPlaylistBody(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("需要 Node.js")
+	}
+	script := `
+ const assert=require("node:assert/strict")
+ const fetch=async()=>new Response('请完成安全验证'+'x'.repeat(30000),{status:403})
+ ;(async()=>{
+ const result=await ` + mediaExpression("https://115.com/test", maxPlaylistBytes, true) + `
+ assert.equal(result.status,403)
+ assert.equal(Buffer.from(result.data,"base64").length,8192)
+ assert.ok(Buffer.from(result.data,"base64").toString().startsWith("请完成安全验证"))
+ const ordinary=await ` + mediaExpression("https://115.com/test", maxPlaylistBytes, false) + `
+ assert.deepEqual(ordinary,{status:403})
+ })().catch(e=>{console.error(e);process.exitCode=1})`
+	if out, e := exec.Command(node, "-e", script).CombinedOutput(); e != nil {
+		t.Fatal(e, string(out))
 	}
 }

@@ -153,6 +153,10 @@ func (s *Session) Close() {
 // Evaluate runs a JavaScript expression in the page and decodes its JSON value
 // into out. The expression may return a promise when awaitPromise is useful.
 func (s *Session) Evaluate(ctx context.Context, expression string, out any) error {
+	return s.evaluate(ctx, expression, out, false)
+}
+
+func (s *Session) evaluate(ctx context.Context, expression string, out any, episodePlaylist bool) error {
 	watch := s.client != nil && s.client.Guard != nil && strings.Contains(expression, "fetch(")
 	if watch {
 		expression = watchFetch(expression)
@@ -197,8 +201,12 @@ func (s *Session) Evaluate(ctx context.Context, expression string, out any) erro
 			return err
 		}
 		result.Result.Value = x.Value
-		if err := s.client.observeResponse(ctx, x.Status, x.Warning); err != nil {
-			return err
+		// 取样清单由 fetchMedia 检查拒绝正文。单集错误也不能累加全局冷却次数。
+		localFailure := episodePlaylist && !x.Warning && skipResourceStatus(x.Status)
+		if !localFailure {
+			if err := s.client.observeResponse(ctx, x.Status, x.Warning); err != nil {
+				return err
+			}
 		}
 	}
 	if out == nil || len(result.Result.Value) == 0 {

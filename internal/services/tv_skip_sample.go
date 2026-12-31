@@ -15,6 +15,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"video-server/internal/cloud"
+	"video-server/internal/cloudguard"
 	"video-server/internal/repository"
 	"video-server/internal/tvskip"
 )
@@ -110,7 +111,27 @@ func (s *skipStream) Read(dst []byte) (int, error) {
 	return n, nil
 }
 
+func skipReadFailure(ctx context.Context, out *repository.TVSkipResult, err error) {
+	out.HTTPStatus = cloud.HTTPStatus(err)
+	out.Failure = out.Stage + "失败，" + cloud.PlaybackFailureReason(err)
+	if ctx.Err() != nil {
+		return
+	}
+	out.Risk = cloud.SkipRisk(err)
+	if out.Risk != "" {
+		switch {
+		case out.HTTPStatus == 429:
+			out.Fault = cloudguard.RateLimited
+		case errors.Is(err, cloud.ErrLoginRequired):
+			out.Fault = cloudguard.Login
+		default:
+			out.Fault = cloudguard.Verification
+		}
+	}
+}
+
 func analyzeTVSkip(ctx context.Context, source tvSkipSource, job repository.TVSkipJob, downloadDir string) (out repository.TVSkipResult) {
+	out.Stage = "检查解码工具"
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		out.Failure = "缺少 FFmpeg，无法提取指纹"
 		return
@@ -124,14 +145,13 @@ func analyzeTVSkip(ctx context.Context, source tvSkipSource, job repository.TVSk
 			return
 		}
 	}
+	out.Stage = "读取 115 转码清单"
 	p, audioOnly, err := source.SkipPlaylist(ctx, job.File)
 	if err != nil {
-		if ctx.Err() == nil {
-			out.Risk = cloud.SkipRisk(err)
-		}
-		out.Failure = "无法读取 115 转码清单，请检查登录状态或转码进度"
+		skipReadFailure(ctx, &out, err)
 		return
 	}
+	out.Stage = "核对清单时间轴"
 	windows, duration, err := skipWindows(p, job.File.Duration)
 	if err != nil {
 		out.Failure = "分集不足 12 分钟或播放时间轴异常"
@@ -144,18 +164,21 @@ func analyzeTVSkip(ctx context.Context, source tvSkipSource, job repository.TVSk
 	}
 	stream := skipStream{ctx: ctx, source: source, playlist: p, budget: job.Budget, limiter: rate.NewLimiter(rate.Limit(speed), 32<<10)}
 	for i, w := range windows {
+		out.Stage = "读取 115 分片"
 		stream.index, stream.last = w.first, w.last
 		part, e := decodeTVSkip(ctx, &stream, audioOnly)
 		out.Bytes = stream.bytes
 		if stream.err != nil {
-			out.Risk = cloud.SkipRisk(stream.err)
 			if errors.Is(stream.err, cloud.ErrSkipBudget) && job.Budget < repository.TVSkipMaxBytes {
 				out.Deferred, out.Insufficient = true, true
+			} else if errors.Is(stream.err, cloud.ErrSkipBudget) {
+				out.Failure = "分片超出单集取样上限"
 			} else {
-				out.Failure = "读取 115 分片失败或超出取样上限"
+				skipReadFailure(ctx, &out, stream.err)
 			}
 			return
 		}
+		out.Stage = "解码首尾分片"
 		if e != nil || stream.index != w.last || len(stream.buf) > 0 {
 			out.Failure = "无法解码首尾分片"
 			return
@@ -167,6 +190,7 @@ func analyzeTVSkip(ctx context.Context, source tvSkipSource, job repository.TVSk
 		part.OffsetMS = w.offset
 		sample[i] = part
 	}
+	out.Stage = "提取音画指纹"
 	out.Fingerprint, err = tvskip.Build(sample[0], sample[1], duration)
 	if err != nil {
 		out.Failure = "音画样本不完整或不同步"

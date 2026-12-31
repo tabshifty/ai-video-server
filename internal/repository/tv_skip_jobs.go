@@ -16,14 +16,16 @@ import (
 
 // TVSkipJob 携带不可跨日的单次取样预算及领取时的限速和本地文件快照。
 type TVSkipJob struct {
-	Ticket    uuid.UUID
-	File      cloud.DriveFile
-	LocalPath string
-	Budget    int64
-	Mbps      int
-	Lease     *cloudguard.Lease
-	Deadline  time.Time
-	Midnight  bool
+	SeriesTitle     string
+	Season, Episode int
+	Ticket          uuid.UUID
+	File            cloud.DriveFile
+	LocalPath       string
+	Budget          int64
+	Mbps            int
+	Lease           *cloudguard.Lease
+	Deadline        time.Time
+	Midnight        bool
 }
 
 // ClaimTVSkip 全局串行领取，事务内只读来源和登记租约，不持锁等待 115。
@@ -50,15 +52,16 @@ func (r *VideoRepository) ClaimTVSkip(ctx context.Context) (TVSkipJob, error) {
 		job.Mbps = c.Mbps
 		var episode, video uuid.UUID
 		f := &job.File
-		err = tx.QueryRow(ctx, `SELECT e.id,e.video_id,c.account_id,c.file_id,c.pick_code,c.file_name,c.file_size,c.sha1,coalesce(v.duration_seconds,0)
+		err = tx.QueryRow(ctx, `SELECT e.id,e.video_id,c.account_id,c.file_id,c.pick_code,c.file_name,c.file_size,c.sha1,coalesce(v.duration_seconds,0),t.title,e.season,e.number
  FROM tv_skip_seasons k JOIN tv_episodes e USING(series_id,season)
+ JOIN tv_series t ON t.id=e.series_id
  JOIN videos v ON v.id=e.video_id AND v.type='episode' AND v.status='ready'
  JOIN video_cloud_sources c ON c.video_id=v.id AND NOT c.localized
  LEFT JOIN tv_skip_samples s ON s.episode_id=e.id
  WHERE k.enabled AND NOT e.invalid AND (s.state IS NULL OR s.state='idle' OR s.lease_until<=now())
  AND NOT EXISTS (SELECT FROM tv_skip_samples WHERE state='running' AND lease_until>now())
  ORDER BY e.series_id,e.season,e.number LIMIT 1 FOR UPDATE OF e,k,c,v SKIP LOCKED`).
-			Scan(&episode, &video, &f.Account, &f.ID, &f.Pick, &f.Name, &f.Size, &f.SHA, &f.Duration)
+			Scan(&episode, &video, &f.Account, &f.ID, &f.Pick, &f.Name, &f.Size, &f.SHA, &f.Duration, &job.SeriesTitle, &job.Season, &job.Episode)
 		if err != nil {
 			return err
 		}
@@ -114,6 +117,9 @@ func (r *VideoRepository) TVSkipActive(ctx context.Context, ticket uuid.UUID) (b
 
 // TVSkipResult 的错误和风控字段只能使用内部生成的中文摘要。
 type TVSkipResult struct {
+	Stage                  string
+	HTTPStatus             int
+	Fault                  cloudguard.Fault
 	Fingerprint            tvskip.Fingerprint
 	Bytes, ElapsedMS       int64
 	Failure, Risk          string

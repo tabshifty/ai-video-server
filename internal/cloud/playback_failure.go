@@ -19,6 +19,15 @@ func mediaFailure(reason string) error   { return &playbackFailure{reason, errMe
 
 type mediaStatusCode int
 
+// HTTPStatus 仅提取已核实的上游状态，绝不从可能带有凭据的错误原文猜测。
+func HTTPStatus(err error) int {
+	var status mediaStatusCode
+	if errors.As(err, &status) {
+		return int(status)
+	}
+	return 0
+}
+
 func (s mediaStatusCode) Error() string { return errMedia.Error() }
 func (s mediaStatusCode) Unwrap() error { return errMedia }
 
@@ -57,6 +66,10 @@ func PlaybackFailureReason(err error) string {
 		return failure.reason
 	case errors.Is(err, context.DeadlineExceeded):
 		return "上游请求超时"
+	case errors.Is(err, ErrBrowserDown):
+		return "115 浏览器不可用"
+	case errors.Is(err, ErrLoginRequired):
+		return "115 登录已失效"
 	case errors.Is(err, errDriveLogin):
 		return "115 浏览器会话不可用，请检查登录"
 	case errors.Is(err, errDriveAccount):
