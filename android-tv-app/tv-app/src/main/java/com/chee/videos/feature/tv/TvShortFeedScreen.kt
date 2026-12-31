@@ -50,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -116,7 +117,6 @@ fun TvShortFeedScreen(
     val playback = rememberTvShortPlayback(TvShortPlaybackEntry.Local, accessToken)
     val sharedPlayer = playback.player
 
-    val renderedVideoId = playback.renderedVideoId
     var playingIndex by remember(playback) { mutableIntStateOf(-1) }
     var isPlayerActuallyPlaying by remember { mutableStateOf(false) }
     var hasEndedAtCurrentVideo by remember { mutableStateOf(false) }
@@ -140,6 +140,11 @@ fun TvShortFeedScreen(
     val currentItem = uiState.items.getOrNull(uiState.currentIndex)
     val currentVideoId = currentItem?.id.orEmpty()
     var playbackRetryNonce by remember(uiState.currentIndex, currentVideoId) { mutableIntStateOf(0) }
+    // 换条的首次组合早于换源协程。相邻同 ID、重试时不能把上一次的首帧当成本次首帧。
+    var sourceAttached by remember(playback, uiState.currentIndex, currentVideoId, baseUrl, playbackRetryNonce) {
+        mutableStateOf(false)
+    }
+    val hasCurrentFrame = sourceAttached && playback.renderedVideoId == currentVideoId
     var savedOpen by remember { mutableStateOf(false) }
     var actionIndex by remember { mutableIntStateOf(-1) }
     var pressedVideo by remember { mutableStateOf<String?>(null) }
@@ -334,6 +339,7 @@ fun TvShortFeedScreen(
         }
         val sourceUrl = buildTvShortPlaybackSourceUrl(normalizedBase, currentVideoId)
         playback.switchTo(TvShortTarget(currentVideoId, sourceUrl), playbackRetryNonce)
+        sourceAttached = true
     }
 
     TvShortPreloadEffect(
@@ -393,21 +399,17 @@ fun TvShortFeedScreen(
     val showEmptyState = !showInitialLoading && !showInitialError && uiState.items.isEmpty()
     val waitingForPlayback = currentVideoId.isNotBlank() &&
         playbackErrorMessage == null &&
-        (renderedVideoId != currentVideoId || playerPlaybackState == Player.STATE_BUFFERING)
-    var showPlaybackLoading by remember(currentVideoId, playbackRetryNonce, waitingForPlayback) {
+        (!hasCurrentFrame || playerPlaybackState == Player.STATE_BUFFERING)
+    var showPlaybackLoading by remember(uiState.currentIndex, currentVideoId, playbackRetryNonce, waitingForPlayback) {
         mutableStateOf(false)
     }
-    LaunchedEffect(currentVideoId, playbackRetryNonce, waitingForPlayback) {
+    LaunchedEffect(uiState.currentIndex, currentVideoId, playbackRetryNonce, waitingForPlayback) {
         if (waitingForPlayback) delayTvShortLoading { showPlaybackLoading = true }
     }
 
     val coverUrl = remember(baseUrl, currentVideoId, currentItem?.thumbnailPath) {
         tvShortPosterUrl(baseUrl, currentItem?.thumbnailPath)
     }
-    val showPoster = currentVideoId.isNotBlank() &&
-        coverUrl != null &&
-        renderedVideoId != currentVideoId &&
-        playbackErrorMessage == null
 
     LaunchedTvInitialFocus(currentVideoId, playbackErrorMessage, uiState.loading, uiState.items.size) {
         if (currentVideoId.isNotBlank() && playbackErrorMessage == null && !showInitialLoading && !showEmptyState) {
@@ -622,8 +624,10 @@ fun TvShortFeedScreen(
             ) {
                 if (coverUrl != null) {
                     if (android.os.Build.VERSION.SDK_INT >= 31) {
-                        AsyncImage(model = coverUrl, contentDescription = null, contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize().blur(48.dp))
+                        key(coverUrl) {
+                            AsyncImage(model = coverUrl, contentDescription = null, contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize().blur(48.dp))
+                        }
                     } else {
                         Box(Modifier.matchParentSize().background(AppChrome.HeroGradient))
                     }
@@ -636,7 +640,7 @@ fun TvShortFeedScreen(
                             useController = false
                             isFocusable = false
                             descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
-                            setShutterBackgroundColor(AndroidColor.TRANSPARENT)
+                            setShutterBackgroundColor(AndroidColor.BLACK)
                             setKeepContentOnPlayerReset(false)
                             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                             player = sharedPlayer
@@ -649,17 +653,24 @@ fun TvShortFeedScreen(
                     modifier = Modifier.fillMaxSize(),
                 )
 
-                AnimatedVisibility(
-                    visible = showPoster,
-                    enter = EnterTransition.None,
-                    exit = fadeOut(animationSpec = tween(90)),
-                ) {
-                    AsyncImage(
-                        model = coverUrl,
-                        contentDescription = "${currentItem?.title.orEmpty()} 封面",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                // 连切时丢弃旧封面的淡出动画。图片未到、加载失败或 FIT 留边时也要挡住整块旧画面。
+                key(uiState.currentIndex, currentVideoId, playbackRetryNonce, coverUrl) {
+                    AnimatedVisibility(
+                        visible = !hasCurrentFrame,
+                        enter = EnterTransition.None,
+                        exit = fadeOut(animationSpec = tween(90)),
+                    ) {
+                        Box(Modifier.fillMaxSize().background(Color.Black)) {
+                            if (coverUrl != null && playbackErrorMessage == null) {
+                                AsyncImage(
+                                    model = coverUrl,
+                                    contentDescription = "${currentItem?.title.orEmpty()} 封面",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+                    }
                 }
 
                 if (showPlaybackLoading) {

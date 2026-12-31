@@ -1,5 +1,23 @@
 # plan.md
 
+## 2026-12-31 08:36 +0800 完成 TV 本地短视频换条残帧修复与验证
+- 提交范围为 TvShortFeedScreen.kt、TvShortFeedScreenSpecTest.kt、android-tv-app/tv-app/build.gradle.kts、CONTEXT.md 和 plan.md。未改投放、长视频及服务端，无其他工作区改动。
+- 临时 Robolectric 原生绘图验证在 API 26 与 34 通过。模拟解码器使用本地横竖屏 MP4，手动推进显示时钟，在复用的播放器上放置颜色标记，发送遥控器上下键，分别检查切换和首帧后的中间与两侧。覆盖预读命中、普通切换、淡出时连切、无封面、快速返回、HTTP 404 失败后确定键重试与暂停保留画面。临时测试使用独立进程隔离模拟时钟，未引入项目依赖。
+- TV 定向 49 项、全量 699 项均通过，git diff --check 和新增内容中文编码检查通过。无连接电视，未验证真实硬件解码和屏幕合成。按 TV 模块约定未打包、签名或发布。
+
+## 2026-12-31 08:32 +0800 实现 TV 本地短视频全屏遮挡并复测无封面换条
+- TvShortFeedScreen.kt 将播放器重置遮板改为黑色，先全屏遮住再显示当前封面，按换条及重试隔离淡出动画，背景跟随封面地址重建。当前请求完成换源并收到对应首帧后才淡出，等待出画和缓冲转圈相互独立。TV 版本更新为 188 / 0.1.188。
+- 49 项定向单测通过。临时 Robolectric 无封面切换在 API 26 与 34 两种环境的五处取样均未露出标记，继续验证实际切换事件、首帧放行及全量单测。
+
+## 2026-12-31 08:31 +0800 确认 TV 本地短视频换条残帧并复现
+- 用户明确是 TV 本地刷短视频切换时闪出或停着上一条的画面，范围收窄至 TvShortFeedScreen.kt、对应回归测试、TV 版本和根文档。投放、长视频及预读队列保持原样。
+- 在临时 Robolectric API 34 原生绘图测试中以洋红色标记播放器，确认切到无封面的下一条后五处取样仍可见标记。现有透明遮板和仅在有图时绘制的封面都无法保证遮挡。TvShortFeedScreenSpecTest 新增两项保护，旧实现定向 49 项中这两项失败。
+
+## 2026-12-31 08:28 +0800 排查 TV 短视频换条残留上一条画面
+- 本地播放器重置时遮板透明，两页的完整显示封面在缺图、未加载及宽高比变化时都不能保证覆盖旧画面。核对当前播放请求、首帧事件和封面生命周期，保持单播放器、下一条预读及历史上报逻辑。
+- 预计涉及 TV 模块的 TvShortFeedScreen、TvRemotePlaybackScreen、TvShortPlayback、TvShortPosters、对应测试与版本，补充 CONTEXT.md 和 plan.md。
+- 待验证换条首帧前的全屏遮挡、空封面、重复条目、快速切换和失败重试，执行定向与全量 TV 单测。本机 adb 当前没有连接设备。
+
 ## 2026-12-30 22:02 +0800 完成同集重复标记修复和原批次重扫验证
 - internal/utils/tv_match.go 按数值逐个核对集号，保留范围及季号保护。internal/repository/tv_batch.go 原位补识别并推进批次版本，保留人工决定和候选字幕，只对新增行返回追更发布编号。提交范围还包括 internal/utils/tv_match_test.go、internal/repository/tv_watch_test.go、CONTEXT.md 和 plan.md，无其他工作区改动。
 - 验证通过 6 个定向测试，包含隔离 PostgreSQL 的连续两次追更。全量并发测试最初遇到测试库重复安装 pgcrypto，已在独立测试库预装扩展，设置 CLOUD_VIDEO_TEST_DATABASE_URL 后 go test ./... -count=1 全量通过，go vet ./...、git diff --check 通过。未改生产库结构。

@@ -98,15 +98,32 @@ class TvShortFeedScreenSpecTest {
     }
 
     @Test
-    fun shortFeedPosterWaitsForCurrentVideoFirstFrame() {
+    fun shortFeedWaitsForTheNewSourceEvenWhenTheVideoIdRepeats() {
         val dir = Path.of("src/main/java/com/chee/videos/feature/tv")
         val screen = dir.resolve("TvShortFeedScreen.kt").readText()
-        val poster = screen.substringAfter("val showPoster =").substringBefore("LaunchedTvInitialFocus")
-        assertTrue(screen.contains("val renderedVideoId = playback.renderedVideoId"))
-        assertTrue(poster.contains("renderedVideoId != currentVideoId"))
-        assertFalse("加载提示延迟不能控制封面", poster.contains("showPlaybackLoading"))
+        assertTrue(screen.contains("remember(playback, uiState.currentIndex, currentVideoId, baseUrl, playbackRetryNonce)"))
+        assertTrue(screen.indexOf("sourceAttached = true") > screen.indexOf("playback.switchTo("))
+        assertTrue(screen.contains("val hasCurrentFrame = sourceAttached && playback.renderedVideoId == currentVideoId"))
         val playback = dir.resolve("TvShortPlayback.kt").readText()
+        val switch = playback.substringAfter("fun switchTo(").substringBefore("fun preload(")
+        assertTrue(switch.indexOf("renderedVideoId = null") in 0 until switch.indexOf("queue.switchTo("))
         assertTrue(playback.contains("if (queue.isCurrent(attempt)) renderedVideoId = attempt.videoId"))
         assertFalse("播放器就绪不能代替首帧", playback.contains("Player.STATE_READY"))
+    }
+
+    @Test
+    fun previousFrameIsMaskedEvenWithoutACoverOrWhileTheNewCoverIsLoading() {
+        val screen = Path.of("src/main/java/com/chee/videos/feature/tv/TvShortFeedScreen.kt").readText()
+        val player = screen.substringAfter("PlayerView(it).apply").substringBefore("if (showPlaybackLoading)")
+        assertTrue(player.contains("setShutterBackgroundColor(AndroidColor.BLACK)"))
+        assertTrue(player.contains("setKeepContentOnPlayerReset(false)"))
+        assertTrue("换条不能复用正在淡出的上一张封面", player.contains("key(uiState.currentIndex, currentVideoId, playbackRetryNonce, coverUrl)"))
+        assertTrue(player.contains("visible = !hasCurrentFrame,"))
+        assertTrue(player.contains("enter = EnterTransition.None"))
+        val cover = player.substringAfter("visible = !hasCurrentFrame,")
+        val background = cover.indexOf("Modifier.fillMaxSize().background(Color.Black)")
+        assertTrue("封面缺失或未加载时也要全屏遮住播放器", background in 0 until cover.indexOf("if (coverUrl != null"))
+        assertTrue(cover.contains("contentScale = ContentScale.Fit"))
+        assertTrue("模糊背景也要随封面地址重建", screen.substringBefore("PlayerView(it).apply").contains("key(coverUrl)"))
     }
 }
