@@ -233,11 +233,15 @@ func validateWorkspaceImportTarget(d ArchiveWorkspaceDraft, f models.ArchiveImpo
 	if d.Files[f.ID.String()].GroupID == "" {
 		return fmt.Errorf("请先将文件加入分组")
 	}
-	if f.MediaKind == "video" && len(v.VideoCollectionIDs) == 0 {
-		return fmt.Errorf("视频所在分组必须选择视频合集")
+	return validateWorkspaceMediaTarget(f.MediaKind, v)
+}
+
+func validateWorkspaceMediaTarget(kind string, v ArchiveWorkspaceValues) error {
+	if kind == "video" && len(v.VideoCollectionIDs) == 0 {
+		return fmt.Errorf("视频入库必须选择视频合集")
 	}
-	if f.MediaKind == "image" && len(v.ImageCollectionIDs) == 0 {
-		return fmt.Errorf("图片所在分组必须选择图片合集")
+	if kind == "image" && len(v.ImageCollectionIDs) == 0 {
+		return fmt.Errorf("图片入库必须选择图片合集")
 	}
 	return nil
 }

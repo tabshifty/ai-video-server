@@ -114,6 +114,19 @@ func resolveWorkspaceFile(d ArchiveWorkspaceDraft, id, kind string) (ArchiveWork
 	return resolveWorkspaceFileWithGroups(d, workspaceGroupsByID(d), id, kind)
 }
 
+func defaultWorkspaceValues() ArchiveWorkspaceValues {
+	return ArchiveWorkspaceValues{TitleMode: "uniform", VideoType: "short", Tags: []string{}, VideoCollectionIDs: []uuid.UUID{}, ImageCollectionIDs: []uuid.UUID{}}
+}
+
+// 编辑入库使用一次性配置，不读取原分组的目标、配对方式或标识。
+func resolveDirectImport(f ArchiveWorkspaceFile, kind string, config ArchiveWorkspaceConfig) ArchiveWorkspaceValues {
+	v := defaultWorkspaceValues()
+	applyWorkspaceConfig(&v, config)
+	v.GroupRelations = true
+	applyWorkspaceFileConfig(&v, f, kind)
+	return v
+}
+
 func resolveWorkspaceFileWithGroups(d ArchiveWorkspaceDraft, groups map[string]ArchiveWorkspaceGroup, id, kind string) (ArchiveWorkspaceValues, error) {
 	f, ok := d.Files[id]
 	if !ok {
@@ -134,26 +147,10 @@ func resolveWorkspaceFileWithGroups(d ArchiveWorkspaceDraft, groups map[string]A
 		chain = append(chain, g)
 		groupID = g.ParentID
 	}
-	v := ArchiveWorkspaceValues{TitleMode: "uniform", VideoType: "short", Tags: []string{}, VideoCollectionIDs: []uuid.UUID{}, ImageCollectionIDs: []uuid.UUID{}}
+	v := defaultWorkspaceValues()
 	for i := len(chain) - 1; i >= 0; i-- {
 		applyWorkspaceConfig(&v, chain[i].Config)
 	}
-	if kind == "image" {
-		v.TitleMode = "filename"
-	}
-	fileConfig := f.Config
-	if d.LayoutVersion >= 2 {
-		fileConfig.VideoCollectionIDs = nil
-		fileConfig.ImageCollectionIDs = nil
-	}
-	applyWorkspaceConfig(&v, fileConfig)
-	if f.Config.Title != nil && f.Config.TitleMode == nil {
-		v.TitleMode = "uniform"
-	}
-	if v.TitleMode == "filename" {
-		v.Title = deriveArchiveFilenameTitle(f.Name)
-	}
-	v.Title = strings.TrimSpace(v.Title)
 	if group := groups[f.GroupID]; group.SeparateCollections {
 		if d.Template.VideoCollectionIDs != nil {
 			v.SharedVideos = *d.Template.VideoCollectionIDs
@@ -170,7 +167,27 @@ func resolveWorkspaceFileWithGroups(d ArchiveWorkspaceDraft, groups map[string]A
 	}
 	v.GroupID = f.GroupID
 	v.GroupRelations = d.LayoutVersion >= 2
+	applyWorkspaceFileConfig(&v, f, kind)
 	return v, nil
+}
+
+func applyWorkspaceFileConfig(v *ArchiveWorkspaceValues, f ArchiveWorkspaceFile, kind string) {
+	if kind == "image" {
+		v.TitleMode = "filename"
+	}
+	fileConfig := f.Config
+	if v.GroupRelations {
+		fileConfig.VideoCollectionIDs = nil
+		fileConfig.ImageCollectionIDs = nil
+	}
+	applyWorkspaceConfig(v, fileConfig)
+	if f.Config.Title != nil && f.Config.TitleMode == nil {
+		v.TitleMode = "uniform"
+	}
+	if v.TitleMode == "filename" {
+		v.Title = deriveArchiveFilenameTitle(f.Name)
+	}
+	v.Title = strings.TrimSpace(v.Title)
 }
 
 func newArchiveWorkspace(b models.ArchiveImportBatch, files []models.ArchiveImportFileListItem, oldGroups []models.ArchiveImportGroup, fresh bool) ArchiveWorkspaceDraft {

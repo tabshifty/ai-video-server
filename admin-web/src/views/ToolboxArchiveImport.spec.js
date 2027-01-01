@@ -23,6 +23,14 @@ function cssDeclarationPattern(property, value) {
 }
 
 describe('ToolboxArchiveImport', () => {
+  it('文件管理器右键仅记录目标，不联动勾选或打开重命名框', () => {
+    const workspace = readFileSync(new URL('./ArchiveImportWorkspace.vue', import.meta.url), 'utf8')
+    const handler = workspace.match(/function showContext\([\s\S]*?\n\}/)?.[0]
+    expect(handler).not.toMatch(/selection\.(clear|set|delete)|toggleRow|renamingDirectory/)
+    expect(handler).toContain('contextMenu.row')
+    expect(extractTemplate(workspace)).toContain('>编辑入库</button>')
+  })
+
   it('一次生成分组、合集与标题建议，未配置和失败时同一入口可用本地规则', () => {
     const assistant = readFileSync(new URL('../components/ArchiveAssistant.vue', import.meta.url), 'utf8')
     const titles = readFileSync(new URL('../components/ArchiveTitleSuggestions.vue', import.meta.url), 'utf8')

@@ -64,6 +64,17 @@ export function selectedWorkspaceFiles(draft, files, ids = [], directoryIDs = []
   return (files || []).filter((f) => draft.files[f.id] && (selected.has(f.id) || directories.has(draft.files[f.id].directory_id))).map((f) => f.id)
 }
 
+// 仅剪切、移组、排除等批量操作沿用已勾选范围。右键本身不修改 selection。
+export function workspaceContextRows(row, selection) {
+  return row && !selection.has(row.rowID) ? [row] : Array.from(selection.values())
+}
+
+export function workspaceRowFiles(draft, files, rows) {
+  return selectedWorkspaceFiles(draft, files,
+    rows.filter(row => !row.isDirectory).map(row => row.id),
+    rows.filter(row => row.isDirectory).map(row => row.id))
+}
+
 export function workspaceJobIndex(data) {
   const jobs = new Map()
   const active = new Set()
@@ -82,11 +93,14 @@ export function workspaceJobIndex(data) {
   return { jobs, active, busyGroups, lockedGroups }
 }
 
-function importIndex(data) {
+function importIndex(data, directConfig) {
+  const groups = new Map(data.draft.groups.map(g => [g.id, g]))
   return {
     ...workspaceJobIndex(data),
     sources: new Map(data.files.map(f => [f.id, f])),
-    groups: new Map(data.draft.groups.map(g => [g.id, g]))
+    groups,
+    directConfig,
+    values: (id, kind) => resolveWorkspaceValues(data.draft, id, kind, groups, directConfig)
   }
 }
 
@@ -96,23 +110,24 @@ export function importableWorkspaceFiles(data, ids, index = importIndex(data)) {
     const f = sources.get(id), node = data.draft.files[id]
     if (!f || !node || node.excluded || !['video', 'image'].includes(f.media_kind) || active.has(id)) return false
     if (data.draft.layout_version >= 2) {
-      if (!node.group_id || !groups.has(node.group_id) || busyGroups.has(node.group_id)) return false
+      if (!index.directConfig && (!node.group_id || !groups.has(node.group_id) || busyGroups.has(node.group_id))) return false
+      if (['processing', 'skipped'].includes(f.status)) return false
       if (['pending', 'failed'].includes(f.status)) return true
       const job = jobs.get(id)
       if (job?.state === 'failed') return true
-      return ['ready', 'existing'].includes(f.status) && !workspaceRelationsApplied(job?.state === 'completed' ? job.snapshot : null, resolveWorkspaceValues(data.draft, id, f.media_kind, groups))
+      return ['ready', 'existing'].includes(f.status) && !workspaceRelationsApplied(job?.state === 'completed' ? job.snapshot : null, index.values(id, f.media_kind))
     }
     return ['pending', 'failed'].includes(f.status)
   })
 }
 
-export function summarizeWorkspaceImport(data, ids) {
-  const index = importIndex(data)
+export function summarizeWorkspaceImport(data, ids, directConfig) {
+  const index = importIndex(data, directConfig)
   const selected = importableWorkspaceFiles(data, ids, index)
   const summary = { ids: selected, videos: 0, images: 0, missingVideoCollections: 0, missingImageCollections: 0, missingVideoImageCollections: 0, emptyTitles: [] }
   for (const id of selected) {
     const f = index.sources.get(id)
-    const values = data.effective?.[id] || resolveWorkspaceValues(data.draft, id, f.media_kind, index.groups)
+    const values = (!directConfig && data.effective?.[id]) || index.values(id, f.media_kind)
     if (!['ready', 'existing'].includes(f.status) && !String(values.title || '').trim()) summary.emptyTitles.push(data.draft.files[id].name)
     if (f.media_kind === 'video') {
       summary.videos++
@@ -123,7 +138,7 @@ export function summarizeWorkspaceImport(data, ids) {
       if (!values.image_collection_ids?.length) summary.missingImageCollections++
     }
   }
-  if (data.draft.layout_version >= 2) {
+  if (!directConfig && data.draft.layout_version >= 2) {
     const groups = new Set(selected.map((id) => data.draft.files[id].group_id))
     for (const f of data.files) {
       const node = data.draft.files[f.id]
@@ -136,14 +151,15 @@ export function summarizeWorkspaceImport(data, ids) {
   return summary
 }
 
-export function resolveWorkspaceValues(draft, fileID, kind, byID = new Map(draft.groups.map(g => [g.id, g]))) {
+export function resolveWorkspaceValues(draft, fileID, kind, byID = new Map(draft.groups.map(g => [g.id, g])), directConfig) {
   const file = draft.files[fileID]
   const chain = [], seen = new Set()
-  let id = file?.group_id || (draft.layout_version >= 2 ? '' : MAIN_GROUP)
+  let id = directConfig ? '' : file?.group_id || (draft.layout_version >= 2 ? '' : MAIN_GROUP)
   while (id && byID.has(id) && !seen.has(id)) { seen.add(id); const group = byID.get(id); chain.unshift(group); id = group.parent_id }
   let values = { title_mode: 'uniform', title: '', description: '', tags: [], video_type: 'short', video_collection_ids: [], image_collection_ids: [] }
   for (const group of chain) Object.assign(values, group.config)
-  const target = byID.get(file?.group_id)
+  if (directConfig) Object.assign(values, directConfig)
+  const target = !directConfig && byID.get(file?.group_id)
   if (target?.separate_collections) {
     values.shared_videos = [...new Set([...(draft.template?.video_collection_ids || []), ...(target.shared_videos || [])])]
     values.shared_images = [...new Set([...(draft.template?.image_collection_ids || []), ...(target.shared_images || [])])]

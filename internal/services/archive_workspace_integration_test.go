@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -677,5 +678,128 @@ func TestArchiveWorkspaceWhitespaceGroupSave(t *testing.T) {
 		if file.RelativePath != names[id] || saved.Draft.Files[id].Name != strings.TrimSpace(names[id]) {
 			t.Fatal("原路径或虚拟文件名错误")
 		}
+	}
+}
+
+func TestArchiveWorkspaceDirectImport(t *testing.T) {
+	pool := localMigratedTestDB(t, "ARCHIVE_WORKSPACE_TEST_DSN", "archive_direct_test_")
+	ctx := context.Background()
+	root := t.TempDir()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	repo := repository.NewVideoRepository(pool)
+	svc := NewArchiveImportService(pool, NewUploadService(repo, root, root, logger), NewImageService(repo, root, root, logger), repo, &workspaceIntegrationQueue{}, root, root, logger)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	batch, video, image := uuid.New(), uuid.New(), uuid.New()
+	vc, extra, ic := uuid.New(), uuid.New(), uuid.New()
+	exec(`INSERT INTO users(id,username,email,password_hash) VALUES($1,'archive-test','archive-test@localhost','unused')`, uuid.Nil)
+	exec(`INSERT INTO collections(id,name,normalized_name) VALUES($1,'目标','目标'),($2,'追加','追加')`, vc, extra)
+	exec(`INSERT INTO collections_images(id,name,normalized_name) VALUES($1,'图集','图集')`, ic)
+	exec(`INSERT INTO archive_import_batches(id,title,original_filename,archive_format,original_path,extracted_dir,status,workspace_generation) VALUES($1,'素材','素材.zip','zip',$2,$3,'ready',true)`, batch, filepath.Join(root, "素材.zip"), root)
+	add := func(id uuid.UUID, name, kind string, body []byte) {
+		t.Helper()
+		path := filepath.Join(root, name)
+		if err := os.WriteFile(path, body, 0600); err != nil {
+			t.Fatal(err)
+		}
+		exec(`INSERT INTO archive_import_files(id,batch_id,relative_path,file_path,entry_type,media_kind,file_size) VALUES($1,$2,$3,$4,'file',$5,$6)`, id, batch, "目录/"+name, path, kind, len(body))
+	}
+	gif, err := base64.StdEncoding.DecodeString("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	add(image, "图片.gif", "image", gif)
+	add(video, "视频.mp4", "video", []byte("archive-test-video"))
+	r, err := svc.GetArchiveWorkspace(ctx, batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := r.Draft.Files[image.String()]
+	node.GroupID = ""
+	node.Name = "虚拟图片.gif"
+	r.Draft.Files[image.String()] = node
+	saved, err := svc.SaveArchiveWorkspace(ctx, batch, ArchiveWorkspaceSave{Version: r.Version, Draft: r.Draft})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.SubmitArchiveWorkspace(ctx, batch, ArchiveWorkspaceSubmit{Version: saved.Version, FileIDs: []uuid.UUID{image}}); err == nil {
+		t.Fatal("普通入库仍须先分组")
+	}
+	submit := func(ids []uuid.UUID, config ArchiveWorkspaceConfig) ArchiveWorkspaceResponse {
+		t.Helper()
+		in := ArchiveWorkspaceSubmit{Version: saved.Version, DirectImport: &ArchiveWorkspaceDirectImport{FileIDs: ids, Config: config}}
+		got, err := svc.SubmitArchiveWorkspace(ctx, batch, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Version != saved.Version || !reflect.DeepEqual(got.Draft, saved.Draft) {
+			t.Fatal("提交改变了原草稿")
+		}
+		return got
+	}
+
+	title := "本次标题"
+	config := ArchiveWorkspaceConfig{Title: &title, VideoCollectionIDs: &[]uuid.UUID{vc}, ImageCollectionIDs: &[]uuid.UUID{ic}}
+	for _, tc := range []struct {
+		name   string
+		change func(*ArchiveWorkspaceSubmit)
+	}{
+		{"缺少图片合集", func(in *ArchiveWorkspaceSubmit) { in.DirectImport.Config.ImageCollectionIDs = nil }},
+		{"不存在的合集", func(in *ArchiveWorkspaceSubmit) { in.DirectImport.Config.VideoCollectionIDs = &[]uuid.UUID{uuid.New()} }},
+		{"跨批次", func(in *ArchiveWorkspaceSubmit) { in.DirectImport.FileIDs[1] = uuid.New() }},
+		{"过期草稿", func(in *ArchiveWorkspaceSubmit) { in.Version-- }},
+		{"混用两种提交", func(in *ArchiveWorkspaceSubmit) { in.FileIDs = []uuid.UUID{video} }},
+		{"无效标题模式", func(in *ArchiveWorkspaceSubmit) { in.DirectImport.Config.TitleMode = &title }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := ArchiveWorkspaceSubmit{Version: saved.Version, DirectImport: &ArchiveWorkspaceDirectImport{FileIDs: []uuid.UUID{video, image}, Config: config}}
+			tc.change(&in)
+			if _, err := svc.SubmitArchiveWorkspace(ctx, batch, in); err == nil {
+				t.Fatal("无效的编辑入库请求仍然成功")
+			}
+		})
+	}
+	got := submit([]uuid.UUID{image, image}, config)
+	if len(got.Jobs) != 1 || got.Jobs[0].FileID != image || got.Jobs[0].Snapshot.Title != "虚拟图片" {
+		t.Fatalf("单文件范围、去重或图片标题有误: %+v", got.Jobs)
+	}
+	got = submit([]uuid.UUID{image, video}, config)
+	if len(got.Jobs) != 2 {
+		t.Fatalf("未跳过活动文件或遗漏剩余文件: %+v", got.Jobs)
+	}
+	if err = svc.ProcessArchiveWorkspace(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := svc.GetArchiveWorkspace(ctx, batch)
+	if err != nil || reloaded.Version != saved.Version || !reflect.DeepEqual(reloaded.Draft, saved.Draft) {
+		t.Fatalf("完成任务后草稿或归属改变: %v", err)
+	}
+	for _, job := range reloaded.Jobs {
+		if job.State != "completed" || job.Snapshot.GroupID != "" || !job.Snapshot.GroupRelations {
+			t.Fatalf("临时入库任务错误: %+v", job)
+		}
+	}
+	if again := submit([]uuid.UUID{video, image}, config); again.Revision != reloaded.Revision {
+		t.Fatal("相同目标重复提交产生多余任务")
+	}
+	otherTitle := "不能覆盖原标题"
+	submit([]uuid.UUID{video}, ArchiveWorkspaceConfig{Title: &otherTitle, VideoCollectionIDs: &[]uuid.UUID{extra}})
+	if err = svc.ProcessArchiveWorkspace(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	var actualTitle string
+	var targets int
+	err = pool.QueryRow(ctx, `SELECT v.title, count(*) FROM videos v JOIN video_collections c ON c.video_id=v.id
+		JOIN archive_import_files f ON f.linked_video_id=v.id WHERE f.id=$1 GROUP BY v.id`, video).Scan(&actualTitle, &targets)
+	if err != nil || actualTitle != title || targets != 2 {
+		t.Fatalf("追加关联未保留原标题和合集: %s %d %v", actualTitle, targets, err)
+	}
+	err = pool.QueryRow(ctx, `SELECT i.title FROM images i JOIN image_collections c ON c.image_id=i.id WHERE c.collection_id=$1`, ic).Scan(&actualTitle)
+	if err != nil || actualTitle != "虚拟图片" {
+		t.Fatalf("图片标题或合集错误: %s %v", actualTitle, err)
 	}
 }

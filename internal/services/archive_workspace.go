@@ -47,8 +47,15 @@ type ArchiveWorkspaceSave struct {
 
 // ArchiveWorkspaceSubmit captures an explicit selection from a saved draft.
 type ArchiveWorkspaceSubmit struct {
-	Version int64       `json:"version"`
-	FileIDs []uuid.UUID `json:"file_ids"`
+	Version      int64                         `json:"version"`
+	FileIDs      []uuid.UUID                   `json:"file_ids,omitempty"`
+	DirectImport *ArchiveWorkspaceDirectImport `json:"direct_import,omitempty"`
+}
+
+// ArchiveWorkspaceDirectImport 将文件和一次性属性一起提交，旧服务不会按原分组误入库。
+type ArchiveWorkspaceDirectImport struct {
+	FileIDs []uuid.UUID            `json:"file_ids"`
+	Config  ArchiveWorkspaceConfig `json:"config"`
 }
 
 type archiveWorkspaceEnqueuer interface{ EnqueueArchiveWorkspace(uuid.UUID) error }
@@ -386,6 +393,48 @@ func (s *ArchiveImportService) validateWorkspaceCollections(ctx context.Context,
 	return nil
 }
 
+func (s *ArchiveImportService) validateWorkspaceSubmission(ctx context.Context, in ArchiveWorkspaceSubmit, draft ArchiveWorkspaceDraft, files []models.ArchiveImportFileListItem, groups map[string]ArchiveWorkspaceGroup) ([]uuid.UUID, error) {
+	ids := in.FileIDs
+	if direct := in.DirectImport; direct != nil {
+		if len(ids) != 0 {
+			return nil, fmt.Errorf("普通入库与编辑入库不能同时提交")
+		}
+		ids = direct.FileIDs
+	}
+	ids = dedupeArchiveUUIDs(ids)
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("请先选择待入库文件")
+	}
+	if direct := in.DirectImport; direct != nil {
+		if err := validateWorkspaceConfig(direct.Config); err != nil {
+			return nil, err
+		}
+		// 仅检查本次使用的合集，原分组的其他成员和配置不参与。
+		return ids, s.validateWorkspaceCollections(ctx, ArchiveWorkspaceDraft{Template: direct.Config}, true)
+	}
+	if err := s.validateWorkspaceCollections(ctx, draft, false); err != nil {
+		return nil, err
+	}
+	selectedGroups := map[string]bool{}
+	for _, fid := range ids {
+		selectedGroups[draft.Files[fid.String()].GroupID] = true
+	}
+	for _, member := range files {
+		node := draft.Files[member.ID.String()]
+		if !workspaceMedia(member) || node.Excluded || !selectedGroups[node.GroupID] || node.GroupID == "" {
+			continue
+		}
+		v, err := resolveWorkspaceFileWithGroups(draft, groups, member.ID.String(), member.MediaKind)
+		if err != nil {
+			return nil, err
+		}
+		if err = validateWorkspaceImportTarget(draft, member, v); err != nil {
+			return nil, err
+		}
+	}
+	return ids, nil
+}
+
 // SubmitArchiveWorkspace persists immutable work before trying to wake the queue.
 func (s *ArchiveImportService) SubmitArchiveWorkspace(ctx context.Context, id uuid.UUID, in ArchiveWorkspaceSubmit) (ArchiveWorkspaceResponse, error) {
 	if _, ok := s.enqueuer.(archiveWorkspaceEnqueuer); !ok {
@@ -424,32 +473,12 @@ func (s *ArchiveImportService) SubmitArchiveWorkspace(ctx context.Context, id uu
 	for _, f := range files {
 		byID[f.ID] = f
 	}
-	ids := dedupeArchiveUUIDs(in.FileIDs)
-	if len(ids) == 0 {
-		return ArchiveWorkspaceResponse{}, fmt.Errorf("请先选择待入库文件")
-	}
-	if err = s.validateWorkspaceCollections(ctx, draft, false); err != nil {
+	groupIndex := workspaceGroupsByID(draft)
+	ids, err := s.validateWorkspaceSubmission(ctx, in, draft, files, groupIndex)
+	if err != nil {
 		return ArchiveWorkspaceResponse{}, err
 	}
-	groupIndex := workspaceGroupsByID(draft)
 	lockedGroups := workspaceLockedGroups(draft, active)
-	selectedGroups := map[string]bool{}
-	for _, fid := range ids {
-		selectedGroups[draft.Files[fid.String()].GroupID] = true
-	}
-	for _, member := range files {
-		node := draft.Files[member.ID.String()]
-		if !workspaceMedia(member) || node.Excluded || !selectedGroups[node.GroupID] || node.GroupID == "" {
-			continue
-		}
-		v, e := resolveWorkspaceFileWithGroups(draft, groupIndex, member.ID.String(), member.MediaKind)
-		if e != nil {
-			return ArchiveWorkspaceResponse{}, e
-		}
-		if e = validateWorkspaceImportTarget(draft, member, v); e != nil {
-			return ArchiveWorkspaceResponse{}, e
-		}
-	}
 	var pending [][]any
 	for _, fileID := range ids {
 		f, ok := byID[fileID]
@@ -460,23 +489,29 @@ func (s *ArchiveImportService) SubmitArchiveWorkspace(ctx context.Context, id uu
 		if !ok || !workspaceMedia(f) {
 			return ArchiveWorkspaceResponse{}, fmt.Errorf("选择包含不支持入库的文件")
 		}
-		if node.Excluded || active[fileID.String()] || f.Status == "processing" {
+		if node.Excluded || active[fileID.String()] || f.Status == "processing" || f.Status == "skipped" {
 			continue
 		}
-		if lockedGroups[node.GroupID] {
-			return ArchiveWorkspaceResponse{}, fmt.Errorf("分组正在入库，请等待结束后重试")
+		var v ArchiveWorkspaceValues
+		if direct := in.DirectImport; direct != nil {
+			v = resolveDirectImport(node, f.MediaKind, direct.Config)
+			err = validateWorkspaceMediaTarget(f.MediaKind, v)
+		} else {
+			if lockedGroups[node.GroupID] {
+				return ArchiveWorkspaceResponse{}, fmt.Errorf("分组正在入库，请等待结束后重试")
+			}
+			v, err = resolveWorkspaceFileWithGroups(draft, groupIndex, fileID.String(), f.MediaKind)
+			if err == nil {
+				err = validateWorkspaceImportTarget(draft, f, v)
+			}
 		}
-		v, e := resolveWorkspaceFileWithGroups(draft, groupIndex, fileID.String(), f.MediaKind)
-		if e != nil {
-			return ArchiveWorkspaceResponse{}, e
-		}
-		if err = validateWorkspaceImportTarget(draft, f, v); err != nil {
+		if err != nil {
 			return ArchiveWorkspaceResponse{}, err
 		}
 		if workspaceSuccess(f) {
 			var rawCompleted []byte
 			var lastState string
-			e = tx.QueryRow(ctx, `SELECT snapshot,state FROM archive_import_workspace_jobs WHERE file_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1`, fileID).Scan(&rawCompleted, &lastState)
+			e := tx.QueryRow(ctx, `SELECT snapshot,state FROM archive_import_workspace_jobs WHERE file_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1`, fileID).Scan(&rawCompleted, &lastState)
 			if e != nil && !errors.Is(e, pgx.ErrNoRows) {
 				return ArchiveWorkspaceResponse{}, e
 			}

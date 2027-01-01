@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { workspaceRelationsApplied, organizationSelection, sameOrganizationSnapshot, applyArchiveProgress, archiveExtractMetrics, descendantIDs, selectedWorkspaceFiles, importableWorkspaceFiles, resolveWorkspaceValues, summarizeWorkspaceImport, newWorkspaceID, directoryBreadcrumbs, workspaceTree, flattenWorkspaceTree, workspaceGroupStatuses } from './archiveWorkspace.helpers'
+import { workspaceContextRows, workspaceRowFiles, workspaceRelationsApplied, organizationSelection, sameOrganizationSnapshot, applyArchiveProgress, archiveExtractMetrics, descendantIDs, selectedWorkspaceFiles, importableWorkspaceFiles, resolveWorkspaceValues, summarizeWorkspaceImport, newWorkspaceID, directoryBreadcrumbs, workspaceTree, flattenWorkspaceTree, workspaceGroupStatuses } from './archiveWorkspace.helpers'
 
 const draft = {
   directories: [{ id: 'a', parent_id: '', name: '甲' }, { id: 'b', parent_id: 'a', name: '乙' }],
@@ -79,6 +79,55 @@ const desktopDraft = () => ({
   groups: [{ id: 'a', parent_id: '', name: '甲组', config: { title_mode: 'filename', title: '组标题', tags: ['甲'], video_collection_ids: ['v1'], image_collection_ids: ['i1'] } }, { id: 'b', parent_id: '', name: '乙组', config: { title_mode: 'uniform', title: '乙标题', video_collection_ids: ['v2'], image_collection_ids: [] } }],
   files: { v: { group_id: 'a', name: '新视频.mp4', config: {} }, i: { group_id: 'a', name: '图片.jpg', config: {} } }
 })
+describe('文件管理器右键与编辑入库', () => {
+  const video = { id: 'v', rowID: 'v' }
+  const folder = { id: 'a', rowID: 'dir:a', isDirectory: true }
+  const config = { title_mode: 'uniform', title: '本次标题', video_collection_ids: ['新合集'] }
+
+  it('右击未勾选行只操作该行，已勾选行保留批量菜单，编辑入库只取右击目标', () => {
+    const selection = new Map([[video.rowID, video]])
+    expect(workspaceContextRows(folder, selection)).toEqual([folder])
+    expect([...selection.values()]).toEqual([video])
+    selection.set(folder.rowID, folder)
+    expect(workspaceContextRows(video, selection)).toEqual([video, folder])
+    expect(workspaceRowFiles(draft, files, [video])).toEqual(['v'])
+    expect(workspaceRowFiles(draft, files, [folder])).toEqual(['v', 'i'])
+    expect([...selection.values()]).toEqual([video, folder])
+  })
+
+  it('临时配置不读取原组合集或其他成员，不修改草稿，保留单独设置的标题', () => {
+    const d = desktopDraft()
+    d.groups[0].separate_collections = true
+    d.files.i.group_id = ''
+    d.files.v.config.title = '单独标题'
+    const before = structuredClone(d)
+    const data = { draft: d, files, jobs: [] }
+    expect(summarizeWorkspaceImport(data, ['v'], { ...config, title: '' })).toMatchObject({
+      ids: ['v'], missingImageCollections: 0, emptyTitles: []
+    })
+    expect(summarizeWorkspaceImport(data, ['v', 'i'], config)).toMatchObject({
+      ids: ['v', 'i'], videos: 1, images: 1, missingImageCollections: 1, emptyTitles: []
+    })
+    expect(summarizeWorkspaceImport(data, ['i']).ids).toEqual([])
+    expect(d).toEqual(before)
+  })
+
+  it('跳过排除、不支持、活动文件和已完成的关联，只补新目标', () => {
+    const d = desktopDraft()
+    d.files.v.group_id = ''
+    d.files.i.excluded = true
+    const done = { file_id: 'v', state: 'completed', snapshot: { ...config, group_relations: true } }
+    const data = { draft: d, files: [{ ...files[0], status: 'ready' }, files[1]], jobs: [done] }
+    expect(summarizeWorkspaceImport(data, ['i', 'v'], config).ids).toEqual([])
+    expect(summarizeWorkspaceImport(data, ['i', 'v'], { ...config, video_collection_ids: ['另一个合集'] }).ids).toEqual(['v'])
+    data.jobs = [{ file_id: 'v', state: 'running' }]
+    expect(summarizeWorkspaceImport(data, ['i', 'v'], config).ids).toEqual([])
+    for (const status of ['processing', 'skipped']) {
+      expect(summarizeWorkspaceImport({ draft: d, files: [{ ...files[0], status }], jobs: [] }, ['v'], config).ids).toEqual([])
+    }
+  })
+})
+
 describe('平级桌面分组', () => {
   it('单组移动采用目标配置，单文件内容覆盖保留，合集不能覆盖分组', () => {
     const d = desktopDraft(); d.files.v.config = { title: '单独标题', video_collection_ids: ['绕过组'] }

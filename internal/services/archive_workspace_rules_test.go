@@ -40,6 +40,28 @@ func TestArchiveWorkspaceIndependentConfiguration(t *testing.T) {
 	}
 }
 
+func TestArchiveWorkspaceDirectImportConfig(t *testing.T) {
+	const body = `{"version":7,"direct_import":{"file_ids":["00000000-0000-4000-8000-000000000001"],"config":{"title_mode":"filename","description":"本次说明","tags":["甲"],"video_collection_ids":["00000000-0000-4000-8000-000000000002"]}}}`
+	var in ArchiveWorkspaceSubmit
+	if err := json.Unmarshal([]byte(body), &in); err != nil {
+		t.Fatal(err)
+	}
+	if in.Version != 7 || len(in.FileIDs) != 0 || in.DirectImport == nil || len(in.DirectImport.FileIDs) != 1 {
+		t.Fatalf("编辑入库应单独提交文件清单: %+v", in)
+	}
+	node := ArchiveWorkspaceFile{Name: "虚拟名.mp4", GroupID: "原组"}
+	config := in.DirectImport.Config
+	if v := resolveDirectImport(node, "video", config); v.Title != "虚拟名" || v.Description != "本次说明" || len(v.Tags) != 1 || v.GroupID != "" {
+		t.Fatalf("未按本次配置解析: %+v", v)
+	}
+	title := "单独设置"
+	node.Config = ArchiveWorkspaceConfig{Title: &title, Tags: &[]string{}, VideoCollectionIDs: &[]uuid.UUID{uuid.New()}}
+	v := resolveDirectImport(node, "video", config)
+	if v.Title != title || len(v.Tags) != 0 || !workspaceSameIDs(v.VideoCollectionIDs, *config.VideoCollectionIDs) {
+		t.Fatalf("文件可覆盖内容，合集须使用本次目标: %+v", v)
+	}
+}
+
 func TestArchiveWorkspaceTreeAndFrozenProtection(t *testing.T) {
 	id := uuid.New()
 	files := []models.ArchiveImportFileListItem{{ID: id, RelativePath: "a.mp4", EntryType: "file", MediaKind: "video", Status: "ready"}}
