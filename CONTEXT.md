@@ -274,7 +274,7 @@
 - `家用部署机出站代理契约`：[[家用部署机]] 的 Go server / worker 访问 TMDB、JavDB、ThePornDB 等外部刮削服务时，不自动继承 macOS 系统网络代理设置；生产进程必须在启动环境中显式配置 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` 与 `NO_PROXY`。若浏览器或 `curl -x` 通过本机代理可访问外部 API，但 Go 日志出现 TLS handshake timeout、i/o timeout 或异常解析地址，优先检查进程环境里的代理变量，而不是先改刮削逻辑。
 - `admin 上传暂存目录`：管理端上传在正式落库前使用的 multipart 暂存目录，由 `UPLOAD_TEMP_DIR` 指定。2026-09-20 起 [[家用部署机]] 把该目录实体迁到外盘 `/Volumes/large/ai-video-server/tmp/uploads`（原内置盘副本 69 GB 已删除），但**配置值必须继续写成相对路径 `./tmp/uploads`**，靠 `current/tmp/uploads` 指向外盘目录的真实 symlink 生效，不能改成外盘绝对路径：`videos.original_path` 与 asynq transcode 任务参数里持久化的是 `tmp/uploads/assembled/...` 这类"相对 launchd 工作目录 `current/`"的路径，改成绝对路径会让历史上传记录和队列中的任务全部报 `ffmpeg ... No such file or directory`。迁到外盘后原风险依然存在：外盘休眠或 TCC 授权漂移时，上传会在 `open` / `create` 阶段长时间 pending，前端按钮一直 loading。
 - `launchd 日志轮转空档`：[[家用部署机]] 的 `server.log` / `worker.log` 由 `/etc/newsyslog.d/ai-video-server.conf` 按 10 MB 轮转。Go 进程不响应轮转信号，newsyslog 把文件 rename 并压缩后，老进程仍在写已被移走的旧 inode，结果是**新 `server.log` 停在切分那一刻不再增长**（2026-09-14 10:30 切分后连续 6 天零输出，但期间服务一直正常提供 API，直到 2026-09-20 重启才恢复写入）。排查"服务没有日志但客户端能访问"时先怀疑这里，不要据此判断进程已死；短期恢复手段是重启服务，长期应让进程按日重开文件或改用 launchd 之外的日志管道。
-- `部署机翻译服务运行时依赖`：[[家用部署机]] 的翻译端点使用 `http://127.0.0.1:18087/v1`，别名为 `HY-MT1.5-7B`。由 launchd `local.ai-video-server.translation-7b` 启动 `/Users/chee/.docker/bin/inference/llama-server`（Docker Desktop 自带的 Docker Model Runner 二进制），并用绝对路径 `-m` 加载 `~/Library/Caches/llama.cpp/HY-MT1.5-7B-Q4_K_M.gguf`。2026-09-20 卸载 Docker Desktop（`/Applications/Docker.app`）后该二进制与模型仍在原位、服务照常，但**清理 `~/.docker` 会直接打断翻译服务**：`~/.docker/bin` 不可删，只有 `~/.docker/modules` 属于可清的残留。另外 `~/.cache/huggingface/hub/models--tencent--HY-MT1.5-1.8B-GGUF` 只是同源下载缓存，删除它不影响已加载的模型，但 `~/Library/Caches/llama.cpp/` 下的 gguf 是模型本体，禁止按"缓存"清理。
+- `部署机翻译服务运行时依赖`：[[家用部署机]] 的翻译端点使用 `http://127.0.0.1:18087/v1`，别名为 `HY-MT1.5-7B`。2027-01-01 迁移后由 M4 隧道转发给 M6，以下是 M4 备用配置。原先由 launchd `local.ai-video-server.translation-7b` 启动 `/Users/chee/.docker/bin/inference/llama-server`（Docker Desktop 自带的 Docker Model Runner 二进制），并用绝对路径 `-m` 加载 `~/Library/Caches/llama.cpp/HY-MT1.5-7B-Q4_K_M.gguf`。2026-09-20 卸载 Docker Desktop（`/Applications/Docker.app`）后该二进制与模型仍在原位、服务照常，但**清理 `~/.docker` 会破坏 M4 本地翻译回退能力**：`~/.docker/bin` 不可删，只有 `~/.docker/modules` 属于可清的残留。另外 `~/.cache/huggingface/hub/models--tencent--HY-MT1.5-1.8B-GGUF` 只是同源下载缓存，删除它不影响已加载的模型，但 `~/Library/Caches/llama.cpp/` 下的 gguf 是模型本体，禁止按"缓存"清理。
 - `上传转码入队缺口`：视频上传是"先写 `videos` 记录、再入队转码任务"两步，**不在同一事务**里（`handlers/upload.go`、`handlers/upload_chunk.go` 都是 `Complete` 成功之后才调 `EnqueueTranscode`）。入队失败时接口返回错误（分片上传是 2005），但记录已落库为 `uploaded`、源文件也留在 `uploads/assembled/`，而 `transcoding_jobs` 没有任何对应行 —— 表现就是"记录和文件都在，却永远不转码"。排查口径：近 N 天的 `ready` 记录应当接近 100% 有 job 行，`uploaded` 记录若 `transcoding_jobs` 计数为 0 即属这类缺口。恢复用管理端 `POST /api/v1/admin/videos/:id/retranscode`（它会先 `stat` 源文件、把状态置回 `uploaded` 再重新入队；源文件缺失时返回 1071 拒绝）。2026-09-19 21:11–22:18 有 23 条记录出现该缺口，2026-09-20 已用该接口补齐。
 - `压缩包批次删除边界`：管理端删除压缩包导入批次时，只删除该批次的记录、文件清单、原压缩包副本与解包工作目录，不回删已经成功入库的视频或图片实体，也不级联清理它们已有的转码、海报或图片资产。批次删除是“清理导入工作区”，不是“撤销媒体入库”。
 - `压缩包批次目录清理边界`：批次删除在事务提交后递归清理 `original/` 与 `extracted/`，并删除受管的 `STORAGE_ROOT/archive-imports/<batchID>/` 根目录；根目录只允许是 `archive-imports` 的直接子目录，非标准或自定义路径只删登记路径，绝不向上删除父目录。旧实现只删两个子目录，导致每个已删批次留下一个空目录（被 Finder 打开过还会多一个 `.DS_Store`）；2026-11-12 已一次性清理 349 个历史遗留目录。
@@ -2640,7 +2640,7 @@
 
 ## 家用部署机翻译模型休眠
 
-- `local.ai-video-server.translation-7b` 由 launchd 常驻，启动参数 `--sleep-idle-seconds 300 --cache-ram 256` 让模型空闲 5 分钟后卸载，并限制提示词缓存为 256 MiB。模型、推理工作区和 GPU 使用的统一内存另计。变更启动项时先确认槽位空闲，备份原配置，等旧任务退出后再加载。
+- M6 的 `local.ai-video-server.translation-m6` 由 launchd 常驻，沿用 M4 原 `local.ai-video-server.translation-7b` 的休眠策略，启动参数 `--sleep-idle-seconds 300 --cache-ram 256` 让模型空闲 5 分钟后卸载，并限制提示词缓存为 256 MiB。模型、推理工作区和 GPU 使用的统一内存另计。变更启动项时先确认槽位空闲，备份原配置，等旧任务退出后再加载。
 - 用 `GET /props` 的 `is_sleeping` 判断休眠。休眠时 `GET /health` 仍可返回正常。用实际的 `POST /v1/chat/completions` 验证自动唤醒，计时从发出请求到收到完整译文，包含在业务超时内。比较耗时时核对提示词缓存命中数。
 - Apple 芯片上用 `vm_stat` 的固定内存（wired）变化和 GPU 使用的系统内存变化交叉核对，两项有重叠，不能相加。模型卸载后部分内存可保留为可回收的文件缓存。进程占用、整机空闲内存和 Swap 的变化各有不同。
 
@@ -2650,3 +2650,9 @@
 - 由浏览器控制带宽、传输并发、暂停和续传。后台流量预算、媒体读取名额和播放让行均不限制原生下载。提交和查询保留原有账号检查、115 配额、风险、冷却与手动暂停规则。大批量提交仍提醒核对大小。字幕、指纹、片头片尾分析、云端视频转本地及其他后台取流保持原有策略。
 - `CLOUD_DOWNLOAD_CONCURRENCY` 控制队列执行槽。交给浏览器后由 worker 独立检查文件并维持心跳，释放执行槽。检测到其他原生文件已创建且未完成时，给浏览器排队的任务延长启动等待，仍保留总超时。云端百分比不作为本地完成依据，继续检查文件大小、分配空间、浏览器临时标记和稳定性，落盘后再执行原有入库流程。
 - 传输方式由已有记录决定。只有 `guard_transfer` 非空的旧任务继续用同一凭据和 `.guard-*.part` 文件，新任务不再分配凭据。原生下载通过 `download_triggered_at` 条件更新防重，重启后识别本次触发后留下的部分文件，避免重复提交浏览器中已暂停的下载。进程退出保留下载状态，重启后由对账流程接手。
+
+## 家用翻译推理迁移到 M6
+
+- M4 保留视频、115、服务端和任务进程。M4 的 `local.ai-video-server.translation-tunnel` 把本机回环端口 18087 经 SSH 转到 M6 的同一回环端口。两端依赖各自用户登录。开发机不参与转发。主机地址变动时同时核对 SSH 目标、来源限制及主机指纹。
+- 保持 `HY-MT1.5-7B` 和原接口地址可沿用缓存。切换模型时必须使用真实别名，避免混用译文。评测既要检查标题和简介组合输入，也要按实际手动、LTX 路径分别测试单字段。规则通过率与语义质量分开记录。
+- M4 旧模型已停用，保留回退。隧道只能重连，不能自动切换到本机模型。两项服务不能同时占用 M4 的 18087。恢复流程见[家用部署机说明](docs/家用部署机.md)，对比数据见[迁移记录](docs/M6翻译服务迁移方案.md)。
