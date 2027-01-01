@@ -74,9 +74,16 @@ func (r *VideoRepository) LTXFileSnapshot(ctx context.Context, taskID int64, can
 		return t, f, errors.New("未找到可用的 LTX 任务")
 	}
 	f.Account = t.CloudUserID
-	err = r.pool.QueryRow(ctx, `SELECT file_id,ltx_parent,pick_code,sha1,relative_path,size_bytes,duration,seen_at FROM cloud_magnet_files
- WHERE task_id=$1 AND id=$2`, taskID, candidateID).Scan(&f.ID, &f.Parent, &f.Pick, &f.SHA, &f.Name, &f.Size, &f.Duration, &f.SeenAt)
-	f.Name = path.Base(f.Name)
+	var relative string
+	err = r.pool.QueryRow(ctx, `SELECT file_id,ltx_parent,pick_code,sha1,relative_path,size_bytes,duration,seen_at,ltx_file_name FROM cloud_magnet_files
+ WHERE task_id=$1 AND id=$2`, taskID, candidateID).Scan(&f.ID, &f.Parent, &f.Pick, &f.SHA, &relative, &f.Size, &f.Duration, &f.SeenAt, &f.Name)
+	if err == nil && f.Name == "" {
+		// 旧单文件快照的相对路径就是完整原名。旧目录候选仍按原规则复核，不匹配时重扫。
+		f.Name = relative
+		if f.ID != t.CloudFileID {
+			f.Name = path.Base(relative)
+		}
+	}
 	return t, f, err
 }
 
@@ -159,10 +166,10 @@ func (r *VideoRepository) UpdateLTXTask(ctx context.Context, prev models.CloudDo
 		if len(files) == 0 {
 			return nil
 		}
-		_, err = tx.CopyFrom(ctx, pgx.Identifier{"cloud_magnet_files"}, []string{"id", "task_id", "file_id", "relative_path", "pick_code", "sha1", "size_bytes", "duration", "suspect", "seen_at", "ltx_parent", "ltx_code", "ltx_reason"}, pgx.CopyFromSlice(len(files), func(i int) ([]any, error) {
+		_, err = tx.CopyFrom(ctx, pgx.Identifier{"cloud_magnet_files"}, []string{"id", "task_id", "file_id", "relative_path", "pick_code", "sha1", "size_bytes", "duration", "suspect", "seen_at", "ltx_parent", "ltx_code", "ltx_reason", "ltx_file_name"}, pgx.CopyFromSlice(len(files), func(i int) ([]any, error) {
 			item := files[i]
 			f := item.File
-			return []any{item.ID, prev.ID, f.ID, item.Path, f.Pick, cloudVideoSHA(f.SHA), f.Size, f.Duration, item.Suspect, f.SeenAt, f.Parent, item.Code, item.Reason}, nil
+			return []any{item.ID, prev.ID, f.ID, item.Path, f.Pick, cloudVideoSHA(f.SHA), f.Size, f.Duration, item.Suspect, f.SeenAt, f.Parent, item.Code, item.Reason, f.Name}, nil
 		}))
 		return err
 	})

@@ -14,11 +14,27 @@ import (
 
 var ltxSourceSuffix = regexp.MustCompile(`(?i)[ ._-]LTX(?:[ ._-](BD|[0-9]{2,3}FPS))?(?:[ ._-](VFI))?[ ._-]98T$`)
 
-// SplitLTXFilename 仅剥离末尾完整的 LTX 来源标记，保留扩展名以检查分段。
+var ltxJAVersion = regexp.MustCompile(`(?i)【JA[0-9]+[.][0-9]+[.][0-9]+-LTX/D】`)
+
+// MaskLTXVersion 只在识别时屏蔽完整的技术标记，避免其中的斜杠切断文件名。
+// 保留分隔，防止标记两侧的番号被拼接。
+func MaskLTXVersion(name string) string {
+	if !strings.Contains(name, "/") {
+		return name
+	}
+	return ltxJAVersion.ReplaceAllString(name, "【LTX】")
+}
+
+// SplitLTXFilename 识别完整的 JA 版本标记和末尾 LTX 来源标记，保留扩展名以检查分段。
 // 第二个返回值用于区分版本。下载和发布仍使用原始文件名。
 func SplitLTXFilename(name string) (string, string) {
+	var version string
+	if strings.Contains(name, "/") {
+		version = strings.ToUpper(strings.Join(ltxJAVersion.FindAllString(name, -1), ""))
+		name = MaskLTXVersion(name)
+	}
 	if !strings.Contains(name, "98") {
-		return name, ""
+		return name, version
 	}
 	stem := name
 	if videoName.MatchString(name) {
@@ -26,9 +42,9 @@ func SplitLTXFilename(name string) (string, string) {
 	}
 	m := ltxSourceSuffix.FindStringSubmatch(stem)
 	if m == nil {
-		return name, ""
+		return name, version
 	}
-	return strings.TrimSuffix(stem, m[0]) + name[len(stem):], strings.ToUpper(m[1] + m[2])
+	return strings.TrimSuffix(stem, m[0]) + name[len(stem):], version + strings.ToUpper(m[1]+m[2])
 }
 
 // PreviewToken 为扫描候选签发只读预览令牌，不能用于通用入库、换绑或回收。

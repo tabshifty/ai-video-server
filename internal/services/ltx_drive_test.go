@@ -133,7 +133,9 @@ func TestLTXSelection(t *testing.T) {
 		})
 	}
 	for _, name := range []string{"ABC-001 CD1.mp4", "ABC-001_02.mp4", "ABC-001_ABC-002.mkv", "预告 ABC-001.mp4", "DEF-001.mp4", "movie.mp4"} {
-		c := ltxCandidate(main, name, "ABC-1")
+		f := main
+		f.Name = name
+		c := ltxCandidate(f, name, "ABC-1")
 		if pickLTXFile([]models.LTXDriveFile{c}) != uuid.Nil {
 			t.Error(name)
 		}
@@ -149,6 +151,11 @@ func TestLTXSelection(t *testing.T) {
 }
 func TestLTXTaggedCandidate(t *testing.T) {
 	for _, tc := range []struct{ name, reason string }{
+		{"【IPX-553】【JA0.13.0-LTX/D】【6.5G】【有水印】.mp4", ""},
+		{"IPX-553【JA0.13.0-LTX/D】XYZ-456.mp4", ltxConflict},
+		{"XYZ-456/IPX-553【JA0.13.0-LTX/D】.mp4", ltxConflict},
+		{"XYZ-456【JA0.13.0-LTX/D】.mp4", ltxConflict},
+		{"IPX-553【JA0.13.0-LTX/D】CD1.mp4", ltxParts},
 		{"IPX-553_LTX_60FPS.VFI_98T.mp4", ""},
 		{"IPX-553_2_LTX_98T.mp4", ltxParts},
 		{"IPX-553_CD1_LTX_98T.mp4", ltxParts},

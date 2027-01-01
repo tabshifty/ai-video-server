@@ -63,6 +63,10 @@ func TestAVNumberLTXSourceSuffix(t *testing.T) {
 		input, original, key string
 		ambiguous            bool
 	}{
+		{"【NMSL-028】【JA0.13.0-LTX/D】【6.5G】【有水印】.mp4", "NMSL-028", "NMSL-28", false},
+		{"目录/ABC-001【JA0.13.0-LTX/D】XYZ-456.mp4", "", "", true},
+		{"ABC-001【JA0.13.0】.mp4", "", "", true},
+		{"JA0-13.mp4", "JA0-13", "JA0-13", false},
 		{"IPX-553_LTX_60FPS.VFI_98T.mp4", "IPX-553", "IPX-553", false},
 		{"www.98T.la@abc-001_ltx_98t.MKV", "ABC-001", "ABC-1", false},
 		{"ABC-001-LTX-98T.mp4", "ABC-001", "ABC-1", false},

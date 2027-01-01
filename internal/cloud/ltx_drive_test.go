@@ -9,6 +9,9 @@ import (
 func TestSplitLTXFilename(t *testing.T) {
 	for _, tc := range []struct{ name, clean, variant string }{
 		{"ABC-001.mp4", "ABC-001.mp4", ""},
+		{"ABC-001【JA0.13.0-LTX/D】.mp4", "ABC-001【LTX】.mp4", "【JA0.13.0-LTX/D】"},
+		{"ABC-001【ja0.13.0-ltx/d】_LTX_BD_98T.mp4", "ABC-001【LTX】.mp4", "【JA0.13.0-LTX/D】BD"},
+		{"ABC-001【JA0.13.0-LTX/XYZ-456】.mp4", "ABC-001【JA0.13.0-LTX/XYZ-456】.mp4", ""},
 		{"ABC-001_LTX_98T.mp4", "ABC-001.mp4", ""},
 		{"ABC-001_2-ltx-bd-98t.MKV", "ABC-001_2.MKV", "BD"},
 		{"ABC-001_LTX_60FPS.VFI_98T.mp4", "ABC-001.mp4", "60FPSVFI"},

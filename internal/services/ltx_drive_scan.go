@@ -3,7 +3,6 @@ package services
 import (
 	"context"
 	"errors"
-	"path"
 	"regexp"
 	"strings"
 
@@ -44,8 +43,12 @@ func hasLTXSegment(relative string) bool {
 
 // ltxCandidate 保留视频和过滤理由。番号必须来自文件名，目录里的其他番号只作为冲突证据。
 func ltxCandidate(f cloud.DriveFile, relative, code string) models.LTXDriveFile {
-	name := path.Base(relative)
+	// 网盘原名本身可含斜杠。仅将原名之前的部分作为目录，原名中的分隔符不能隐藏其他番号。
+	dirs := cloud.MaskLTXVersion(strings.TrimSuffix(relative, f.Name))
+	name := cloud.MaskLTXVersion(f.Name)
+	name = strings.ReplaceAll(strings.ReplaceAll(name, "/", "／"), `\`, "＼")
 	c := models.LTXDriveFile{ID: uuid.New(), Path: relative, Size: f.Size, Duration: f.Duration, Code: OriginalAVCode(name), File: f}
+	relative = dirs + name
 	expected := RecognizeAVCode(code)
 	switch {
 	case magnetExtra.MatchString(relative) || ltxAd.MatchString(relative):
@@ -62,7 +65,7 @@ func ltxCandidate(f cloud.DriveFile, relative, code string) models.LTXDriveFile 
 		c.Reason = ltxNoCode
 	}
 	if c.Reason != ltxExtra {
-		for _, folder := range strings.Split(path.Dir(relative), "/") {
+		for _, folder := range strings.Split(strings.TrimSuffix(dirs, "/"), "/") {
 			if n := RecognizeAVCode(folder); AmbiguousAVCode(folder) || n != "" && n != expected {
 				c.Reason = ltxConflict
 				break

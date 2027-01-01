@@ -632,6 +632,9 @@ func TestLTXTaggedSource(t *testing.T) {
 		name, other string
 		review      bool
 	}{
+		{"【ABC-001】【JA0.13.0-LTX/D】【6.5G】.mp4", "", false},
+		{"ABC-001【JA0.13.0-LTX/D】XYZ-456.mp4", "", true},
+		{"ABC-001【JA0.13.0-LTX/D】.mp4", "ABC-001【JA0.14.0-LTX/D】.mp4", true},
 		{"ABC-001_LTX_60FPS.VFI_98T.mp4", "", false},
 		{"ABC-001_LTX_98T.mp4", "ABC-001-LTX-98T.mp4", false},
 		{"ABC-001_XYZ-456_LTX_98T.mp4", "", true},

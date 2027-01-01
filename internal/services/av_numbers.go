@@ -64,7 +64,7 @@ func parseOriginalAVCode(input string) (string, bool) {
 	if westernSceneCode.MatchString(input) {
 		return input, false
 	}
-	raw := strings.ToUpper(strings.TrimSpace(input))
+	raw := cloud.MaskLTXVersion(strings.ToUpper(strings.TrimSpace(input)))
 	raw = raw[strings.LastIndexAny(raw, "/\\")+1:]
 	// 仅移除文件名开头连续的“域名@”，保留正文中的多番号冲突检查。
 	raw = avDomainPrefix.ReplaceAllString(raw, "")

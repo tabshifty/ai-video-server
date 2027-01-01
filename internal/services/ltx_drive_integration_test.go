@@ -76,7 +76,7 @@ type ltxDriveRun struct {
 	media     *atomic.Pointer[[]byte]
 }
 
-func newLTXDrive(t *testing.T, protocol string, review bool) (*ltxDriveRun, string) {
+func newLTXDrive(t *testing.T, protocol string, review bool, filename string) (*ltxDriveRun, string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
@@ -89,8 +89,8 @@ func newLTXDrive(t *testing.T, protocol string, review bool) (*ltxDriveRun, stri
 		}
 	}
 	hash := strings.Repeat("a", 32)
-	raw := "ed2k://|file|ABC-001.mp4|8589934592|" + hash + "|/"
-	remote := cloud.Task{InfoHash: hash, Name: "ABC-001.mp4", Size: 8 << 30, Status: "finished", WPPathID: "43", DeleteFileID: "300", FileCategory: 1, PickCode: "key"}
+	raw := "ed2k://|file|" + filename + "|8589934592|" + hash + "|/"
+	remote := cloud.Task{InfoHash: hash, Name: filename, Size: 8 << 30, Status: "finished", WPPathID: "43", DeleteFileID: "300", FileCategory: 1, PickCode: "key"}
 	type item map[string]any
 	objects := map[string]item{
 		"42":  {"id": "42", "name": "云盘链接", "parent": "0", "folder": true},
@@ -172,7 +172,12 @@ func newLTXDrive(t *testing.T, protocol string, review bool) (*ltxDriveRun, stri
 
 func setupLTXDrive(t *testing.T, protocol string, review bool) *ltxDriveRun {
 	t.Helper()
-	run, raw := newLTXDrive(t, protocol, review)
+	return setupLTXNamedDrive(t, protocol, review, "ABC-001.mp4")
+}
+
+func setupLTXNamedDrive(t *testing.T, protocol string, review bool, filename string) *ltxDriveRun {
+	t.Helper()
+	run, raw := newLTXDrive(t, protocol, review, filename)
 	ctx, r, drive, owner := run.ctx, run.r, run.drive, run.owner
 	check := func(err error) { t.Helper(); run.check(t, err) }
 	syncLTXFixture(t, r, sampleHeader+"ABC-001,原题,中文,甲乙,2025-01-01,片商,,,4.1,2,"+raw+",,,导演\n")
@@ -267,6 +272,44 @@ func TestLTXDrivePublication(t *testing.T) {
 			}
 			f, err := VerifyLTXFile(run.ctx, run.r, run.drive, w.Task.ID, res.CandidateID)
 			run.check(t, err)
+			run.check(t, run.r.PublishLTX(run.ctx, w.ID, w.Lease, uuid.Nil, models.LTXAction{CandidateID: res.CandidateID}, f, RecognizeAVCode))
+			run.checkPublication(t, "linked", "300")
+		})
+	}
+}
+
+func TestLTXOriginalDriveName(t *testing.T) {
+	for _, protocol := range []string{"ed2k", "magnet"} {
+		t.Run(protocol, func(t *testing.T) {
+			const filename = "【ABC-001】【JA0.13.0-LTX/D】【6.5G】.mp4"
+			run := setupLTXNamedDrive(t, protocol, false, filename)
+			run.submit(t)
+			w := run.claim(t)
+			res := run.poll(t, w, "ready")
+			verify := func() cloud.DriveFile {
+				t.Helper()
+				f, err := VerifyLTXFile(run.ctx, run.r, run.drive, w.Task.ID, res.CandidateID)
+				run.check(t, err)
+				if f.Name != filename {
+					t.Fatalf("原名被改写为 %q", f.Name)
+				}
+				return f
+			}
+			f := verify()
+			// 即使两个名字的识别结果相同，版本变化也必须拒绝关联。
+			_, err := run.db.Exec(run.ctx, "UPDATE cloud_magnet_files SET ltx_file_name=replace(ltx_file_name,'0.13.0','0.14.0') WHERE id=$1", res.CandidateID)
+			run.check(t, err)
+			if _, err = VerifyLTXFile(run.ctx, run.r, run.drive, w.Task.ID, res.CandidateID); err == nil {
+				t.Fatal("仍允许关联原名不同的文件")
+			}
+			_, err = run.db.Exec(run.ctx, "UPDATE cloud_magnet_files SET ltx_file_name=$1 WHERE id=$2", filename, res.CandidateID)
+			run.check(t, err)
+			if protocol == "ed2k" {
+				// 旧快照只有相对路径，单文件本身就是任务根。
+				_, err = run.db.Exec(run.ctx, "UPDATE cloud_magnet_files SET ltx_file_name='' WHERE id=$1", res.CandidateID)
+				run.check(t, err)
+				f = verify()
+			}
 			run.check(t, run.r.PublishLTX(run.ctx, w.ID, w.Lease, uuid.Nil, models.LTXAction{CandidateID: res.CandidateID}, f, RecognizeAVCode))
 			run.checkPublication(t, "linked", "300")
 		})
@@ -407,7 +450,7 @@ func CheckLTXDrivePlayback(t *testing.T, register func(*pgxpool.Pool, *CloudDown
 	if err != nil {
 		t.Skip("未安装 FFmpeg，无法生成测试分片")
 	}
-	run, raw := newLTXDrive(t, "magnet", false)
+	run, raw := newLTXDrive(t, "magnet", false, "ABC-001.mp4")
 	ctx := run.ctx
 	call := register(run.db, run.svc, run.drive, run.owner)
 	const base = "/api/v1/admin/ltx/"
