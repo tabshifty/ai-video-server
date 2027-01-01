@@ -64,6 +64,23 @@ export function selectedWorkspaceFiles(draft, files, ids = [], directoryIDs = []
   return (files || []).filter((f) => draft.files[f.id] && (selected.has(f.id) || directories.has(draft.files[f.id].directory_id))).map((f) => f.id)
 }
 
+// 每个虚拟目录在两种状态下各向上遍历至多一次。排除只影响提交，不代表已入库。
+export function completedWorkspaceDirectories(draft, files) {
+  const parents = new Map(draft.directories.map(dir => [dir.id, dir.parent_id]))
+  const imported = new Set(), incomplete = new Set()
+  for (const file of files) {
+    if (file.media_kind !== 'video' && file.media_kind !== 'image') continue
+    const seen = file.status === 'ready' || file.status === 'existing' ? imported : incomplete
+    let id = draft.files[file.id]?.directory_id
+    while (id && parents.has(id) && !seen.has(id)) {
+      seen.add(id)
+      id = parents.get(id)
+    }
+  }
+  for (const id of incomplete) imported.delete(id)
+  return imported
+}
+
 // 仅剪切、移组、排除等批量操作沿用已勾选范围。右键本身不修改 selection。
 export function workspaceContextRows(row, selection) {
   return row && !selection.has(row.rowID) ? [row] : Array.from(selection.values())

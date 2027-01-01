@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, toRaw, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Back, Refresh, Folder, Document, Plus, Delete, UploadFilled, MoreFilled } from '@element-plus/icons-vue'
+import { Back, Refresh, Folder, Document, Plus, Delete, UploadFilled, MoreFilled, CircleCheckFilled } from '@element-plus/icons-vue'
 import ArchiveViewport from '../components/ArchiveViewport.vue'
 import ArchiveAssistant from '../components/ArchiveAssistant.vue'
 import { applyArchivePlan } from '../api/archiveAssistant'
@@ -10,7 +10,7 @@ import type { ArchiveConfirmation } from '../api/archiveAssistant'
 import { draftWithTitles } from '../components/archiveTitles'
 import ArchiveWorkspaceConfig from '../components/ArchiveWorkspaceConfig.vue'
 import { getAdminArchiveProgress, cancelAdminArchiveExtract, getAdminArchiveWorkspace, saveAdminArchiveWorkspace, submitAdminArchiveWorkspace, generateAdminArchiveWorkspaceGroups, retryAdminArchiveImportExtract, getAdminCollections, getAdminImageCollections, createAdminCollection, createAdminImageCollection, getAdminVideoTags, getAdminPopularVideoTags } from '../api/admin'
-import { sameOrganizationSnapshot, applyArchiveProgress, archiveExtractMetrics, cloneWorkspace, descendantIDs, workspaceTree, directoryBreadcrumbs, selectedWorkspaceFiles, workspaceContextRows, workspaceRowFiles, summarizeWorkspaceImport, resolveWorkspaceValues, fileTitle, newWorkspaceID, workspaceGroupStatuses, workspaceJobIndex, flattenWorkspaceTree } from './archiveWorkspace.helpers'
+import { sameOrganizationSnapshot, applyArchiveProgress, archiveExtractMetrics, cloneWorkspace, descendantIDs, workspaceTree, directoryBreadcrumbs, selectedWorkspaceFiles, completedWorkspaceDirectories, workspaceContextRows, workspaceRowFiles, summarizeWorkspaceImport, resolveWorkspaceValues, fileTitle, newWorkspaceID, workspaceGroupStatuses, workspaceJobIndex, flattenWorkspaceTree } from './archiveWorkspace.helpers'
 
 const route = useRoute(), router = useRouter(), batchID = String(route.params.id)
 const data = shallowRef<any>(null), draft = ref<any>(null), batch = shallowRef<any>(null)
@@ -99,13 +99,23 @@ const rows = computed(() => {
     .filter(id => draft.value.files[id].name.toLowerCase().includes(keyword))
     .map(id => ({ id, rowID: id, node: draft.value.files[id] }))
 })
-const checkedCount = computed(() => selection.size ? rows.value.filter(row => selection.has(row.rowID)).length : 0)
-function toggleRow(row: any, checked: boolean) {
+const completedDirectories = computed(() => draft.value ? completedWorkspaceDirectories(draft.value, data.value.files) : new Set<string>())
+const isCompletedDirectory = (row: FileRow) => !!row.isDirectory && completedDirectories.value.has(row.id)
+const selectableRows = computed(() => rows.value.filter(row => !isCompletedDirectory(row)))
+const checkedCount = computed(() => selection.size ? selectableRows.value.filter(row => selection.has(row.rowID)).length : 0)
+watch(completedDirectories, completed => {
+  // 进度更新时，已勾选的文件夹可能位于当前列表之外。
+  for (const [key, row] of selection) {
+    if (row.isDirectory && completed.has(row.id)) selection.delete(key)
+  }
+})
+function toggleRow(row: FileRow, checked: boolean) {
+  if (checked && isCompletedDirectory(row)) return
   if (checked) selection.set(row.rowID, { id: row.id, rowID: row.rowID, isDirectory: row.isDirectory })
   else selection.delete(row.rowID)
 }
 function toggleAll(checked: boolean) {
-  for (const row of rows.value) toggleRow(row, checked)
+  for (const row of selectableRows.value) toggleRow(row, checked)
 }
 const selectedIDs = computed(() => draft.value ? workspaceRowFiles(draft.value, data.value.files, selected.value) : [])
 const contextRows = computed(() => workspaceContextRows(contextMenu.row, selection))
@@ -551,6 +561,7 @@ onUnmounted(() => { clearTimeout(timer); clearInterval(poll); window.removeEvent
               <button v-if="node.hasChildren" :aria-expanded="node.expanded" :aria-label="(node.expanded ? '折叠' : '展开') + node.label"
                 @click="node.expanded ? collapsed.add(node.id) : collapsed.delete(node.id)">{{ node.expanded ? '▾' : '▸' }}</button>
               <button class="file-link" :title="node.label" @click="currentDirectory = node.id; search = ''">{{ node.label }}</button>
+              <el-icon v-if="completedDirectories.has(node.id)" color="var(--el-color-success)" title="已入库" aria-label="已入库"><CircleCheckFilled /></el-icon>
             </div>
           </ArchiveViewport>
           <div class="file-list" @contextmenu="showContext($event)">
@@ -568,22 +579,23 @@ onUnmounted(() => { clearTimeout(timer); clearInterval(poll); window.removeEvent
               </template>
             </nav>
             <div class="file-row file-header">
-              <el-checkbox aria-label="全选当前列表" :model-value="!!rows.length && checkedCount === rows.length"
-                :indeterminate="checkedCount > 0 && checkedCount < rows.length" :disabled="!rows.length" @change="toggleAll(Boolean($event))" />
+              <el-checkbox aria-label="全选当前列表" :model-value="!!selectableRows.length && checkedCount === selectableRows.length"
+                :indeterminate="checkedCount > 0 && checkedCount < selectableRows.length" :disabled="!selectableRows.length" @change="toggleAll(Boolean($event))" />
               <span>名称</span><span>分组</span><span>状态</span>
             </div>
             <ArchiveViewport v-if="rows.length" :key="JSON.stringify([currentDirectory, search])" class="file-rows"
               :items="rows" :row-height="42" v-slot="{ items }">
               <div v-for="row in items" :key="row.rowID" class="file-row"
                 @dblclick="chooseFile(row)" @contextmenu="showContext($event, row)">
-                <el-checkbox :aria-label="'选择' + row.node.name" :model-value="selection.has(row.rowID)"
+                <el-checkbox :aria-label="'选择' + row.node.name" :model-value="selection.has(row.rowID)" :disabled="isCompletedDirectory(row)"
                   @change="toggleRow(row, Boolean($event))" @dblclick.stop />
                 <div class="file-name" draggable="true" @dragstart="startDrag($event, row)">
                   <el-icon><Folder v-if="row.isDirectory" /><Document v-else /></el-icon>
                   <button class="file-link" :title="row.node.name" @click="chooseFile(row)">{{ row.node.name }}</button>
                 </div>
                 <span :title="groups.get(row.node.group_id)?.name">{{ row.isDirectory ? '文件夹' : groups.get(row.node.group_id)?.name || '未分组' }}</span>
-                <el-tag v-if="!row.isDirectory" disable-transitions :type="jobs.get(row.id)?.state === 'failed' ? 'danger' : row.node.excluded ? 'info' : undefined" size="small">
+                <el-tag v-if="isCompletedDirectory(row)" disable-transitions type="success" size="small">已入库</el-tag>
+                <el-tag v-else-if="!row.isDirectory" disable-transitions :type="jobs.get(row.id)?.state === 'failed' ? 'danger' : row.node.excluded ? 'info' : undefined" size="small">
                   {{ statusLabel({ excluded: row.node.excluded, job: jobs.get(row.id), source: sources.get(row.id) }) }}
                 </el-tag>
               </div>

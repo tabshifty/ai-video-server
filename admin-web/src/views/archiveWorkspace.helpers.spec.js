@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { workspaceContextRows, workspaceRowFiles, workspaceRelationsApplied, organizationSelection, sameOrganizationSnapshot, applyArchiveProgress, archiveExtractMetrics, descendantIDs, selectedWorkspaceFiles, importableWorkspaceFiles, resolveWorkspaceValues, summarizeWorkspaceImport, newWorkspaceID, directoryBreadcrumbs, workspaceTree, flattenWorkspaceTree, workspaceGroupStatuses } from './archiveWorkspace.helpers'
+import { completedWorkspaceDirectories, workspaceContextRows, workspaceRowFiles, workspaceRelationsApplied, organizationSelection, sameOrganizationSnapshot, applyArchiveProgress, archiveExtractMetrics, descendantIDs, selectedWorkspaceFiles, importableWorkspaceFiles, resolveWorkspaceValues, summarizeWorkspaceImport, newWorkspaceID, directoryBreadcrumbs, workspaceTree, flattenWorkspaceTree, workspaceGroupStatuses } from './archiveWorkspace.helpers'
 
 const draft = {
   directories: [{ id: 'a', parent_id: '', name: '甲' }, { id: 'b', parent_id: 'a', name: '乙' }],
@@ -79,6 +79,32 @@ const desktopDraft = () => ({
   groups: [{ id: 'a', parent_id: '', name: '甲组', config: { title_mode: 'filename', title: '组标题', tags: ['甲'], video_collection_ids: ['v1'], image_collection_ids: ['i1'] } }, { id: 'b', parent_id: '', name: '乙组', config: { title_mode: 'uniform', title: '乙标题', video_collection_ids: ['v2'], image_collection_ids: [] } }],
   files: { v: { group_id: 'a', name: '新视频.mp4', config: {} }, i: { group_id: 'a', name: '图片.jpg', config: {} } }
 })
+describe('文件夹入库状态', () => {
+  const imported = [{ ...files[0], status: 'existing' }, { ...files[1], status: 'ready' }]
+  it('子目录中的复用视频和直属图片全部完成才标记父目录，忽略非媒体文件和空目录', () => {
+    const d = structuredClone(draft)
+    d.directories.push({ id: 'c', parent_id: 'a' }, { id: 'empty', parent_id: '' })
+    d.files.txt = { directory_id: 'c' }
+    const sources = [...imported, { id: 'txt', media_kind: 'other', status: 'skipped' }]
+    expect(completedWorkspaceDirectories(d, sources)).toEqual(new Set(['a', 'b']))
+    d.files.i.directory_id = 'c'
+    expect(completedWorkspaceDirectories(d, sources)).toEqual(new Set(['a', 'b', 'c']))
+  })
+
+  it.each(['pending', 'processing', 'failed'])('已排除的 %s 媒体仍阻止本目录和祖先显示已入库', status => {
+    const d = structuredClone(draft)
+    d.files.v.excluded = true
+    expect(completedWorkspaceDirectories(d, [{ ...imported[0], status }, imported[1]])).toEqual(new Set())
+    expect(completedWorkspaceDirectories(d, [imported[0], { ...imported[1], status }])).toEqual(new Set(['b']))
+  })
+
+  it('深层目录不依赖递归调用或目录顺序', () => {
+    const directories = Array.from({ length: 10000 }, (_, i) => ({ id: String(i + 1), parent_id: i ? String(i) : '' })).reverse()
+    const d = { directories, files: { v: { directory_id: '10000' } } }
+    expect(completedWorkspaceDirectories(d, imported).size).toBe(10000)
+  })
+})
+
 describe('文件管理器右键与编辑入库', () => {
   const video = { id: 'v', rowID: 'v' }
   const folder = { id: 'a', rowID: 'dir:a', isDirectory: true }
