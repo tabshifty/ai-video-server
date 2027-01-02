@@ -75,6 +75,7 @@ import {
   processAdminArchiveImportBatch,
   processAdminArchiveImportFile,
   processAdminArchiveImportGroup,
+  submitAdminArchiveWorkspace,
   rescanAdminVideoSubtitles,
   removeAdminArchiveImportGroupFiles,
   restoreAdminTVAppRelease,
@@ -104,6 +105,71 @@ import {
   uploadAdminVideoSubtitle,
   uploadAdminImages
 } from './admin'
+
+describe('编辑入库提交确认', () => {
+  const payload = { version: 7, submission_id: '本次', direct_import: { file_ids: ['v'] } }
+  const job = { file_id: 'v', snapshot: { submission_id: '本次' } }
+  const submit = () => submitAdminArchiveWorkspace('batch', payload, 12)
+  beforeEach(() => {
+    post.mockReset()
+    get.mockReset()
+  })
+
+  it.each([{ submission_id: '本次', accepted: 0 }, { draft: {}, version: 7 }])('立即接收回执或旧版完整响应 %j', async result => {
+    post.mockResolvedValue(result)
+    expect(await submit()).toBe(result)
+    expect(get).not.toHaveBeenCalled()
+    expect(post).toHaveBeenCalledWith('/admin/archive-import/batches/batch/workspace/submit', payload)
+  })
+
+  it('回执迟迟未到时按原游标核对，只提交一次', async () => {
+    vi.useFakeTimers()
+    try {
+      post.mockReturnValue(new Promise(() => {}))
+      const progress = { changes: [job] }
+      get.mockResolvedValue(progress)
+      const pending = submit()
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(await pending).toEqual({ submission_id: '本次', accepted: 1, progress })
+      expect(get).toHaveBeenCalledWith('/admin/archive-import/batches/batch/progress', { params: { since: 12 }, timeout: 4000 })
+      expect(post).toHaveBeenCalledTimes(1)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('响应断开时可通过已经完成的作业核对', async () => {
+    post.mockRejectedValue({ code: 'ERR_NETWORK' })
+    get.mockResolvedValue({ changes: [{ ...job, state: 'completed' }] })
+    expect(await submit()).toMatchObject({ submission_id: '本次', accepted: 1 })
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  it('首次核对尚未提交时继续只读查询，确认后停止', async () => {
+    vi.useFakeTimers()
+    try {
+      post.mockReturnValue(new Promise(() => {}))
+      get.mockResolvedValueOnce({ changes: [] }).mockResolvedValueOnce({ changes: [job] })
+      const pending = submit()
+      await vi.advanceTimersByTimeAsync(12000)
+      expect(await pending).toMatchObject({ submission_id: '本次', accepted: 1 })
+      expect(get).toHaveBeenCalledTimes(2)
+      expect(post).toHaveBeenCalledTimes(1)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('超时后不能把其他提交或其他文件当作本次成功', async () => {
+    post.mockRejectedValue({ code: 'ECONNABORTED' })
+    get.mockResolvedValue({ changes: [{ file_id: 'v', snapshot: { submission_id: '其他' } }, { ...job, file_id: 'i' }] })
+    await expect(submit()).rejects.toThrow('请先刷新工作台核对')
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  it('明确的冲突原样返回，不触发核对', async () => {
+    const conflict = { code: 409, message: '草稿冲突' }
+    post.mockRejectedValue(conflict)
+    await expect(submit()).rejects.toBe(conflict)
+    expect(get).not.toHaveBeenCalled()
+  })
+})
 
 describe('空合集清理接口', () => {
   it.each([

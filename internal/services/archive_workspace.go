@@ -17,6 +17,7 @@ var ErrArchiveWorkspaceConflict = errors.New("工作区已在其他窗口更新�
 
 // ArchiveWorkspaceResponse combines saved editing state with current processing progress.
 type ArchiveWorkspaceResponse struct {
+	Receipt *ArchiveSubmissionReceipt `json:"-"`
 	Catalog []ArchiveCollectionOption `json:"catalog,omitempty"`
 	ArchiveCursor
 	Batch     models.ArchiveImportBatch          `json:"batch"`
@@ -47,9 +48,16 @@ type ArchiveWorkspaceSave struct {
 
 // ArchiveWorkspaceSubmit captures an explicit selection from a saved draft.
 type ArchiveWorkspaceSubmit struct {
+	SubmissionID *uuid.UUID                    `json:"submission_id,omitempty"`
 	Version      int64                         `json:"version"`
 	FileIDs      []uuid.UUID                   `json:"file_ids,omitempty"`
 	DirectImport *ArchiveWorkspaceDirectImport `json:"direct_import,omitempty"`
+}
+
+// ArchiveSubmissionReceipt 仅确认事务已提交，处理结果由工作台增量进度提供。
+type ArchiveSubmissionReceipt struct {
+	SubmissionID uuid.UUID `json:"submission_id"`
+	Accepted     int       `json:"accepted"`
 }
 
 // ArchiveWorkspaceDirectImport 将文件和一次性属性一起提交，旧服务不会按原分组误入库。
@@ -437,6 +445,9 @@ func (s *ArchiveImportService) validateWorkspaceSubmission(ctx context.Context, 
 
 // SubmitArchiveWorkspace persists immutable work before trying to wake the queue.
 func (s *ArchiveImportService) SubmitArchiveWorkspace(ctx context.Context, id uuid.UUID, in ArchiveWorkspaceSubmit) (ArchiveWorkspaceResponse, error) {
+	if in.SubmissionID != nil && *in.SubmissionID == uuid.Nil {
+		return ArchiveWorkspaceResponse{}, fmt.Errorf("入库提交编号无效")
+	}
 	if _, ok := s.enqueuer.(archiveWorkspaceEnqueuer); !ok {
 		return ArchiveWorkspaceResponse{}, fmt.Errorf("入库队列不可用")
 	}
@@ -528,6 +539,7 @@ func (s *ArchiveImportService) SubmitArchiveWorkspace(ctx context.Context, id uu
 		if v.Title == "" && !workspaceSuccess(f) {
 			return ArchiveWorkspaceResponse{}, fmt.Errorf("%s 的入库标题为空，请补填或切换标题模式", node.Name)
 		}
+		v.SubmissionID = in.SubmissionID
 		raw, e := json.Marshal(v)
 		if e != nil {
 			return ArchiveWorkspaceResponse{}, e
@@ -549,6 +561,10 @@ func (s *ArchiveImportService) SubmitArchiveWorkspace(ctx context.Context, id uu
 	// The database is authoritative. A failed wakeup is recovered by the worker reconciler.
 	if err = s.enqueuer.(archiveWorkspaceEnqueuer).EnqueueArchiveWorkspace(id); err != nil {
 		s.logger.Warn("archive workspace wakeup deferred", "batch_id", id, "error", err)
+	}
+	// 新页面不等待整批文件、有效属性和历史作业重读。旧页面仍取完整工作台。
+	if in.SubmissionID != nil {
+		return ArchiveWorkspaceResponse{Receipt: &ArchiveSubmissionReceipt{SubmissionID: *in.SubmissionID, Accepted: len(pending)}}, nil
 	}
 	return s.workspaceResponse(ctx, id, draft, version)
 }

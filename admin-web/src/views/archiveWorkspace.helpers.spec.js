@@ -227,6 +227,21 @@ describe('工作台增量进度', () => {
       expect(applyArchiveProgress(data, { ...progress, ...patch })).toBeNull()
     }
   })
+  it('从增量快照合并首次提交和补充入库，保留原工作台，完成后不再建议相同合集', () => {
+    const d = desktopDraft()
+    const before = { ...data, draft: d }
+    const snapshot = { ...d.groups[0].config, submission_id: '本次提交', group_relations: true }
+    const changes = [
+      { ...progress.changes[0], id: '新视频任务', snapshot },
+      { id: '图片任务', file_id: 'i', state: 'queued', status: 'pending', snapshot }
+    ]
+    const next = applyArchiveProgress(before, { ...progress, changes })
+    expect(next?.draft).toBe(d)
+    expect(next.jobs).toMatchObject([{ id: '新视频任务', snapshot }, { id: '图片任务', snapshot }])
+    expect(next.files[0].status).toBe('ready')
+    expect(summarizeWorkspaceImport(next, ['v', 'i'], snapshot).ids).toEqual([])
+    expect(before.jobs.map(j => j.id)).toEqual(['j'])
+  })
   it('只有总量可测才计算百分比和剩余时间', () => {
     expect(archiveExtractMetrics({ done_bytes: 1000 }, 1000).percent).toBeNull()
     const metrics = archiveExtractMetrics({ done_bytes: 10485760, total_bytes: 31457280, started_at: '2026-01-01T00:00:00Z' }, Date.parse('2026-01-01T00:00:10Z'))

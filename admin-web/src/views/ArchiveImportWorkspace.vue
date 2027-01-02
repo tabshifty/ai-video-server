@@ -149,14 +149,14 @@ function clearWorkspace() {
   renamingDirectory.value = ''; contextMenu.row = null; contextMenu.open = false; directTarget.value = null; cut.value = null; targetGroup.value = ''
   groupView.value = 'desktop'; groupMenu.open = false; memberSelection.value = []; newDirectory.open = false; groupDialog.open = false; collection.open = false; bulkConfig.value = {}
 }
-async function load(initial = false) {
+async function load(initial = false, receivedProgress?: any) {
   if (busy.value || (!initial && (fetching || saving.value || dirty.value || conflict.value))) return
   fetching = true
   const serial = editSerial, epoch = ++requestEpoch
   try {
     const obsolete = () => epoch !== requestEpoch || serial !== editSerial || saving.value || dirty.value || conflict.value
     if (!initial || !draft.value) {
-      const update = await getAdminArchiveProgress(batchID, data.value?.revision)
+      const update = receivedProgress ?? await getAdminArchiveProgress(batchID, data.value?.revision)
       if (obsolete()) return
       progress.value = update
       if (['uploaded', 'extracting', 'needs_password', 'needs_encoding'].includes(update.status) || (update.status === 'failed' && !update.version && !update.has_partial_files)) {
@@ -446,6 +446,7 @@ async function searchTags(q = '') { const n = ++tagQuery; try { const r = await 
 async function submit(ids: string[], direct?: DirectTarget) {
   if (busy.value || saving.value) { ElMessage.info('正在处理，请稍后提交'); return }
   operation.value = 'submit'; contextMenu.open = false
+  let receipt
   try {
     if (!await save(true)) { ElMessage.warning('请先解决保存失败或冲突'); return }
     const confirmedSerial = editSerial
@@ -476,14 +477,19 @@ async function submit(ids: string[], direct?: DirectTarget) {
     if (confirmedSerial !== editSerial || confirmedVersion !== data.value.version || dirty.value || saving.value) { ElMessage.warning('配置已变化，请重新预览并提交'); return }
     ++requestEpoch
     // 编辑入库单独携带文件清单。旧版服务端缺少顶层 file_ids 时会拒绝提交。
-    const target = direct ? { direct_import: { file_ids: summary.ids, config } } : { file_ids: summary.ids }
+    const target = direct ? { submission_id: newWorkspaceID(), direct_import: { file_ids: summary.ids, config } } : { file_ids: summary.ids }
     try {
-      const result = await submitAdminArchiveWorkspace(batchID, { version: confirmedVersion, ...target })
-      applyResponse(result, false)
+      const result = await submitAdminArchiveWorkspace(batchID, { version: confirmedVersion, ...target }, data.value.revision)
+      if (result.submission_id) receipt = result
+      else applyResponse(result, false)
       if (direct) groupDialog.open = false
-      ElMessage.success('已提交，后台将持续处理')
+      if (receipt?.accepted === 0) ElMessage.info('没有新增任务，文件已处理或正在入库')
+      else ElMessage.success('已提交，后台将持续处理')
     } catch (e: any) { if (e.code === 409) conflict.value = true; ElMessage.error(e.message) }
-  } finally { ++requestEpoch; operation.value = '' }
+  } finally {
+    ++requestEpoch; operation.value = ''
+    if (receipt) void load(false, receipt.progress)
+  }
 }
 async function cancelExtract() {
   if (busy.value || !progress.value?.attempt) return

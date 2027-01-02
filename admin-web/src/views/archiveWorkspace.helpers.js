@@ -232,18 +232,21 @@ export function workspaceGroupStatuses(data) {
   return states
 }
 
-// 新作业必须从完整工作台读取配置快照，旧作业仅替换发生变化的状态。
+// 同一作业的快照不可变。新作业只有在增量缺少快照时才需要拉取完整工作台。
 export function applyArchiveProgress(data, progress) {
   if (!data || data.draft.layout_version < 2 || progress.attempt !== data.attempt ||
       progress.version !== data.version || progress.revision < data.revision) return null
   if (progress.revision === data.revision && progress.status === data.batch.status) return data
   const changes = new Map(progress.changes.map(c => [c.file_id, c]))
-  const jobs = data.jobs.map(job => {
-    const change = changes.get(job.file_id)
-    if (!change || change.id !== job.id) return job
-    return { ...job, state: change.state, last_error: change.last_error }
-  })
-  if (changes.size && jobs.filter((job, i) => data.jobs[i] !== job).length !== changes.size) return null
+  const byFile = new Map(data.jobs.map(job => [job.file_id, job]))
+  for (const change of changes.values()) {
+    const job = byFile.get(change.file_id)
+    const sameJob = job?.id === change.id
+    if (!sameJob && (!change.snapshot || !data.draft.files?.[change.file_id])) return null
+    const current = sameJob ? job : { id: change.id, file_id: change.file_id, snapshot: change.snapshot }
+    byFile.set(change.file_id, { ...current, state: change.state, last_error: change.last_error })
+  }
+  const jobs = [...byFile.values()]
   const files = data.files.map(file => {
     const change = changes.get(file.id)
     if (!change) return file

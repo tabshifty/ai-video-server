@@ -175,8 +175,8 @@ export const processAdminArchiveImportBatch = (id) =>
   request.post(`/admin/archive-import/batches/${id}/process`, null, {
     timeout: 0
   })
-export const getAdminArchiveProgress = (id, since) =>
-  request.get(`/admin/archive-import/batches/${id}/progress`, { params: { since } })
+export const getAdminArchiveProgress = (id, since, options = {}) =>
+  request.get(`/admin/archive-import/batches/${id}/progress`, { ...options, params: { since } })
 export const cancelAdminArchiveExtract = (id, attempt) =>
   request.post(`/admin/archive-import/batches/${id}/cancel-extract`, { attempt })
 export const retryAdminArchiveImportExtract = (id, payload) =>
@@ -282,7 +282,47 @@ export const getCloudLoginQR = () => request.get('/admin/cloud-downloads/login-q
 
 export const getAdminArchiveWorkspace = (id) => request.get(`/admin/archive-import/batches/${id}/workspace`)
 export const saveAdminArchiveWorkspace = (id, payload) => request.put(`/admin/archive-import/batches/${id}/workspace`, payload)
-export const submitAdminArchiveWorkspace = (id, payload) => request.post(`/admin/archive-import/batches/${id}/workspace/submit`, payload)
+export async function submitAdminArchiveWorkspace(id, payload, since) {
+  const submission = request.post(`/admin/archive-import/batches/${id}/workspace/submit`, payload)
+  const token = payload.submission_id
+  if (!token) return submission
+
+  // 作业在同一个事务中落库。只读核对本次选择的文件和提交编号，绝不自动重发。
+  async function checkProgress() {
+    try {
+      const progress = await getAdminArchiveProgress(id, since, { timeout: 4000 })
+      const targets = new Set(payload.direct_import.file_ids)
+      const matches = progress.changes.filter(c => c.snapshot?.submission_id === token && targets.has(c.file_id))
+      if (matches.length) return { submission_id: token, accepted: matches.length, progress }
+    } catch { /* 进度暂不可用时仍以提交回执为准 */ }
+    return null
+  }
+  // 提交时页面暂停常规轮询。首次查不到任务时，沿用原轮询间隔等待事务提交。
+  let timer, checking
+  const delayedCheck = new Promise(resolve => {
+    async function probe() {
+      checking = checkProgress()
+      const receipt = await checking
+      checking = null
+      if (receipt) resolve(receipt)
+      else if (timer !== undefined) timer = setTimeout(probe, 4000)
+    }
+    timer = setTimeout(probe, 2500)
+  })
+  try {
+    const result = await Promise.race([submission, delayedCheck])
+    // 兼容尚未支持回执的旧服务端。
+    if (result?.draft || (result?.submission_id === token && Number.isInteger(result.accepted))) return result
+  } catch (e) {
+    if (!['ECONNABORTED', 'ETIMEDOUT', 'ERR_NETWORK', 'ERR_BAD_RESPONSE'].includes(e.code) && !(e.response?.status >= 500)) throw e
+  } finally {
+    clearTimeout(timer)
+    timer = undefined
+  }
+  const receipt = await (checking ?? checkProgress())
+  if (receipt) return receipt
+  throw new Error('暂时无法确认入库结果，请先刷新工作台核对，避免重复提交')
+}
 export const generateAdminArchiveWorkspaceGroups = (id, payload) => request.post(`/admin/archive-import/batches/${id}/workspace/generate-groups`, payload)
 export const previewAdminArchiveOrganization = (id, version, signal, options = {}) =>
   request.post(`/admin/archive-import/batches/${id}/workspace/organize`, { ...options, version }, { signal, timeout: 55000 })

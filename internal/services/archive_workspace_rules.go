@@ -65,6 +65,7 @@ type ArchiveWorkspaceDraft struct {
 
 // ArchiveWorkspaceValues is the resolved, immutable configuration of a submitted file.
 type ArchiveWorkspaceValues struct {
+	SubmissionID       *uuid.UUID  `json:"submission_id,omitempty"`
 	SharedVideos       []uuid.UUID `json:"shared_videos,omitempty"`
 	SharedImages       []uuid.UUID `json:"shared_images,omitempty"`
 	GroupID            string      `json:"group_id,omitempty"`

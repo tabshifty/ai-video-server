@@ -767,13 +767,35 @@ func TestArchiveWorkspaceDirectImport(t *testing.T) {
 	if len(got.Jobs) != 1 || got.Jobs[0].FileID != image || got.Jobs[0].Snapshot.Title != "虚拟图片" {
 		t.Fatalf("单文件范围、去重或图片标题有误: %+v", got.Jobs)
 	}
-	got = submit([]uuid.UUID{image, video}, config)
-	if len(got.Jobs) != 2 {
-		t.Fatalf("未跳过活动文件或遗漏剩余文件: %+v", got.Jobs)
+	submissionID := uuid.New()
+	request := ArchiveWorkspaceSubmit{Version: saved.Version, SubmissionID: &submissionID,
+		DirectImport: &ArchiveWorkspaceDirectImport{FileIDs: []uuid.UUID{image, video}, Config: config}}
+	ack, err := svc.SubmitArchiveWorkspace(ctx, batch, request)
+	if err != nil || ack.Receipt == nil || ack.Receipt.SubmissionID != submissionID || ack.Receipt.Accepted != 1 || ack.Files != nil || ack.Draft.Files != nil {
+		t.Fatalf("轻量回执只计实际新增任务: %+v %v", ack.Receipt, err)
 	}
+	checkProgress := func(state string) {
+		t.Helper()
+		progress, err := svc.ArchiveProgress(ctx, batch, got.Revision)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, change := range progress.Changes {
+			if change.FileID == video {
+				var snapshot ArchiveWorkspaceValues
+				if err := json.Unmarshal(change.Snapshot, &snapshot); err != nil || snapshot.SubmissionID == nil || *snapshot.SubmissionID != submissionID || snapshot.Title != title || change.State != state {
+					t.Fatalf("提交后进度未携带可核对的快照: %+v %v", change, err)
+				}
+				return
+			}
+		}
+		t.Fatal("进度缺少新提交的视频")
+	}
+	checkProgress("queued")
 	if err = svc.ProcessArchiveWorkspace(ctx, batch); err != nil {
 		t.Fatal(err)
 	}
+	checkProgress("completed")
 	reloaded, err := svc.GetArchiveWorkspace(ctx, batch)
 	if err != nil || reloaded.Version != saved.Version || !reflect.DeepEqual(reloaded.Draft, saved.Draft) {
 		t.Fatalf("完成任务后草稿或归属改变: %v", err)
@@ -785,6 +807,9 @@ func TestArchiveWorkspaceDirectImport(t *testing.T) {
 	}
 	if again := submit([]uuid.UUID{video, image}, config); again.Revision != reloaded.Revision {
 		t.Fatal("相同目标重复提交产生多余任务")
+	}
+	if again, err := svc.SubmitArchiveWorkspace(ctx, batch, request); err != nil || again.Receipt == nil || again.Receipt.Accepted != 0 {
+		t.Fatalf("未新增任务时回执数量有误: %+v %v", again.Receipt, err)
 	}
 	otherTitle := "不能覆盖原标题"
 	submit([]uuid.UUID{video}, ArchiveWorkspaceConfig{Title: &otherTitle, VideoCollectionIDs: &[]uuid.UUID{extra}})

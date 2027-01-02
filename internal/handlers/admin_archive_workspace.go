@@ -87,6 +87,10 @@ func (a *API) AdminSubmitArchiveWorkspace(c *gin.Context) {
 		return
 	}
 	r, err := s.SubmitArchiveWorkspace(c.Request.Context(), id, in)
+	if err == nil && r.Receipt != nil {
+		response.JSON(c, 0, "ok", r.Receipt)
+		return
+	}
 	writeArchiveWorkspace(c, r, err)
 }
 

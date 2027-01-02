@@ -57,6 +57,9 @@ func (s *workspaceHandlerStub) SaveArchiveWorkspace(_ context.Context, _ uuid.UU
 }
 func (s *workspaceHandlerStub) SubmitArchiveWorkspace(_ context.Context, _ uuid.UUID, in services.ArchiveWorkspaceSubmit) (services.ArchiveWorkspaceResponse, error) {
 	s.version = in.Version
+	if in.SubmissionID != nil {
+		return services.ArchiveWorkspaceResponse{Receipt: &services.ArchiveSubmissionReceipt{SubmissionID: *in.SubmissionID, Accepted: 2}}, s.err
+	}
 	return services.ArchiveWorkspaceResponse{}, s.err
 }
 func (s *workspaceHandlerStub) GenerateArchiveWorkspaceGroups(_ context.Context, _ uuid.UUID, v int64) (services.ArchiveWorkspaceResponse, error) {
@@ -115,6 +118,19 @@ func TestArchiveWorkspaceRejectsOrganizationChanges(t *testing.T) {
 				t.Fatalf("应在保存前拦截旧页面整理请求，服务收到版本 %d，响应 %s", stub.version, w.Body.String())
 			}
 		})
+	}
+}
+
+func TestArchiveWorkspaceSubmissionReceipt(t *testing.T) {
+	r := gin.New()
+	r.POST("/:id/submit", (&API{archiveImportSvc: &workspaceHandlerStub{}}).AdminSubmitArchiveWorkspace)
+	token := uuid.NewString()
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest("POST", "/"+uuid.NewString()+"/submit",
+		strings.NewReader(`{"version":7,"submission_id":"`+token+`"}`)))
+	got := decodeAdminArchiveImportResponse(t, rec)
+	if got.Code != 0 || len(got.Data) != 2 || got.Data["submission_id"] != token || got.Data["accepted"] != float64(2) {
+		t.Fatalf("带编号的提交应只返回回执，实际响应 %s", rec.Body.String())
 	}
 }
 

@@ -13,14 +13,15 @@ type ArchiveCursor struct {
 }
 
 type ArchiveJobChange struct {
-	ID        uuid.UUID  `json:"id"`
-	FileID    uuid.UUID  `json:"file_id"`
-	State     string     `json:"state"`
-	LastError string     `json:"last_error"`
-	Status    string     `json:"status"`
-	Reason    string     `json:"reason"`
-	VideoID   *uuid.UUID `json:"linked_video_id"`
-	ImageID   *uuid.UUID `json:"linked_image_id"`
+	Snapshot  json.RawMessage `json:"snapshot,omitempty"`
+	ID        uuid.UUID       `json:"id"`
+	FileID    uuid.UUID       `json:"file_id"`
+	State     string          `json:"state"`
+	LastError string          `json:"last_error"`
+	Status    string          `json:"status"`
+	Reason    string          `json:"reason"`
+	VideoID   *uuid.UUID      `json:"linked_video_id"`
+	ImageID   *uuid.UUID      `json:"linked_image_id"`
 }
 
 type ArchiveProgress struct {
@@ -51,7 +52,8 @@ func (s *ArchiveImportService) ArchiveProgress(ctx context.Context, id uuid.UUID
 	if err != nil || since < 0 || since >= r.Revision || r.Version == 0 {
 		return r, err
 	}
-	rows, err := s.db.Query(ctx, `SELECT DISTINCT ON (j.file_id) j.id,j.file_id,j.state,j.last_error,f.status,f.reason,f.linked_video_id,f.linked_image_id
+	rows, err := s.db.Query(ctx, `SELECT DISTINCT ON (j.file_id) j.id,j.file_id,j.state,j.last_error,f.status,f.reason,f.linked_video_id,f.linked_image_id,
+ CASE WHEN j.snapshot ? 'submission_id' THEN j.snapshot END
  FROM archive_import_workspace_jobs j JOIN archive_import_files f ON f.id=j.file_id
  WHERE j.batch_id=$1 AND j.progress_revision>$2 AND j.progress_revision<=$3
  ORDER BY j.file_id,j.progress_revision DESC`, id, since, r.Revision)
@@ -61,7 +63,7 @@ func (s *ArchiveImportService) ArchiveProgress(ctx context.Context, id uuid.UUID
 	defer rows.Close()
 	for rows.Next() {
 		var c ArchiveJobChange
-		if err = rows.Scan(&c.ID, &c.FileID, &c.State, &c.LastError, &c.Status, &c.Reason, &c.VideoID, &c.ImageID); err != nil {
+		if err = rows.Scan(&c.ID, &c.FileID, &c.State, &c.LastError, &c.Status, &c.Reason, &c.VideoID, &c.ImageID, &c.Snapshot); err != nil {
 			return r, err
 		}
 		r.Changes = append(r.Changes, c)
