@@ -157,6 +157,7 @@ func NewAPI(repo *repository.VideoRepository, uploadSvc *services.UploadService,
 
 func (a *API) Register(r *gin.Engine) {
 	v1 := r.Group("/api/v1")
+	registerHomeWeather(v1, services.NewHomeWeather())
 	{
 		hermes := v1.Group("/integrations/hermes", middleware.HermesTokenMiddleware(a.hermesAPIToken))
 		{
