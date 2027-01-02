@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { previewAdminArchiveFolders } from '../api/admin'
 import { canImportFolder, folderChoices, folderSummary, type FolderRow } from './archiveFolderImport'
+import { createArchiveRangeSelection } from './archiveRangeSelection'
 
 type Cursor = { revision: number; attempt: string }
 const props = defineProps<{
@@ -27,6 +28,12 @@ const visible = computed(() => issuesOnly.value
   : summary.value.entries)
 const currentPage = computed(() => Math.min(page.value, Math.max(1, Math.ceil(visible.value.length / pageSize))))
 const entries = computed(() => visible.value.slice((currentPage.value - 1) * pageSize, currentPage.value * pageSize))
+const folderRange = createArchiveRangeSelection(
+  () => entries.value.map(entry => entry.row).filter(canImportFolder),
+  row => row.directory_id,
+  (row, checked) => { row.checked = checked }
+)
+watch([currentPage, issuesOnly], folderRange.reset)
 const changed = computed(() => props.target.version !== props.workspace.version || props.target.attempt !== props.workspace.attempt)
 const warning = computed(() => changed.value ? '草稿已变化，请关闭后重新选择文件夹' : error.value)
 const blocked = computed(() => props.locked || checking.value || !!warning.value || !cursor.value ||
@@ -68,6 +75,7 @@ function editTitle(row: FolderRow) {
   timer = setTimeout(preview, 450)
 }
 function toggleAll(checked: boolean) {
+  folderRange.reset()
   for (const row of available.value) row.checked = checked
   issuesOnly.value = false
   page.value = 1
@@ -115,11 +123,12 @@ onUnmounted(() => { ++epoch; clearTimeout(timer) })
             <el-checkbox aria-label="全选可入库文件夹" :disabled="!available.length"
               :model-value="!!available.length && available.length === summary.count"
               :indeterminate="!!summary.count && summary.count < available.length" @change="toggleAll(Boolean($event))" />
-            <span>原目录 / 入库标题</span><span>视频</span><span>图片</span><span>核对</span>
+            <span>原目录 / 入库标题 · Shift 连选本页</span><span>视频</span><span>图片</span><span>核对</span>
           </div>
           <div v-for="{ row, videoSame, imageSame, issue, error: problem, needsReuse } in entries" :key="row.directory_id"
             class="folder-row task" :class="{ issue, unchecked: !row.checked }">
-            <el-checkbox v-model="row.checked" :aria-label="'处理' + row.name" :disabled="!canImportFolder(row)" />
+            <el-checkbox :model-value="row.checked" :aria-label="'处理' + row.name" :disabled="!canImportFolder(row)"
+              @click.capture="folderRange.capture" @change="folderRange.toggle(row, Boolean($event))" />
             <div class="title">
               <div class="original" :title="row.name">{{ row.name }}</div>
               <el-input v-model="row.title" :aria-label="'入库标题 ' + row.name" :disabled="!row.checked" placeholder="填写标题" @input="editTitle(row)" />

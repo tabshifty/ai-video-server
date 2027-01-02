@@ -4,6 +4,7 @@ import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Back, Refresh, Folder, Document, Plus, Delete, UploadFilled, MoreFilled, CircleCheckFilled } from '@element-plus/icons-vue'
 import ArchiveFolderImport from '../components/ArchiveFolderImport.vue'
+import { createArchiveRangeSelection } from '../components/archiveRangeSelection'
 import ArchiveViewport from '../components/ArchiveViewport.vue'
 import ArchiveAssistant from '../components/ArchiveAssistant.vue'
 import { applyArchivePlan } from '../api/archiveAssistant'
@@ -104,6 +105,8 @@ const rows = computed(() => {
 const completedDirectories = computed(() => draft.value ? completedWorkspaceDirectories(draft.value, data.value.files) : new Set<string>())
 const isCompletedDirectory = (row: FileRow) => !!row.isDirectory && completedDirectories.value.has(row.id)
 const selectableRows = computed(() => rows.value.filter(row => !isCompletedDirectory(row)))
+const fileRange = createArchiveRangeSelection<FileRow>(() => selectableRows.value, row => row.rowID, toggleRow)
+watch([currentDirectory, search], fileRange.reset)
 const checkedCount = computed(() => selection.size ? selectableRows.value.filter(row => selection.has(row.rowID)).length : 0)
 watch(completedDirectories, completed => {
   // 进度更新时，已勾选的文件夹可能位于当前列表之外。
@@ -117,6 +120,7 @@ function toggleRow(row: FileRow, checked: boolean) {
   else selection.delete(row.rowID)
 }
 function toggleAll(checked: boolean) {
+  fileRange.reset()
   for (const row of selectableRows.value) toggleRow(row, checked)
 }
 const selectedFolders = computed(() => selected.value.filter(row => row.isDirectory).map(row => row.id))
@@ -145,6 +149,7 @@ function applyResponse(result: any, replaceDraft = true) {
   if (replaceDraft) draft.value = result.draft
 }
 function clearWorkspace() {
+  fileRange.reset()
   planUndo.value = null
   draft.value = null
   collapsed.clear()
@@ -590,7 +595,7 @@ onUnmounted(() => { clearTimeout(timer); clearInterval(poll); window.removeEvent
     </div>
     <div v-if="draft" class="workspace-columns" :inert="busy || draft.layout_version < 2" :aria-busy="busy">
       <section class="files-pane" aria-label="虚拟文件管理器">
-        <div class="pane-heading"><div><h2>文件管理器</h2><small>仅整理虚拟关系，原有物理文件保持不变</small></div><el-button :icon="Plus" @click="newDirectory.open = !newDirectory.open">新建文件夹</el-button></div>
+        <div class="pane-heading"><div><h2>文件管理器</h2><small>按住 Shift 点击复选框可连续勾选或取消。整理目录不移动原文件。</small></div><el-button :icon="Plus" @click="newDirectory.open = !newDirectory.open">新建文件夹</el-button></div>
         <div v-if="newDirectory.open" class="inline-create"><el-input v-model="newDirectory.name" maxlength="200" placeholder="文件夹名称" @keyup.enter="addDirectory" /><el-button type="primary" @click="addDirectory">创建</el-button></div>
         <div class="file-toolbar"><el-button :icon="Folder" :aria-expanded="directoryTreeVisible" aria-controls="archive-directory-tree" :type="directoryTreeVisible ? 'primary' : undefined" @click="directoryTreeVisible = !directoryTreeVisible">目录</el-button><el-input v-model="search" clearable placeholder="搜索文件名称" aria-label="搜索文件" /><el-button :disabled="!selected.length" @click="cutSelection()">剪切</el-button><el-button :disabled="!cut" @click="pasteSelection()">粘贴到此目录</el-button></div>
         <div v-show="selectedIDs.length || selectedFolders.length" class="selection-toolbar">
@@ -634,7 +639,7 @@ onUnmounted(() => { clearTimeout(timer); clearInterval(poll); window.removeEvent
               <div v-for="row in items" :key="row.rowID" class="file-row"
                 @dblclick="chooseFile(row)" @contextmenu="showContext($event, row)">
                 <el-checkbox :aria-label="'选择' + row.node.name" :model-value="selection.has(row.rowID)" :disabled="isCompletedDirectory(row)"
-                  @change="toggleRow(row, Boolean($event))" @dblclick.stop />
+                  @click.capture="fileRange.capture" @change="fileRange.toggle(row, Boolean($event))" @dblclick.stop />
                 <div class="file-name" draggable="true" @dragstart="startDrag($event, row)">
                   <el-icon><Folder v-if="row.isDirectory" /><Document v-else /></el-icon>
                   <button class="file-link" :title="row.node.name" @click="chooseFile(row)">{{ row.node.name }}</button>

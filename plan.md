@@ -1,5 +1,16 @@
 # plan.md
 
+## 2027-01-02 13:53 +0800 压缩包工作台 Shift 双向连选验收
+- ArchiveImportWorkspace.vue 和 ArchiveFolderImport.vue 使用独立的 archiveRangeSelection.ts 实例，捕获点击修饰键，按稳定行标识和可选列表顺序处理勾选或取消。普通点击重设起点，连续 Shift 沿用起点。文件管理器支持完整列表跨屏，预览限制在当前筛选页，复用确认单独操作。
+- 新增 5 项回归用例，定向 39 项、管理端全量 110 个测试文件共 1338 项及生产构建通过。Chrome 本地模拟 80 个目录，验证第 3 至 70 行跨屏连选、反向取消、禁用跳过、右键和范围外选择保留、全选后重置、目录切换、搜索文件、预览分页与集中核对、复用确认独立。同步 CONTEXT.md，未向线上提交入库任务。
+
+## 2027-01-02 13:52 +0800 压缩包 Shift 勾选回归用例
+- 新增 admin-web/src/components/archiveRangeSelection.spec.ts，覆盖双向切换、跨屏、保留原选择、动态禁用和列表变化。首次运行因缺少共享选择逻辑而失败。
+
+## 2027-01-02 13:51 +0800 压缩包工作台 Shift 连选计划
+- 用户确认在文件管理器和批量编辑入库预览补齐 Shift 区间勾选。普通点击确定起点，Shift 根据终点复选框切换后的状态勾选或取消整段，保留范围外选择，跳过禁用项，右键不影响起点。
+- 修改 admin-web 的 ArchiveImportWorkspace.vue、ArchiveFolderImport.vue 和共用选择逻辑、定向测试及 CONTEXT.md。验证虚拟列表跨屏、反向选择、动态禁用、换目录、搜索、集中核对及翻页边界，运行管理端测试和生产构建。
+
 ## 2027-01-02 13:29 +0800 批量编辑入库管理端与验收
 - ArchiveImportWorkspace.vue、ArchiveFolderImport.vue、ArchiveWorkspaceConfig.vue 和 archiveFolderImport.ts 实现批量入口、公共设置、按行改名和取消、同名复用与集中核对、分页和窄屏布局。admin.js 复用提交回执，断线按提交编号和文件夹编号匹配。接口与组件测试补齐后通过。
 - 后端按所选目录核对进度，其他任务推进不要求重新预览。Go 全量、隔离 PostgreSQL、定向竞态、go vet、go build、增量 golangci-lint 均通过，目录入库服务文件定向语句覆盖率 88.4%。管理端 109 个测试文件 1333 项通过，生产构建通过，保留已有的分包体积提示。
