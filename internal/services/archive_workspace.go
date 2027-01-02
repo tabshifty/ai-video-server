@@ -48,6 +48,7 @@ type ArchiveWorkspaceSave struct {
 
 // ArchiveWorkspaceSubmit captures an explicit selection from a saved draft.
 type ArchiveWorkspaceSubmit struct {
+	BatchImport  *ArchiveFolderBatch           `json:"batch_import,omitempty"`
 	SubmissionID *uuid.UUID                    `json:"submission_id,omitempty"`
 	Version      int64                         `json:"version"`
 	FileIDs      []uuid.UUID                   `json:"file_ids,omitempty"`
@@ -472,7 +473,7 @@ func (s *ArchiveImportService) SubmitArchiveWorkspace(ctx context.Context, id uu
 	if err = lockWorkspaceFiles(ctx, tx, id); err != nil {
 		return ArchiveWorkspaceResponse{}, err
 	}
-	files, err := s.ListFiles(ctx, id)
+	files, err := (&ArchiveImportService{db: tx}).ListFiles(ctx, id)
 	if err != nil {
 		return ArchiveWorkspaceResponse{}, err
 	}
@@ -485,7 +486,13 @@ func (s *ArchiveImportService) SubmitArchiveWorkspace(ctx context.Context, id uu
 		byID[f.ID] = f
 	}
 	groupIndex := workspaceGroupsByID(draft)
-	ids, err := s.validateWorkspaceSubmission(ctx, in, draft, files, groupIndex)
+	var ids []uuid.UUID
+	var folderValues map[uuid.UUID]ArchiveWorkspaceValues
+	if in.BatchImport != nil {
+		ids, folderValues, err = prepareFolderImport(ctx, tx, id, in, draft, files, active)
+	} else {
+		ids, err = s.validateWorkspaceSubmission(ctx, in, draft, files, groupIndex)
+	}
 	if err != nil {
 		return ArchiveWorkspaceResponse{}, err
 	}
@@ -504,7 +511,10 @@ func (s *ArchiveImportService) SubmitArchiveWorkspace(ctx context.Context, id uu
 			continue
 		}
 		var v ArchiveWorkspaceValues
-		if direct := in.DirectImport; direct != nil {
+		if in.BatchImport != nil {
+			v = folderValues[fileID]
+			err = validateWorkspaceMediaTarget(f.MediaKind, v)
+		} else if direct := in.DirectImport; direct != nil {
 			v = resolveDirectImport(node, f.MediaKind, direct.Config)
 			err = validateWorkspaceMediaTarget(f.MediaKind, v)
 		} else {

@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 const model = defineModel<Record<string, any>>({ required: true })
-const props = defineProps<{ catalog?: {id: string, name: string}[]; root?: boolean; contentOnly?: boolean; image?: boolean; disabled?: boolean; videoOptions: any[]; imageOptions: any[]; tagOptions: string[] }>()
+const props = defineProps<{ catalog?: {id: string, name: string}[]; root?: boolean; contentOnly?: boolean; image?: boolean; folderBatch?: boolean; disabled?: boolean; videoOptions: any[]; imageOptions: any[]; tagOptions: string[] }>()
 const emit = defineEmits(['search-video', 'search-image', 'search-tags', 'create'])
 const fields = computed(() => [
-  { key: 'title_mode', label: '标题模式', empty: 'uniform', kind: 'mode' },
-  { key: 'title', label: '统一标题', empty: '', kind: 'text' },
+  ...(!props.folderBatch ? [
+    { key: 'title_mode', label: '标题模式', empty: 'uniform', kind: 'mode' },
+    { key: 'title', label: '统一标题', empty: '', kind: 'text' }
+  ] : []),
   { key: 'description', label: '说明', empty: '', kind: 'description' },
   ...(!props.image ? [{ key: 'tags', label: '标签', empty: [], kind: 'tags' }, { key: 'video_type', label: '视频类型', empty: 'short', kind: 'type' }, ...(!props.contentOnly ? [{ key: 'video_collection_ids', label: '视频合集', empty: [], kind: 'video' }] : [])] : []),
   ...(!props.contentOnly ? [{ key: 'image_collection_ids', label: '图片合集', empty: [], kind: 'image' }] : [])

@@ -392,11 +392,15 @@ func (s *ArchiveImportService) processArchiveFile(ctx context.Context, fileID uu
 			addedCollections = added
 		}
 		if s.repo != nil {
-			inheritedImageCollectionIDs, inheritErr := s.repo.ListInheritedImageCollectionIDs(ctx, result.VideoID)
-			if inheritErr != nil {
-				return fail(inheritErr)
+			// 批量编辑入库已有明确的公共和目录图集，避免从公共视频合集继承其他目录的历史图集。
+			var allImageCollectionIDs []uuid.UUID
+			if snapshot == nil || snapshot.FolderID == "" {
+				inherited, inheritErr := s.repo.ListInheritedImageCollectionIDs(ctx, result.VideoID)
+				if inheritErr != nil {
+					return fail(inheritErr)
+				}
+				allImageCollectionIDs = inherited
 			}
-			allImageCollectionIDs := append([]uuid.UUID{}, inheritedImageCollectionIDs...)
 			allImageCollectionIDs = append(allImageCollectionIDs, imageCollectionIDs...)
 			if result.SkippedPendingDelete {
 				allImageCollectionIDs = nil

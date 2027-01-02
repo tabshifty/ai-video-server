@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, toRaw, wat
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Back, Refresh, Folder, Document, Plus, Delete, UploadFilled, MoreFilled, CircleCheckFilled } from '@element-plus/icons-vue'
+import ArchiveFolderImport from '../components/ArchiveFolderImport.vue'
 import ArchiveViewport from '../components/ArchiveViewport.vue'
 import ArchiveAssistant from '../components/ArchiveAssistant.vue'
 import { applyArchivePlan } from '../api/archiveAssistant'
@@ -27,6 +28,7 @@ const search = ref(''), cut = ref<{ ids: string[]; dirs: string[] } | null>(null
 const newDirectory = reactive({ open: false, name: '' })
 type FileRow = { id: string; rowID: string; isDirectory?: boolean }
 type DirectTarget = { name: string; isDirectory: boolean; ids: string[]; version: number }
+const folderTarget = shallowRef<{ ids: string[]; version: number; attempt: string; loose: number } | null>(null)
 const directTarget = shallowRef<DirectTarget | null>(null)
 const groupDialog = reactive({ open: false, id: '', name: '', config: {} as Record<string, any> })
 const collection = reactive({ open: false, kind: 'video', name: '', description: '', target: '' as string, targetKind: 'group-dialog' as 'group-dialog' | 'group' | 'file' | 'batch' })
@@ -117,6 +119,7 @@ function toggleRow(row: FileRow, checked: boolean) {
 function toggleAll(checked: boolean) {
   for (const row of selectableRows.value) toggleRow(row, checked)
 }
+const selectedFolders = computed(() => selected.value.filter(row => row.isDirectory).map(row => row.id))
 const selectedIDs = computed(() => draft.value ? workspaceRowFiles(draft.value, data.value.files, selected.value) : [])
 const contextRows = computed(() => workspaceContextRows(contextMenu.row, selection))
 const contextIDs = computed(() => workspaceRowFiles(draft.value, data.value.files, contextRows.value))
@@ -146,7 +149,7 @@ function clearWorkspace() {
   draft.value = null
   collapsed.clear()
   data.value = null; selection.clear(); currentDirectory.value = ''; currentGroup.value = ''; editor.value = 'group'; fileID.value = ''
-  renamingDirectory.value = ''; contextMenu.row = null; contextMenu.open = false; directTarget.value = null; cut.value = null; targetGroup.value = ''
+  renamingDirectory.value = ''; contextMenu.row = null; contextMenu.open = false; directTarget.value = null; folderTarget.value = null; cut.value = null; targetGroup.value = ''
   groupView.value = 'desktop'; groupMenu.open = false; memberSelection.value = []; newDirectory.open = false; groupDialog.open = false; collection.open = false; bulkConfig.value = {}
 }
 async function load(initial = false, receivedProgress?: any) {
@@ -254,6 +257,17 @@ function showContext(event: MouseEvent, row?: FileRow) {
   contextMenu.x = Math.max(0, Math.min(event.clientX, window.innerWidth - 215))
   contextMenu.y = Math.max(0, Math.min(event.clientY, window.innerHeight - 320))
   contextMenu.open = true
+}
+async function editFolders() {
+  if (busy.value || saving.value || conflict.value || !selectedFolders.value.length) return
+  operation.value = 'prepare'
+  contextMenu.open = false
+  try {
+    if (!await save(true)) { ElMessage.warning('请先解决保存失败或冲突'); return }
+    const { version, attempt } = data.value
+    groupDialog.config = cloneWorkspace(draft.value.template || {})
+    folderTarget.value = { ids: selectedFolders.value, version, attempt, loose: selected.value.length - selectedFolders.value.length }
+  } finally { operation.value = '' }
 }
 async function editImport() {
   const row = contextMenu.row
@@ -424,13 +438,13 @@ function renameSelection() {
   else chooseFile(row)
   contextMenu.open = false
 }
-function openCollection(kind: string) { collection.kind = kind; collection.target = editor.value === 'file' ? fileID.value : currentGroup.value; collection.targetKind = groupDialog.open ? 'group-dialog' : editor.value; collection.name = ''; collection.description = ''; collection.open = true }
+function openCollection(kind: string) { collection.kind = kind; collection.target = editor.value === 'file' ? fileID.value : currentGroup.value; collection.targetKind = (groupDialog.open || folderTarget.value) ? 'group-dialog' : editor.value; collection.name = ''; collection.description = ''; collection.open = true }
 async function createCollection() {
   if (!collection.name.trim() || busy.value) return
   operation.value = 'collection'
   try {
     const result = await (collection.kind === 'video' ? createAdminCollection : createAdminImageCollection)({ name: collection.name.trim(), description: collection.description })
-    const target = collection.targetKind === 'group-dialog' ? (groupDialog.open ? groupDialog : null) : collection.targetKind === 'batch' ? { config: bulkConfig.value } : collection.targetKind === 'file' ? draft.value.files[collection.target] : draft.value.groups.find((g: any) => g.id === collection.target)
+    const target = collection.targetKind === 'group-dialog' ? (groupDialog.open || folderTarget.value ? groupDialog : null) : collection.targetKind === 'batch' ? { config: bulkConfig.value } : collection.targetKind === 'file' ? draft.value.files[collection.target] : draft.value.groups.find((g: any) => g.id === collection.target)
     if (!target || (collection.targetKind === 'file' && fileLocked(collection.target))) { ElMessage.warning('合集已创建，当前编辑对象已改变，请重新选择'); collection.open = false; return }
     const key = collection.kind === 'video' ? 'video_collection_ids' : 'image_collection_ids'; target.config[key] = [...new Set([...(target.config[key] || []), result.id])]
     if (collection.targetKind === 'group' || collection.targetKind === 'file') markDirty()
@@ -475,21 +489,43 @@ async function submit(ids: string[], direct?: DirectTarget) {
     const warnings = [scope, ...pairs, '合集配对对原有成员生效。已入库媒体只补关系，不覆盖内容']
     try { await ElMessageBox.confirm(`将入库 ${summary.videos} 个视频、${summary.images} 张图片。${warnings.join('；')}。确认后后台持续处理，离开页面不中断。`, '入库预览', { confirmButtonText: '确认入库', cancelButtonText: '取消' }) } catch { return }
     if (confirmedSerial !== editSerial || confirmedVersion !== data.value.version || dirty.value || saving.value) { ElMessage.warning('配置已变化，请重新预览并提交'); return }
-    ++requestEpoch
     // 编辑入库单独携带文件清单。旧版服务端缺少顶层 file_ids 时会拒绝提交。
     const target = direct ? { submission_id: newWorkspaceID(), direct_import: { file_ids: summary.ids, config } } : { file_ids: summary.ids }
-    try {
-      const result = await submitAdminArchiveWorkspace(batchID, { version: confirmedVersion, ...target }, data.value.revision)
-      if (result.submission_id) receipt = result
-      else applyResponse(result, false)
-      if (direct) groupDialog.open = false
-      if (receipt?.accepted === 0) ElMessage.info('没有新增任务，文件已处理或正在入库')
-      else ElMessage.success('已提交，后台将持续处理')
-    } catch (e: any) { if (e.code === 409) conflict.value = true; ElMessage.error(e.message) }
-  } finally {
-    ++requestEpoch; operation.value = ''
-    if (receipt) void load(false, receipt.progress)
+    receipt = await sendImport({ version: confirmedVersion, ...target })
+  } finally { finishImport(receipt) }
+}
+async function submitFolders(batch: { cursor: { attempt: string; revision: number }; folders: unknown[] }) {
+  const target = folderTarget.value
+  if (!target || busy.value || conflict.value || saving.value || dirty.value || collection.open) return
+  if (target.version !== data.value.version || target.attempt !== data.value.attempt) {
+    ElMessage.warning('草稿已更新，请关闭后重新选择文件夹')
+    return
   }
+  operation.value = 'submit'
+  let receipt
+  try {
+    const config = cloneWorkspace(groupDialog.config)
+    receipt = await sendImport({ version: target.version, submission_id: newWorkspaceID(), batch_import: { ...batch, config } })
+  } finally { finishImport(receipt) }
+}
+async function sendImport(payload: Record<string, any>) {
+  ++requestEpoch
+  try {
+    const result = await submitAdminArchiveWorkspace(batchID, payload, data.value.revision)
+    if (!result.submission_id) applyResponse(result, false)
+    if (payload.direct_import) groupDialog.open = false
+    if (payload.batch_import) folderTarget.value = null
+    if (result.accepted === 0) ElMessage.info('没有新增任务，文件已处理或正在入库')
+    else ElMessage.success('已提交，后台将持续处理')
+    return result.submission_id ? result : null
+  } catch (e: any) {
+    if (e.code === 409) conflict.value = true
+    ElMessage.error(e.message)
+  }
+}
+function finishImport(receipt?: { progress?: any } | null) {
+  ++requestEpoch; operation.value = ''
+  if (receipt) void load(false, receipt.progress)
 }
 async function cancelExtract() {
   if (busy.value || !progress.value?.attempt) return
@@ -557,7 +593,11 @@ onUnmounted(() => { clearTimeout(timer); clearInterval(poll); window.removeEvent
         <div class="pane-heading"><div><h2>文件管理器</h2><small>仅整理虚拟关系，原有物理文件保持不变</small></div><el-button :icon="Plus" @click="newDirectory.open = !newDirectory.open">新建文件夹</el-button></div>
         <div v-if="newDirectory.open" class="inline-create"><el-input v-model="newDirectory.name" maxlength="200" placeholder="文件夹名称" @keyup.enter="addDirectory" /><el-button type="primary" @click="addDirectory">创建</el-button></div>
         <div class="file-toolbar"><el-button :icon="Folder" :aria-expanded="directoryTreeVisible" aria-controls="archive-directory-tree" :type="directoryTreeVisible ? 'primary' : undefined" @click="directoryTreeVisible = !directoryTreeVisible">目录</el-button><el-input v-model="search" clearable placeholder="搜索文件名称" aria-label="搜索文件" /><el-button :disabled="!selected.length" @click="cutSelection()">剪切</el-button><el-button :disabled="!cut" @click="pasteSelection()">粘贴到此目录</el-button></div>
-        <div v-show="selectedIDs.length" class="selection-toolbar"><span>已选 {{ selectedIDs.length }} 个文件</span><el-select-v2 v-model="targetGroup" :empty-values="[null, undefined]" filterable aria-label="批量目标分组" :options="groupOptions" /><el-button :disabled="!selectedIDs.length" @click="assignToGroup()">加入分组</el-button><el-button :disabled="!selectedIDs.length" @click="editor = 'batch'; bulkConfig = {}">批量属性</el-button><el-button :disabled="!selectedIDs.length" @click="setExcluded(true)">排除</el-button><el-button :disabled="!selectedIDs.length" @click="setExcluded(false)">恢复</el-button><el-button type="primary" :disabled="!selectedIDs.length || conflict" @click="submit(selectedIDs)">入库所选</el-button></div>
+        <div v-show="selectedIDs.length || selectedFolders.length" class="selection-toolbar">
+          <span>已选 {{ selectedIDs.length }} 个文件</span>
+          <el-button v-if="selectedFolders.length" type="primary" :disabled="conflict || busy || saving" @click="editFolders">批量编辑入库</el-button>
+          <el-select-v2 v-model="targetGroup" :empty-values="[null, undefined]" filterable aria-label="批量目标分组" :options="groupOptions" /><el-button :disabled="!selectedIDs.length" @click="assignToGroup()">加入分组</el-button><el-button :disabled="!selectedIDs.length" @click="editor = 'batch'; bulkConfig = {}">批量属性</el-button><el-button :disabled="!selectedIDs.length" @click="setExcluded(true)">排除</el-button><el-button :disabled="!selectedIDs.length" @click="setExcluded(false)">恢复</el-button><el-button :type="selectedFolders.length ? 'default' : 'primary'" :disabled="!selectedIDs.length || conflict" @click="submit(selectedIDs)">入库所选</el-button>
+        </div>
         <div class="file-browser">
           <ArchiveViewport v-if="directoryTreeVisible" id="archive-directory-tree" class="directory-tree"
             aria-label="目录导航" :items="directoryRows" :row-height="32" v-slot="{ items }">
@@ -664,6 +704,13 @@ onUnmounted(() => { clearTimeout(timer); clearInterval(poll); window.removeEvent
         </div>
       </section>
     </div>
+    <ArchiveFolderImport v-if="folderTarget && draft" :batch-id="batchID" :target="folderTarget" :workspace="data"
+      :config="groupDialog.config" :locked="busy || saving || collection.open" :submitting="operation === 'submit'"
+      @close="folderTarget = null" @submit="submitFolders">
+      <ArchiveWorkspaceConfig v-model="groupDialog.config" root folder-batch :catalog="data.catalog"
+        :video-options="videoOptions" :image-options="imageOptions" :tag-options="tagOptions"
+        @search-video="searchVideo" @search-image="searchImage" @search-tags="searchTags" @create="openCollection" />
+    </ArchiveFolderImport>
     <el-dialog v-model="groupDialog.open" :title="directTarget ? '编辑入库' : groupDialog.id ? '编辑分组' : '新建分组'" width="min(820px, 94vw)" append-to-body destroy-on-close :close-on-click-modal="false" :close-on-press-escape="!busy && !saving && !collection.open" :show-close="!busy && !saving && !collection.open" :before-close="(done: () => void) => { if (!busy && !saving && !collection.open) done() }">
       <div class="group-dialog-form" :inert="busy || saving || collection.open">
         <div v-if="directTarget" class="direct-target">

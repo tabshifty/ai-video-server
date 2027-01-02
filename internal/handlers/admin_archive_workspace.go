@@ -17,6 +17,7 @@ type archiveWorkspaceService interface {
 	GetArchiveWorkspace(context.Context, uuid.UUID) (services.ArchiveWorkspaceResponse, error)
 	SaveArchiveWorkspace(context.Context, uuid.UUID, services.ArchiveWorkspaceSave) (services.ArchiveWorkspaceResponse, error)
 	SubmitArchiveWorkspace(context.Context, uuid.UUID, services.ArchiveWorkspaceSubmit) (services.ArchiveWorkspaceResponse, error)
+	PreviewArchiveFolders(context.Context, uuid.UUID, services.ArchiveWorkspaceSubmit) (services.ArchiveFolderPreview, error)
 	GenerateArchiveWorkspaceGroups(context.Context, uuid.UUID, int64) (services.ArchiveWorkspaceResponse, error)
 }
 
@@ -73,6 +74,25 @@ func (a *API) AdminSaveArchiveWorkspace(c *gin.Context) {
 	}
 	r, err := s.SaveArchiveWorkspace(c.Request.Context(), id, in)
 	writeArchiveWorkspace(c, r, err)
+}
+
+// AdminPreviewArchiveFolders 预览批量编辑入库，正式合集仅在提交时创建。
+func (a *API) AdminPreviewArchiveFolders(c *gin.Context) {
+	s, id, ok := a.archiveWorkspace(c)
+	if !ok {
+		return
+	}
+	var in services.ArchiveWorkspaceSubmit
+	if c.ShouldBindJSON(&in) != nil {
+		bad(c, "文件夹选择格式无效")
+		return
+	}
+	preview, err := s.PreviewArchiveFolders(c.Request.Context(), id, in)
+	if err != nil {
+		writeArchiveWorkspace(c, services.ArchiveWorkspaceResponse{}, err)
+		return
+	}
+	response.JSON(c, 0, "ok", preview)
 }
 
 // AdminSubmitArchiveWorkspace persists selected work for background processing.

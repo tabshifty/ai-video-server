@@ -55,6 +55,10 @@ func (s *workspaceHandlerStub) SaveArchiveWorkspace(_ context.Context, _ uuid.UU
 	s.version = in.Version
 	return services.ArchiveWorkspaceResponse{Version: in.Version + 1}, s.err
 }
+func (s *workspaceHandlerStub) PreviewArchiveFolders(_ context.Context, _ uuid.UUID, in services.ArchiveWorkspaceSubmit) (services.ArchiveFolderPreview, error) {
+	s.version = in.Version
+	return services.ArchiveFolderPreview{}, s.err
+}
 func (s *workspaceHandlerStub) SubmitArchiveWorkspace(_ context.Context, _ uuid.UUID, in services.ArchiveWorkspaceSubmit) (services.ArchiveWorkspaceResponse, error) {
 	s.version = in.Version
 	if in.SubmissionID != nil {
@@ -86,6 +90,7 @@ func TestArchiveWorkspaceRoutesWithoutLegacyOrganization(t *testing.T) {
 		"GET " + workspace,
 		"PUT " + workspace,
 		"POST " + workspace + "/submit",
+		"POST " + workspace + "/batch-preview",
 		"POST " + workspace + "/generate-groups",
 		"GET /api/v1/admin/archive-import/assistant",
 		"PUT /api/v1/admin/archive-import/assistant",
@@ -144,6 +149,8 @@ func TestArchiveWorkspaceHandlerConflictAndVersion(t *testing.T) {
 		{name: "保留标题草稿保存和撤销", method: "PUT", path: "/workspace", body: `{"version":7,"cursor":{},"draft":{"directories":[],"groups":[],"files":{}}}`, want: 0},
 		{name: "保存版本", method: "PUT", path: "/workspace", body: `{"version":7,"draft":{"directories":[],"groups":[],"files":{}}}`, want: 0},
 		{name: "冲突保留版本", method: "PUT", path: "/workspace", body: `{"version":6}`, err: services.ErrArchiveWorkspaceConflict, want: 409},
+		{name: "目录预览", method: "POST", path: "/batch-preview", body: `{"version":7,"batch_import":{"folders":[{"directory_id":"d"}]}}`, want: 0},
+		{name: "过期目录预览", method: "POST", path: "/batch-preview", body: `{"version":6,"batch_import":{"folders":[]}}`, err: services.ErrArchiveWorkspaceConflict, want: 409},
 		{name: "后台提交失败", method: "POST", path: "/submit", body: `{"version":7,"file_ids":[]}`, err: errors.New("入库队列不可用"), want: 1071},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -153,6 +160,7 @@ func TestArchiveWorkspaceHandlerConflictAndVersion(t *testing.T) {
 			r.GET("/:id/workspace", a.AdminArchiveWorkspace)
 			r.PUT("/:id/workspace", a.AdminSaveArchiveWorkspace)
 			r.POST("/:id/submit", a.AdminSubmitArchiveWorkspace)
+			r.POST("/:id/batch-preview", a.AdminPreviewArchiveFolders)
 			req := httptest.NewRequest(tc.method, "/"+uuid.NewString()+tc.path, strings.NewReader(tc.body))
 			req.Header.Set("Content-Type", "application/json")
 			w := httptest.NewRecorder()

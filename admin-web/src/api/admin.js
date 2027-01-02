@@ -282,6 +282,7 @@ export const getCloudLoginQR = () => request.get('/admin/cloud-downloads/login-q
 
 export const getAdminArchiveWorkspace = (id) => request.get(`/admin/archive-import/batches/${id}/workspace`)
 export const saveAdminArchiveWorkspace = (id, payload) => request.put(`/admin/archive-import/batches/${id}/workspace`, payload)
+export const previewAdminArchiveFolders = (id, payload) => request.post(`/admin/archive-import/batches/${id}/workspace/batch-preview`, payload)
 export async function submitAdminArchiveWorkspace(id, payload, since) {
   const submission = request.post(`/admin/archive-import/batches/${id}/workspace/submit`, payload)
   const token = payload.submission_id
@@ -291,8 +292,10 @@ export async function submitAdminArchiveWorkspace(id, payload, since) {
   async function checkProgress() {
     try {
       const progress = await getAdminArchiveProgress(id, since, { timeout: 4000 })
-      const targets = new Set(payload.direct_import.file_ids)
-      const matches = progress.changes.filter(c => c.snapshot?.submission_id === token && targets.has(c.file_id))
+      const folders = payload.batch_import?.folders
+      const targets = new Set(folders ? folders.map(f => f.directory_id) : payload.direct_import.file_ids)
+      const matches = progress.changes.filter(c => c.snapshot?.submission_id === token &&
+        targets.has(folders ? c.snapshot.folder_id : c.file_id))
       if (matches.length) return { submission_id: token, accepted: matches.length, progress }
     } catch { /* 进度暂不可用时仍以提交回执为准 */ }
     return null

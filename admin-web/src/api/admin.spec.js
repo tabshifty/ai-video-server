@@ -76,6 +76,7 @@ import {
   processAdminArchiveImportFile,
   processAdminArchiveImportGroup,
   submitAdminArchiveWorkspace,
+  previewAdminArchiveFolders,
   rescanAdminVideoSubtitles,
   removeAdminArchiveImportGroupFiles,
   restoreAdminTVAppRelease,
@@ -140,6 +141,16 @@ describe('编辑入库提交确认', () => {
     post.mockRejectedValue({ code: 'ERR_NETWORK' })
     get.mockResolvedValue({ changes: [{ ...job, state: 'completed' }] })
     expect(await submit()).toMatchObject({ submission_id: '本次', accepted: 1 })
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  it('文件夹预览只读，批量提交断线只核对同一编号和目录', async () => {
+    const batch = { version: 7, batch_import: { folders: [{ directory_id: 'd' }] } }
+    await previewAdminArchiveFolders('batch', batch)
+    expect(post).toHaveBeenCalledWith('/admin/archive-import/batches/batch/workspace/batch-preview', batch)
+    post.mockReset().mockRejectedValue({ code: 'ERR_NETWORK' })
+    get.mockResolvedValue({ changes: [job, { ...job, snapshot: { ...job.snapshot, folder_id: 'other' } }, { ...job, snapshot: { ...job.snapshot, folder_id: 'd' } }] })
+    await expect(submitAdminArchiveWorkspace('batch', { ...batch, submission_id: '本次' }, 12)).resolves.toMatchObject({ accepted: 1 })
     expect(post).toHaveBeenCalledTimes(1)
   })
 
