@@ -27,6 +27,7 @@ type Config struct {
 	TelegramForumDownloadToken  string
 	TelegramForumOwnerID        int64
 	StorageRoot                 string
+	AVSubtitleTokenFile         string
 	PosterStoragePath           string
 	AdminWebDistPath            string
 	UploadTempDir               string
@@ -102,6 +103,7 @@ func Load() (Config, error) {
 		PasswordVaultKey:            os.Getenv("PASSWORD_VAULT_KEY"),
 		HermesAPIToken:              strings.TrimSpace(os.Getenv("HERMES_API_TOKEN")),
 		TelegramForumDownloadToken:  strings.TrimSpace(os.Getenv("TELEGRAM_FORUM_DOWNLOAD_TOKEN")),
+		AVSubtitleTokenFile:         strings.TrimSpace(os.Getenv("AV_SUBTITLE_TOKEN_FILE")),
 		StorageRoot:                 getEnv("STORAGE_ROOT", "./storage"),
 		PosterStoragePath:           getEnv("POSTER_STORAGE_PATH", "./storage/posters"),
 		AdminWebDistPath:            getEnv("ADMIN_WEB_DIST_PATH", "admin-web/dist"),

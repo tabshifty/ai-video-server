@@ -21,6 +21,8 @@ import CloudPlayer from '../components/CloudPlayer.vue'
 import CloudActions from '../components/CloudActions.vue'
 import VideoQuickPreview from '../components/VideoQuickPreview.vue'
 import AdminTablePagination from '../components/AdminTablePagination.vue'
+import AVSubtitleJobs from '../components/AVSubtitleJobs.vue'
+import { selectedAVs } from '../components/avSubtitleJobs'
 import AVJobs from '../components/AVJobs.vue'
 import AVProfile from '../components/AVProfile.vue'
 import { actorsChanged, reconcileActorTokens } from '../components/avActors'
@@ -377,7 +379,12 @@ const activeFilterChips = computed(() => {
   }
   return chips
 })
+const avQueue = ref(null)
 const bulkActions = computed(() => [
+  ...(selectedAVs(selectedRows.value).length ? [{
+    label: '批量生成中文字幕', type: 'primary', disabled: batchActionBusy.value,
+    onClick: () => avQueue.value?.submit(selectedRows.value)
+  }] : []),
   { label: '批量旋转', type: 'primary', disabled: batchActionBusy.value, onClick: openBatchRotation },
   { label: '批量编辑', icon: EditPen, type: 'primary', loading: updatingBatch.value, disabled: batchActionBusy.value, onClick: openBatchEditDrawer },
   { label: '批量删除', icon: Delete, type: 'danger', loading: deletingBatch.value, disabled: batchActionBusy.value, onClick: doBatchDelete },
@@ -1598,6 +1605,11 @@ async function saveDetail() {
   await load()
 }
 
+async function refreshAVSubtitleRows() {
+  if (detailVisible.value && detail.value?.type === 'av') await loadSubtitles(detail.value.id)
+  else await load()
+}
+
 async function loadSubtitles(videoID = detail.value?.id, expectedToken = detailRequestToken.value) {
   if (!videoID || !supportsSubtitleManage(detail.value?.type)) {
     subtitleItems.value = []
@@ -1837,6 +1849,8 @@ onBeforeUnmount(() => {
             </el-select>
           </template>
           <template #actions>
+            <AVSubtitleJobs v-if="query.type === 'av' || selectedAVs(list).length || selectedAVs(selectedRows).length"
+              ref="avQueue" @completed="refreshAVSubtitleRows" />
             <el-button :icon="Refresh" title="清除筛选和排序，返回全部视频第一页" @click="resetFilters">重置</el-button>
             <el-button type="primary" :icon="Search" :loading="listLoading" @click="applyFilters">查询</el-button>
             <el-segmented :model-value="gridMode ? 'grid' : 'list'" aria-label="视频显示方式"
@@ -2498,6 +2512,9 @@ onBeforeUnmount(() => {
         <SectionCard dense>
           <el-form-item v-if="supportsSubtitleManage(detail.type)" label="字幕管理">
           <div class="subtitle-panel">
+            <AVSubtitleJobs v-if="detail.type === 'av' && detailVisible && detailTab === 'subtitles'"
+              :key="'ai-' + detail.id" :video="detail" :subtitles="subtitleItems" :loading="subtitleLoading"
+              @completed="loadSubtitles(detail.id)" />
             <CloudSubtitles v-if="detail.cloud_only" :key="detail.id" :video-id="detail.id" :scan-note="subtitleScanNote" @changed="loadSubtitles(detail.id)" />
             <div class="subtitle-panel__actions">
               <el-button

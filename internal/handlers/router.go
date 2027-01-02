@@ -64,6 +64,7 @@ type orphanFileScanRepository interface {
 
 // API bundles all HTTP handlers.
 type API struct {
+	avSubtitlesEnabled     bool
 	drive                  *cloud.Drive
 	driveTasks             *repository.CloudDownloadRepository
 	transcode              *services.TranscodeService
@@ -341,6 +342,9 @@ func (a *API) Register(r *gin.Engine) {
 			admin.POST("/videos/:id/pending-delete", a.AdminMarkShortVideoPendingDelete)
 			admin.POST("/videos/:id/pending-delete/keep", a.AdminKeepPendingDeleteShortVideo)
 			admin.GET("/videos/:id", a.AdminVideoDetail)
+			admin.GET("/av-subtitles", a.AdminAVSubtitleJobs)
+			admin.POST("/av-subtitles", a.AdminEnqueueAVSubtitles)
+			admin.POST("/av-subtitles/:id/cancel", a.AdminCancelAVSubtitle)
 			admin.GET("/videos/:id/subtitles", a.AdminVideoSubtitles)
 			admin.POST("/videos/:id/subtitles/cloud", a.AdminCloudSubtitles)
 			admin.POST("/videos/:id/subtitles/upload", a.AdminUploadVideoSubtitle)

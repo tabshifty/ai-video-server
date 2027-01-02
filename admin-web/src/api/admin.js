@@ -7,6 +7,11 @@ export const getAdminPendingDeleteShorts = (params) => request.get('/admin/short
 export const getAdminVideoTags = (params) => request.get('/admin/video-tags', { params })
 export const getAdminPopularVideoTags = (params) => request.get('/admin/video-tags/popular', { params })
 export const getAdminVideoDetail = (id, signal) => request.get(`/admin/videos/${id}`, { signal })
+export const getAVSubtitleJobs = (videoId) => request.get('/admin/av-subtitles', { params: videoId ? { video_id: videoId } : {} })
+export const enqueueAVSubtitles = (ids, replaceId) => request.post('/admin/av-subtitles', {
+  video_ids: ids, ...(replaceId ? { replace_subtitle_id: replaceId } : {})
+})
+export const cancelAVSubtitle = (jobId) => request.post(`/admin/av-subtitles/${jobId}/cancel`)
 export const getAdminVideoSubtitles = (id) => request.get(`/admin/videos/${id}/subtitles`)
 export const uploadAdminVideoSubtitle = (id, formData) =>
   request.post(`/admin/videos/${id}/subtitles/upload`, formData, {

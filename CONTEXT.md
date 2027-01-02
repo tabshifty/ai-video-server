@@ -2673,3 +2673,11 @@
 - 工作台 `workspace/submit` 的普通入库传 `version` 和顶层 `file_ids`，仍要求先归组。编辑入库传 `version` 和 `direct_import: { file_ids, config }`，两种文件清单互斥。旧服务读不到顶层清单会拒绝请求，避免按原分组误入库。
 - 一次性配置从上传模板复制，沿用文件单独设置和图片标题规则。目标合集和配对范围仅来自本次表单。任务快照保留 `group_relations`，省略 `group_id`，工作台不新增分组、不改归属、不保存临时属性。已入库媒体只补充缺失的关联。
 - 文件夹按当前虚拟目录递归统计视频和图片。至少有一项且全部为 `ready` 或 `existing` 时显示“已入库”。尚未入库的已排除媒体也阻止目录完成。空目录和仅含非媒体文件的目录没有标记。完成后只禁用并取消该文件夹的勾选，全选跳过它，单文件选择与右键补关联仍可使用。
+
+## AV 中文字幕生成（2027-01-02）
+
+- 管理后台的「视频管理 → 编辑 → 字幕」可对可播放的本地 AV 生成中文字幕。勾选后的「批量生成中文字幕」仅提交已选 AV，每次最多 100 部，跳过已有字幕、云端、未就绪及正在处理的视频。工具栏的「AV 字幕队列」列出进行中和最近 30 项终态任务。短视频、电影和单集不走这条生成链路。
+- 管理权限下的 `POST /api/v1/admin/av-subtitles` 接受 `video_ids`，显式重生成时只允许一个视频和一个 `replace_subtitle_id`。GET 同路径可用 `video_id` 过滤，取消用 `POST /api/v1/admin/av-subtitles/:id/cancel`。上传的中文轨只有带 `ai_job` 与摘要标记才可作为替换目标。完成前保留旧文件，事务内更新同一个字幕 ID 并保留名称、排序、默认设置。手工字幕不会被替换。
+- `0095_av_subtitle_jobs` 持久化任务、源版本、替换版本与回执。视频行锁及部分唯一索引防止重复入队。M4 的 server 进程通过 PostgreSQL 会话锁单独调度，不占用转码、下载队列，服务器重启后沿用同一任务 ID 续传或接收。M6 的 A 方案为 Haas JA 1.5、WhisperSeg 和 Cohere Transcribe 2，翻译由 M6 本机的翻译服务提供。仅回传中文 SRT，日文参考留在 M6。
+- 复用 M4 回环地址 18089 的 SSH 转发，`AV_SUBTITLE_TOKEN_FILE` 缺省从登录用户的 `~/deploy/ai-video-subtitles/access` 读取。只配置文件路径，密钥不得写入仓库或下发给网页。服务需要能调用 ffmpeg、ffprobe 并读写视频存储盘。若未配置凭据，管理端显示不可用。部署回退时先停止提交并等任务结束，回退应用即可保留历史，删除 0095 表会丢失未处理的任务与回执。
+- 独立 PostgreSQL 连接由 `AV_SUBTITLE_TEST_DATABASE_URL` 指定，测试在随机 schema 内验证排队、恢复、取消和关联。仅同时提供 `AV_SUBTITLE_TEST_AUDIO` 与 `AV_SUBTITLE_TEST_TOKEN_FILE` 才调用真实 M6。测试音轨至少 50 秒，不向正式视频库写入。

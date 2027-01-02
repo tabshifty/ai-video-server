@@ -396,6 +396,15 @@ func runServer(cfg config.Config, pool *pgxpool.Pool, repo *repository.VideoRepo
 		api.SetCloudLocalFileDeletionService(cloudLocalFileSvc)
 		logger.Info("cloud download enabled", "cdp", cfg.CloudBrowserCDP, "download_dir", cfg.DownloadDir)
 	}
+	if subtitles, err := services.NewAVSubtitleQueue(repo, cfg.StorageRoot, cfg.UploadTempDir, cfg.AVSubtitleTokenFile, logger); err == nil {
+		subCtx, stopSubtitles := context.WithCancel(context.Background())
+		defer stopSubtitles()
+		api.EnableAVSubtitles()
+		logger.Info("AV 中文字幕队列已启用", "pipeline", "A")
+		go subtitles.Run(subCtx)
+	} else {
+		logger.Info("未启用 AV 中文字幕任务", "reason", err)
+	}
 	forumdownload.Register(r, telegramForumDownload, cfg.TelegramForumDownloadToken, cfg.TelegramForumOwnerID)
 	api.Register(r)
 
